@@ -1,12 +1,12 @@
 import './nextgen-lab.css';
 import './nextgen-studios-a.css';
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
-import { ArrowRight, Check, FileArchive, Minus, Plus, Upload } from 'lucide-react';
+import { useEffect, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react';
+import { ArrowRight, Check, FileArchive, ShieldCheck, Upload } from 'lucide-react';
 import { useLocale } from '../../../i18n/index.ts';
 import { createInitialEventWizard, createInitialHallDayMatrix, createInitialMapBoothCells } from './nextgen-fixtures.ts';
 import { tr } from './nextgen-i18n.ts';
 import { formatBoothCodePreview, toggleDayHallOverride } from './nextgen-model.ts';
-import type { NextgenEventDayConfig, NextgenHallDayMatrixRow, NextgenMapBoothCell, NextgenStudioId } from './nextgen-types.ts';
+import type { NextgenEventDayConfig, NextgenHallDayMatrixRow, NextgenMapBoothCell as Cell, NextgenStudioId } from './nextgen-types.ts';
 
 export interface MapMatrixStudioProps {
   onOpenStudio?: (studio: NextgenStudioId) => void;
@@ -16,18 +16,18 @@ export interface MapMatrixStudioProps {
 /** zh / ja / en copy, and `tr` bound to the current locale. */
 type Phrase = readonly [zh: string, ja: string, en: string];
 type Translate = (...phrase: Phrase) => string;
-type Half = NextgenMapBoothCell['half'];
+type Half = Cell['half'];
 type Delimiter = Parameters<typeof formatBoothCodePreview>[2];
 type ImportPhase = 'idle' | 'parsing' | 'done';
 interface Hall { id: string; code: string; prefix: string; file: string; booths: number; rows: ReadonlyArray<readonly [block: string, from: number]> }
-/** One booth number on the floor. `a` / `b` are its half spaces, `ab` a circle that takes both. */
-interface Booth { key: string; block: string; num: string; circles: Partial<Record<Half, NextgenMapBoothCell>>; ratio: number; tasks: number }
+/** One booth number on the floor. `cells` holds its circles: one per half space, or a single `ab` that takes both. */
+interface Booth { key: string; block: string; num: string; cells: readonly Cell[]; tasks: number }
 
 const CELLS = createInitialMapBoothCells();
 const DAYS = createInitialEventWizard().days;
 const SEED_MATRIX = createInitialHallDayMatrix();
 const SAMPLE_ZIP = 'c109-tokyo-bigsight.zip';
-const [PER_ROW, MIN_SPLIT, MAX_SPLIT] = [8, 30, 70];
+const PER_ROW = 8;
 const HALLS: readonly Hall[] = [
   { id: 'east-123', code: '東1-3', prefix: '東', file: 'C109-E123.json', booths: 980, rows: [['A', 9], ['A', 17], ['C', 1]] },
   { id: 'east-456', code: '東4-6', prefix: '東', file: 'C109-E456.json', booths: 760, rows: [['B', 1], ['B', 9], ['D', 1]] },
@@ -39,25 +39,25 @@ const DELIMITERS: ReadonlyArray<{ id: Delimiter; glyph: string | null; label: Ph
   { id: '-', glyph: '-', label: ['连字符', 'ハイフン', 'Hyphen'] }, { id: '/', glyph: '/', label: ['斜杠', 'スラッシュ', 'Slash'] },
   { id: '・', glyph: '・', label: ['中点', '中黒', 'Middle dot'] }, { id: ' ', glyph: null, label: ['空格', 'スペース', 'Space'] },
 ];
+const MATCH: Record<Cell['matchedStatus'], { tone: string; label: Phrase }> = {
+  matched: { tone: 'ok', label: ['已匹配', '照合済み', 'Matched'] },
+  remapped: { tone: 'info', label: ['已自动重匹配', '自動で再照合済み', 'Auto re-matched'] },
+  pending: { tone: 'warn', label: ['待确认重匹配', '再照合の確認待ち', 'Re-match to confirm'] },
+};
 
 const shortDate = (date: string) => date.slice(5).replace('-', '/');
-const clampSplit = (value: number) => Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, Math.round(value)));
+const prefixOf = (hallId: string) => HALLS.find(hall => hall.id === hallId)?.prefix ?? '';
+const keyOf = ({ hallId, block, num }: Pick<Cell, 'hallId' | 'block' | 'num'>) => `${hallId}:${block}-${num}`;
+const isPending = (cell: Cell) => cell.matchedStatus === 'pending';
 
-/** Lays a hall out as rows of eight booths and drops the fixture circles onto their half spaces. */
-function buildFloor(hall: Hall, splits: Readonly<Record<string, number>>): Booth[][] {
-  return hall.rows.map(([block, from]) => Array.from({ length: PER_ROW }, (_, offset) => {
+/** Lays a hall out as rows of eight booths and drops the circles onto their half spaces. */
+function buildFloor(hall: Hall, cells: readonly Cell[]): Booth[] {
+  return hall.rows.flatMap(([block, from]) => Array.from({ length: PER_ROW }, (_, offset) => {
     const num = String(from + offset).padStart(2, '0');
-    const key = `${hall.id}:${block}-${num}`;
-    const cells = CELLS.filter(cell => cell.hallId === hall.id && cell.block === block && cell.num === num);
-    const circles: Booth['circles'] = {};
-    for (const cell of cells) circles[cell.half] = cell;
-    return { key, block, num, circles, ratio: splits[key] ?? cells[0]?.splitRatio ?? 50, tasks: cells.reduce((sum, cell) => sum + cell.tasksCount, 0) };
+    const key = keyOf({ hallId: hall.id, block, num });
+    const own = cells.filter(cell => keyOf(cell) === key);
+    return { key, block, num, cells: own, tasks: own.reduce((sum, cell) => sum + cell.tasksCount, 0) };
   }));
-}
-
-function shadedHalf({ circles }: Booth): Half | undefined {
-  if (circles.ab || (circles.a && circles.b)) return 'ab';
-  return circles.a ? 'a' : circles.b ? 'b' : undefined;
 }
 
 function Section({ id, title, note, children }: { id: string; title: string; note?: string; children: ReactNode }) {
@@ -134,50 +134,50 @@ function ImportZone({ t, onParsed }: { t: Translate; onParsed: () => void }) {
   );
 }
 
-function SplitStage({ t, booth, codeOf, onSplit }: { t: Translate; booth: Booth; codeOf: (half: Half) => string; onSplit: (ratio: number) => void }) {
-  const stage = useRef<HTMLDivElement>(null);
-  const grabOffset = useRef(0);
-  const { circles, ratio } = booth;
-  const bounds = () => stage.current?.getBoundingClientRect();
+interface MatchPanelProps { t: Translate; booth: Booth; cells: readonly Cell[]; delimiter: Delimiter; withPrefix: boolean; onJump: (cell: Cell) => void; onConfirm: (cell: Cell, code: string) => void }
 
-  const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
-    const box = bounds();
-    if (!box || event.button !== 0) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    // Keep the point that was grabbed under the finger, so the line does not jump on first contact.
-    grabOffset.current = event.clientX - (box.left + (box.width * ratio) / 100);
-  };
-  const onPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
-    const box = bounds();
-    if (!box || box.width === 0 || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-    const raw = ((event.clientX - grabOffset.current - box.left) / box.width) * 100;
-    onSplit(Math.abs(raw - 50) < 1.5 ? 50 : raw); // light magnet on the even split
-  };
-  const onPointerUp = (event: PointerEvent<HTMLButtonElement>) => {
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-  };
-  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const stride = event.shiftKey ? 5 : 1;
-    const targets: Partial<Record<string, number>> = { ArrowLeft: ratio - stride, ArrowDown: ratio - stride, ArrowRight: ratio + stride, ArrowUp: ratio + stride, Home: MIN_SPLIT, End: MAX_SPLIT };
-    const next = targets[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    onSplit(next);
-  };
-  const half = (side: Half) => (
-    <div className="nx-map-half" data-half={side}>
-      <b>{side}</b><strong className="nx-mono" lang="ja">{codeOf(side)}</strong>
-      <small>{circles[side] ? <span lang="ja">{circles[side].circleName}</span> : t('还没有社团', 'サークル未登録', 'No circle yet')}</small>
-    </div>
-  );
-  if (circles.ab) return <div className="nx-map-stage">{half('ab')}</div>;
+function MatchPanel({ t, booth, cells, delimiter, withPrefix, onJump, onConfirm }: MatchPanelProps) {
+  // Every booth that changed place stays listed after it is confirmed, so the result remains checkable.
+  const moved = cells.filter(cell => cell.previousCode);
+  const pending = moved.filter(isPending).length;
+  const codeOf = (cell: Cell) => formatBoothCodePreview(cell, withPrefix ? prefixOf(cell.hallId) : '', delimiter);
+  /** Published codes are stored as 東A-18a; show them in the chosen format so both sides of the arrow match. */
+  const oldCodeOf = (cell: Cell) => (cell.previousCode ?? '').slice(withPrefix ? 0 : prefixOf(cell.hallId).length).replace('-', delimiter);
+  const pill = ({ matchedStatus }: Cell) => <span key={matchedStatus} className="nx-badge nx-enter" data-tone={MATCH[matchedStatus].tone}>{t(...MATCH[matchedStatus].label)}</span>;
   return (
-    <div ref={stage} className="nx-map-stage" style={{ '--nx-split': ratio } as CSSProperties}>
-      {half('a')}{half('b')}
-      <button type="button" className="nx-map-handle" role="slider" aria-orientation="horizontal" aria-valuemin={MIN_SPLIT} aria-valuemax={MAX_SPLIT} aria-valuenow={ratio} aria-valuetext={`a ${ratio}%, b ${100 - ratio}%`}
-        aria-label={t('a|b 分界，用左右方向键微调', 'a|b の境界。左右キーで微調整', 'a|b divider, use the left and right arrow keys')}
-        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onKeyDown={onKeyDown} />
-    </div>
+    <Section id="match" title={t('摊位重匹配与版本保留校验', 'ブース再照合と旧版保持チェック', 'Booth Re-Match & Version Guard')}>
+      <div className="nx-map-match">
+        <ul key={booth.key} className="nx-map-match-booth nx-enter" aria-label={t('选中的摊位', '選択中のブース', 'Selected booth')}>
+          {booth.cells.map(cell => (
+            <li key={cell.id}>
+              <strong className="nx-mono" lang="ja">{codeOf(cell)}</strong><span className="nx-map-match-half" data-half={cell.half}>{cell.half}</span>{pill(cell)}
+              <span lang="ja">{cell.circleName}</span><small>{t(`${cell.tasksCount} 件任务`, `タスク ${cell.tasksCount} 件`, `${cell.tasksCount} tasks`)}</small>
+            </li>
+          ))}
+          {booth.cells.length === 0 ? <li><strong className="nx-mono" lang="ja">{`${withPrefix ? prefixOf(booth.key.split(':')[0]) : ''}${booth.block}${delimiter}${booth.num}`}</strong><span>{t('还没有社团，不用核对', 'サークル未登録のため確認不要', 'No circle here, nothing to check')}</span></li> : null}
+        </ul>
+        <div className="nx-map-match-guard">
+          <ShieldCheck size={18} aria-hidden="true" />
+          <p>{t('原发布版本完整保留（可随时回滚）· 底层摊位 ID 自动重匹配', '公開済みの旧版はそのまま保持（いつでも戻せます）· ブース ID で自動再照合', 'The published version is kept in full (roll back any time) · Booths re-matched by their underlying IDs')}</p>
+          <b className="nx-badge" data-tone={pending > 0 ? 'warn' : 'ok'} role="status">{t(`${pending} / ${moved.length} 处待确认`, `確認待ち ${pending} / ${moved.length} 件`, `${pending} / ${moved.length} to confirm`)}</b>
+        </div>
+        <p className="nx-panel-note">{t('换图后位置有变的摊位，点一行可在平面图上定位', '差し替えで位置が変わったブース。行をタップすると平面図で選択', 'Booths that moved with the new map. Click a row to find it on the floor')}</p>
+        <ul className="nx-map-match-list">
+          {moved.map(cell => (
+            <li key={cell.id} className="nx-map-match-row" data-status={cell.matchedStatus} data-current={keyOf(cell) === booth.key}>
+              <button type="button" className="nx-map-match-jump" aria-pressed={keyOf(cell) === booth.key} onClick={() => onJump(cell)}>
+                <span className="nx-mono" lang="ja">{oldCodeOf(cell)}<i>→</i><b>{codeOf(cell)}</b></span><small lang="ja">{cell.circleName}</small>
+              </button>
+              {isPending(cell) ? (
+                // The button leaves with the pending state, so hand its focus to the row first.
+                <button type="button" className="nx-btn nx-btn--primary nx-btn--sm" aria-label={t(`确认重匹配 ${codeOf(cell)}`, `再照合を確定 ${codeOf(cell)}`, `Confirm re-match ${codeOf(cell)}`)}
+                  onClick={event => { event.currentTarget.closest('li')?.querySelector('button')?.focus(); onConfirm(cell, codeOf(cell)); }}><Check size={15} aria-hidden="true" />{t('确认重匹配', '再照合を確定', 'Confirm re-match')}</button>
+              ) : pill(cell)}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Section>
   );
 }
 
@@ -193,7 +193,7 @@ function NamingStrip({ t, delimiter, withPrefix, onDelimiter, onPrefix }: { t: T
           <button type="button" aria-pressed={!withPrefix} onClick={() => onPrefix(false)}>{t('不带', 'なし', 'Without')}</button>
         </div>
         {CELLS.map(cell => {
-          const prefix = withPrefix ? HALLS.find(hall => hall.id === cell.hallId)?.prefix ?? '' : '';
+          const prefix = withPrefix ? prefixOf(cell.hallId) : '';
           const full = formatBoothCodePreview(cell, prefix, delimiter);
           const at = prefix.length + cell.block.length;
           return <span key={cell.id} className="nx-map-code" lang="ja">{full.slice(0, at)}<i key={delimiter} className="nx-enter">{full.slice(at, at + delimiter.length)}</i>{full.slice(at + delimiter.length)}</span>;
@@ -272,73 +272,60 @@ function DayMatrix({ t, onToast, onOpenStudio }: { t: Translate } & MapMatrixStu
 export function MapMatrixStudio({ onOpenStudio, onToast }: MapMatrixStudioProps) {
   const { locale } = useLocale();
   const t: Translate = (...phrase) => tr(locale, ...phrase);
+  const [cells, setCells] = useState<readonly Cell[]>(createInitialMapBoothCells);
   const [hallId, setHallId] = useState(HALLS[0].id);
   const [boothKey, setBoothKey] = useState('east-123:A-12');
-  const [splits, setSplits] = useState<Readonly<Record<string, number>>>({});
   const [imports, setImports] = useState(0);
   const [delimiter, setDelimiter] = useState<Delimiter>('-');
   const [withPrefix, setWithPrefix] = useState(true);
 
   const hall = HALLS.find(item => item.id === hallId) ?? HALLS[0];
-  const floor = buildFloor(hall, splits);
-  const row = floor.find(booths => booths.some(item => item.key === boothKey)) ?? floor[0];
-  const booth = row.find(item => item.key === boothKey) ?? row[0];
-  const { ratio } = booth;
-  const codeOf = (half: Half) => formatBoothCodePreview({ block: booth.block, num: booth.num, half }, withPrefix ? hall.prefix : '', delimiter);
-  const setRatio = (next: number) => setSplits(prev => ({ ...prev, [booth.key]: clampSplit(next) }));
+  const floor = buildFloor(hall, cells);
+  const booth = floor.find(item => item.key === boothKey) ?? floor[0];
 
-  /** Opens a hall on its first booth that has tasks, so the stage never lands on an empty one. */
+  /** Opens a hall on its first booth that has tasks, so the check never lands on an empty one. */
   const pickHall = (next: Hall) => {
-    const booths = buildFloor(next, splits).flat();
+    const booths = buildFloor(next, cells);
     setHallId(next.id);
     setBoothKey((booths.find(item => item.tasks > 0) ?? booths[0]).key);
   };
-  const applyToRow = () => {
-    const targets = row.filter(item => !item.circles.ab);
-    setSplits(prev => ({ ...prev, ...Object.fromEntries(targets.map(item => [item.key, ratio])) }));
-    const range = `${booth.block} ${row[0].num}–${row[row.length - 1].num}`;
-    onToast(t(`${range} 共 ${targets.length} 摊已设为 ${ratio} / ${100 - ratio}`, `${range} の ${targets.length} ブースを ${ratio} / ${100 - ratio} に設定しました`, `${range}: ${targets.length} booths set to ${ratio} / ${100 - ratio}`));
+  const jumpTo = (cell: Cell) => { setHallId(cell.hallId); setBoothKey(keyOf(cell)); };
+  const confirmMatch = (cell: Cell, code: string) => {
+    setCells(prev => prev.map((item): Cell => (item.id === cell.id ? { ...item, matchedStatus: 'matched' } : item)));
+    jumpTo(cell);
+    onToast(t(`已确认重匹配：${code} ${cell.circleName}`, `再照合を確定しました：${code} ${cell.circleName}`, `Re-match confirmed: ${code} ${cell.circleName}`));
   };
+  /** A new template replaces the map, so matching runs again from the start. */
   const onParsed = () => {
+    const waiting = CELLS.filter(isPending).length;
+    setCells(CELLS);
     setImports(count => count + 1);
-    onToast(t(`地图模板已就绪，共 ${HALLS.length} 展厅 ${BOOTH_TOTAL} 摊位`, `テンプレートの準備完了：${HALLS.length} ホール ${BOOTH_TOTAL} ブース`, `Template ready: ${HALLS.length} halls, ${BOOTH_TOTAL} booths`));
+    onToast(t(`地图模板已就绪，共 ${HALLS.length} 展厅 ${BOOTH_TOTAL} 摊位，${waiting} 处待确认重匹配`, `テンプレートの準備完了：${HALLS.length} ホール ${BOOTH_TOTAL} ブース、再照合の確認待ち ${waiting} 件`, `Template ready: ${HALLS.length} halls, ${BOOTH_TOTAL} booths, ${waiting} re-match to confirm`));
   };
-  const describe = (item: Booth) => {
-    const names = (['a', 'b', 'ab'] as const).flatMap(half => { const circle = item.circles[half]; return circle ? [`${half} ${circle.circleName}`] : []; });
-    return [`${item.block}-${item.num}`, ...names, ...(item.tasks > 0 ? [t(`${item.tasks} 件任务`, `タスク ${item.tasks} 件`, `${item.tasks} tasks`)] : [])].join(', ');
-  };
+  const describe = (item: Booth) => [`${item.block}-${item.num}`, ...item.cells.map(cell => `${cell.half} ${cell.circleName} ${t(...MATCH[cell.matchedStatus].label)}`),
+    ...(item.tasks > 0 ? [t(`${item.tasks} 件任务`, `タスク ${item.tasks} 件`, `${item.tasks} tasks`)] : [])].join(', ');
+  /** Which side of the booth is taken; two circles sharing one number fill both. */
+  const shaded = (item: Booth): Half | undefined => (item.cells.length > 1 ? 'ab' : item.cells[0]?.half);
 
   return (
     <div className="nx-map">
       <ImportZone t={t} onParsed={onParsed} />
       <div className="nx-map-bench">
-        <Section id="floor" title={t('展厅平面', 'ホール平面図', 'Hall floor')} note={t('左半是 a，右半是 b，数字是任务数', '左が a、右が b、数字はタスク数', 'Left is a, right is b, the number counts tasks')}>
+        <Section id="floor" title={t('展厅平面', 'ホール平面図', 'Hall floor')} note={t('左半是 a，右半是 b；数字是任务数，橙色表示待确认重匹配', '左が a、右が b。数字はタスク数、オレンジは再照合の確認待ち', 'Left is a, right is b. The number counts tasks; amber means a re-match to confirm')}>
           <div className="nx-seg" role="group" aria-label={t('展厅', 'ホール', 'Hall')}>
             {HALLS.map(item => <button key={item.id} type="button" className="nx-mono" lang="ja" aria-pressed={item.id === hall.id} onClick={() => pickHall(item)}>{item.code}</button>)}
           </div>
           <div className="nx-map-floor-scroll">
             <div key={`${hall.id}-${imports}`} className="nx-map-floor nx-enter" style={{ '--nx-cols': PER_ROW } as CSSProperties}>
-              {floor.flat().map(item => (
-                <button key={item.key} type="button" className="nx-map-cell" data-half={shadedHalf(item)} data-merged={Boolean(item.circles.ab)} aria-pressed={item.key === booth.key} aria-label={describe(item)}
-                  style={{ '--nx-split': item.ratio } as CSSProperties} onClick={() => setBoothKey(item.key)}>
+              {floor.map(item => (
+                <button key={item.key} type="button" className="nx-map-cell" data-half={shaded(item)} data-merged={item.cells[0]?.half === 'ab'} data-pending={item.cells.some(isPending)} aria-pressed={item.key === booth.key} aria-label={describe(item)} onClick={() => setBoothKey(item.key)}>
                   {item.block}{item.num}{item.tasks > 0 ? <i className="nx-map-count">{item.tasks}</i> : null}
                 </button>
               ))}
             </div>
           </div>
         </Section>
-        <Section id="split" title={t('调整 a|b 半摊分界', 'a|b 半スペースの境界を調整', 'Adjust the a|b split')} note={t('拖动中线，或用左右方向键', '中央の線をドラッグ、または左右キー', 'Drag the line, or use the arrow keys')}>
-          <SplitStage t={t} booth={booth} codeOf={codeOf} onSplit={setRatio} />
-          {booth.circles.ab ? <p className="nx-map-ratio nx-panel-note">{t('这个社团占满整摊，不用分 a 和 b', 'このサークルは 1 スペース全体を使用。分割は不要です', 'This circle takes the whole booth, so there is nothing to split')}</p> : (
-            <div className="nx-map-ratio">
-              <button type="button" className="nx-btn nx-btn--icon" aria-disabled={ratio <= MIN_SPLIT} aria-label={t('a 减少 1%', 'a を 1% 減らす', 'a 1% narrower')} onClick={() => setRatio(ratio - 1)}><Minus size={16} aria-hidden="true" /></button>
-              <span className="nx-map-ratio-value nx-mono">{`${ratio}% / ${100 - ratio}%`}</span>
-              <button type="button" className="nx-btn nx-btn--icon" aria-disabled={ratio >= MAX_SPLIT} aria-label={t('a 增加 1%', 'a を 1% 増やす', 'a 1% wider')} onClick={() => setRatio(ratio + 1)}><Plus size={16} aria-hidden="true" /></button>
-              <button type="button" className="nx-btn nx-btn--ghost" aria-disabled={ratio === 50} onClick={() => setRatio(50)}>{t('对半分', '半分ずつ', 'Even split')}</button>
-              <button type="button" className="nx-btn nx-btn--primary" onClick={applyToRow}>{t('应用到全排摊位', '同じ列の全ブースに適用', 'Apply to the whole row')}</button>
-            </div>
-          )}
-        </Section>
+        <MatchPanel t={t} booth={booth} cells={cells} delimiter={delimiter} withPrefix={withPrefix} onJump={jumpTo} onConfirm={confirmMatch} />
       </div>
       <NamingStrip t={t} delimiter={delimiter} withPrefix={withPrefix} onDelimiter={setDelimiter} onPrefix={setWithPrefix} />
       <DayMatrix t={t} onToast={onToast} onOpenStudio={onOpenStudio} />

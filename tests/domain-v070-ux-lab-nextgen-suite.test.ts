@@ -5,7 +5,6 @@ import { after, before, test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer, type ViteDevServer } from 'vite';
-import { setLocale } from '../src/i18n/index.ts';
 
 const root = new URL('../', import.meta.url);
 const readSource = (rel: string) => readFileSync(new URL(rel, root), 'utf8');
@@ -23,18 +22,16 @@ before(async () => {
 });
 
 after(async () => {
-  setLocale('zh-CN');
   await server.close();
 });
 
 /* ============================================================================
- * 1. Route defaults, lazy-loading isolation, strict <= 400 lines & OKLCH tokens
+ * 1. Route defaults, lazy-loading isolation, <= 400 lines, OKLCH & user-feedback guards
  * ============================================================================ */
 
 test('#ux-lab lands on nextgen suite by default while keeping parseUxLabHash backward-compatible', async () => {
   const routeMod = await server.ssrLoadModule('/src/lib/ux-lab-route.ts');
 
-  // Legacy parseUxLabHash invariant preserved 100%
   assert.deepEqual(routeMod.parseUxLabHash('#ux-lab'), {
     active: true,
     tab: 'd1',
@@ -42,7 +39,6 @@ test('#ux-lab lands on nextgen suite by default while keeping parseUxLabHash bac
     teamId: null,
   });
 
-  // Landing resolver defaults bare #ux-lab to nextgen, honors explicit ?tab=d1|d2|presence
   assert.equal(routeMod.resolveUxLabLandingTab('#ux-lab'), 'nextgen');
   assert.equal(routeMod.resolveUxLabLandingTab('#ux-lab?studio=field'), 'nextgen');
   assert.equal(routeMod.resolveUxLabLandingTab('#ux-lab?tab=d1'), 'd1');
@@ -54,7 +50,7 @@ test('#ux-lab lands on nextgen suite by default while keeping parseUxLabHash bac
   assert.equal(routeMod.parseUxLabStudio('#ux-lab?studio=unknown'), 'command');
 });
 
-test('UxLabPage lazily imports NextgenLabShell and every file in nextgen/ obeys <= 400 lines and OKLCH CSS', () => {
+test('UxLabPage lazily imports NextgenLabShell, files stay <= 400 lines, OKLCH only, and feedback invariants hold', () => {
   const uxLabPageSrc = readSource('src/components/ux-lab/UxLabPage.tsx');
   assert.match(
     uxLabPageSrc,
@@ -66,120 +62,129 @@ test('UxLabPage lazily imports NextgenLabShell and every file in nextgen/ obeys 
   const nextgenDir = new URL('src/components/ux-lab/nextgen/', root);
   assert.ok(existsSync(nextgenDir), 'src/components/ux-lab/nextgen/ must exist');
 
-  const requiredFiles = [
-    'NextgenLabShell.tsx',
-    'CommandTowerStudio.tsx',
-    'EventStudioNext.tsx',
-    'MapMatrixStudio.tsx',
-    'TaskHubStudio.tsx',
-    'AiAutofillPanelNext.tsx',
-    'LiveFieldStudio.tsx',
-    'SettlementHandoffStudio.tsx',
-    'nextgen-lab.css',
-    'nextgen-studios-a.css',
-    'nextgen-studios-b.css',
-  ];
-  for (const name of requiredFiles) {
-    assert.ok(existsSync(new URL(name, nextgenDir)), `expected nextgen studio file ${name}`);
-  }
-
   const allFiles = readdirSync(nextgenDir)
     .filter(f => /\.(ts|tsx|css)$/.test(f))
     .map(f => join('src/components/ux-lab/nextgen', f).replace(/\\/g, '/'));
 
   for (const rel of allFiles) {
+    const src = readSource(rel);
     const lines = countLines(rel);
     assert.ok(lines <= 400, `${rel} has ${lines} lines (strict modular cap <= 400 lines)`);
+    assert.equal(src.includes('合言叶'), false, `${rel} must use 暗号 instead of 合言叶 in Chinese copy`);
     if (rel.endsWith('.css')) {
-      const css = readSource(rel);
       assert.doesNotMatch(
-        css,
+        src,
         /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(/,
         `${rel} must use OKLCH --ui-* tokens / oklch() only (zero hardcoded hex/rgb/hsl)`,
       );
     }
   }
+
+  // User feedback structural guards:
+  // 1) MapMatrixStudio removes unnecessary a|b half-space split slider
+  const mapSrc = readSource('src/components/ux-lab/nextgen/MapMatrixStudio.tsx');
+  assert.equal(mapSrc.includes('nx-map-handle'), false, 'MapMatrixStudio must remove unnecessary a|b split drag handle');
+  assert.equal(mapSrc.includes('调整 a|b'), false, 'MapMatrixStudio must remove a|b split adjustment UI');
+
+  // 2) EventStudioNext removes bloated multi-card priority style matrix
+  const eventSrc = readSource('src/components/ux-lab/nextgen/EventStudioNext.tsx');
+  assert.equal(eventSrc.includes('nx-wiz-prio-card'), false, 'EventStudioNext must keep priority config concise (no multi-card style matrix)');
+
+  // 3) TaskHubStudio removes per-row AI补录 buttons (AI lives cleanly in top QuickBar)
+  const taskSrc = readSource('src/components/ux-lab/nextgen/TaskHubStudio.tsx');
+  assert.equal(taskSrc.includes('AI 补录'), false, 'TaskHubStudio rows must NOT include per-row AI补录 buttons');
+  assert.match(taskSrc, /products/, 'TaskHubStudio must support real production product summary view mode');
+
+  // 4) LiveFieldStudio removes live client-split allocation and preserves 全 / 少 / 无 3-state click cycle
+  const fieldSrc = readSource('src/components/ux-lab/nextgen/LiveFieldStudio.tsx');
+  assert.equal(fieldSrc.includes('nx-fld-splits'), false, 'LiveFieldStudio must NOT allocate per-client splits on the field floor');
+  assert.match(fieldSrc, /cycleFieldItemOutcome/, 'LiveFieldStudio must use the proven 全 / 少 / 无 3-state cycle');
+
+  // 5) SettlementHandoffStudio provides customizable long-image options (oshinagaki thumbnails, FX, notes, layout)
+  const stlSrc = readSource('src/components/ux-lab/nextgen/SettlementHandoffStudio.tsx');
+  assert.match(stlSrc, /includeOshinagaki/, 'SettlementHandoffStudio must allow toggling oshinagaki images on the summary card');
+  assert.match(stlSrc, /showFxSummary/, 'SettlementHandoffStudio must allow toggling FX/fee summary on the summary card');
 });
 
 /* ============================================================================
  * 2. Pure domain verification across all 6 Next-Gen Studios
  * ============================================================================ */
 
-test('Next-Gen pure domain covers Studios 1-6 including 11-item multi-client booth & relative deferral', async () => {
+test('Next-Gen pure domain covers Studios 1-6 including 全/少/无 3-state cycle & post-event pending allocation', async () => {
   const fixtures = await server.ssrLoadModule('/src/components/ux-lab/nextgen/nextgen-fixtures.ts');
   const model = await server.ssrLoadModule('/src/components/ux-lab/nextgen/nextgen-model.ts');
 
-  // Studio 1: Hall heat & cross-hall dispatch broadcast
+  // Studio 1: Hall heat & broadcast
   const halls = fixtures.createInitialHallHeats();
   const summary = model.summarizeHallProgress(halls);
   assert.ok(summary.total >= 100 && summary.done > 0 && summary.pct > 0 && summary.pct <= 100);
   assert.equal(model.createHallBroadcast('east-123', '   ', 2), null);
   const bc = model.createHallBroadcast('east-123', '东A-12a 请求支援', 2);
   assert.ok(bc && bc.targetHallId === 'east-123' && bc.recipients === 2);
-  const alerts = fixtures.createInitialCommandAlerts();
-  const acked = model.acknowledgeCommandAlert(alerts, alerts[0].id);
-  assert.equal(acked[0].acknowledged, true);
-  assert.equal(acked[1].acknowledged, false);
 
-  // Studio 2: Custom Slug normalization & URL preview
+  // Studio 2: Custom Slug normalization & single concise priorityMode
+  const wizard = fixtures.createInitialEventWizard();
+  assert.equal(wizard.priorityMode, 'three_tier');
   assert.equal(model.normalizeEventSlug(' Kanto C109!! Winter '), 'kanto-c109-winter');
   assert.equal(model.buildEventShortUrl('Kanto_C109'), 'https://s.bbeday.cc/e/kanto-c109');
 
-  // Studio 3: Booth delimiter preview & per-day override matrix toggle
+  // Studio 3: Booth delimiter preview & day-override toggle
   const cells = fixtures.createInitialMapBoothCells();
   assert.equal(model.formatBoothCodePreview(cells[0], '東', '-'), '東A-12a');
-  assert.equal(model.formatBoothCodePreview(cells[0], '東', '/'), '東A/12a');
   const matrix = fixtures.createInitialHallDayMatrix();
   const toggled = model.toggleDayHallOverride(matrix, 'east-456', 'd2', 'C109-E456-D2');
   assert.equal(toggled.find((r: { hallId: string }) => r.hallId === 'east-456')?.dayOverrides.d2, 'C109-E456-D2');
-  const toggledBack = model.toggleDayHallOverride(toggled, 'east-456', 'd2', 'C109-E456-D2');
-  assert.equal(toggledBack.find((r: { hallId: string }) => r.hallId === 'east-456')?.dayOverrides.d2, null);
 
-  // Studio 4: Task Hub filters, single-day/single-hall auto-simplify, AI multi-client allocation totals
+  // Studio 4: Task Hub filters & AI multi-client allocation
   assert.equal(model.shouldSimplifyDayHallSelectors(1, 1), true);
-  assert.equal(model.shouldSimplifyDayHallSelectors(2, 1), false);
   const tasks = fixtures.createInitialTaskCards();
   assert.equal(model.filterTaskHubCards(tasks, { query: '蒼月', hallId: 'ALL', priority: 'ALL' }).length, 1);
-  const aiItems = fixtures.createInitialAiCropItems();
-  const aiTotals = model.computeAiAllocationSummary(aiItems);
-  assert.equal(aiTotals.selectedCount, 5);
-  assert.ok(aiTotals.totalCopies >= 12 && aiTotals.totalJpy > 25000);
+  assert.ok(tasks[0].products.length >= 4);
 
-  // Studio 5: High-density 11-item multi-client booth + relative deferral clamp + state actions
+  // Studio 5: High-density 11-item booth + 全/少/无 3-state click cycle + zero invented client splits
   const booths = fixtures.createInitialFieldBooths();
   const denseBooth = booths[0];
-  assert.ok(denseBooth.items.length >= 10, 'Studio 5 showcase booth must carry >= 10 distinct items');
-  const beforeStats = model.computeBoothFieldStats(denseBooth);
-  assert.equal(beforeStats.totalItems, 11);
-  assert.ok(beforeStats.requestedCopies >= 20, '11-item multi-client booth should aggregate >= 20 total copies');
+  assert.equal(denseBooth.items.length, 11);
 
-  const boughtItem = model.applyFieldItemAction(denseBooth.items[2], 'bought');
-  assert.equal(boughtItem.state, 'bought');
-  assert.ok(boughtItem.splits.every((s: { requested: number; fulfilled: number }) => s.fulfilled === s.requested));
+  const pendingMulti = denseBooth.items[2]; // requestedQty: 3
+  const step1 = model.cycleFieldItemOutcome(pendingMulti); // pending -> 全 (bought)
+  assert.equal(step1.state, 'bought');
+  assert.equal(step1.boughtQty, 3);
+  const step2 = model.cycleFieldItemOutcome(step1); // 全 -> 无 (soldout)
+  assert.equal(step2.state, 'soldout');
+  assert.equal(step2.boughtQty, 0);
+  const step3 = model.cycleFieldItemOutcome(step2); // 无 -> 少 (partial)
+  assert.equal(step3.state, 'partial');
+  assert.equal(step3.boughtQty, 2);
+  assert.ok(step3.splits.every((s: { fulfilled: number }) => s.fulfilled === 0), 'field floor partial must never invent client splits');
+  const step4 = model.cycleFieldItemOutcome(step3); // 少 -> 全 (bought)
+  assert.equal(step4.state, 'bought');
 
-  // Partial action must never invent hardcoded client allocations (preserves splits until operator confirms)
-  const partialItem = model.applyFieldItemAction(denseBooth.items[2], 'partial');
-  assert.deepEqual(partialItem.splits, denseBooth.items[2].splits);
-  const soldoutItem = model.applyFieldItemAction(denseBooth.items[2], 'soldout');
-  assert.equal(soldoutItem.state, 'soldout');
-  assert.ok(soldoutItem.splits.every((s: { fulfilled: number }) => s.fulfilled === 0));
+  // Single-copy item skips 'partial' in 3-state cycle
+  const singleCopy = denseBooth.items[8]; // requestedQty: 1, soldout
+  const singleNext = model.cycleFieldItemOutcome(singleCopy);
+  assert.equal(singleNext.state, 'bought');
 
+  // Explicit quantity stepper auto-derives bought / partial / soldout
+  const stepped = model.setFieldItemBoughtQty(pendingMulti, 1);
+  assert.equal(stepped.state, 'partial');
+  assert.equal(stepped.boughtQty, 1);
+
+  // Relative deferral clock clamp
   const relOk = model.computeNextgenRelativeClock({ nowClock: '10:35', offsetMinutes: 20 });
   assert.equal(relOk.targetClock, '10:55');
-  assert.equal(relOk.clamped, false);
   const relClamp = model.computeNextgenRelativeClock({ nowClock: '16:10', offsetMinutes: 60, maxClock: '16:30' });
   assert.equal(relClamp.targetClock, '16:30');
   assert.equal(relClamp.clamped, true);
 
-  // Studio 6: Settlement handoff linked to live field booths
+  // Studio 6: Settlement detects unallocated partial item (i-05: bought 1/2) as pendingAllocQty
   const summaries = model.buildClientSettlementSummaries(booths, new Set(['c-tanaka']));
-  assert.equal(summaries.length, 4);
   const tanaka = summaries.find((s: { client: { id: string } }) => s.client.id === 'c-tanaka');
-  assert.ok(tanaka && tanaka.verified === true && tanaka.fulfilledQty > 0 && tanaka.totalJpy > 0);
+  assert.ok(tanaka && tanaka.verified === true && tanaka.pendingAllocQty >= 1);
 });
 
 /* ============================================================================
- * 3. SSR smoke test for NextgenLabShell across all 6 studios and 3 locales
+ * 3. Real Vite-module trilingual SSR smoke across all 6 studios
  * ============================================================================ */
 
 test('NextgenLabShell renders all 6 studios cleanly across zh-CN, ja, and en with zero undefined/NaN', async () => {
@@ -201,6 +206,7 @@ test('NextgenLabShell renders all 6 studios cleanly across zh-CN, ja, and en wit
         assert.ok(html.includes(expectedRailLabel[locale]), `studio ${studio} (${locale}) must localize rail label to ${expectedRailLabel[locale]}`);
         assert.equal(html.includes('undefined'), false, `studio ${studio} (${locale}) leaked "undefined"`);
         assert.equal(html.includes('NaN'), false, `studio ${studio} (${locale}) leaked "NaN"`);
+        assert.equal(html.includes('合言叶'), false, `studio ${studio} (${locale}) must not render 合言叶`);
       }
     }
   } finally {

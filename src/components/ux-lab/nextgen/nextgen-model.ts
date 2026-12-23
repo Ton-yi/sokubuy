@@ -13,6 +13,7 @@ import type {
   NextgenStudioId,
   NextgenTaskCard,
   PriorityTier,
+  ThreeStateOutcome,
 } from './nextgen-types.ts';
 
 export const NEXTGEN_STUDIO_ORDER: readonly NextgenStudioId[] = [
@@ -25,6 +26,23 @@ export const NEXTGEN_STUDIO_ORDER: readonly NextgenStudioId[] = [
 ] as const;
 
 export const NEXTGEN_RELATIVE_PRESETS = [10, 15, 20, 30, 45, 60, 90, 120] as const;
+
+/** Proven production 3-state click cycle (FieldBoothPurchaseEditor.tsx): 全 → 无 → 少 → 全. */
+export const NEXT_THREE_STATE: Record<ThreeStateOutcome, ThreeStateOutcome> = {
+  bought: 'soldout',
+  soldout: 'partial',
+  partial: 'bought',
+};
+
+export function cycleFieldItemOutcome(item: NextgenFieldItem): NextgenFieldItem {
+  if (item.state !== 'bought' && item.state !== 'soldout' && item.state !== 'partial') {
+    return applyFieldItemAction(item, 'bought');
+  }
+  let next = NEXT_THREE_STATE[item.state];
+  // A 1-copy item cannot be partially bought; skip 'partial' directly to 'bought'.
+  if (next === 'partial' && item.requestedQty < 2) next = 'bought';
+  return applyFieldItemAction(item, next);
+}
 
 /** Computes overall completion ratio and live metrics across all halls (Studio 1). */
 export function summarizeHallProgress(halls: readonly NextgenHallHeat[]) {
@@ -44,7 +62,6 @@ export function summarizeHallProgress(halls: readonly NextgenHallHeat[]) {
   return { total, done, deferred, shortage, runners, pct };
 }
 
-/** Appends a cross-hall dispatch broadcast entry and optionally acknowledges linked alert (Studio 1). */
 export function createHallBroadcast(
   targetHallId: string,
   message: string,
@@ -69,7 +86,6 @@ export function acknowledgeCommandAlert(
   return alerts.map(a => (a.id === alertId ? { ...a, acknowledged: true } : a));
 }
 
-/** Sanitizes a custom event slug into clean URL-safe ASCII kebab-case (Studio 2). */
 export function normalizeEventSlug(raw: string): string {
   return raw
     .toLowerCase()
@@ -83,7 +99,6 @@ export function buildEventShortUrl(slug: string): string {
   return `https://s.bbeday.cc/e/${normalizeEventSlug(slug)}`;
 }
 
-/** Formats booth code preview with chosen delimiter and half-space suffix (Studio 3). */
 export function formatBoothCodePreview(
   cell: Pick<NextgenMapBoothCell, 'block' | 'num' | 'half'>,
   hallPrefix: string,
@@ -94,7 +109,6 @@ export function formatBoothCodePreview(
   return cleanPrefix ? `${cleanPrefix}${core}` : core;
 }
 
-/** Toggles a per-day map override vs cross-day shared template (Studio 3). */
 export function toggleDayHallOverride(
   rows: readonly NextgenHallDayMatrixRow[],
   hallId: string,
@@ -104,17 +118,10 @@ export function toggleDayHallOverride(
   return rows.map(row => {
     if (row.hallId !== hallId) return row;
     const current = row.dayOverrides[dayId];
-    return {
-      ...row,
-      dayOverrides: {
-        ...row.dayOverrides,
-        [dayId]: current ? null : overrideName,
-      },
-    };
+    return { ...row, dayOverrides: { ...row.dayOverrides, [dayId]: current ? null : overrideName } };
   });
 }
 
-/** Single-day + single-hall events automatically simplify redundant selectors (Studio 4). */
 export function shouldSimplifyDayHallSelectors(dayCount: number, hallCount: number): boolean {
   return dayCount <= 1 && hallCount <= 1;
 }
@@ -128,12 +135,11 @@ export function filterTaskHubCards(
     if (filters.hallId !== 'ALL' && task.hallId !== filters.hallId) return false;
     if (filters.priority !== 'ALL' && task.priority !== filters.priority) return false;
     if (!q) return true;
-    const hay = `${task.boothCode} ${task.circleName} ${task.tags.join(' ')} ${task.noteZh} ${task.noteJa} ${task.noteEn}`.toLowerCase();
+    const hay = `${task.boothCode} ${task.circleName} ${task.assigneeName ?? ''} ${task.tags.join(' ')} ${task.noteZh} ${task.noteJa} ${task.noteEn}`.toLowerCase();
     return hay.includes(q);
   });
 }
 
-/** Computes aggregate runner totals from selected AI cropped items & multi-client allocations (Studio 4). */
 export function computeAiAllocationSummary(items: readonly NextgenAiCropItem[]) {
   let selectedCount = 0;
   let totalCopies = 0;
@@ -154,7 +160,7 @@ export function computeAiAllocationSummary(items: readonly NextgenAiCropItem[]) 
   return { selectedCount, totalCopies, totalJpy, perClient };
 }
 
-/** Computes item & copy progress for a high-density 10+ item booth (Studio 5). */
+/** Computes aggregate field progress using ONLY recorded boughtQty (never client splits). */
 export function computeBoothFieldStats(booth: NextgenFieldBooth) {
   let totalItems = booth.items.length;
   let resolvedItems = 0;
@@ -166,28 +172,61 @@ export function computeBoothFieldStats(booth: NextgenFieldBooth) {
     if (item.state === 'bought' || item.state === 'partial' || item.state === 'soldout') {
       resolvedItems += 1;
     }
-    for (const sp of item.splits) {
-      requestedCopies += sp.requested;
-      fulfilledCopies += sp.fulfilled;
-      subtotalJpy += sp.fulfilled * item.unitPriceJpy;
-    }
+    requestedCopies += item.requestedQty;
+    fulfilledCopies += item.boughtQty;
+    subtotalJpy += item.boughtQty * item.unitPriceJpy;
   }
   return { totalItems, resolvedItems, requestedCopies, fulfilledCopies, subtotalJpy };
 }
 
-/** Applies a quick state action (bought / partial / soldout / deferred / pending) to one booth item (Studio 5). */
+/**
+ * Field-floor purchase recording (Studio 5): records ONLY item state & boughtQty.
+ * Never invents per-client partial allocations; full bought fills all splits, partial leaves
+ * client splits unallocated (0) for post-event reconciliation in Studio 6!
+ */
 export function applyFieldItemAction(
   item: NextgenFieldItem,
   action: 'bought' | 'partial' | 'soldout' | 'deferred' | 'pending',
 ): NextgenFieldItem {
   if (action === 'bought') {
-    return { ...item, state: 'bought', splits: item.splits.map(s => ({ ...s, fulfilled: s.requested })) };
+    return {
+      ...item,
+      state: 'bought',
+      boughtQty: item.requestedQty,
+      splits: item.splits.map(s => ({ ...s, fulfilled: s.requested })),
+    };
   }
   if (action === 'soldout' || action === 'deferred' || action === 'pending') {
-    return { ...item, state: action, splits: item.splits.map(s => ({ ...s, fulfilled: 0 })) };
+    return {
+      ...item,
+      state: action,
+      boughtQty: 0,
+      splits: item.splits.map(s => ({ ...s, fulfilled: 0 })),
+    };
   }
-  // Partial purchases require explicit per-client quantities from the operator (never invent client allocations).
-  return item;
+  const nextQty = item.boughtQty > 0 && item.boughtQty < item.requestedQty
+    ? item.boughtQty
+    : Math.max(1, item.requestedQty - 1);
+  return {
+    ...item,
+    state: 'partial',
+    boughtQty: Math.min(item.requestedQty - 1, Math.max(1, nextQty)),
+    // Never invent per-client partial allocation on the floor; defer to reconciliation.
+    splits: item.splits.map(s => ({ ...s, fulfilled: 0 })),
+  };
+}
+
+/** Adjusts actual bought quantity on the field floor and auto-derives 全 / 少 / 无 state. */
+export function setFieldItemBoughtQty(item: NextgenFieldItem, nextQty: number): NextgenFieldItem {
+  const clamped = Math.max(0, Math.min(item.requestedQty, Math.round(nextQty)));
+  if (clamped === item.requestedQty) return applyFieldItemAction(item, 'bought');
+  if (clamped === 0) return applyFieldItemAction(item, 'soldout');
+  return {
+    ...item,
+    state: 'partial',
+    boughtQty: clamped,
+    splits: item.splits.map(s => ({ ...s, fulfilled: 0 })),
+  };
 }
 
 function parseClockMinutes(clock: string): number {
@@ -202,7 +241,6 @@ function formatClockMinutes(totalMin: number): string {
   return `${h}:${m}`;
 }
 
-/** Computes Tokyo reminder clock for relative deferral chips & stepper clamped inside event window (Studio 5). */
 export function computeNextgenRelativeClock(options: {
   nowClock: string;
   offsetMinutes: number;
@@ -234,6 +272,7 @@ export function buildClientSettlementSummaries(
   return clients.map(client => {
     let requestedQty = 0;
     let fulfilledQty = 0;
+    let pendingAllocQty = 0;
     let totalJpy = 0;
     const lines: NextgenClientSettlement['lines'] = [];
 
@@ -241,15 +280,22 @@ export function buildClientSettlementSummaries(
       for (const item of booth.items) {
         const split = item.splits.find(s => s.clientId === client.id);
         if (!split || split.requested <= 0) continue;
+        const allocatedTotal = item.splits.reduce((sum, s) => sum + s.fulfilled, 0);
+        const pendingAllocation = item.state === 'partial' && item.boughtQty > 0 && allocatedTotal < item.boughtQty;
         requestedQty += split.requested;
         fulfilledQty += split.fulfilled;
+        if (pendingAllocation && split.fulfilled < split.requested) pendingAllocQty += split.requested - split.fulfilled;
         totalJpy += split.fulfilled * item.unitPriceJpy;
         lines.push({
+          boothId: booth.id,
           boothCode: booth.boothCode,
           circleName: booth.circleName,
+          palette: booth.palette,
+          motif: booth.motif,
           itemName: item.name,
           requested: split.requested,
           fulfilled: split.fulfilled,
+          pendingAllocation,
           unitPriceJpy: item.unitPriceJpy,
         });
       }
@@ -260,6 +306,7 @@ export function buildClientSettlementSummaries(
       requestedQty,
       fulfilledQty,
       shortageQty: Math.max(0, requestedQty - fulfilledQty),
+      pendingAllocQty,
       totalJpy,
       verified: verifiedIds.has(client.id),
       lines,

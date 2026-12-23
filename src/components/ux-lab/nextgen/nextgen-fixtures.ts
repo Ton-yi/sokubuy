@@ -8,6 +8,7 @@ import type {
   NextgenHallHeat,
   NextgenMapBoothCell,
   NextgenRunner,
+  NextgenSettlementCustomOptions,
   NextgenTaskCard,
 } from './nextgen-types.ts';
 
@@ -41,7 +42,7 @@ export function createInitialCommandAlerts(): NextgenCommandAlert[] {
     {
       id: 'al-1', kind: 'rescue', hallId: 'east-123', boothCode: '東A-12a', runnerId: 'r-akira',
       titleZh: '壁摊 11 件大单排队长，请求顺路协助', titleJa: '壁サークル 11 点・列長め、応援要請', titleEn: 'Wall booth (11 items) long queue — backup requested',
-      detailZh: '限购每套 2 份，4 位客户合计需 5 套新刊套组，需 2 人分列', detailJa: '1会計2セット制限・4名計5セットのため2名分散が必要', detailEn: 'Limit 2 sets/person; 5 sets needed across 4 clients',
+      detailZh: '限购每套 2 份，共需 5 套新刊套组，需 2 人分列买齐', detailJa: '1会計2セット制限・計5セットのため2名分散が必要', detailEn: 'Limit 2 sets/person; 5 sets needed total across 2 runs',
       timeClock: '10:34', acknowledged: false,
     },
     {
@@ -52,8 +53,8 @@ export function createInitialCommandAlerts(): NextgenCommandAlert[] {
     },
     {
       id: 'al-3', kind: 'shortage', hallId: 'west-12', boothCode: '西い-19a', runnerId: 'r-ren',
-      titleZh: '挂画少货：实买 1 / 需求 3', titleJa: 'タペストリー不足：確保 1 / 依頼 3', titleEn: 'Tapestry partial: 1 bought / 3 requested',
-      detailZh: '按优先级分配给田中，其余 2 份已标记等待晚间复核', detailJa: '優先度順で田中へ割当、残り 2 件は精算時に確認', detailEn: 'Allocated to Tanaka by priority; 2 flagged for settlement',
+      titleZh: '挂画少买：实买 1 / 需求 3（待场后对照分配）', titleJa: 'タペストリー一部確保：1 / 3（精算時に配分）', titleEn: 'Tapestry partial: 1 bought / 3 requested (allocate at close)',
+      detailZh: '现场已记为「少」并记录实买 1 份，晚间对照页统一分配', detailJa: '現地は「少」で実買 1 点を記録済み・精算時に割当', detailEn: 'Marked Partial (1 bought) on floor; allocate in reconciliation',
       timeClock: '10:29', acknowledged: false,
     },
     {
@@ -77,27 +78,23 @@ export function createInitialEventWizard(): NextgenEventWizardState {
     autoSimplifySingleHall: true,
     defaultDeferralMode: 'relative',
     requireBuyerConfirmation: true,
+    priorityMode: 'three_tier',
     commanderPassphrase: 'c109-tower-ops',
     days: [
       { id: 'd1', dayNumber: 1, date: '2026-12-30', labelZh: '第 1 日（东壁/创作）', labelJa: '1日目（東壁・創作）', labelEn: 'Day 1 (East Wall / Original)', halls: ['東1-3', '東4-6', '西1-2'], runnerPassphrase: 'c109-d1-run', helperPassphrase: 'c109-d1-help', chatRoomName: 'C109 Day1 现场主频道' },
       { id: 'd2', dayNumber: 2, date: '2026-12-31', labelZh: '第 2 日（全馆决战）', labelJa: '2日目（全館決戦）', labelEn: 'Day 2 (Full Venue)', halls: ['東1-3', '東4-6', '西1-2', '南1-2'], runnerPassphrase: 'c109-d2-run', helperPassphrase: 'c109-d2-help', chatRoomName: 'C109 Day2 现场主频道' },
-    ],
-    priorityStyles: [
-      { tier: 'S', labelZh: 'S · 壁摊必冲', labelJa: 'S・壁最優先', labelEn: 'S · Wall Critical', styleVariant: 'solid-ink' },
-      { tier: 'A', labelZh: 'A · 常规重点', labelJa: 'A・優先巡回', labelEn: 'A · High Priority', styleVariant: 'soft-pill' },
-      { tier: 'B', labelZh: 'B · 顺路补录', labelJa: 'B・ついで回収', labelEn: 'B · Opportunistic', styleVariant: 'outline-tag' },
     ],
   };
 }
 
 export function createInitialMapBoothCells(): NextgenMapBoothCell[] {
   return [
-    { id: 'mb-1', hallId: 'east-123', block: 'A', num: '12', half: 'a', circleName: '蒼月書房', splitRatio: 50, tasksCount: 11 },
-    { id: 'mb-2', hallId: 'east-123', block: 'A', num: '12', half: 'b', circleName: '星屑レコード', splitRatio: 50, tasksCount: 3 },
-    { id: 'mb-3', hallId: 'east-123', block: 'A', num: '18', half: 'b', circleName: '白銀ワークス', splitRatio: 44, tasksCount: 4 },
-    { id: 'mb-4', hallId: 'east-456', block: 'B', num: '05', half: 'a', circleName: '硝子庭園', splitRatio: 56, tasksCount: 2 },
-    { id: 'mb-5', hallId: 'west-12', block: 'あ', num: '04', half: 'b', circleName: '月見工房', splitRatio: 50, tasksCount: 5 },
-    { id: 'mb-6', hallId: 'south-12', block: 'ソ', num: '11', half: 'ab', circleName: '翠緑堂', splitRatio: 50, tasksCount: 2 },
+    { id: 'mb-1', hallId: 'east-123', block: 'A', num: '12', half: 'a', circleName: '蒼月書房', tasksCount: 11, matchedStatus: 'matched' },
+    { id: 'mb-2', hallId: 'east-123', block: 'A', num: '12', half: 'b', circleName: '星屑レコード', tasksCount: 3, matchedStatus: 'matched' },
+    { id: 'mb-3', hallId: 'east-123', block: 'A', num: '18', half: 'b', circleName: '白銀ワークス', tasksCount: 4, matchedStatus: 'remapped', previousCode: '東A-18a' },
+    { id: 'mb-4', hallId: 'east-456', block: 'B', num: '05', half: 'a', circleName: '硝子庭園', tasksCount: 2, matchedStatus: 'matched' },
+    { id: 'mb-5', hallId: 'west-12', block: 'あ', num: '04', half: 'b', circleName: '月見工房', tasksCount: 5, matchedStatus: 'pending', previousCode: '西あ-04a' },
+    { id: 'mb-6', hallId: 'south-12', block: 'ソ', num: '11', half: 'ab', circleName: '翠緑堂', tasksCount: 2, matchedStatus: 'matched' },
   ];
 }
 
@@ -111,38 +108,77 @@ export function createInitialHallDayMatrix(): NextgenHallDayMatrixRow[] {
 }
 
 export function createInitialTaskCards(): NextgenTaskCard[] {
-  return [
+  const raw: Array<Omit<NextgenTaskCard, 'itemCount' | 'totalQty' | 'totalJpy'>> = [
     {
       id: 't-1', boothCode: '東A-12a', circleName: '蒼月書房', hallId: 'east-123', dayNumber: 1, priority: 'S',
-      itemCount: 11, totalQty: 25, totalJpy: 48600, clientIds: ['c-tanaka', 'c-sato', 'c-suzuki', 'c-takahashi'],
+      purchaseStatus: 'partial', assigneeName: 'アキラ', reviewed: true,
+      clientIds: ['c-tanaka', 'c-sato', 'c-suzuki', 'c-takahashi'],
       palette: 'pine', motif: 'poster', hasOshinagaki: true, tags: ['品书高清', '限购分列', '11品大单'],
       noteZh: '壁摊必冲！新刊套组每会计限 2 份，需 2 名跑手合购', noteJa: '壁最優先！新刊セット1会計2限・2名で分散購入', noteEn: 'Wall booth! Limit 2 sets/order — split across 2 runners',
+      products: [
+        { id: 'tp-01', name: '新刊フルセット', unitPriceJpy: 3500, requestedQty: 5, clientIds: ['c-tanaka', 'c-sato', 'c-suzuki', 'c-takahashi'] },
+        { id: 'tp-02', name: '新刊単品「蒼月の残響」', unitPriceJpy: 1200, requestedQty: 2, clientIds: ['c-tanaka', 'c-suzuki'] },
+        { id: 'tp-03', name: 'アクスタ A（宵闇）', unitPriceJpy: 2200, requestedQty: 3, clientIds: ['c-tanaka', 'c-sato', 'c-takahashi'] },
+        { id: 'tp-04', name: 'アクスタ B（暁光）', unitPriceJpy: 2200, requestedQty: 2, clientIds: ['c-sato', 'c-suzuki'] },
+        { id: 'tp-05', name: 'B2 タペストリー', unitPriceJpy: 3800, requestedQty: 2, clientIds: ['c-tanaka', 'c-suzuki'] },
+        { id: 'tp-06', name: '会場限定・箔押し色紙', unitPriceJpy: 1500, requestedQty: 2, clientIds: ['c-sato', 'c-takahashi'] },
+        { id: 'tp-07', name: '既刊①「白夜の記録」', unitPriceJpy: 1000, requestedQty: 1, clientIds: ['c-tanaka'] },
+        { id: 'tp-08', name: '既刊②「群青スケッチ」', unitPriceJpy: 800, requestedQty: 2, clientIds: ['c-suzuki', 'c-takahashi'] },
+        { id: 'tp-09', name: '既刊③「星図ラフ集」', unitPriceJpy: 600, requestedQty: 1, clientIds: ['c-sato'] },
+        { id: 'tp-10', name: 'キャンバストートバッグ', unitPriceJpy: 2000, requestedQty: 2, clientIds: ['c-tanaka', 'c-takahashi'] },
+        { id: 'tp-11', name: 'ホログラム缶バッジ組', unitPriceJpy: 1200, requestedQty: 3, clientIds: ['c-tanaka', 'c-sato', 'c-suzuki'] },
+      ],
     },
     {
       id: 't-2', boothCode: '東A-18b', circleName: '白銀ワークス', hallId: 'east-123', dayNumber: 1, priority: 'S',
-      itemCount: 4, totalQty: 7, totalJpy: 16500, clientIds: ['c-tanaka', 'c-suzuki'],
+      purchaseStatus: 'bought', assigneeName: 'カナ', reviewed: true,
+      clientIds: ['c-tanaka', 'c-suzuki'],
       palette: 'indigo', motif: 'book', hasOshinagaki: true, tags: ['附特典纸袋', '早场完售'],
       noteZh: '先买画集＋亚克力立牌，无现货时改买单刊', noteJa: '画集＋アクスタ優先、完売時は新刊単品へ切替', noteEn: 'Artbook + acrylic first; fallback to standalone book',
+      products: [
+        { id: 'tp-21', name: '白銀画集 Vol.4', unitPriceJpy: 2800, requestedQty: 3, clientIds: ['c-tanaka', 'c-suzuki'] },
+        { id: 'tp-22', name: '特製クリアファイル', unitPriceJpy: 900, requestedQty: 2, clientIds: ['c-tanaka', 'c-suzuki'] },
+      ],
     },
     {
       id: 't-3', boothCode: '西あ-04b', circleName: '月見工房', hallId: 'west-12', dayNumber: 1, priority: 'A',
-      itemCount: 5, totalQty: 9, totalJpy: 19200, clientIds: ['c-sato', 'c-takahashi'],
+      purchaseStatus: 'pending', assigneeName: 'レン', reviewed: false,
+      clientIds: ['c-sato', 'c-takahashi'],
       palette: 'terracotta', motif: 'acrylic', hasOshinagaki: true, tags: ['10:45 补货', '色纸抽签'],
       noteZh: '10:45 补充直笔色纸，建议挂滞后提醒', noteJa: '10:45 に色紙補充あり・後回し登録推奨', noteEn: 'Shikishi restock at 10:45 — set relative deferral',
+      products: [
+        { id: 'tp-31', name: '直筆ミニ色紙（10:45補充）', unitPriceJpy: 2500, requestedQty: 2, clientIds: ['c-sato', 'c-takahashi'] },
+        { id: 'tp-32', name: '月見イラスト集', unitPriceJpy: 1500, requestedQty: 2, clientIds: ['c-sato'] },
+      ],
     },
     {
       id: 't-4', boothCode: '東B-05a', circleName: '硝子庭園', hallId: 'east-456', dayNumber: 1, priority: 'A',
-      itemCount: 3, totalQty: 5, totalJpy: 9800, clientIds: ['c-tanaka', 'c-sato'],
+      purchaseStatus: 'pending', assigneeName: 'ミナ', reviewed: true,
+      clientIds: ['c-tanaka', 'c-sato'],
       palette: 'sky', motif: 'goods', hasOshinagaki: true, tags: ['全龄插画', '队列平稳'],
       noteZh: '东馆中段顺路回收，可代领预约本', noteJa: '東館中盤で順路回収・取り置き受取あり', noteEn: 'Mid-route pickup; includes pre-order claim',
+      products: [
+        { id: 'tp-41', name: '硝子庭園 新刊画集', unitPriceJpy: 2200, requestedQty: 3, clientIds: ['c-tanaka', 'c-sato'] },
+        { id: 'tp-42', name: 'ポストカード帳', unitPriceJpy: 1600, requestedQty: 2, clientIds: ['c-sato'] },
+      ],
     },
     {
       id: 't-5', boothCode: '南ソ-11ab', circleName: '翠緑堂', hallId: 'south-12', dayNumber: 2, priority: 'B',
-      itemCount: 2, totalQty: 4, totalJpy: 6400, clientIds: ['c-suzuki'],
+      purchaseStatus: 'pending', assigneeName: null, reviewed: false,
+      clientIds: ['c-suzuki'],
       palette: 'pine', motif: 'book', hasOshinagaki: false, tags: ['Day2', '企业顺路'],
       noteZh: 'Day 2 午后补齐既刊合集', noteJa: '2日目午後に既刊まとめ回収', noteEn: 'Day 2 afternoon back-issue sweep',
+      products: [
+        { id: 'tp-51', name: '既刊総集編 Vol.1–2', unitPriceJpy: 1600, requestedQty: 4, clientIds: ['c-suzuki'] },
+      ],
     },
   ];
+  return raw.map(card => ({
+    ...card,
+    itemCount: card.products.length,
+    totalQty: card.products.reduce((sum, p) => sum + p.requestedQty, 0),
+    totalJpy: card.products.reduce((sum, p) => sum + p.requestedQty * p.unitPriceJpy, 0),
+  }));
 }
 
 export function createInitialAiCropItems(): NextgenAiCropItem[] {
@@ -159,36 +195,54 @@ export function createInitialFieldBooths(): NextgenFieldBooth[] {
   return [
     {
       id: 'fb-east-a12a', boothCode: '東A-12a', circleName: '蒼月書房', hallId: 'east-123',
-      priority: 'S', mapX: 28, mapY: 36, routeOrder: 1, queueMinutes: 18, deferredUntil: null,
+      priority: 'S', palette: 'pine', motif: 'poster', mapX: 28, mapY: 36, routeOrder: 1, queueMinutes: 18, deferredUntil: null,
+      fieldNote: '套组每单限 2，已排 2 次凑齐 5 套；挂画仅剩最后一根',
       items: [
-        { id: 'i-01', name: '新刊フルセット', variant: '紙袋＋小冊子付', unitPriceJpy: 3500, limitPerPerson: 2, state: 'bought', splits: [{ clientId: 'c-tanaka', requested: 2, fulfilled: 2 }, { clientId: 'c-sato', requested: 1, fulfilled: 1 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 1 }, { clientId: 'c-takahashi', requested: 1, fulfilled: 1 }] },
-        { id: 'i-02', name: '新刊単品「蒼月の残響」', variant: 'B5 / 36p', unitPriceJpy: 1200, limitPerPerson: 3, state: 'bought', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 1 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 1 }] },
-        { id: 'i-03', name: 'アクスタ A（宵闇）', variant: 'H180mm', unitPriceJpy: 2200, limitPerPerson: 2, state: 'pending', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 0 }, { clientId: 'c-sato', requested: 1, fulfilled: 0 }, { clientId: 'c-takahashi', requested: 1, fulfilled: 0 }] },
-        { id: 'i-04', name: 'アクスタ B（暁光）', variant: 'H180mm', unitPriceJpy: 2200, limitPerPerson: 2, state: 'pending', splits: [{ clientId: 'c-sato', requested: 1, fulfilled: 0 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 0 }] },
-        { id: 'i-05', name: 'B2 タペストリー', variant: 'Wスエード', unitPriceJpy: 3800, limitPerPerson: 1, state: 'partial', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 1 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 0 }] },
-        { id: 'i-06', name: '会場限定・箔押し色紙', variant: '2種セット', unitPriceJpy: 1500, limitPerPerson: 2, state: 'deferred', splits: [{ clientId: 'c-sato', requested: 1, fulfilled: 0 }, { clientId: 'c-takahashi', requested: 1, fulfilled: 0 }] },
-        { id: 'i-07', name: '既刊①「白夜の記録」', variant: 'C108 再販', unitPriceJpy: 1000, limitPerPerson: null, state: 'bought', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 1 }] },
-        { id: 'i-08', name: '既刊②「群青スケッチ」', variant: 'B5 / 24p', unitPriceJpy: 800, limitPerPerson: null, state: 'pending', splits: [{ clientId: 'c-suzuki', requested: 1, fulfilled: 0 }, { clientId: 'c-takahashi', requested: 1, fulfilled: 0 }] },
-        { id: 'i-09', name: '既刊③「星図ラフ集」', variant: '折本仕様', unitPriceJpy: 600, limitPerPerson: null, state: 'soldout', splits: [{ clientId: 'c-sato', requested: 1, fulfilled: 0 }] },
-        { id: 'i-10', name: 'キャンバストートバッグ', variant: '厚手 A4', unitPriceJpy: 2000, limitPerPerson: 2, state: 'pending', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 0 }, { clientId: 'c-takahashi', requested: 1, fulfilled: 0 }] },
-        { id: 'i-11', name: 'ホログラム缶バッジ組', variant: '3個セット', unitPriceJpy: 1200, limitPerPerson: 3, state: 'pending', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 0 }, { clientId: 'c-sato', requested: 1, fulfilled: 0 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 0 }] },
+        { id: 'i-01', name: '新刊フルセット', variant: '紙袋＋小冊子付', unitPriceJpy: 3500, limitPerPerson: 2, requestedQty: 5, boughtQty: 5, state: 'bought', splits: [{ clientId: 'c-tanaka', requested: 2, fulfilled: 2 }, { clientId: 'c-sato', requested: 1, fulfilled: 1 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 1 }, { clientId: 'c-takahashi', requested: 1, fulfilled: 1 }] },
+        { id: 'i-02', name: '新刊単品「蒼月の残響」', variant: 'B5 / 36p', unitPriceJpy: 1200, limitPerPerson: 3, requestedQty: 2, boughtQty: 2, state: 'bought', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 1 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 1 }] },
+        { id: 'i-03', name: 'アクスタ A（宵闇）', variant: 'H180mm', unitPriceJpy: 2200, limitPerPerson: 2, requestedQty: 3, boughtQty: 0, state: 'pending', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 0 }, { clientId: 'c-sato', requested: 1, fulfilled: 0 }, { clientId: 'c-takahashi', requested: 1, fulfilled: 0 }] },
+        { id: 'i-04', name: 'アクスタ B（暁光）', variant: 'H180mm', unitPriceJpy: 2200, limitPerPerson: 2, requestedQty: 2, boughtQty: 0, state: 'pending', splits: [{ clientId: 'c-sato', requested: 1, fulfilled: 0 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 0 }] },
+        { id: 'i-05', name: 'B2 タペストリー', variant: 'Wスエード', unitPriceJpy: 3800, limitPerPerson: 1, requestedQty: 2, boughtQty: 1, state: 'partial', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 0 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 0 }] },
+        { id: 'i-06', name: '会場限定・箔押し色紙', variant: '2種セット', unitPriceJpy: 1500, limitPerPerson: 2, requestedQty: 2, boughtQty: 0, state: 'deferred', splits: [{ clientId: 'c-sato', requested: 1, fulfilled: 0 }, { clientId: 'c-takahashi', requested: 1, fulfilled: 0 }] },
+        { id: 'i-07', name: '既刊①「白夜の記録」', variant: 'C108 再販', unitPriceJpy: 1000, limitPerPerson: null, requestedQty: 1, boughtQty: 1, state: 'bought', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 1 }] },
+        { id: 'i-08', name: '既刊②「群青スケッチ」', variant: 'B5 / 24p', unitPriceJpy: 800, limitPerPerson: null, requestedQty: 2, boughtQty: 0, state: 'pending', splits: [{ clientId: 'c-suzuki', requested: 1, fulfilled: 0 }, { clientId: 'c-takahashi', requested: 1, fulfilled: 0 }] },
+        { id: 'i-09', name: '既刊③「星図ラフ集」', variant: '折本仕様', unitPriceJpy: 600, limitPerPerson: null, requestedQty: 1, boughtQty: 0, state: 'soldout', splits: [{ clientId: 'c-sato', requested: 1, fulfilled: 0 }] },
+        { id: 'i-10', name: 'キャンバストートバッグ', variant: '厚手 A4', unitPriceJpy: 2000, limitPerPerson: 2, requestedQty: 2, boughtQty: 0, state: 'pending', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 0 }, { clientId: 'c-takahashi', requested: 1, fulfilled: 0 }] },
+        { id: 'i-11', name: 'ホログラム缶バッジ組', variant: '3個セット', unitPriceJpy: 1200, limitPerPerson: 3, requestedQty: 3, boughtQty: 0, state: 'pending', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 0 }, { clientId: 'c-sato', requested: 1, fulfilled: 0 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 0 }] },
       ],
     },
     {
       id: 'fb-east-a18b', boothCode: '東A-18b', circleName: '白銀ワークス', hallId: 'east-123',
-      priority: 'S', mapX: 74, mapY: 26, routeOrder: 2, queueMinutes: 8, deferredUntil: null,
+      priority: 'S', palette: 'indigo', motif: 'book', mapX: 74, mapY: 26, routeOrder: 2, queueMinutes: 8, deferredUntil: null,
+      fieldNote: '画集已全买齐，纸袋完好',
       items: [
-        { id: 'i-21', name: '白銀画集 Vol.4', variant: 'A4 ハード', unitPriceJpy: 2800, limitPerPerson: 2, state: 'bought', splits: [{ clientId: 'c-tanaka', requested: 2, fulfilled: 2 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 1 }] },
-        { id: 'i-22', name: '特製クリアファイル', variant: '3枚セット', unitPriceJpy: 900, limitPerPerson: null, state: 'pending', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 0 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 0 }] },
+        { id: 'i-21', name: '白銀画集 Vol.4', variant: 'A4 ハード', unitPriceJpy: 2800, limitPerPerson: 2, requestedQty: 3, boughtQty: 3, state: 'bought', splits: [{ clientId: 'c-tanaka', requested: 2, fulfilled: 2 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 1 }] },
+        { id: 'i-22', name: '特製クリアファイル', variant: '3枚セット', unitPriceJpy: 900, limitPerPerson: null, requestedQty: 2, boughtQty: 0, state: 'pending', splits: [{ clientId: 'c-tanaka', requested: 1, fulfilled: 0 }, { clientId: 'c-suzuki', requested: 1, fulfilled: 0 }] },
       ],
     },
     {
       id: 'fb-west-a04b', boothCode: '西あ-04b', circleName: '月見工房', hallId: 'west-12',
-      priority: 'A', mapX: 48, mapY: 72, routeOrder: 3, queueMinutes: 5, deferredUntil: '10:45',
+      priority: 'A', palette: 'terracotta', motif: 'acrylic', mapX: 48, mapY: 72, routeOrder: 3, queueMinutes: 5, deferredUntil: '10:45',
+      fieldNote: '10:45 补充直笔色纸，准时返摊',
       items: [
-        { id: 'i-31', name: '直筆ミニ色紙', variant: '10:45 補充', unitPriceJpy: 2500, limitPerPerson: 1, state: 'deferred', splits: [{ clientId: 'c-sato', requested: 1, fulfilled: 0 }, { clientId: 'c-takahashi', requested: 1, fulfilled: 0 }] },
-        { id: 'i-32', name: '月見イラスト集', variant: 'B5 / 32p', unitPriceJpy: 1500, limitPerPerson: null, state: 'bought', splits: [{ clientId: 'c-sato', requested: 2, fulfilled: 2 }] },
+        { id: 'i-31', name: '直筆ミニ色紙', variant: '10:45 補充', unitPriceJpy: 2500, limitPerPerson: 1, requestedQty: 2, boughtQty: 0, state: 'deferred', splits: [{ clientId: 'c-sato', requested: 1, fulfilled: 0 }, { clientId: 'c-takahashi', requested: 1, fulfilled: 0 }] },
+        { id: 'i-32', name: '月見イラスト集', variant: 'B5 / 32p', unitPriceJpy: 1500, limitPerPerson: null, requestedQty: 2, boughtQty: 2, state: 'bought', splits: [{ clientId: 'c-sato', requested: 2, fulfilled: 2 }] },
       ],
     },
   ];
+}
+
+export function createDefaultSettlementCustomOptions(): NextgenSettlementCustomOptions {
+  return {
+    layout: 'oshinagaki',
+    includeOshinagaki: true,
+    showBoothInfo: true,
+    showUnfulfilled: true,
+    showFxSummary: true,
+    fxRate: 0.048,
+    serviceFeeJpy: 1200,
+    showFooterNote: true,
+    footerNote: '预计 1/2 回国后统一打包顺丰寄出，核对无误请回复确认尾款。',
+    showVerifiedStamp: true,
+  };
 }

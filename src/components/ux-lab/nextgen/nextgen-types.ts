@@ -3,11 +3,15 @@ import type { UxLabStudioId } from '../../../lib/ux-lab-route.ts';
 export type NextgenStudioId = UxLabStudioId;
 export type RunnerTone = 'emerald' | 'violet' | 'terracotta' | 'sky';
 export type PriorityTier = 'S' | 'A' | 'B';
+export type EventPriorityMode = 'three_tier' | 'single' | 'off';
 export type CommandViewMode = 'tower' | 'overview';
 export type AlertKind = 'deferral' | 'shortage' | 'rescue' | 'handoff';
+/** Real field recording outcomes matching production 全 / 少 / 无 + pending / deferred. */
 export type BoothItemState = 'pending' | 'bought' | 'partial' | 'soldout' | 'deferred';
+export type ThreeStateOutcome = 'bought' | 'partial' | 'soldout';
 export type DeferralInputMode = 'relative' | 'absolute';
-export type TaskViewMode = 'workbench' | 'gallery';
+export type TaskViewMode = 'tasks' | 'products' | 'gallery';
+export type SettlementCardLayout = 'receipt' | 'oshinagaki';
 
 export interface NextgenHallHeat {
   id: string;
@@ -75,14 +79,6 @@ export interface NextgenEventDayConfig {
   chatRoomName: string;
 }
 
-export interface NextgenPriorityStyle {
-  tier: PriorityTier;
-  labelZh: string;
-  labelJa: string;
-  labelEn: string;
-  styleVariant: 'solid-ink' | 'soft-pill' | 'outline-tag';
-}
-
 export interface NextgenEventWizardState {
   teamName: string;
   teamCode: string;
@@ -94,9 +90,9 @@ export interface NextgenEventWizardState {
   autoSimplifySingleHall: boolean;
   defaultDeferralMode: DeferralInputMode;
   requireBuyerConfirmation: boolean;
+  priorityMode: EventPriorityMode;
   commanderPassphrase: string;
   days: NextgenEventDayConfig[];
-  priorityStyles: NextgenPriorityStyle[];
 }
 
 export interface NextgenMapBoothCell {
@@ -106,8 +102,9 @@ export interface NextgenMapBoothCell {
   num: string;
   half: 'a' | 'b' | 'ab';
   circleName: string;
-  splitRatio: number;
   tasksCount: number;
+  matchedStatus: 'matched' | 'remapped' | 'pending';
+  previousCode?: string;
 }
 
 export interface NextgenHallDayMatrixRow {
@@ -138,6 +135,14 @@ export interface NextgenAiCropItem {
   allocations: Record<string, number>;
 }
 
+export interface NextgenTaskProductLine {
+  id: string;
+  name: string;
+  unitPriceJpy: number;
+  requestedQty: number;
+  clientIds: string[];
+}
+
 export interface NextgenTaskCard {
   id: string;
   boothCode: string;
@@ -145,6 +150,9 @@ export interface NextgenTaskCard {
   hallId: string;
   dayNumber: number;
   priority: PriorityTier;
+  purchaseStatus: 'pending' | 'partial' | 'bought' | 'soldout';
+  assigneeName: string | null;
+  reviewed: boolean;
   itemCount: number;
   totalQty: number;
   totalJpy: number;
@@ -156,11 +164,13 @@ export interface NextgenTaskCard {
   noteEn: string;
   hasOshinagaki: boolean;
   tags: string[];
+  products: NextgenTaskProductLine[];
 }
 
 export interface NextgenFieldItemSplit {
   clientId: string;
   requested: number;
+  /** Post-event reconciliation allocation (never edited on the field floor). */
   fulfilled: number;
 }
 
@@ -170,7 +180,12 @@ export interface NextgenFieldItem {
   variant: string;
   unitPriceJpy: number;
   limitPerPerson: number | null;
+  /** Aggregated requested copies across all clients for field runners. */
+  requestedQty: number;
+  /** Actual bought copies recorded on the field floor (independent of client split). */
+  boughtQty: number;
   state: BoothItemState;
+  /** Underlying client requests used during post-event reconciliation in Studio 6. */
   splits: NextgenFieldItemSplit[];
 }
 
@@ -180,12 +195,28 @@ export interface NextgenFieldBooth {
   circleName: string;
   hallId: string;
   priority: PriorityTier;
+  palette: 'pine' | 'sky' | 'terracotta' | 'indigo';
+  motif: 'poster' | 'book' | 'acrylic' | 'goods';
   mapX: number;
   mapY: number;
   routeOrder: number;
   queueMinutes: number;
   deferredUntil: string | null;
+  fieldNote: string;
   items: NextgenFieldItem[];
+}
+
+export interface NextgenSettlementCustomOptions {
+  layout: SettlementCardLayout;
+  includeOshinagaki: boolean;
+  showBoothInfo: boolean;
+  showUnfulfilled: boolean;
+  showFxSummary: boolean;
+  fxRate: number;
+  serviceFeeJpy: number;
+  showFooterNote: boolean;
+  footerNote: string;
+  showVerifiedStamp: boolean;
 }
 
 export interface NextgenClientSettlement {
@@ -193,14 +224,19 @@ export interface NextgenClientSettlement {
   requestedQty: number;
   fulfilledQty: number;
   shortageQty: number;
+  pendingAllocQty: number;
   totalJpy: number;
   verified: boolean;
   lines: Array<{
+    boothId: string;
     boothCode: string;
     circleName: string;
+    palette: 'pine' | 'sky' | 'terracotta' | 'indigo';
+    motif: 'poster' | 'book' | 'acrylic' | 'goods';
     itemName: string;
     requested: number;
     fulfilled: number;
+    pendingAllocation: boolean;
     unitPriceJpy: number;
   }>;
 }

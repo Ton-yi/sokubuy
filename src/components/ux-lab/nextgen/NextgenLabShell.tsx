@@ -147,7 +147,7 @@ export default function NextgenLabShell({ initialStudio = 'command', onStudioCha
         {studio === 'maps' ? <MapMatrixStudio onOpenStudio={selectStudio} onToast={onToast} /> : null}
         {studio === 'tasks' ? <TaskHubStudio onOpenStudio={selectStudio} onToast={onToast} /> : null}
         {studio === 'field' ? <LiveFieldStudio booths={booths} focusedBooth={focusedBooth} onBoothsChange={setBooths} onOpenStudio={selectStudio} onToast={onToast} /> : null}
-        {studio === 'settlement' ? <SettlementHandoffStudio booths={booths} seals={settlementSeals} onSealsChange={setSettlementSeals} onOpenStudio={selectStudio} onToast={onToast} /> : null}
+        {studio === 'settlement' ? <SettlementHandoffStudio booths={booths} onBoothsChange={setBooths} seals={settlementSeals} onSealsChange={setSettlementSeals} onOpenStudio={selectStudio} onToast={onToast} /> : null}
       </section>
     </div>
   );

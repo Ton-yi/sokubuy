@@ -43,7 +43,7 @@ const EVENT = fixtures.createInitialEventWizard();
 const TASKS = fixtures.createInitialTaskCards();
 /** Day plan rows; `anchor` marks the two fixed points of a day, doors open and pack up. */
 const SCHEDULE: ReadonlyArray<readonly [dayId: string, clock: string, anchor: boolean, title: Copy, note: Copy]> = [
-  ['d1', '08:00', false, ['国际展示场站集合', '国際展示場駅に集合', 'Meet at Kokusai-Tenjijo Station'], ['核对现金、合言叶和预约本单据', '現金・合言葉・取り置き票を確認', 'Check cash, passphrases and pre-order slips']],
+  ['d1', '08:00', false, ['国际展示场站集合', '国際展示場駅に集合', 'Meet at Kokusai-Tenjijo Station'], ['核对现金、暗号和预约本单据', '現金・合言葉・取り置き票を確認', 'Check cash, passphrases and pre-order slips']],
   ['d1', '10:30', true, ['开场，先去 東A-12a', '開場、まず 東A-12a へ', 'Doors open, 東A-12a first'], ['壁摊 11 件，每单限 2 套', '壁サークル 11 点・1会計2セットまで', 'Wall booth, 11 items, 2 sets per order']],
   ['d1', '11:15', false, ['西あ-04b 回收色纸', '西あ-04b で色紙を回収', 'Pick up shikishi at 西あ-04b'], ['10:45 补货后再过去', '10:45 の補充後に向かう', 'Go after the 10:45 restock']],
   ['d1', '16:30', true, ['离场，核对当天购入', '撤収、当日の購入を照合', 'Pack up and check the day’s haul'], ['少货的先记下，回去再分', '不足分は記録し、後で仕分け', 'Note anything short, split it later']],
@@ -53,7 +53,7 @@ const SCHEDULE: ReadonlyArray<readonly [dayId: string, clock: string, anchor: bo
   ['d2', '16:30', true, ['离场，开始分货', '撤収、仕分け開始', 'Pack up and start sorting'], ['按客户分袋后再出总结图', '依頼主別に袋分けしてから画像を作成', 'Bag by client, then export summaries']],
 ];
 const JUMP_HINTS: Partial<Record<NextgenStudioId, Copy>> = {
-  studio: ['改日程和合言叶', '日程と合言葉を編集', 'Edit days and passphrases'], maps: ['确认每天用哪张图', '日ごとの配図を確認', 'Check the map for each day'],
+  studio: ['改日程和暗号', '日程と合言葉を編集', 'Edit days and passphrases'], maps: ['确认每天用哪张图', '日ごとの配図を確認', 'Check the map for each day'],
   tasks: ['补任务、看品书', 'タスク追加とお品書き', 'Add tasks, browse menus'], field: ['到场后从这里开始', '到着したらここから', 'Start here on arrival'],
   settlement: ['分货并导出长图', '仕分けと長画像の書き出し', 'Sort goods, export cards'],
 };
@@ -236,11 +236,11 @@ function DailyOverview({ t, dayId, visited, onDayChange, onToggleVisited, onOpen
             <ul>
               {mine.map(task => {
                 const done = visited.includes(task.id);
-                const style = EVENT.priorityStyles.find(item => item.tier === task.priority);
+                const variant = task.priority === 'S' ? 'solid-ink' : task.priority === 'A' ? 'soft-pill' : 'outline-tag';
                 return (
                   <li key={task.id} className="nx-cmd-mine" data-done={done}>
                     <button type="button" className="nx-cmd-mine-check" aria-pressed={done} onClick={() => onToggleVisited(task.id)} aria-label={t(`${task.boothCode} 已去过`, `${task.boothCode} 訪問済み`, `${task.boothCode} visited`)}><span><Check size={16} strokeWidth={3} aria-hidden="true" /></span></button>
-                    <span className="nx-prio" data-variant={style?.styleVariant ?? 'outline-tag'} title={style ? t(style.labelZh, style.labelJa, style.labelEn) : task.priority}>{task.priority}</span>
+                    <span className="nx-prio" data-variant={variant}>{task.priority}</span>
                     <div className="nx-cmd-mine-main"><strong lang="ja"><b className="nx-mono">{task.boothCode}</b>{task.circleName}</strong><p>{t(task.noteZh, task.noteJa, task.noteEn)}</p></div>
                     <span className="nx-cmd-mine-sum nx-mono">{t(`${task.itemCount} 件`, `${task.itemCount} 点`, `${task.itemCount} items`)} · {formatJpy(task.totalJpy)}</span>
                   </li>
