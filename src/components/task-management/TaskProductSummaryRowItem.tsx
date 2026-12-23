@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react';
-import { ImageOff } from 'lucide-react';
+import { GalleryVertical, ImageOff, Rows3, Tag } from 'lucide-react';
 import {
   resolvePriorityDisplayTier,
   type DemandPriority,
@@ -37,8 +37,9 @@ export function TaskListViewModeToggle({ value, onChange, isMobile, scene }: {
         fullWidth={isMobile} aria-label={t('tmProdViewSwitchAria')} value={value} onValueChange={onChange}
         size="sm" scene={scene} className="task-management-view-toggle"
       >
-        <SegmentedControlItem value="tasks">{t('tmProdViewByTask')}</SegmentedControlItem>
-        <SegmentedControlItem value="products">{t('tmProdViewByProduct')}</SegmentedControlItem>
+        <SegmentedControlItem value="tasks"><Rows3 size={14} aria-hidden="true" /><span>{t('tmProdViewByTask')}</span></SegmentedControlItem>
+        <SegmentedControlItem value="products"><Tag size={14} aria-hidden="true" /><span>{t('tmProdViewByProduct')}</span></SegmentedControlItem>
+        <SegmentedControlItem value="gallery"><GalleryVertical size={14} aria-hidden="true" /><span>{t('tmProdViewGallery')}</span></SegmentedControlItem>
       </SegmentedControl>
     </div>
   );

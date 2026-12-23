@@ -14,6 +14,8 @@
 
 .task-ai-quick-bar-reopen {
   flex: 0 0 auto;
+  height: 36px;
+  border-radius: var(--ui-r-md);
 }
 
 /* ---------- 3-in-1 Capsule ---------- */
@@ -23,7 +25,7 @@
   align-items: center;
   gap: 4px;
   flex: 0 1 auto;
-  height: 34px;
+  height: 36px;
   width: clamp(236px, 28vw, 356px);
   max-width: 100%;
   padding: 0 6px 0 5px;
@@ -34,6 +36,10 @@
     border-color var(--ui-dur-fast) var(--ui-ease-snappy),
     background-color var(--ui-dur-fast) var(--ui-ease-snappy),
     box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-ai-quick-bar-capsule:hover {
+  border-color: var(--ui-border-strong);
 }
 
 .task-ai-quick-bar-capsule:focus-within {
@@ -270,15 +276,15 @@
   justify-content: center;
   gap: 6px;
   flex: 0 0 auto;
-  height: 32px;
-  padding: 0 11px;
-  border-radius: var(--ui-r-sm);
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--ui-r-md);
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1;
-  color: var(--ui-accent-soft-fg);
-  background-color: color-mix(in oklch, var(--ui-accent-soft) 68%, var(--ui-spark-bg) 32%);
-  border: 1px solid var(--ui-accent-soft-border);
+  color: var(--ui-accent);
+  background-color: var(--ui-surface-lowest);
+  border: 1px solid var(--ui-border-subtle);
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
@@ -291,9 +297,9 @@
 }
 
 .task-ai-quick-bar-btn:hover:not(:disabled) {
-  background-color: color-mix(in oklch, var(--ui-accent-soft-hover) 60%, var(--ui-spark-bg) 40%);
+  background-color: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg);
-  border-color: color-mix(in oklch, var(--ui-accent) 36%, var(--ui-accent-soft-border));
+  border-color: var(--ui-accent-soft-border);
 }
 
 .task-ai-quick-bar-btn:active:not(:disabled) {
@@ -307,31 +313,29 @@
 
 .task-ai-quick-bar-btn[data-mode='parse'] {
   background-color: var(--ui-accent);
-  background-image: linear-gradient(
-    135deg,
-    var(--ui-accent),
-    color-mix(in oklch, var(--ui-accent) 62%, var(--ui-info-fg) 38%)
-  );
   color: var(--ui-accent-fg);
-  border-color: transparent;
-  box-shadow: var(--ui-specular-top), 0 1px 4px var(--ui-accent-ring);
+  border-color: var(--ui-accent);
+}
+
+/* The specular edge would replace the focus ring, so it only applies while the button is not focused. */
+.task-ai-quick-bar-btn[data-mode='parse']:not(:focus-visible) {
+  box-shadow: var(--ui-specular-top);
 }
 
 .task-ai-quick-bar-btn[data-mode='parse']:hover:not(:disabled) {
   background-color: var(--ui-accent-hover);
-  background-image: linear-gradient(
-    135deg,
-    var(--ui-accent-hover),
-    color-mix(in oklch, var(--ui-accent-hover) 58%, var(--ui-info-fg) 42%)
-  );
   color: var(--ui-accent-fg);
-  border-color: transparent;
+  border-color: var(--ui-accent-hover);
 }
 
 .task-ai-quick-bar-btn[data-active='true'] {
-  background-color: var(--ui-spark-bg);
-  color: var(--ui-spark-fg);
-  border-color: color-mix(in oklch, var(--ui-accent) 32%, var(--ui-accent-soft-border));
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  border-color: var(--ui-accent-soft-border);
+}
+
+.task-ai-quick-bar-btn[data-active='true']:hover:not(:disabled) {
+  background-color: var(--ui-accent-soft-hover);
 }
 
 .task-ai-quick-bar-btn[data-mode='cancel'] {

@@ -11,7 +11,8 @@
   width: 38px;
   min-width: 38px;
   padding: 0;
-  background-color: var(--ui-surface-low);
+  background-color: var(--ui-surface-high);
+  border-bottom: 1px solid var(--ui-border-subtle);
 }
 
 .task-management-table .task-management-group-hall-sticky {
@@ -19,31 +20,41 @@
   top: 0;
   z-index: 3;
   padding: 6px 12px;
-  background-color: var(--ui-surface-low);
+  background-color: var(--ui-surface-high);
   border-bottom: 1px solid var(--ui-border-subtle);
 }
 
+.task-management-group-hall-sticky .task-management-group-label > strong {
+  color: var(--ui-ink);
+  font-size: 0.84rem;
+  font-weight: 740;
+  letter-spacing: -0.005em;
+}
+
 .task-management-group-day-pill {
-  padding: 2px 7px;
+  padding: 1px 8px;
+  border: 1px solid var(--ui-border-subtle);
   border-radius: 999px;
   color: var(--ui-ink-secondary);
-  background-color: var(--ui-surface-high);
-  font-size: 0.72rem;
+  background-color: var(--ui-surface-lowest);
+  font-size: 0.7rem;
+  font-weight: 600;
 }
 
 /* --------------------------------------------------------------------------
    L2 攤位（主錨點）
    -------------------------------------------------------------------------- */
 .task-management-table .task-management-group-booth td:first-child {
-  padding: 5px 12px 5px 10px;
-  background-color: var(--ui-surface-base);
-  border-top: 1px solid var(--ui-border-subtle);
+  padding: 6px 12px 6px 10px;
+  background-color: var(--ui-surface-low);
+  border-top: 1px solid var(--ui-border-hairline);
   border-bottom: 1px solid var(--ui-border-subtle);
   color: var(--ui-ink);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .task-management-table .task-management-group-booth:hover td:first-child {
-  background-color: var(--ui-surface-high);
+  background-color: var(--ui-surface-base);
 }
 
 .task-management-booth-row {
@@ -56,7 +67,8 @@
 /* L2* 選中攤位 */
 .task-management-table .task-management-group-booth[data-active-booth='true'] td:first-child {
   background-color: var(--ui-accent-soft);
-  box-shadow: inset 3px 0 0 var(--ui-accent);
+  border-block-color: var(--ui-accent-soft-border);
+  box-shadow: inset 4px 0 0 var(--ui-accent);
 }
 
 .task-management-table .task-management-group-booth[data-active-booth='true']:hover td:first-child {
@@ -64,8 +76,9 @@
 }
 
 .task-management-group-booth[data-active-booth='true'] .task-management-group-code {
-  border-color: var(--ui-accent-soft-border);
-  color: var(--ui-accent-soft-fg);
+  border-color: var(--ui-accent);
+  background-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
 }
 
 /* --------------------------------------------------------------------------
@@ -125,8 +138,18 @@
   background-color: var(--ui-surface-lowest);
   border: 1px solid var(--ui-border-strong);
   color: var(--ui-ink);
-  font-size: 0.76rem;
+  font-size: 0.79rem;
   font-weight: 700;
+  line-height: 1.5;
+}
+
+.task-management-booth-stats .task-management-group-meta {
+  padding: 1px 7px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: 999px;
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-size: 0.68rem;
 }
 
 .task-management-booth-heading .task-management-circle-name {
@@ -164,6 +187,7 @@
 
 .task-management-group-recorded {
   padding: 1px 7px;
+  border: 1px solid var(--ui-ok-border);
   border-radius: 999px;
   background-color: var(--ui-ok-bg);
   color: var(--ui-ok-fg);
@@ -278,7 +302,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   L1 展廳右側：添加任務（中性灰 Hover）
+   L1 展廳右側：添加任務（強調色淡底）
    -------------------------------------------------------------------------- */
 .task-management-group-content,
 .task-management-group-label,
@@ -302,12 +326,13 @@
 
 .task-management-group-add {
   flex: none;
+  gap: 5px;
   min-height: 28px;
-  padding: 3px 7px;
-  border: 1px solid transparent;
+  padding: 3px 9px;
+  border: 1px solid var(--ui-accent-soft-border);
   border-radius: var(--ui-r-xs);
-  background: transparent;
-  color: var(--ui-ink-secondary);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-accent);
   font-size: 0.72rem;
   font-weight: 600;
   cursor: pointer;
@@ -317,9 +342,9 @@
 }
 
 .task-management-group-add:hover {
-  background-color: var(--ui-surface-high);
-  border-color: var(--ui-border-subtle);
-  color: var(--ui-ink);
+  background-color: var(--ui-accent-soft);
+  border-color: var(--ui-accent);
+  color: var(--ui-accent-soft-fg);
 }
 
 .task-management-group-add:focus-visible {
@@ -334,11 +359,11 @@
 .task-management-group-prefixes {
   padding: 1px 7px;
   border-radius: var(--ui-r-xs);
-  background-color: var(--ui-surface-lowest);
-  border: 1px solid var(--ui-border-hairline);
-  color: var(--ui-ink-secondary);
-  font-size: 0.68rem;
-  font-weight: 600;
+  background-color: var(--ui-accent-soft);
+  border: 1px solid var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.7rem;
+  font-weight: 700;
 }
 
 .task-management-group-meta {
@@ -352,8 +377,8 @@
    -------------------------------------------------------------------------- */
 .task-management-table .task-management-group-customer td:first-child {
   position: relative;
-  padding: 3px 12px 3px 40px;
-  background-color: var(--ui-surface-low);
+  padding: 4px 12px 4px 40px;
+  background-color: color-mix(in oklch, var(--ui-surface-low) 50%, var(--ui-surface-lowest));
   border-bottom: 1px solid var(--ui-border-hairline);
   color: var(--ui-ink-secondary);
   font-size: 0.75rem;
@@ -366,8 +391,13 @@
   top: 0;
   bottom: 0;
   width: 1px;
-  background-color: var(--ui-border-subtle);
+  background-color: color-mix(in oklch, var(--ui-accent) 20%, var(--ui-border-subtle));
   pointer-events: none;
+}
+
+.task-management-group-customer .task-management-group-toggle > strong {
+  color: var(--ui-ink);
+  font-weight: 650;
 }
 
 .task-management-group-customer .task-management-group-toggle {

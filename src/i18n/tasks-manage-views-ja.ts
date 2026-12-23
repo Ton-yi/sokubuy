@@ -141,4 +141,21 @@ export const tasksManageViewsJa: Record<keyof typeof tasksManageViewsZh, string>
   tmFiltCustomerEmpty: '一致する依頼者はいません',
   tmFiltReviewStatusLabel: 'チェックの確認状況',
   tmFiltNoActiveFilters: '絞り込みは設定されていません',
+
+  // TaskGalleryView.tsx
+  tmProdViewGallery: 'ギャラリー',
+  tmGalleryAria: 'スペース別の画像ギャラリー',
+  tmGalleryNoImage: 'お品書き未登録',
+  tmGalleryPreviewImageAria: '{code} の参考画像を拡大表示',
+  tmGalleryImageCaption: '{code} · 参考画像 {index}',
+  tmGalleryImageCaptionSingle: '{code} · 参考画像',
+  tmGalleryOpenBoothAria: 'スペース {code} の詳細を表示',
+  tmGalleryItemQtyMeta: '{items}種 · 計 {qty}点',
+  tmGalleryCustomersAria: '依頼者',
+  tmGalleryReviewBoothAria: 'スペース {code} を確認済みにする',
+  tmGalleryBudgetPending: '価格未定',
+  tmGallerySummaryBooths: '{booths}スペース',
+
+  // TaskBatchBar.tsx
+  tmBatchDockAria: '一括操作バー',
 };

@@ -141,4 +141,21 @@ export const tasksManageViewsEn: Record<keyof typeof tasksManageViewsZh, string>
   tmFiltCustomerEmpty: 'No matching clients',
   tmFiltReviewStatusLabel: 'Check status',
   tmFiltNoActiveFilters: 'No active filters',
+
+  // TaskGalleryView.tsx
+  tmProdViewGallery: 'Gallery',
+  tmGalleryAria: 'Booth gallery view',
+  tmGalleryNoImage: 'No menu image',
+  tmGalleryPreviewImageAria: 'Preview reference image for {code}',
+  tmGalleryImageCaption: '{code} · Image {index}',
+  tmGalleryImageCaptionSingle: '{code} · Image',
+  tmGalleryOpenBoothAria: 'View details for booth {code}',
+  tmGalleryItemQtyMeta: '{items} items · {qty} pcs',
+  tmGalleryCustomersAria: 'Clients',
+  tmGalleryReviewBoothAria: 'Mark booth {code} as checked',
+  tmGalleryBudgetPending: 'Price TBD',
+  tmGallerySummaryBooths: '{booths} booths',
+
+  // TaskBatchBar.tsx
+  tmBatchDockAria: 'Bulk actions',
 };

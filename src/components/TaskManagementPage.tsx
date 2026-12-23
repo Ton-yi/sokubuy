@@ -1,7 +1,4 @@
-import {
-  lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode,
-  type Ref,
-} from 'react';
+import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft, CalendarDays, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCheck,
@@ -20,10 +17,7 @@ import {
   ensureDayBoothDictionariesLoaded, isTaskEntryCatalogDayLoaded, loadTaskEntryCatalog,
   mergeHydratedDayIntoCatalog, patchTaskEntryCatalog, type TaskEntryBooth, type TaskEntryCatalog, type TaskEntryHall,
 } from '../lib/task-entry.ts';
-import {
-  loadManagedTasks, managedTaskStatus, taskBoothGroup, type ManagedTask, type ManagedTasks,
-  type TaskManagementScope,
-} from '../lib/task-management.ts';
+import { loadManagedTasks, managedTaskStatus, taskBoothGroup, type ManagedTask, type ManagedTasks, type TaskManagementScope } from '../lib/task-management.ts';
 import {
   isTaskManagementConfirmed, readTaskManagementReview, setTaskManagementConfirmation,
   startTaskManagementReview, taskManagementReviewKey, toggleTaskManagementReview, writeTaskManagementReview,
@@ -31,10 +25,7 @@ import {
 } from '../lib/task-management-review.ts';
 import { isInteractiveRowTarget, resolveListFocus, taskTableColSpan } from '../lib/task-management-ux.ts';
 import { shouldTriggerAddTaskHotkey } from '../lib/task-entry-ux.ts';
-import {
-  Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle, SegmentedControl,
-  SegmentedControlItem, Tabs, TabsList, TabsTrigger,
-} from '../ui/index.ts';
+import { Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle, SegmentedControl, SegmentedControlItem, Tabs, TabsList, TabsTrigger } from '../ui/index.ts';
 import { subscribeFieldTaskCommentSaves } from '../lib/field-task-comments.ts';
 import {
   buildAdaptiveTaskGroups, buildDesktopTaskGroups, cleanEditors, editorDirty, mobileSheetTitle,
@@ -44,6 +35,7 @@ import {
   buildTaskProductSummaryGroups, collectProductSummaryCollapsibleBoothIds, readTaskListViewMode,
   summarizeTaskProductGroups, writeTaskListViewMode, type TaskManagementListViewMode,
 } from '../lib/task-management-product-view.ts';
+import { buildTaskGalleryCards } from '../lib/task-management-gallery.ts';
 import { applyGlobalCollapseToggle, collectCollapsibleGroupIds, computeGlobalCollapseState } from '../lib/task-management-collapse.ts';
 import RouteErrorBoundary from './RouteErrorBoundary.tsx';
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
@@ -69,6 +61,8 @@ import { useTaskListFilters } from './task-management/useTaskListFilters.tsx';
 import { useTaskAiEntry, useTaskEditorGuard } from './task-management/taskEditorTransitions.ts';
 import TaskProductSummaryView from './task-management/TaskProductSummaryView.tsx';
 import { TaskListViewModeToggle } from './task-management/TaskProductSummaryRowItem.tsx';
+import TaskGalleryView from './task-management/TaskGalleryView.tsx';
+import TaskBatchBar from './task-management/TaskBatchBar.tsx';
 import './field-page.css';
 import './task-management.css';
 import './task-management-mobile.css';
@@ -366,11 +360,12 @@ function ManagementWorkspace({
   const canAdd = !!catalog?.canAdd && writable && !catalogError;
   // 手机列表只折叠摊位；桌面分组表同时折叠摊位与客户。两者与商品汇总共用同一组摊位折叠状态。
   // 「全部收起／展开」以摊位为单位判断与收起，手动收起全部摊位后按钮即切换为「全部展开」。
-  const desktopGroups = useMemo(() => (isMobile || listViewMode === 'products') ? undefined : buildDesktopTaskGroups(displayed, visibleHalls, showEmptyHalls), [isMobile, listViewMode, displayed, visibleHalls, showEmptyHalls]);
+  const desktopGroups = useMemo(() => (isMobile || listViewMode !== 'tasks') ? undefined : buildDesktopTaskGroups(displayed, visibleHalls, showEmptyHalls), [isMobile, listViewMode, displayed, visibleHalls, showEmptyHalls]);
   const desktopCollapsibleGroups = useMemo(() => desktopGroups ? collectDesktopCollapsibleGroups(desktopGroups) : [], [desktopGroups]);
   const productSummaryGroups = useMemo(() => listViewMode === 'products' ? buildTaskProductSummaryGroups(displayed, visibleHalls, showEmptyHalls, { priorityMode }) : [], [listViewMode, displayed, visibleHalls, showEmptyHalls, priorityMode]);
   const productSummaryStats = useMemo(() => listViewMode === 'products' ? summarizeTaskProductGroups(productSummaryGroups) : undefined, [listViewMode, productSummaryGroups]);
-  const collapsibleBoothIds = useMemo(() => collectCollapsibleGroupIds(listViewMode === 'products'
+  const galleryCards = useMemo(() => listViewMode === 'gallery' ? buildTaskGalleryCards(displayed, { priorityMode }) : [], [listViewMode, displayed, priorityMode]);
+  const collapsibleBoothIds = useMemo(() => listViewMode === 'gallery' ? [] : collectCollapsibleGroupIds(listViewMode === 'products'
     ? collectProductSummaryCollapsibleBoothIds(productSummaryGroups).map(id => ({ id }))
     : isMobile ? buildAdaptiveTaskGroups(displayed, visibleHalls, showEmptyHalls).flatMap(d => d.halls.flatMap(h => h.booths.map(b => ({ id: b.id }))))
       : desktopCollapsibleGroups.map(group => ({ id: group.id }))),
@@ -811,8 +806,8 @@ function ManagementWorkspace({
 
   function handleListViewModeChange(next: TaskManagementListViewMode) {
     if (next === listViewMode) return;
-    const apply = () => { if (next === 'products') clearSelection(); setListViewMode(next); writeTaskListViewMode(getLocalStorage(), next); };
-    if (next === 'products' && renderedEditor === 'batch' && activeEditorDirty) guardSwitch(t('tmProductSummaryTitle'), false, apply);
+    const apply = () => { if (next !== 'tasks') clearSelection(); setListViewMode(next); writeTaskListViewMode(getLocalStorage(), next); };
+    if (next !== 'tasks' && renderedEditor === 'batch' && activeEditorDirty) guardSwitch(t(next === 'products' ? 'tmProductSummaryTitle' : 'tmProdViewGallery'), false, apply);
     else apply();
   }
 
@@ -938,7 +933,8 @@ function ManagementWorkspace({
       </div>}
       <div className="task-management-meta" data-view-mode={listViewMode}>
         <div className="task-management-meta-count" aria-live="polite">
-          {listViewMode === 'products' && productSummaryStats
+          {listViewMode === 'gallery' ? <><strong className="ui-num">{t('tmGallerySummaryBooths', { booths: galleryCards.length })}</strong><span className="ui-num">{t('tmCountSummaryTasks', { count: displayed.length })}</span></>
+            : listViewMode === 'products' && productSummaryStats
             ? <><strong className="ui-num">{t('tmCountSummaryProducts', { products: productSummaryStats.productCount })}</strong><span className="ui-num">{t('tmCountSummaryTasksPieces', { tasks: displayed.length, pieces: productSummaryStats.totalRequested })}</span></>
             : <><strong className="ui-num">{t('tmCountSummaryTasks', { count: displayed.length })}</strong><span className="ui-num">{t('tmCountSummaryEventTotal', { count: tasks.length })}</span></>}
           {commentSearch.loading && <span className="task-management-searching-pill">{t('tmSearchingComments')}</span>}
@@ -948,16 +944,6 @@ function ManagementWorkspace({
           {isMobile && listViewMode === 'tasks' && <label className="tm-select-all"><TaskSelectionCheck checked={!!displayed.length && numberSelectedInFilter === displayed.length}
             indeterminate={numberSelectedInFilter > 0 && numberSelectedInFilter < displayed.length} disabled={!displayed.length}
             onChange={checked => selectTasks(displayed, checked)} />{t('tmSelectAllFiltered')}</label>}
-          {!isMobile && listViewMode === 'tasks' && !!selectedTasks.length && <div className="task-management-selection-bar">
-            <span className="ui-num">{t('tmSelectedCount', { count: selectedTasks.length })}</span>
-            <Button variant="tonal" size="sm" scene="crisp" disabled={!writable || !canMoveSelection}
-              title={moveDisabledTitle}
-              onClick={requestOpenBatch}>
-              <CalendarDays size={14} aria-hidden="true" />{t('tmBatchMoveDay')}
-            </Button>
-            <Button variant="danger" size="sm" disabled={!writable || deleting} onClick={() => requestDelete(selectedTasks)}>{t('tmBatchDelete')}</Button>
-            <Button variant="ghost" size="sm" scene="crisp" onClick={clearSelection}>{t('tmClearSelection')}</Button>
-          </div>}
           {globalCollapse.total > 0 && <button type="button" className="task-management-collapse-toggle"
             aria-pressed={globalCollapse.allCollapsed}
             aria-label={t(globalCollapse.allCollapsed ? 'tmExpandAllAria' : 'tmCollapseAllAria')}
@@ -972,7 +958,10 @@ function ManagementWorkspace({
       </div>
       {notice && <p className="task-management-success" role="status"><Check size={15} aria-hidden="true" />{notice}</p>}
       <div className="task-management-grid">
-        {listViewMode === 'products' ? <TaskProductSummaryView days={productSummaryGroups} scope={scope} priorityMode={priorityMode}
+        {listViewMode === 'gallery' ? <TaskGalleryView cards={galleryCards} scope={scope} priorityMode={priorityMode} isMobile={isMobile}
+          dayLabel={value => dayLabel(value, days, locale)} selected={selected} activeBoothId={activeBoothId} activeTaskId={activeTaskId} review={review}
+          onSelectBooth={requestOpenBooth} onSelectTasks={selectTasks} onConfirmTasks={confirmTasks} empty={emptyList} />
+          : listViewMode === 'products' ? <TaskProductSummaryView days={productSummaryGroups} scope={scope} priorityMode={priorityMode}
           isMobile={isMobile} dayLabel={value => dayLabel(value, days, locale)} lockedDays={lockedDates} activeTaskId={activeTaskId} activeBoothId={activeBoothId}
           collapsed={collapsedGroups} onCollapsedChange={setCollapsedGroups} onSelectTask={requestOpenTask} onSelectBooth={requestOpenBooth}
           onQuickAddBooth={canAdd ? requestOpenEntry : undefined} onAddHall={canAdd ? requestOpenEntry : undefined} empty={emptyList} />
@@ -981,7 +970,7 @@ function ManagementWorkspace({
           review={review} activeTaskId={activeTaskId} activeBoothId={activeBoothId} empty={emptyList}
           onTask={requestOpenTask} onBooth={requestOpenBooth} onAdd={canAdd ? requestOpenEntry : undefined}
           onSelect={selectTasks} onConfirm={confirmTasks}
-          collapsed={collapsedGroups} onCollapsedChange={setCollapsedGroups} /> : <div className="task-management-surface task-management-table-wrap">
+          collapsed={collapsedGroups} onCollapsedChange={setCollapsedGroups} /> : <div className="task-management-list-col"><div className="task-management-surface task-management-table-wrap" data-has-batch={selectedTasks.length > 0 || undefined}>
           <div className="task-management-table-scroll">
             {displayed.length || (showEmptyHalls && visibleHalls.length) ? <table aria-label={t('tmTableAria')} className="task-management-table">
               <thead><tr>
@@ -1032,6 +1021,9 @@ function ManagementWorkspace({
               }} />
             </table> : emptyList}
           </div>
+        </div>
+          {selectedTasks.length > 0 && <TaskBatchBar selectedCount={selectedTasks.length} canMove={writable && canMoveSelection} canDelete={writable} deleting={deleting}
+            scene={viewport.scene} moveDisabledTitle={moveDisabledTitle} onMoveDay={requestOpenBatch} onDelete={() => requestDelete(selectedTasks)} onClear={clearSelection} />}
         </div>}
         {isMobile ? <TaskManagementMobileSheet open={mobileSheetOpen}
           title={mobileSheetTitle(renderedEditor, editingBoothTasks[0]?.row.boothCode)}
