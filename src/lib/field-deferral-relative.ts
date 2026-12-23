@@ -12,6 +12,10 @@ const MINUTE_MS = 60_000;
 export const DEFERRAL_RELATIVE_PRESETS = [10, 15, 20, 30, 45, 60, 90, 120] as const;
 export type DeferralRelativePreset = typeof DEFERRAL_RELATIVE_PRESETS[number];
 
+/** The four chips that fit the compact swipe rail without scrolling. */
+export const DEFERRAL_COMPACT_RELATIVE_PRESETS = [15, 30, 60, 120] as const;
+export type DeferralCompactRelativePreset = typeof DEFERRAL_COMPACT_RELATIVE_PRESETS[number];
+
 export const DEFAULT_RELATIVE_OFFSET_MINUTES = 20;
 
 export type DeferralTimeRange = { min: number; max: number } | null;

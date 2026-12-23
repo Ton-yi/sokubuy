@@ -152,11 +152,6 @@
   padding: 0;
 }
 
-/* The recipient strip owns its horizontal scrolling while choosing a member. */
-.live-field-task__rail[data-mode='defer']:has(.field-deferral-recipient-list) {
-  touch-action: pan-x pan-y;
-}
-
 .live-field-task__slide[data-swipe-direction='left'] .live-field-task__rail {
   inset-inline: auto 0;
 }

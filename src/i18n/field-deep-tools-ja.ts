@@ -144,6 +144,7 @@ export const fieldDeepToolsJa: Record<keyof FieldDeepToolsMessages, string> = {
   timeWheelGroupAria: '後回しの時刻',
   timeWheelHourLabel: '時',
   timeWheelMinuteLabel: '分',
+  deferralModeGroupAria: '時刻の選び方',
   /* ---------------------------------------------- FieldPage & EventFieldPage */
   rehearsalDockAria: '端末内リハーサルの操作',
   rehearsalTabCollapseAria: 'リハーサルの操作を閉じる',
