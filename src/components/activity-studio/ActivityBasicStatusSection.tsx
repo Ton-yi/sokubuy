@@ -1,0 +1,292 @@
+import { useEffect, useRef, useState } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { ExternalLink, Save, Settings2 } from 'lucide-react';
+import { Button, SegmentedControl, SegmentedControlItem } from '../../ui/index.ts';
+import {
+  ACTIVITY_STATUSES,
+  activityStatusTone,
+  isActivityStatus,
+  isManualProtectedStatus,
+  updateEventManagement,
+  type ActivityStatus,
+} from '../../lib/activity-lifecycle.ts';
+import type { EventPriorityMode } from '../../domain/priority.ts';
+import { normalizeEventOfficialUrl, setEventOfficialUrl } from '../../lib/event-official-url.ts';
+import { readEventPreferences, type EventPreferences } from '../../lib/event-preferences.ts';
+import { saveEventPreference } from '../../lib/event-preference-write.ts';
+import { getLocale } from '../../i18n/index.ts';
+import {
+  getWorkspaceTranslator,
+  useWorkspaceMessages,
+  workspaceActivityStatusDesc,
+  workspaceActivityStatusLabel,
+  workspacePriorityModeDesc,
+} from '../../i18n/workspace.ts';
+import { EventPreferenceSwitches } from '../EventPreferenceSwitches.tsx';
+import EventSlugField from '../EventSlugField.tsx';
+import { EventPriorityStyleSelector } from '../PriorityStyleManager.tsx';
+import { LifecycleBar, type ActivitySettingsPanelProps } from './ActivityMgmtTypes.tsx';
+import { PriorityModeLivePreview } from './EventStudioPreviewWidgets.tsx';
+
+export function ActivityBasicStatusSection({ client, userId, teamId, event, disabled, onUpdated, onPartialUpdated, onBusy }: {
+  client: SupabaseClient;
+  userId: string;
+  teamId: string;
+  event: ActivitySettingsPanelProps['event'];
+  disabled: boolean;
+  onUpdated: () => void;
+  onPartialUpdated?: (() => void) | undefined;
+  onBusy: (busy: boolean) => void;
+}) {
+  const { t, locale } = useWorkspaceMessages();
+  const initialStatus: ActivityStatus = isActivityStatus(event.status) ? event.status : (event.storedStatus ?? 'draft');
+  const initialPriorityMode: EventPriorityMode = event.priorityMode ?? 'three_tier';
+  const initialOfficialUrl = event.officialUrl ?? '';
+  const [baseline, setBaseline] = useState({
+    name: event.name,
+    status: initialStatus,
+    priorityMode: initialPriorityMode,
+    officialUrl: initialOfficialUrl,
+  });
+  const [name, setName] = useState(event.name);
+  const [officialUrl, setOfficialUrl] = useState(initialOfficialUrl);
+  const [status, setStatus] = useState<ActivityStatus>(initialStatus);
+  const [priorityMode, setPriorityMode] = useState<EventPriorityMode>(initialPriorityMode);
+  const preserveUrlDraftRef = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const lastEventIdRef = useRef(event.id);
+
+  useEffect(() => {
+    const eventChanged = lastEventIdRef.current !== event.id;
+    lastEventIdRef.current = event.id;
+    setBaseline({
+      name: event.name,
+      status: initialStatus,
+      priorityMode: initialPriorityMode,
+      officialUrl: initialOfficialUrl,
+    });
+    setName(event.name);
+    setStatus(initialStatus);
+    setPriorityMode(initialPriorityMode);
+    if (eventChanged || !preserveUrlDraftRef.current) {
+      setOfficialUrl(initialOfficialUrl);
+      preserveUrlDraftRef.current = false;
+      setError('');
+      setNotice('');
+    }
+  }, [event.id, event.name, initialOfficialUrl, initialStatus, initialPriorityMode]);
+
+  const [preferences, setPreferences] = useState(() => readEventPreferences(event));
+  useEffect(() => {
+    setPreferences(readEventPreferences(event));
+  }, [event.id, event.assignmentEnabled, event.aiBoothNoteEnabled, event.dualDeferralEnabled, event.requireTaskProducts, event.mapBoothHyphenated]);
+
+  async function togglePreference(key: keyof EventPreferences) {
+    if (disabled || saving || !event.canManage) return;
+    const next = !preferences[key];
+    setSaving(true); setError(''); setNotice(''); onBusy(true);
+    try {
+      setPreferences(await saveEventPreference(client, userId, teamId, event.id, key, next));
+      setNotice(getWorkspaceTranslator(getLocale())('mgmtPrefsSaved'));
+      onUpdated();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('rehearsalPrefSaveErr'));
+    } finally {
+      setSaving(false); onBusy(false);
+    }
+  }
+
+  const canManageLifecycle = event.canManageLifecycle ?? event.canManage;
+  const trimmedName = name.trim();
+  const trimmedOfficialUrl = officialUrl.trim();
+  const normalizedOfficialUrl = trimmedOfficialUrl ? normalizeEventOfficialUrl(trimmedOfficialUrl) : null;
+  const officialUrlInvalid = Boolean(trimmedOfficialUrl) && !normalizedOfficialUrl;
+  const nameChanged = trimmedName !== baseline.name.trim();
+  const officialUrlChanged = (normalizedOfficialUrl ?? '') !== baseline.officialUrl.trim();
+  const statusChanged = status !== baseline.status;
+  const priorityChanged = priorityMode !== baseline.priorityMode;
+  const coreChanged = nameChanged || statusChanged || priorityChanged;
+  const hasChanges = coreChanged || officialUrlChanged;
+  const canSave = canManageLifecycle && !disabled && !saving && hasChanges && Boolean(trimmedName) && !officialUrlInvalid;
+  const effectiveStatus = isActivityStatus(event.status) ? event.status : status;
+  const storedStatus = event.storedStatus ?? effectiveStatus;
+  const divergent = storedStatus !== effectiveStatus;
+  const controlsDisabled = disabled || saving || !canManageLifecycle;
+
+  async function save() {
+    if (!canSave) return;
+    setSaving(true); setError(''); setNotice(''); onBusy(true);
+    let savedCore = false;
+    try {
+      if (coreChanged) {
+        await updateEventManagement(client, userId, {
+          teamId, eventId: event.id,
+          ...(nameChanged ? { name: trimmedName } : {}),
+          ...(statusChanged ? { status } : {}),
+          ...(priorityChanged ? { priorityMode } : {}),
+        });
+        savedCore = true;
+        setBaseline(prev => ({ ...prev, name: trimmedName, status, priorityMode }));
+      }
+      if (officialUrlChanged) {
+        await setEventOfficialUrl(client, userId, teamId, event.id, normalizedOfficialUrl);
+        setBaseline(prev => ({ ...prev, officialUrl: normalizedOfficialUrl ?? '' }));
+      }
+      preserveUrlDraftRef.current = false;
+      setNotice(getWorkspaceTranslator(getLocale())('mgmtBasicSaved'));
+      onUpdated();
+    } catch (cause) {
+      const msg = getWorkspaceTranslator(getLocale());
+      const detail = cause instanceof Error ? cause.message : msg('profileSaveErr');
+      if (savedCore) {
+        preserveUrlDraftRef.current = true;
+        setError(msg('mgmtBasicSavedUrlFailed', { detail }));
+        onPartialUpdated?.();
+      } else {
+        setError(detail);
+      }
+    } finally {
+      setSaving(false); onBusy(false);
+    }
+  }
+
+  return (
+    <section className="activity-panel-section activity-basics" aria-labelledby={`${event.id}-basic`}>
+      <div className="activity-panel-section-heading">
+        <h3 id={`${event.id}-basic`}><Settings2 size={16} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 6 }} />{t('mgmtBasicHeading')}</h3>
+        <span className="activity-pill" data-tone={activityStatusTone(effectiveStatus)}>
+          {t('mgmtCurrentStatusPill', { status: workspaceActivityStatusLabel(effectiveStatus, locale) })}
+        </span>
+      </div>
+
+      <div className="activity-basics-top">
+        <div className="activity-panel-field">
+          <label htmlFor={`${event.id}-name`}>{t('actNameLabel')}</label>
+          <input id={`${event.id}-name`} type="text" maxLength={200} required
+            value={name} disabled={controlsDisabled}
+            onChange={ev => setName(ev.currentTarget.value)} />
+        </div>
+        <div className="activity-panel-field">
+          <label htmlFor={`${event.id}-official-url`}>
+            {t('actOfficialUrlLabel')}
+            {normalizedOfficialUrl && (
+              <a href={normalizedOfficialUrl} target="_blank" rel="noopener noreferrer"
+                style={{ marginLeft: 8, fontWeight: 500, fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                <ExternalLink size={12} aria-hidden="true" />{t('mgmtOpenConfirmLink')}
+              </a>
+            )}
+          </label>
+          <input id={`${event.id}-official-url`} type="url" maxLength={1000}
+            placeholder="https://example.com/"
+            value={officialUrl} disabled={controlsDisabled}
+            aria-invalid={officialUrlInvalid || undefined}
+            onChange={ev => setOfficialUrl(ev.currentTarget.value)} />
+          {officialUrlInvalid ? (
+            <p className="activity-panel-alert" role="alert">{t('mgmtUrlInvalidAlert')}</p>
+          ) : (
+            <p className="activity-panel-help">{t('mgmtUrlCardHelp')}</p>
+          )}
+        </div>
+        <div className="activity-panel-field">
+          <span className="activity-panel-label" id={`${event.id}-priority-label`}>{t('actPriorityModeLabel')}</span>
+          <SegmentedControl<EventPriorityMode> scene="crisp" size="sm" value={priorityMode}
+            aria-labelledby={`${event.id}-priority-label`}
+            onValueChange={setPriorityMode} disabled={controlsDisabled}>
+            <SegmentedControlItem value="five_tier">{t('actPriorityFiveTier')}</SegmentedControlItem>
+            <SegmentedControlItem value="three_tier">{t('actPriorityThreeTier')}</SegmentedControlItem>
+            <SegmentedControlItem value="off">{t('actPriorityOff')}</SegmentedControlItem>
+          </SegmentedControl>
+          <p className="activity-panel-help">{workspacePriorityModeDesc(priorityMode, locale)}</p>
+          <PriorityModeLivePreview mode={priorityMode} style={event.priorityDisplayStyle} />
+        </div>
+      </div>
+
+      {hasChanges && (
+        <p className="activity-panel-help" role="status">
+          {t('mgmtUnsavedBasicBanner')}
+        </p>
+      )}
+
+      <EventSlugField
+        client={client}
+        userId={userId}
+        teamId={teamId}
+        eventId={event.id}
+        slug={event.slug}
+        teamSlug={event.teamSlug}
+        disabled={controlsDisabled || hasChanges}
+        onSaved={() => (onPartialUpdated ?? onUpdated)()}
+        onBusyChange={onBusy}
+      />
+
+      {event.canManage && (
+        <EventPriorityStyleSelector
+          client={client}
+          userId={userId}
+          teamId={teamId}
+          eventId={event.id}
+          priorityMode={baseline.priorityMode}
+          value={event.priorityDisplayStyle}
+          disabled={disabled || saving || hasChanges}
+          onUpdated={() => (onPartialUpdated ?? onUpdated)()}
+        />
+      )}
+
+      <EventPreferenceSwitches preferences={preferences} disabled={disabled || saving || !event.canManage}
+        onToggle={key => void togglePreference(key)} />
+
+      <div className="activity-basics-status">
+        <span className="activity-panel-label" id={`${event.id}-status-label`}>{t('mgmtSixStateLabel')}</span>
+        <ul className="activity-status-grid" aria-labelledby={`${event.id}-status-label`}>
+          {ACTIVITY_STATUSES.map(key => {
+            const desc = workspaceActivityStatusDesc(key, locale);
+            return (
+              <li key={key}>
+                <button type="button" aria-pressed={status === key}
+                  title={desc}
+                  disabled={controlsDisabled}
+                  onClick={() => setStatus(key)}>
+                  <strong>{workspaceActivityStatusLabel(key, locale)}</strong>
+                  <small>{desc}</small>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        {divergent && (
+          <p className="activity-panel-help">
+            {t('mgmtDerivedStatusNote', {
+              stored: workspaceActivityStatusLabel(storedStatus, locale),
+              effective: workspaceActivityStatusLabel(effectiveStatus, locale),
+            })}
+          </p>
+        )}
+        {isManualProtectedStatus(status) && (
+          <p className="activity-panel-help">
+            {t('mgmtManualProtectedNote', { status: workspaceActivityStatusLabel(status, locale) })}
+          </p>
+        )}
+        {(event.effectiveStartsAt || event.effectiveEndsAt) && (
+          <LifecycleBar
+            startLabel={t('actScheduleStartShort')} endLabel={t('actScheduleEndShort')}
+            startsAt={event.effectiveStartsAt} endsAt={event.effectiveEndsAt}
+            startCaption={t('mgmtAutoActiveShort')} endCaption={t('mgmtAutoClosedShort')}
+            note={t('mgmtLifecycleFullNote')} />
+        )}
+      </div>
+
+      {error && <p className="activity-panel-alert" role="alert">{error}</p>}
+      {notice && <p className="activity-panel-help" role="status">{notice}</p>}
+
+      <div className="activity-action-bar">
+        <Button variant="primary" size="sm" scene="crisp" loading={saving}
+          disabled={!canSave}
+          onClick={() => void save()}>
+          <Save size={13} aria-hidden="true" />{t('mgmtSaveBasicBtn')}
+        </Button>
+      </div>
+    </section>
+  );
+}

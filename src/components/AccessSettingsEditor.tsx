@@ -29,6 +29,7 @@ import { Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
 import {
   ClearInputButton, currentSiteUrl, InputShell, PassphraseByteBadge, PassphraseMeter, useCopyFeedback,
 } from './access-passphrase-controls.tsx';
+import { PassphraseMatrixFlashBadge } from './activity-studio/EventStudioPreviewWidgets.tsx';
 
 export type SettingsEditorProps = {
   client: SupabaseClient;
@@ -122,6 +123,7 @@ export function AccessSettingsEditor({
   const [legacyMode, setLegacyMode] = useState(false);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false);
   const [error, setError] = useState(''), [message, setMessage] = useState(''), [reload, setReload] = useState(0);
+  const [flashKeys, setFlashKeys] = useState<Partial<Record<JoinRole, number>>>({});
   const running = useRef(false), generation = useRef(0), controller = useRef<AbortController | null>(null);
   const callbacks = useRef({ onBusyChange, onDraftChange, onSaved });
   callbacks.current = { onBusyChange, onDraftChange, onSaved };
@@ -404,6 +406,40 @@ export function AccessSettingsEditor({
       </SegmentedControl>
       <p className="access-muted">{workspacePassphraseRoleDesc(scope, activeRole, locale)}</p>
     </div>
+
+    {!loading && Object.keys(slots).length > 0 && (
+      <div className="esu-pass-matrix" role="group" aria-label={t('accessRoleSwitcherLabel')}>
+        {TEAM_EVENT_ROLES.map(role => {
+          const roleSlot = latestSlots[role] ?? slots[role];
+          const roleDraft = drafts[role];
+          const roleDirty = slotChanged(slots[role], roleDraft);
+          const liveCode = roleSlot?.enabled ? roleSlot.passphrase ?? '' : '';
+          const displayCode = roleDraft?.passphrase?.trim() ? roleDraft.passphrase : liveCode;
+          return (
+            <PassphraseMatrixFlashBadge
+              key={role}
+              code={displayCode}
+              flashKey={flashKeys[role] ?? 0}
+              roleLabel={workspacePassphraseRoleLabel(role, locale)}
+              copied={copiedKey === `matrix:${role}`}
+              disabled={disabled || busy || !slots[role]}
+              onRoll={() => {
+                const nextCode = generateReadablePassphrase();
+                setActiveRole(role);
+                setDrafts(current => ({
+                  ...current,
+                  [role]: { enabled: true, passphrase: nextCode },
+                }));
+                setFlashKeys(current => ({ ...current, [role]: (current[role] ?? 0) + 1 }));
+                setError('');
+                setMessage('');
+              }}
+              onCopy={liveCode && !roleDirty ? () => { void copy(`matrix:${role}`, liveCode); } : undefined}
+            />
+          );
+        })}
+      </div>
+    )}
 
     {loading ? <p className="access-muted" role="status">{t('accessLoadingSettings')}</p> : <form onSubmit={save}>
       <label className="access-switch-row">

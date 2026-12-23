@@ -1,4 +1,4 @@
-import { useId, useMemo } from 'react';
+import { Fragment, useId, useMemo, type KeyboardEvent } from 'react';
 import { CalendarDays, Check, ChevronRight, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import type { CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
 import type { HallRow } from '../../lib/event-maps.ts';
@@ -91,11 +91,20 @@ export default function MapApplyPreferencesPanel({
 
       <div className="map-apply-prefs-field">
         <span className="map-apply-prefs-label">{t('applyPrefsSeparatorLabel')}</span>
-        <div className="map-apply-sep-group" role="radiogroup" aria-label={t('applyPrefsSeparatorLabel')}>
+        <div className="map-apply-sep-group" role="radiogroup" aria-label={t('applyPrefsSeparatorLabel')}
+          onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
+            if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+            event.preventDefault();
+            const next = !uniformHyphenated;
+            onUniformHyphenatedChange(next);
+            const radios = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+            radios[next ? 0 : 1]?.focus();
+          }}>
           <button
             type="button"
             role="radio"
             aria-checked={uniformHyphenated}
+            tabIndex={uniformHyphenated ? 0 : -1}
             className="map-apply-sep-option"
             data-selected={uniformHyphenated || undefined}
             onClick={() => onUniformHyphenatedChange(true)}
@@ -110,6 +119,7 @@ export default function MapApplyPreferencesPanel({
             type="button"
             role="radio"
             aria-checked={!uniformHyphenated}
+            tabIndex={!uniformHyphenated ? 0 : -1}
             className="map-apply-sep-option"
             data-selected={!uniformHyphenated || undefined}
             onClick={() => onUniformHyphenatedChange(false)}
@@ -122,11 +132,14 @@ export default function MapApplyPreferencesPanel({
           </button>
         </div>
         <div className="map-apply-sep-preview" role="group" aria-label={t('applyPrefsPreview')} aria-live="polite">
-          {samples.map(sample => <code key={sample.full}>
-            {sample.prefixAndBlock}
-            {sample.separator && <span className="map-apply-sep-token">{sample.separator}</span>}
-            {sample.numberAndSuffix}
-          </code>)}
+          {/* Only the samples remount: the wrapper is the live region and has to stay in place */}
+          <Fragment key={uniformHyphenated ? 'hyphen' : 'compact'}>
+            {samples.map(sample => <code key={sample.full} data-flash={uniformHyphenated ? 'hyphen' : 'compact'}>
+              {sample.prefixAndBlock}
+              {sample.separator && <span className="map-apply-sep-token">{sample.separator}</span>}
+              {sample.numberAndSuffix}
+            </code>)}
+          </Fragment>
         </div>
         <small className="map-apply-prefs-hint">
           {t('applyPrefsSeparatorHint')}
