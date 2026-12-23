@@ -6,7 +6,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer, type ViteDevServer } from 'vite';
 import { defaultFieldPreferences, parseFieldPreferences } from '../src/lib/field-preferences.ts';
 import { defaultFieldRouteArrowStyle } from '../src/lib/field-route-arrow-style.ts';
-import { deferralTimeWindow, fieldTokyoTimestamp } from '../src/lib/field-deferrals.ts';
 import { GLOSSARY_LANGUAGES, type GlossaryLanguageMeta } from '../src/i18n/glossary.ts';
 
 const root = new URL('../', import.meta.url);
@@ -255,129 +254,32 @@ test('TranslationGlossaryPage puts current UI locale first in both .glossary-lan
 });
 
 /* ============================================================================
- * 3. Field deferral relative (default) <-> absolute dual mode & preferences
+ * 3. Field deferral absolute-time-only picker & legacy storage compatibility
  * ============================================================================ */
 
-test('FieldPreferencesValue.deferral.timeInputMode defaults to relative and losslessly backfills legacy storage', () => {
+test('FieldPreferencesValue.deferral omits timeInputMode and safely ignores legacy stored values', () => {
   const defaults = defaultFieldPreferences();
-  assert.equal(Reflect.get(defaults.deferral, 'timeInputMode'), 'relative');
+  assert.equal('timeInputMode' in defaults.deferral, false, 'deferral preferences must no longer carry timeInputMode');
 
-  const legacyV3 = parseFieldPreferences({ deferral: { enabled: true, timeStep: 15 } }, 3);
-  assert.equal(Reflect.get(legacyV3.deferral, 'timeInputMode'), 'relative');
+  const legacyRelative = parseFieldPreferences({ deferral: { enabled: true, timeStep: 15, timeInputMode: 'relative' } }, 3);
+  assert.equal('timeInputMode' in legacyRelative.deferral, false);
+  assert.equal(legacyRelative.deferral.timeStep, 15);
+  assert.equal(legacyRelative.deferral.enabled, true);
 
   const legacyV1 = parseFieldPreferences({ deferral: { enabled: true } }, 1);
-  assert.equal(Reflect.get(legacyV1.deferral, 'timeInputMode'), 'relative');
-
-  const malformed = parseFieldPreferences({ deferral: { enabled: true, timeInputMode: 'invalid' } }, 3);
-  assert.equal(Reflect.get(malformed.deferral, 'timeInputMode'), 'relative');
-
-  const explicitAbs = parseFieldPreferences({ deferral: { enabled: true, timeInputMode: 'absolute' } }, 3);
-  assert.equal(Reflect.get(explicitAbs.deferral, 'timeInputMode'), 'absolute');
+  assert.equal('timeInputMode' in legacyV1.deferral, false);
 });
 
-test('Relative deferral time helper computes smart base max(now, range.min), aligns to step, clamps to window, and steps accurately', async () => {
-  const relMod = await server.ssrLoadModule('/src/lib/field-deferral-relative.ts');
-  assert.deepEqual([...relMod.DEFERRAL_RELATIVE_PRESETS], [10, 15, 20, 30, 45, 60, 90, 120]);
-
-  const day = '2026-12-30';
-  // Event 10:00..16:00 JST -> deferralTimeWindow shifts to [11:00, 17:00] JST
-  const range = deferralTimeWindow('2026-12-30T10:00:00+09:00', '2026-12-30T16:00:00+09:00', day);
-  assert.ok(range);
-
-  // Case 1: Before window min (09:30 JST) -> smart base is range.min (11:00 JST), +20m => 11:20
-  const beforeStart = relMod.resolveRelativeDeferralTime({
-    day,
-    nowMs: fieldTokyoTimestamp(day, '09:30'),
-    offsetMinutes: 20,
-    range,
-    step: 10,
-    useActivityDayWindow: true,
-  });
-  assert.equal(beforeStart.time, '11:20');
-  assert.equal(beforeStart.clamped, false);
-
-  // Case 2: Inside window (11:25 JST), step=5, +20m => 11:45
-  const inWindow = relMod.resolveRelativeDeferralTime({
-    day,
-    nowMs: fieldTokyoTimestamp(day, '11:25'),
-    offsetMinutes: 20,
-    range,
-    step: 5,
-    useActivityDayWindow: true,
-  });
-  assert.equal(inWindow.time, '11:45');
-  assert.equal(inWindow.clamped, false);
-
-  // Case 3: Unaligned current minute (11:23 JST), step=10, +20m (11:43) aligns up to 11:50
-  const alignedUp = relMod.resolveRelativeDeferralTime({
-    day,
-    nowMs: fieldTokyoTimestamp(day, '11:23'),
-    offsetMinutes: 20,
-    range,
-    step: 10,
-    useActivityDayWindow: true,
-  });
-  assert.equal(alignedUp.time, '11:50');
-
-  // Case 4: Exceeds window max (16:30 + 60m = 17:30 > 17:00) -> clamps to 17:00
-  const clampedMax = relMod.resolveRelativeDeferralTime({
-    day,
-    nowMs: fieldTokyoTimestamp(day, '16:30'),
-    offsetMinutes: 60,
-    range,
-    step: 10,
-    useActivityDayWindow: true,
-  });
-  assert.equal(clampedMax.time, '17:00');
-  assert.equal(clampedMax.clamped, true);
-
-  // Case 5: No event window (range=null) on another day uses Tokyo clock mapped onto day (even with useActivityDayWindow=true)
-  const noRange = relMod.resolveRelativeDeferralTime({
-    day: '2026-12-30',
-    nowMs: fieldTokyoTimestamp('2026-12-23', '11:20'),
-    offsetMinutes: 30,
-    range: null,
-    step: 5,
-    useActivityDayWindow: true,
-  });
-  assert.equal(noRange.time, '11:50');
-
-  // Case 5b: Same-day late evening 23:59:30 stays on same day (exclusive nextMidnight bound)
-  const lateSec = fieldTokyoTimestamp('2026-12-30', '23:59') + 30_000;
-  assert.equal(relMod.resolveRelativeBaseTimestamp('2026-12-30', lateSec, null, true), lateSec);
-
-  // Case 6: Stepper +/- moves by step and clamps cleanly
-  const steppedUp = relMod.stepDeferralClock({
-    day,
-    currentTime: '11:45',
-    deltaSteps: 1,
-    range,
-    step: 5,
-    useActivityDayWindow: true,
-  });
-  assert.equal(steppedUp, '11:50');
-  const steppedAtFloor = relMod.stepDeferralClock({
-    day,
-    currentTime: '11:00',
-    deltaSteps: -1,
-    range,
-    step: 10,
-    useActivityDayWindow: true,
-  });
-  assert.equal(steppedAtFloor, '11:00');
-});
-
-test('DeferralSubpage renders trilingual timeInputMode preference and FieldDeferral supports relative (default) & absolute modes', async () => {
+test('DeferralSubpage and FieldDeferral render absolute-time wheel only across zh-CN/ja/en', async () => {
   const i18n = await server.ssrLoadModule('/src/i18n/index.ts');
   const { DeferralSubpage } = await server.ssrLoadModule('/src/components/FieldSettingsExtraSubpages.tsx');
   const { default: FieldDeferral } = await server.ssrLoadModule('/src/components/FieldDeferral.tsx');
   const fieldPurchasesSrc = readSource('src/components/live-field/fieldPurchases.tsx');
 
-  assert.match(fieldPurchasesSrc, /timeInputMode=\{settings\.timeInputMode\}/, 'fieldPurchases.tsx must wire settings.timeInputMode into FieldDeferral');
+  assert.doesNotMatch(fieldPurchasesSrc, /timeInputMode/, 'fieldPurchases.tsx must not pass removed timeInputMode prop');
   assert.ok(countLines('src/components/live-field/fieldPurchases.tsx') <= 500);
 
   const day = '2026-12-30';
-  const nowMs = fieldTokyoTimestamp(day, '11:25');
   const baseProps = {
     draftScope: 'test-v061',
     eventDay: day,
@@ -388,7 +290,6 @@ test('DeferralSubpage renders trilingual timeInputMode preference and FieldDefer
     step: 5 as const,
     leadMinutes: 5,
     messageTemplate: 'test',
-    nowMs,
     onSave() {},
   };
 
@@ -400,59 +301,27 @@ test('DeferralSubpage renders trilingual timeInputMode preference and FieldDefer
         onChange() {},
       }));
       assert.equal(subHtml.includes('undefined'), false);
-      if (locale === 'zh-CN') {
-        assert.ok(subHtml.includes('时间选择方式') && subHtml.includes('相对时间') && subHtml.includes('绝对时间'));
-      } else if (locale === 'ja') {
-        assert.ok(subHtml.includes('相対') && subHtml.includes('絶対'));
-      } else {
-        assert.ok(subHtml.includes('Relative') && subHtml.includes('Exact'));
-      }
+      assert.equal(subHtml.includes('相对时间'), false);
+      assert.equal(subHtml.includes('相対時間'), false);
 
-      // Relative mode (default) renders quick chips, stepper, Tokyo preview time, and mode switch
-      const relHtml = renderToStaticMarkup(createElement(FieldDeferral, { ...baseProps, timeInputMode: 'relative' }));
-      assert.ok(relHtml.includes('+10m') && relHtml.includes('+20m') && relHtml.includes('+1h') && relHtml.includes('+2h'));
-      assert.ok(relHtml.includes('→ 11:45'), `relative deferral (${locale}) expected converted Tokyo time → 11:45`);
-      assert.match(relHtml, /field-deferral-confirm/);
-      assert.equal(relHtml.includes('field-time-wheels'), false, 'relative mode should not mount absolute time wheel');
+      // Expanded absolute wheel mode
+      const expandedHtml = renderToStaticMarkup(createElement(FieldDeferral, baseProps));
+      assert.ok(expandedHtml.includes('field-time-wheels'), `expanded deferral (${locale}) must render FieldTimeWheel`);
+      assert.match(expandedHtml, /field-deferral-confirm/);
+      assert.equal(expandedHtml.includes('field-deferral-relative'), false);
+      assert.equal(expandedHtml.includes('field-deferral-mode-segmented'), false);
 
-      // Compact swipe rail relative mode with dual buttons
+      // Compact swipe rail absolute wheel mode with dual buttons
       const compactDualHtml = renderToStaticMarkup(createElement(FieldDeferral, {
         ...baseProps,
         compact: true,
         dualDeferralEnabled: true,
-        timeInputMode: 'relative',
       }));
       const dualButtons = compactDualHtml.match(/<button\b[^>]*class="field-deferral-confirm"[^>]*>[\s\S]*?<\/button>/g) ?? [];
-      assert.equal(dualButtons.length, 2, 'compact dual relative mode must keep 2 confirm buttons');
-      assert.ok(compactDualHtml.includes('+20m'));
-
-      // Absolute mode preserves FieldTimeWheel
-      const absHtml = renderToStaticMarkup(createElement(FieldDeferral, { ...baseProps, timeInputMode: 'absolute' }));
-      assert.ok(absHtml.includes('field-time-wheels'), 'absolute mode must render FieldTimeWheel');
-      assert.match(absHtml, /field-deferral-confirm/);
+      assert.equal(dualButtons.length, 2, 'compact dual mode must keep 2 confirm buttons');
+      assert.ok(compactDualHtml.includes('field-time-wheels'), `compact dual (${locale}) must render FieldTimeWheel`);
+      assert.equal(compactDualHtml.includes('field-deferral-preset'), false);
     }
-
-    // P2-4 regression: before event window opens (10:05 vs 11:00 min -> 11:20 target), countdown shows actual 1h 15m from now
-    i18n.setLocale('zh-CN');
-    const preWindowZh = renderToStaticMarkup(createElement(FieldDeferral, {
-      ...baseProps,
-      nowMs: fieldTokyoTimestamp(day, '10:05'),
-      timeInputMode: 'relative',
-    }));
-    assert.ok(preWindowZh.includes('→ 11:20'), 'pre-window default target must anchor to range.min + 20m (11:20)');
-    assert.ok(preWindowZh.includes('1 小时 15 分钟后'), 'pre-window countdown must reflect actual delta from now (1h 15m), not 20m');
-
-    i18n.setLocale('en');
-    const preWindowEn = renderToStaticMarkup(createElement(FieldDeferral, {
-      ...baseProps,
-      nowMs: fieldTokyoTimestamp(day, '10:05'),
-      timeInputMode: 'relative',
-    }));
-    assert.ok(preWindowEn.includes('in 1h 15m'), 'pre-window English countdown must reflect actual delta from now (in 1h 15m)');
-
-    // P2-5 regression: narrow-viewport compact dual protection exists in CSS
-    const deferralCss = readSource('src/components/field-deferral.css');
-    assert.match(deferralCss, /@media\s*\(\s*max-width:\s*380px\s*\)[\s\S]*?\.field-deferral-target[\s\S]*?\.field-deferral-confirm\[data-dual\]/);
   } finally {
     i18n.setLocale('zh-CN');
   }

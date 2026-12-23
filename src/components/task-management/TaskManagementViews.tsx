@@ -154,15 +154,15 @@ export function AssignmentEditor({ scope, task, members, writable, onSaved, onRe
   </form>;
 }
 
-export function TaskSelectionCheck({ checked, indeterminate, disabled, onChange }: {
-  checked: boolean; indeterminate: boolean; disabled?: boolean; onChange: (checked: boolean) => void;
+export function TaskSelectionCheck({ checked, indeterminate, disabled, label, onChange }: {
+  checked: boolean; indeterminate: boolean; disabled?: boolean; label?: string; onChange: (checked: boolean) => void;
 }) {
   const { t } = useTasksMessages();
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (input.current) input.current.indeterminate = indeterminate;
   }, [indeterminate]);
-  return <input type="checkbox" ref={input} aria-label={t('tmvSelectFilteredAria')} checked={checked} disabled={disabled}
+  return <input type="checkbox" ref={input} aria-label={label ?? t('tmvSelectFilteredAria')} checked={checked} disabled={disabled}
     onChange={event => onChange(event.currentTarget.checked)} />;
 }
 
@@ -179,6 +179,7 @@ export function DetailHeader({ task, days, review, boothTasks, onConfirm, onOpen
   const taskStatus = managedTaskStatus(task);
   const allConfirmed = boothTasks.every(item => isTaskManagementConfirmed(review, item.state));
   const boothInfoUrl = resolveBoothInfoUrl(row);
+  const place = [row.venueName, row.hallName].filter(Boolean).join(' · ');
   return <header className="task-management-detail-heading">
     <div className="task-management-detail-lead">
       <div className="task-management-detail-badges">
@@ -189,6 +190,10 @@ export function DetailHeader({ task, days, review, boothTasks, onConfirm, onOpen
           <ChevronRight size={13} aria-hidden="true" />
         </button>
         <span className="task-management-status" data-status={taskStatus}>{locale === 'zh-CN' ? statusLabels[taskStatus] : tasksPurchaseStatusLabel(taskStatus, locale)}</span>
+        <span className="task-management-detail-sum ui-num">
+          {row.referenceUnitPriceMinor != null && <span>{yen.format(row.referenceUnitPriceMinor)}</span>}
+          <small>× {row.quantityRequested}</small>
+        </span>
       </div>
       <h2>{row.itemName}</h2>
       {boothInfoUrl ? <div className="task-management-detail-circle-row">
@@ -208,12 +213,16 @@ export function DetailHeader({ task, days, review, boothTasks, onConfirm, onOpen
         </a>
         <BoothInfoUrlPopover readOnly value={boothInfoUrl} align="start" />
       </div> : row.boothName && <p className="task-management-circle-name">{row.boothName}</p>}
-      <p className="task-management-detail-location ui-num">{dayLabel(row.eventDay, days, locale)} · {row.venueName} · {row.hallName}</p>
+      <p className="task-management-detail-location ui-num">
+        <span className="task-management-detail-day">{dayLabel(row.eventDay, days, locale)}</span>
+        {place && <span className="task-management-detail-place"> · {place}</span>}
+      </p>
     </div>
     {review && boothTasks.length > 1 && <Button variant={allConfirmed ? 'tonal' : 'secondary'} size="sm" scene="crisp"
-      onClick={() => onConfirm(boothTasks, !allConfirmed)}>
+      className="task-management-detail-confirm" onClick={() => onConfirm(boothTasks, !allConfirmed)}>
       {allConfirmed ? <CheckCheck size={14} aria-hidden="true" /> : <ClipboardCheck size={14} aria-hidden="true" />}
-      <span>{t(allConfirmed ? 'tmvUnconfirmBooth' : 'tmvConfirmBooth')} · <span className="ui-num">{boothTasks.length}</span> {t('commonItemsUnit')}</span>
+      <span>{t(allConfirmed ? 'tmvUnconfirmBooth' : 'tmvConfirmBooth')}</span>
+      <span className="task-management-detail-confirm-count ui-num">{boothTasks.length} {t('commonItemsUnit')}</span>
     </Button>}
   </header>;
 }
@@ -244,10 +253,10 @@ export function TaskReviewSummary({
         confirmed={review ? confirmed : undefined} total={taskCount} /> : <dl className="task-management-kpi-grid" aria-label={t('tmvOverviewAria')}>
         <div className="task-management-kpi-card">
           <dt><span>{t('tmvPurchaseProgress')}</span><span className="ui-num">{progressPercent}%</span></dt>
-          <dd className="ui-num"><strong>{summary.recorded}</strong><span>/ {summary.total} {t('commonItemsUnit')}</span></dd>
-          <div className="task-management-kpi-bar" aria-hidden="true">
-            <span style={{ width: `${progressPercent}%` }} />
-          </div>
+          <dd className="ui-num">
+            <strong>{summary.recorded}</strong><span>/ {summary.total} {t('commonItemsUnit')}</span>
+            <div className="task-management-kpi-bar min-w-8 flex-1 self-center" aria-hidden="true"><span style={{ width: `${progressPercent}%` }} /></div>
+          </dd>
           <small className="ui-num">{t('tmvProgressBreakdown', { purchased: summary.purchased, partial: summary.partial, pending: summary.pending })}</small>
         </div>
         <div className="task-management-kpi-card">
@@ -263,11 +272,11 @@ export function TaskReviewSummary({
         {(review || assignmentEnabled) && <div className="task-management-kpi-card">
           <dt><span>{t(review ? 'tmvPersonalReview' : 'tmvAssignStatus')}</span><span>{t(review ? 'tmvLocalProgress' : 'tmvWorkloadOverview')}</span></dt>
           {review ? <>
-            <dd className="ui-num"><strong>{confirmed}</strong><span>/ {taskCount} {t('commonItemsUnit')}</span></dd>
-            <div className="task-management-kpi-bar" aria-hidden="true">
-              <span style={{ width: `${reviewPercent}%` }} />
-            </div>
-            <small>{confirmed === taskCount && taskCount ? t('tmvAllReviewed') : t('tmvRemainingUnconfirmed', { count: Math.max(0, taskCount - confirmed) })}</small>
+            <dd className="ui-num">
+              <strong>{confirmed}</strong><span>/ {taskCount} {t('commonItemsUnit')}</span>
+              <div className="task-management-kpi-bar min-w-8 flex-1 self-center" aria-hidden="true"><span style={{ width: `${reviewPercent}%` }} /></div>
+            </dd>
+            <small className="ui-num">{confirmed === taskCount && taskCount ? t('tmvAllReviewed') : t('tmvRemainingUnconfirmed', { count: Math.max(0, taskCount - confirmed) })}</small>
           </> : <>
             <dd className="ui-num" data-warn={summary.unassigned > 0 || undefined}>
               <strong>{summary.unassigned}</strong><span>{t('tmvUnassignedCount', { count: '' }).trim()}</span>

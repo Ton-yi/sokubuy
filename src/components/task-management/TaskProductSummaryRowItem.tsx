@@ -1,5 +1,5 @@
 import { useState, type MouseEvent } from 'react';
-import { ImageOff } from 'lucide-react';
+import { GalleryVertical, ImageOff, Rows3, Tag } from 'lucide-react';
 import {
   resolvePriorityDisplayTier,
   type DemandPriority,
@@ -9,6 +9,7 @@ import { fieldMediaLocalUrl } from '../../lib/field-image-gallery.ts';
 import type { FieldImageResource } from '../../lib/field-image-bytes.ts';
 import { usePriorityDisplayStyle } from '../../lib/priority-display-style.ts';
 import type { TaskManagementScope } from '../../lib/task-management.ts';
+import { customerAvatarTone } from '../../lib/task-management-booth-summary.ts';
 import {
   formatProductProgressLabel,
   formatProductReferencePriceDisplay,
@@ -37,8 +38,9 @@ export function TaskListViewModeToggle({ value, onChange, isMobile, scene }: {
         fullWidth={isMobile} aria-label={t('tmProdViewSwitchAria')} value={value} onValueChange={onChange}
         size="sm" scene={scene} className="task-management-view-toggle"
       >
-        <SegmentedControlItem value="tasks">{t('tmProdViewByTask')}</SegmentedControlItem>
-        <SegmentedControlItem value="products">{t('tmProdViewByProduct')}</SegmentedControlItem>
+        <SegmentedControlItem value="tasks"><Rows3 size={14} aria-hidden="true" /><span>{t('tmProdViewByTask')}</span></SegmentedControlItem>
+        <SegmentedControlItem value="products"><Tag size={14} aria-hidden="true" /><span>{t('tmProdViewByProduct')}</span></SegmentedControlItem>
+        <SegmentedControlItem value="gallery"><GalleryVertical size={14} aria-hidden="true" /><span>{t('tmProdViewGallery')}</span></SegmentedControlItem>
       </SegmentedControl>
     </div>
   );
@@ -130,12 +132,15 @@ function CustomerAllocationPills({
   unitLabel,
   priorityMode,
   activeTaskId,
+  colored,
   onSelectTask,
 }: {
   allocations: readonly TaskProductAllocation[];
   unitLabel: string;
   priorityMode: EventPriorityMode;
   activeTaskId?: string;
+  /** Desktop cards give each client the same colour as the avatars in the task list. */
+  colored: boolean;
   onSelectTask: (taskId: string) => void;
 }) {
   const { locale, t } = useTasksMessages();
@@ -169,6 +174,7 @@ function CustomerAllocationPills({
             data-status={allocation.status}
             data-current={isCurrent || undefined}
             aria-current={isCurrent ? 'true' : undefined}
+            data-runner-tone={colored ? customerAvatarTone(allocation.customerName) : undefined}
             title={tooltip}
             onClick={(event: MouseEvent<HTMLButtonElement>) => {
               event.stopPropagation();
@@ -262,6 +268,7 @@ export function TaskProductSummaryRowItem({
       unitLabel={product.unitLabel}
       priorityMode={priorityMode}
       activeTaskId={activeTaskId}
+      colored={!isMobile}
       onSelectTask={onSelectTask}
     />
   );
@@ -290,7 +297,7 @@ export function TaskProductSummaryRowItem({
   }
 
   return (
-    <tr
+    <li
       className="tm-product-row"
       data-has-active={hasActiveTask || undefined}
       onClick={event => {
@@ -298,26 +305,26 @@ export function TaskProductSummaryRowItem({
         if (primaryTaskId) onSelectTask(primaryTaskId);
       }}
     >
-      <td className="tm-product-cell-main">
-        <div className="tm-product-main-wrap">
-          <ProductThumbnail product={product} scope={scope} onPreview={onPreviewImages} />
-          <div className="tm-product-main-body">
-            {titleNode}
-            {pillsNode}
-          </div>
+      <div className="tm-product-main-wrap">
+        <ProductThumbnail product={product} scope={scope} onPreview={onPreviewImages} />
+        <div className="tm-product-main-body">
+          {titleNode}
+          {pillsNode}
         </div>
-      </td>
-      <td className="tm-product-cell-price">
+      </div>
+      <div className="tm-product-cell-price">
+        <span className="task-management-sr">{t('tmProdColRefPrice')}</span>
         <span className="tm-product-price ui-mono" data-tone={priceDisplay.tone} title={priceDisplay.hint}>
           {priceDisplay.label}
         </span>
         {priceDisplay.hint && <small className="tm-product-price-hint">{priceDisplay.hint}</small>}
-      </td>
-      <td className="tm-product-cell-progress">
+      </div>
+      <div className="tm-product-cell-progress">
+        <span className="task-management-sr">{t('tmProdColDemandProgress')}</span>
         <span className="tm-product-progress ui-num" data-status={product.progressStatus}>
           {progressLabel}
         </span>
-      </td>
-    </tr>
+      </div>
+    </li>
   );
 }

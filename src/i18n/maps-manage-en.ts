@@ -5,6 +5,26 @@
 import type { MapsManageMessages } from './maps-manage-zh.ts';
 
 export const mapsManageEn: Record<keyof MapsManageMessages, string> = {
+  matrixTitle: 'Maps by hall and day',
+  matrixOpenSlots: 'Open slots · {count}',
+  matrixOverrides: 'Day overrides · {count}',
+  matrixShared: 'Shared map',
+  matrixNoShared: 'No shared map',
+  matrixUniversal: 'Shared',
+  matrixOverride: 'Day override',
+  matrixDraft: 'Draft',
+  matrixEmpty: 'No map',
+  matrixClosed: 'Closed',
+  matrixVersion: '{name} · v{version}',
+  mgmtTeamBrand: 'ソクバイ · {teamName}',
+  dropTemplateTitle: 'Drop a map template here or click to browse',
+  dropTemplateOver: 'Release to import the template',
+  dropTemplateFormats: 'Accepts .zip and .json files',
+  dropTemplateParsing: 'Reading template…',
+  dropTemplateInspect: 'Checking the map and background image…',
+  dropTemplateRejected: 'Unsupported file type',
+  dropTemplateRetry: 'Choose a .zip or .json file to try again',
+
   /* ------------------------------------------------------------ ImageUpload */
   uploadDropLabel: 'Drop images here, or click to upload',
   uploadPastePlaceholder: 'Click here, then paste an image',

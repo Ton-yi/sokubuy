@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { FilterX, Search, X } from 'lucide-react';
+import { CalendarDays, ChevronDown, FilterX, Search, X } from 'lucide-react';
 import { isDemandPriority, resolvePriorityLabel, type DemandPriority, type ResolvedPriorityDisplayStyle } from '../../domain/priority.ts';
 import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../../lib/booth-product-catalog.ts';
 import { loadEventDayRoster } from '../../lib/event-day-access.ts';
@@ -81,6 +81,7 @@ export function useTaskListFilters({
   const [priorities, setPriorities] = useState<DemandPriority[]>([]);
   const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('all');
 
+  const dayFilterId = useId();
   const hallFilterId = useId();
   const statusFilterId = useId();
   const priorityFilterId = useId();
@@ -253,7 +254,14 @@ export function useTaskListFilters({
     setReviewFilter('all');
   }
 
-  const searchControl = <label className="task-management-filter-search">{t('tmFiltSearchLabel')}
+  // The mobile sheet shows a label above each field; the desktop bar is a single row, so its labels are for screen readers only.
+  const fieldLabel = (text: string, htmlFor: string) => (
+    isMobile
+      ? <label className="tm-filter-field-label" htmlFor={htmlFor}>{text}</label>
+      : <label className="task-management-sr" htmlFor={htmlFor}>{text}</label>
+  );
+  const searchControl = <label className="task-management-filter-search">
+    <span className="task-management-sr">{t('tmFiltSearchLabel')}</span>
     <span className="task-management-search">
       <Search size={15} aria-hidden="true" />
       <input type="search" value={query} placeholder={t('tmFiltSearchPlaceholder')} onChange={event => setQuery(event.target.value)} />
@@ -263,14 +271,21 @@ export function useTaskListFilters({
     </span>
   </label>;
   const locationFilters = <>
-    {showDayFilter && <label>{t('tmFiltEventDayLabel')}<select value={day} onChange={event => setDay(event.target.value)}>
-      <option value="">{t('tmFiltAllDays')}</option>
-      {days.map(item => <option key={item} value={item}>{dayLabel(item, days, locale)}</option>)}
-      {day && day !== noDay && !days.includes(day) && <option value={day}>{dayLabel(day, days, locale)}</option>}
-      {(hasUndatedDay || day === noDay) && <option value={noDay}>{t('commonUnspecifiedDay')}</option>}
-    </select></label>}
+    {showDayFilter && <div className="task-management-filter-field task-management-filter-day" data-active={Boolean(day) || undefined}>
+      {fieldLabel(t('tmFiltEventDayLabel'), dayFilterId)}
+      <span className="task-management-day-select">
+        <CalendarDays size={14} aria-hidden="true" className="task-management-day-icon" />
+        <select id={dayFilterId} value={day} onChange={event => setDay(event.target.value)}>
+          <option value="">{t('tmFiltAllDays')}</option>
+          {days.map(item => <option key={item} value={item}>{dayLabel(item, days, locale)}</option>)}
+          {day && day !== noDay && !days.includes(day) && <option value={day}>{dayLabel(day, days, locale)}</option>}
+          {(hasUndatedDay || day === noDay) && <option value={noDay}>{t('commonUnspecifiedDay')}</option>}
+        </select>
+        <ChevronDown size={13} aria-hidden="true" className="task-management-day-chevron" />
+      </span>
+    </div>}
     {showHallFilter && <div className="task-management-filter-field">
-      <label htmlFor={hallFilterId}>{t('tmFiltVenueHallLabel')}</label>
+      {fieldLabel(t('tmFiltVenueHallLabel'), hallFilterId)}
       <FilterPopoverSelect
         id={hallFilterId}
         multiple
@@ -291,7 +306,7 @@ export function useTaskListFilters({
     </div>}
   </>;
   const statusControl = <div className="task-management-filter-field">
-    <label htmlFor={statusFilterId}>{t('tmFiltStatusLabel')}</label>
+    {fieldLabel(t('tmFiltStatusLabel'), statusFilterId)}
     <FilterPopoverSelect
       id={statusFilterId}
       multiple
@@ -309,7 +324,7 @@ export function useTaskListFilters({
     />
   </div>;
   const priorityControl = priorityMode !== 'off' ? <div className="task-management-filter-field">
-    <label htmlFor={priorityFilterId}>{t('tmFiltPriorityLabel')}</label>
+    {fieldLabel(t('tmFiltPriorityLabel'), priorityFilterId)}
     <FilterPopoverSelect
       id={priorityFilterId}
       multiple
@@ -328,7 +343,7 @@ export function useTaskListFilters({
   </div> : null;
   const peopleFilters = <>
     {assignmentEnabled && <div className="task-management-filter-field">
-      <label htmlFor={memberFilterId}>{t('tmFiltAssigneeLabel')}</label>
+      {fieldLabel(t('tmFiltAssigneeLabel'), memberFilterId)}
       <FilterPopoverSelect
         id={memberFilterId}
         multiple
@@ -348,7 +363,7 @@ export function useTaskListFilters({
       />
     </div>}
     <div className="task-management-filter-field">
-      <label htmlFor={customerFilterId}>{t('tmFiltCustomerLabel')}</label>
+      {fieldLabel(t('tmFiltCustomerLabel'), customerFilterId)}
       <FilterPopoverSelect
         id={customerFilterId}
         multiple

@@ -258,7 +258,7 @@ export function createDeferralPanel(
     const draftScope = JSON.stringify([teamId, eventId, userId, fieldBoothTodoKey(row)]);
     return <FieldDeferral key={JSON.stringify([draftScope, eventDay, selectedKind])} draftScope={draftScope} eventDay={eventDay} compact={!detail}
       startsAt={startsAt} endsAt={endsAt} useActivityDayWindow={Boolean(times)}
-      defaultTime={settings.defaultTime} step={settings.timeStep} timeInputMode={settings.timeInputMode} nowMs={deferrals.now} leadMinutes={settings.leadMinutes}
+      defaultTime={settings.defaultTime} step={settings.timeStep} leadMinutes={settings.leadMinutes}
       messageTemplate={settings.reminderTemplate.trim() || DEFAULT_FIELD_REMINDER} existing={existing}
       outcome={detail ? deferralOutcomes.general.get(row.taskId) : undefined}
       initialKind={selectedKind} signingExisting={signing} signingOutcome={detail ? deferralOutcomes.signing.get(row.taskId) : undefined}

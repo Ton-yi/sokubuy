@@ -48,6 +48,7 @@ import MapWorkspaceShell from './MapWorkspaceShell.tsx';
 import { SplitNumberingSelect } from './SplitTypePicker.tsx';
 import MapDrawPreset from './MapDrawPreset.tsx';
 import MapManagement, { type MapManagementActivityHall } from './MapManagement.tsx';
+import MapReplacementStatusCard from './map-workbench/MapReplacementStatusCard.tsx';
 import HallMapBackgroundLibrary from './HallMapBackgroundLibrary.tsx';
 import ImageUpload from './ImageUpload.tsx';
 import type { ActivityDayContext } from './ActivityCalendar.tsx';
@@ -292,7 +293,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   }
 
   const {
-    newMap, blankShortcut, newTemplateDialog, exportFile, attachImage, importFile, openImportedInEditor, canImport
+    newMap, blankShortcut, newTemplateDialog, exportFile, attachImage, importFile, importDroppedFile, openImportedInEditor, canImport
   } = createMapFileActions({
     canvas, operations, activeDirectory, capabilities, setMode, setLocation, setEdit, setDialog, creationFromManager, notify,
     workspaceOpen, onWorkspaceChange, locked, drafts, setCreateLocation, location, setCreateName,
@@ -302,16 +303,24 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     onImportInspected: inspected => setPendingImport({ inspected, defaultLocation: pendingImportLocationRef.current }),
   });
 
-  /** Single import entry: remembers the hall to pre-assign, then opens the unified import & assignment dialog. */
-  function startSmartImport(selectedHall?: HallRow) {
-    if (!canImport || locked || (!workspaceOpen && entryDisabled)) return;
+  /** Picker and drop imports use the same pre-assignment and image defaults. */
+  function prepareSmartImport(selectedHall?: HallRow) {
+    if (!canImport || locked || (!workspaceOpen && entryDisabled)) return false;
     // Guard against callers wiring this straight to onClick (a MouseEvent is not a hall).
     const hall = selectedHall && typeof selectedHall === 'object' && 'venue_id' in selectedHall ? selectedHall : undefined;
     pendingImportLocationRef.current = hall
       ? resolveDefaultImportLocation(hall, activeDirectory)
       : workspaceOpen ? resolveImportedTemplateLocation(edit?.location ?? location, activeDirectory).location : null;
     includeImage.current = true;
-    templateInput.current?.click();
+    return true;
+  }
+
+  function startSmartImport(selectedHall?: HallRow) {
+    if (prepareSmartImport(selectedHall)) templateInput.current?.click();
+  }
+
+  async function importTemplateFile(file: File, selectedHall?: HallRow) {
+    if (prepareSmartImport(selectedHall)) await importDroppedFile(file);
   }
 
   function openLocationDialog() {
@@ -771,15 +780,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
           {applyDay.date !== activityDay && <p className="environment-error" role="alert">{t('wbApplyDayChangedError')}</p>}
           {replacingLiveMap && !replacementTarget && !busy && <p className="environment-error" role="alert">
             {currentLiveMap ? t('wbApplySaveBeforeUpdateError') : t('wbApplyLiveNotReadyError')}</p>}
-          {applyChecking && <p className="map-workspace-apply-status is-checking" role="status">{t('dlgCheckingReplacement')}</p>}
-          {applyPreview && (applyGate.conflicts.length
-            ? <div className="map-workspace-apply-status is-blocked" role="alert">
-              <p>{t('wbApplyBlockedDetail', { count: applyGate.conflicts.length })}</p>
-              <ul className="map-workspace-conflicts">{applyGate.conflicts.map(code => <li key={code}>{code}</li>)}</ul>
-            </div>
-            : <p className="map-workspace-apply-status is-clear" role="status">
-              {t('dlgReplacementClear', { matched: applyPreview.matched_count, total: applyPreview.booth_count })}
-            </p>)}
+          <MapReplacementStatusCard checking={applyChecking} preview={applyPreview} />
           {mode === 'activity' && replacingLiveMap && otherDays.length > 0 && <fieldset className="map-workspace-multiday-sync" disabled={busy}>
             <legend>{t('wbOtherDaysLegend')}</legend>
             <label className="map-workspace-return-option">
@@ -800,13 +801,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
                 }} />{t('selectorDayNumbered', { dayNumber: day.number, day: formatShortEventDay(day.date) })}{day.associated ? '' : t('wbSyncDayWillAttach')}</label></li>)}
             </ul>}
           </fieldset>}
-          {syncOtherDays && multiDaySyncConflicts.length > 0 && <div className="map-workspace-apply-status is-blocked" role="alert">
-            <p>{t('wbSyncConflictDetail')}</p>
-            {multiDaySyncConflicts.map(conflict => <div key={conflict.day} className="map-workspace-sync-conflict">
-              <strong>{t('dlgDayWithParenDate', { dayNumber: conflict.dayNumber, date: formatShortEventDay(conflict.day) })}</strong>
-              <ul className="map-workspace-conflicts">{conflict.blocked.map(code => <li key={code}>{code}</li>)}</ul>
-            </div>)}
-          </div>}
+          {syncOtherDays && <MapReplacementStatusCard multiDayConflicts={multiDaySyncConflicts} />}
           {error && <p className="environment-error" role="alert">{error}</p>}
           <label className="map-workspace-return-option">
             <input type="checkbox" checked={returnToActivity} disabled={busy} onChange={event => setReturnToActivity(event.currentTarget.checked)} />
@@ -978,6 +973,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onSaveActivityMapToLibrary={capabilities?.canEditTemplates && capabilities?.canEditActivity ? handleSaveActivityMapToLibrary : undefined}
         onLoadDraftFile={ensureFullCloudDraft}
         onImportTemplate={capabilities?.canEditTemplates ? startSmartImport : undefined}
+        onImportTemplateFile={capabilities?.canEditTemplates ? importTemplateFile : undefined}
         onAssignTemplateHall={capabilities?.canEditTemplates ? extras.assignManagedTemplateHall : undefined}
         onCreatePickerVenue={selectors.onCreateVenue}
         onApplyTemplateMultiDay={canApplyActivity ? extras.applyTemplateMultiDay : undefined}

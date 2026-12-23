@@ -3,6 +3,26 @@
  * 保持既有默认中文文案逐字一致，避免影响回归测试与现有交互习惯。
  */
 export const mapsManageZh = {
+  matrixTitle: '展厅跨日配图',
+  matrixOpenSlots: '开放 {count} 格',
+  matrixOverrides: '按日特例 {count} 格',
+  matrixShared: '跨日通用地图',
+  matrixNoShared: '无通用地图',
+  matrixUniversal: '通用',
+  matrixOverride: '按日特例',
+  matrixDraft: '草稿',
+  matrixEmpty: '未配图',
+  matrixClosed: '当日未开放',
+  matrixVersion: '{name} · v{version}',
+  mgmtTeamBrand: 'ソクバイ · {teamName}',
+  dropTemplateTitle: '拖入地图模板，或点击选择文件',
+  dropTemplateOver: '松开即可导入模板',
+  dropTemplateFormats: '支持 .zip 和 .json 文件',
+  dropTemplateParsing: '正在读取模板…',
+  dropTemplateInspect: '正在检查地图和底图…',
+  dropTemplateRejected: '不支持此文件格式',
+  dropTemplateRetry: '请重新选择 .zip 或 .json 文件',
+
   /* ------------------------------------------------------------ ImageUpload */
   uploadDropLabel: '将图片拖到这里，或点击上传',
   uploadPastePlaceholder: '点击此处，粘贴剪贴板图片',

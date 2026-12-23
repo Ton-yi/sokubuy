@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useMemo } from 'react';
 import { CalendarDays, Check, ChevronRight, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import type { CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
 import type { HallRow } from '../../lib/event-maps.ts';
@@ -7,7 +7,9 @@ import {
   type PerDayApplyOverride,
 } from '../../lib/map-lifecycle-preferences.ts';
 import { formatShortEventDay } from '../../lib/map-multiday.ts';
+import { buildBoothSeparatorPreviewSamples } from '../../lib/map-matrix-view.ts';
 import { useMapsMessages } from '../../i18n/maps.ts';
+import './map-matrix-upgrade.css';
 
 export type MapApplyPreferencesPanelProps = {
   template: CloudMapDraft;
@@ -38,6 +40,7 @@ export default function MapApplyPreferencesPanel({
   const nameInputId = useId();
   const hyphenSample = formatBoothSeparatorSample(template, true);
   const compactSample = formatBoothSeparatorSample(template, false);
+  const samples = useMemo(() => buildBoothSeparatorPreviewSamples(template, uniformHyphenated), [template, uniformHyphenated]);
   const datedDays = selectedDays.filter((day): day is { date: string; number: number } => Boolean(day.date));
   const multiDaySelected = datedDays.length > 1;
 
@@ -117,6 +120,13 @@ export default function MapApplyPreferencesPanel({
             </span>
             <span className="map-apply-sep-check" aria-hidden="true"><Check size={11} /></span>
           </button>
+        </div>
+        <div className="map-apply-sep-preview" role="group" aria-label={t('applyPrefsPreview')} aria-live="polite">
+          {samples.map(sample => <code key={sample.full}>
+            {sample.prefixAndBlock}
+            {sample.separator && <span className="map-apply-sep-token">{sample.separator}</span>}
+            {sample.numberAndSuffix}
+          </code>)}
         </div>
         <small className="map-apply-prefs-hint">
           {t('applyPrefsSeparatorHint')}

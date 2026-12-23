@@ -18,8 +18,6 @@ export type FieldGesture = 'single' | 'double' | 'hold';
 export type FieldGestures<Action> = Record<FieldGesture, Action>;
 export type FieldSide = 'left' | 'right';
 export type FieldTimeStep = 5 | 10 | 15;
-export const FIELD_DEFERRAL_TIME_INPUT_MODES = ['relative', 'absolute'] as const;
-export type FieldDeferralTimeInputMode = typeof FIELD_DEFERRAL_TIME_INPUT_MODES[number];
 
 export const FIELD_ACTION_LABELS = {
   detail: '打开任务详情',
@@ -112,7 +110,6 @@ export type FieldPreferencesValue = {
     trigger: { tab: FieldTab; gesture: 'double' | 'hold' };
     defaultTime: string;
     timeStep: FieldTimeStep;
-    timeInputMode: FieldDeferralTimeInputMode;
     leadMinutes: number;
     reminderTemplate: string;
   };
@@ -185,7 +182,6 @@ export function defaultFieldPreferences(): FieldPreferencesValue {
       trigger: { tab: 'tasks', gesture: 'hold' },
       defaultTime: '12:00',
       timeStep: 10,
-      timeInputMode: 'relative',
       leadMinutes: 0,
       reminderTemplate: DEFAULT_FIELD_REMINDER,
     },
@@ -322,7 +318,6 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
       },
       defaultTime: alignFieldClock(typeof deferral.defaultTime === 'string' ? deferral.defaultTime : defaultDeferral.defaultTime, timeStep),
       timeStep,
-      timeInputMode: choice(deferral.timeInputMode, FIELD_DEFERRAL_TIME_INPUT_MODES, defaultDeferral.timeInputMode),
       leadMinutes: choice(deferral.leadMinutes, FIELD_REMINDER_MINUTES, defaultDeferral.leadMinutes),
       reminderTemplate: typeof deferral.reminderTemplate === 'string' ? deferral.reminderTemplate.slice(0, 240) : defaultDeferral.reminderTemplate,
     },

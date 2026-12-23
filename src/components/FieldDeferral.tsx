@@ -1,5 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Bell, Clock3, Minus, PenTool, Plus, Timer, X } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { Bell, Clock3, PenTool, X } from 'lucide-react';
 import { FieldTimeWheel } from './FieldPreferences.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
 import {
@@ -8,11 +8,7 @@ import {
   type DeferralTimeStep, type FieldDeferral as Deferral, type FieldDeferralAudience, type FieldDeferralInput,
   type FieldDeferralOutcome, type FieldDeferralResolution,
 } from '../lib/field-deferrals.ts';
-import {
-  DEFAULT_RELATIVE_OFFSET_MINUTES, DEFERRAL_RELATIVE_PRESETS, formatRelativeDurationText, formatRelativePresetChip,
-  resolveRelativeBaseTimestamp, resolveRelativeDeferralTime, stepDeferralClock, type DeferralTimeRange,
-} from '../lib/field-deferral-relative.ts';
-import { alignFieldClock, type FieldDeferralTimeInputMode } from '../lib/field-preferences.ts';
+import { alignFieldClock } from '../lib/field-preferences.ts';
 import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import { fieldDeepDeferralKindLongLabels } from '../i18n/field-deep-helpers.ts';
 import { fieldDeepTranslateAudienceLabel } from '../i18n/field-deep-format.ts';
@@ -27,10 +23,6 @@ type FieldDeferralProps = {
   endsAt: string | null;
   defaultTime: string;
   step: DeferralTimeStep;
-  /** Preferred picker; the user can still switch inside the panel. */
-  timeInputMode?: FieldDeferralTimeInputMode;
-  /** Server-corrected clock that relative offsets count from. */
-  nowMs?: number;
   leadMinutes: number;
   messageTemplate: string;
   dualDeferralEnabled?: boolean;
@@ -78,78 +70,7 @@ function ConfirmDeferral({ kind, icon, dual, disabled, busy, expanded, controls,
   </button>;
 }
 
-function RelativeTimePicker({ day, time, due, nowMs, getLiveNow, range, step, useActivityDayWindow, compact, status, modeSwitch, onChange }: {
-  day: string; time: string; due: number; nowMs: number; getLiveNow: () => number; range: DeferralTimeRange; step: DeferralTimeStep;
-  useActivityDayWindow?: boolean; compact: boolean; status?: string; modeSwitch?: ReactNode; onChange: (time: string) => void;
-}) {
-  const { locale, t } = useFieldDeepMessages();
-  const strip = useRef<HTMLDivElement>(null);
-  const [picked, setPicked] = useState<number>(DEFAULT_RELATIVE_OFFSET_MINUTES);
-  const baseMs = resolveRelativeBaseTimestamp(day, nowMs, range, useActivityDayWindow);
-  const impliedMinutes = Math.max(0, Math.round((due - baseMs) / 60_000));
-  const actualDeltaMs = due - nowMs;
-  const showDuration = !compact && actualDeltaMs >= 0 && actualDeltaMs <= 12 * 60 * 60_000;
-  const presets = DEFERRAL_RELATIVE_PRESETS.map(minutes => ({
-    minutes, ...resolveRelativeDeferralTime({ day, nowMs, offsetMinutes: minutes, range, step, useActivityDayWindow }),
-  }));
-  // Step alignment can land several presets on the same clock time: keep the tapped one, else the closest.
-  const matching = presets.filter(preset => !preset.clamped && preset.time === time);
-  const active = (matching.find(preset => preset.minutes === picked)
-    ?? matching.sort((a, b) => Math.abs(a.minutes - impliedMinutes) - Math.abs(b.minutes - impliedMinutes))[0])?.minutes;
-
-  useLayoutEffect(() => {
-    const viewport = strip.current;
-    const chip = viewport?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (!compact || !viewport || !chip) return;
-    const start = chip.offsetLeft - 16;
-    const end = chip.offsetLeft + chip.offsetWidth + 16;
-    if (start < viewport.scrollLeft) viewport.scrollLeft = start;
-    else if (end > viewport.scrollLeft + viewport.clientWidth) viewport.scrollLeft = end - viewport.clientWidth;
-  }, [active, compact]);
-
-  function stepper(deltaSteps: -1 | 1) {
-    const next = stepDeferralClock({ day, currentTime: time, deltaSteps, range, step, useActivityDayWindow });
-    const Icon = deltaSteps < 0 ? Minus : Plus;
-    // aria-disabled keeps keyboard focus in place when the window edge is reached.
-    return <button type="button" className="field-deferral-step" aria-disabled={next === time || undefined}
-      aria-label={t(deltaSteps < 0 ? 'deferralRelativeDecAria' : 'deferralRelativeIncAria', { step })}
-      onClick={() => { if (next !== time) onChange(next); }}><Icon size={compact ? 16 : 18} /></button>;
-  }
-
-  return <div className="field-deferral-relative">
-    <div ref={strip} className="field-deferral-presets" role="group" aria-label={t('deferralRelativePresetsAria')}>
-      {presets.map(preset => <button type="button" key={preset.minutes} className="field-deferral-preset"
-        aria-pressed={preset.minutes === active}
-        onClick={() => {
-          setPicked(preset.minutes);
-          const fresh = resolveRelativeDeferralTime({
-            day,
-            nowMs: getLiveNow(),
-            offsetMinutes: preset.minutes,
-            range,
-            step,
-            useActivityDayWindow,
-          });
-          onChange(fresh.time);
-        }}>{formatRelativePresetChip(preset.minutes)}</button>)}
-    </div>
-    <div className="field-deferral-stepper">
-      {stepper(-1)}
-      <output className="field-deferral-readout">
-        {showDuration && <span className="field-deferral-duration">{formatRelativeDurationText(Math.round(actualDeltaMs / 60_000), locale)}</span>}
-        <strong className="field-deferral-target">
-          <span className="field-deferral-visually-hidden">{t('deferralRelativeTargetJst')} </span>{`→ ${time}`}
-        </strong>
-        {status && <small title={status}>{status}</small>}
-      </output>
-      {stepper(1)}
-      {modeSwitch}
-    </div>
-  </div>;
-}
-
-export default function FieldDeferral({ draftScope, eventDay, useActivityDayWindow, startsAt, endsAt, defaultTime, step,
-  timeInputMode = 'relative', nowMs, leadMinutes, messageTemplate,
+export default function FieldDeferral({ draftScope, eventDay, useActivityDayWindow, startsAt, endsAt, defaultTime, step, leadMinutes, messageTemplate,
   existing: general, outcome: generalOutcome, signingExisting: signing, signingOutcome, dualDeferralEnabled = false,
   initialKind = 'general', icons = { general: 'clock', signing: 'pen' }, members = [], venues = [], compact = false, alreadyCompleted = false, showNote, disabled,
   onSave, onResolve, onCancel }: FieldDeferralProps) {
@@ -171,34 +92,11 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
   const day = eventDay ?? fieldTokyoDateTime(startsAt ?? existing?.dueAt ?? Date.now()).day;
   const draft = useFieldDeferralDraftTime(draftScope, day);
   const effectiveDraftTime = isPassiveSigningView ? null : draft.time;
-  const [modeOverride, setModeOverride] = useState<FieldDeferralTimeInputMode | null>(null);
-  useEffect(() => { setModeOverride(null); }, [timeInputMode]);
-  const activeInputMode = modeOverride ?? timeInputMode;
-  const relative = activeInputMode === 'relative';
-  const clockAnchor = useRef({ propNow: nowMs, capturedAt: Date.now() });
-  if (clockAnchor.current.propNow !== nowMs) {
-    clockAnchor.current = { propNow: nowMs, capturedAt: Date.now() };
-  }
-  const getLiveNow = () => (
-    clockAnchor.current.propNow === undefined
-      ? Date.now()
-      : clockAnchor.current.propNow + Math.max(0, Date.now() - clockAnchor.current.capturedAt)
-  );
-  const effectiveNow = nowMs ?? Date.now();
-  let time: string;
-  if (effectiveDraftTime !== null) time = alignFieldClock(effectiveDraftTime, step);
-  else if (existing) time = defaultDeferralTime(day, range, fieldTokyoDateTime(existing.dueAt).time, step, useActivityDayWindow);
-  else if (relative) {
-    time = resolveRelativeDeferralTime({ day, nowMs: effectiveNow, offsetMinutes: DEFAULT_RELATIVE_OFFSET_MINUTES, range, step, useActivityDayWindow }).time;
-  } else time = defaultDeferralTime(day, range, defaultTime, step, useActivityDayWindow);
-  // The compact switch sits in a different row per mode, so it remounts; hand keyboard focus to its replacement.
-  const modeSwitchRef = useRef<HTMLButtonElement>(null);
-  const refocusModeSwitch = useRef(false);
-  useLayoutEffect(() => {
-    if (!refocusModeSwitch.current) return;
-    refocusModeSwitch.current = false;
-    modeSwitchRef.current?.focus({ preventScroll: true });
-  }, [activeInputMode]);
+  const time = effectiveDraftTime !== null
+    ? alignFieldClock(effectiveDraftTime, step)
+    : existing
+      ? defaultDeferralTime(day, range, fieldTokyoDateTime(existing.dueAt).time, step, useActivityDayWindow)
+      : defaultDeferralTime(day, range, defaultTime, step, useActivityDayWindow);
   const [draftNotes, setDraftNotes] = useState<Partial<Record<FieldDeferralKind, string>>>({});
   const noteFor = (kind: FieldDeferralKind) => draftNotes[kind] ?? (kind === 'general'
     ? general?.signingNote ?? generalOutcome?.signingNote : signing?.signingNote ?? signingOutcome?.signingNote) ?? '';
@@ -306,41 +204,25 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
     leadMinutes > 0 && t('deferralLeadShort', { minutes: leadMinutes }),
     draft.time === null && audienceDisplay,
   ].filter(Boolean).join(' · '));
-  // The compact relative readout carries the calm status itself; errors still get the full-width line.
-  const statusInReadout = compact && relative && valid && !error;
-  const ModeIcon = relative ? Clock3 : Timer;
-  const modeSwitch = <button ref={modeSwitchRef} type="button" className="field-deferral-mode-switch" disabled={busy}
-    aria-label={relative ? t('deferralModeSwitchToAbsoluteAria') : t('deferralModeSwitchToRelativeAria')}
-    onClick={() => { refocusModeSwitch.current = true; setModeOverride(relative ? 'absolute' : 'relative'); }}>
-    <ModeIcon size={compact ? relative ? 16 : 11 : 14} />
-    {!(compact && relative) && <span>{relative ? t('deferralModeSwitchToAbsolute') : t('deferralModeSwitchToRelative')}</span>}
-  </button>;
 
   const handleTimeChange = (nextTime: string) => {
     recipientDueRef.current = null;
     draft.saveTime(nextTime);
   };
 
-  return <section className="field-deferral-picker" data-no-swipe data-compact={compact || undefined} data-input-mode={activeInputMode}
+  return <section className="field-deferral-picker" data-no-swipe data-compact={compact || undefined}
     aria-label={t('deferralSectionAria')}
     onKeyDown={event => {
       if (recipientsOpen && event.key === 'Escape') { event.stopPropagation(); closeRecipients(); }
     }}>
     {!compact && <div className="field-deferral-heading">
       <strong><Clock3 size={15} />{existing ? t('deferralHeadingAdjust') : t('deferralHeadingSet')}</strong>
-      <div className="field-deferral-heading-actions">
-        {modeSwitch}
-        {onCancel && <button className="field-icon-button" type="button" aria-label={t('deferralCollapseAria')} onClick={onCancel}><X size={17} /></button>}
-      </div>
+      {onCancel && <button className="field-icon-button" type="button" aria-label={t('deferralCollapseAria')} onClick={onCancel}><X size={17} /></button>}
     </div>}
     <div className="field-deferral-clock-row" hidden={compact && recipientsOpen}>
       <fieldset className="field-deferral-wheel" disabled={busy || disabled || isPassiveSigningView}>
         <legend className="field-deferral-visually-hidden">{t('deferralLegendJst')}</legend>
-        {relative
-          ? <RelativeTimePicker day={day} time={time} due={due} nowMs={effectiveNow} getLiveNow={getLiveNow} range={range} step={step}
-            useActivityDayWindow={useActivityDayWindow} compact={compact} status={statusInReadout ? compactStatus : undefined}
-            modeSwitch={compact ? modeSwitch : undefined} onChange={handleTimeChange} />
-          : <FieldTimeWheel value={time} step={step} compact={compact} disabled={busy || disabled || isPassiveSigningView} onChange={handleTimeChange} />}
+        <FieldTimeWheel value={time} step={step} compact={compact} disabled={busy || disabled || isPassiveSigningView} onChange={handleTimeChange} />
       </fieldset>
       <div className="field-deferral-confirm-stack">
         {deferralKinds.filter(kind => kind === 'general' || dualDeferralEnabled).map(kind => {
@@ -352,13 +234,10 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
         })}
       </div>
     </div>
-    {compact ? !recipientsOpen && !statusInReadout && <div className="field-deferral-status-row">
-      <p className={`field-deferral-help${!valid || error ? ' field-deferral-invalid' : ''}`}
-        role={error ? 'alert' : 'status'} title={compactStatus}>
-        {compactStatus}
-      </p>
-      {!relative && modeSwitch}
-    </div> : <>
+    {compact ? !recipientsOpen && <p className={`field-deferral-help${!valid || error ? ' field-deferral-invalid' : ''}`}
+      role={error ? 'alert' : 'status'} title={compactStatus}>
+      {compactStatus}
+    </p> : <>
       {canViewSigning && <div className="field-deferral-resolution" role="group" aria-label={t('deferralViewGroupAria')}>
         {deferralKinds.map(kind => <button type="button" key={kind} aria-pressed={selectedKind === kind} disabled={busy}
           onClick={() => setSelected(kind)}>{kindLabels[kind]}</button>)}

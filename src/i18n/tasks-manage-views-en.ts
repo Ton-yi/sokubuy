@@ -141,4 +141,46 @@ export const tasksManageViewsEn: Record<keyof typeof tasksManageViewsZh, string>
   tmFiltCustomerEmpty: 'No matching clients',
   tmFiltReviewStatusLabel: 'Check status',
   tmFiltNoActiveFilters: 'No active filters',
+
+  // TaskGalleryView.tsx
+  tmProdViewGallery: 'Gallery',
+  tmGalleryAria: 'Booth gallery view',
+  tmGalleryNoImage: 'No menu image',
+  tmGalleryPreviewImageAria: 'Preview reference image for {code}',
+  tmGalleryImageCaption: '{code} · Image {index}',
+  tmGalleryImageCaptionSingle: '{code} · Image',
+  tmGalleryOpenBoothAria: 'View details for booth {code}',
+  tmGalleryItemQtyMeta: '{items} items · {qty} pcs',
+  tmGalleryCustomersAria: 'Clients',
+  tmGalleryReviewBoothAria: 'Mark booth {code} as checked',
+  tmGalleryBudgetPending: 'Price TBD',
+  tmGallerySummaryBooths: '{booths} booths',
+
+  // TaskBatchBar.tsx
+  tmBatchDockAria: 'Bulk actions',
+
+  // TaskInspectorChrome.tsx
+  tmInspPanelName: 'Details',
+  tmInspExpand: 'Show details panel',
+  tmInspCollapse: 'Hide details panel',
+  tmInspResizeAria: 'Resize details panel',
+  tmInspResizeTitle: 'Drag to resize, double-click to reset to {px}px, hold Alt to fine-tune without snapping',
+  tmInspWidthDefault: 'Default · {px}px',
+  tmInspResetWidth: '{px}px wide, reset to default',
+  tmInspModeTask: 'Task',
+  tmInspModeBooth: 'Booth',
+  tmInspModeAdd: 'New task',
+  tmInspModeAi: 'Add with AI',
+  tmInspModeBatch: 'Change day',
+  tmInspModeEmpty: 'No task selected',
+
+  // TaskHubCardList.tsx
+  tmHubAddTask: 'Add task',
+  tmHubHallBoothCount: 'Booths: {booths}',
+  tmHubItemQty: '{items} items, {qty} pcs',
+  tmHubHasMenu: 'Has a menu image',
+  tmHubCustomersAria: 'Clients: {names}',
+  tmHubSelectBoothAria: 'Select all tasks for booth {code}',
+  tmHubOverview: '{booths} booths, {items} items, {qty} pcs',
+  tmHubOverviewPriced: '{booths} booths, {items} items, {qty} pcs, {total}',
 };

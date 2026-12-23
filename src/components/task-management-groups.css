@@ -1,51 +1,92 @@
 /* ==========================================================================
    TaskManagementGroups — Stage 8K Five-Layer Neutral Hierarchy (Module A)
+   Group rows draw their own top line, so stacked rows never double a border.
    ========================================================================== */
+.task-management-table {
+  --tm-booth-paper: var(--ui-surface-lowest);
+  --tm-customer-paper: color-mix(in oklch, var(--ui-surface-low) 55%, var(--ui-surface-lowest));
+}
+
+/* Dark: hairlines carry less, so each level gets its own step (hall > booth > customer > task). */
+[data-ui-resolved-mode='dark'] .task-management-table {
+  --tm-booth-paper: color-mix(in oklch, var(--ui-surface-base) 60%, var(--ui-surface-lowest));
+  --tm-customer-paper: color-mix(in oklch, var(--ui-surface-low) 45%, var(--ui-surface-lowest));
+}
+
 .task-management-table .task-management-group td:first-child {
   width: auto;
   min-width: 0;
   max-width: none;
 }
 
+/* --------------------------------------------------------------------------
+   L1 展廳（吸頂帶）
+   The spacer sticks together with the band. The select-all header cell (z-index 4) stays above both.
+   -------------------------------------------------------------------------- */
 .task-management-table .task-management-group-hall .task-management-group-hall-spacer {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   width: 38px;
   min-width: 38px;
   padding: 0;
-  background-color: var(--ui-surface-low);
+  background-color: var(--ui-surface-high);
+  border-bottom: 0;
+  box-shadow: 0 1px 0 var(--ui-border-subtle);
 }
 
 .task-management-table .task-management-group-hall-sticky {
   position: sticky;
   top: 0;
   z-index: 3;
-  padding: 6px 12px;
-  background-color: var(--ui-surface-low);
-  border-bottom: 1px solid var(--ui-border-subtle);
+  padding: 8px 14px;
+  background-color: var(--ui-surface-high);
+  border-bottom: 0;
+  box-shadow: 0 1px 0 var(--ui-border-subtle);
+}
+
+.task-management-group-hall-sticky .task-management-group-label > strong {
+  color: var(--ui-ink);
+  font-size: 0.94rem;
+  font-weight: 760;
+  letter-spacing: -0.015em;
+  line-height: 1.35;
+}
+
+.task-management-group-hall-sticky .task-management-group-meta {
+  color: var(--ui-ink-secondary);
+  font-size: 0.75rem;
 }
 
 .task-management-group-day-pill {
-  padding: 2px 7px;
+  padding: 2px 9px;
+  border: 1px solid var(--ui-border-hairline);
   border-radius: 999px;
   color: var(--ui-ink-secondary);
-  background-color: var(--ui-surface-high);
+  background-color: var(--ui-surface-lowest);
   font-size: 0.72rem;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
 }
 
 /* --------------------------------------------------------------------------
    L2 攤位（主錨點）
    -------------------------------------------------------------------------- */
 .task-management-table .task-management-group-booth td:first-child {
-  padding: 5px 12px 5px 10px;
-  background-color: var(--ui-surface-base);
-  border-top: 1px solid var(--ui-border-subtle);
-  border-bottom: 1px solid var(--ui-border-subtle);
+  padding: 9px 14px 9px 10px;
+  background-color: var(--tm-booth-paper);
+  border-top: 1px solid var(--ui-border-hairline);
+  border-bottom: 0;
   color: var(--ui-ink);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .task-management-table .task-management-group-booth:hover td:first-child {
-  background-color: var(--ui-surface-high);
+  background-color: color-mix(in oklch, var(--ui-accent) 4%, var(--tm-booth-paper));
 }
 
+/* 28px of content plus the cell padding keeps every booth row above 44px. */
 .task-management-booth-row {
   display: flex;
   align-items: center;
@@ -56,7 +97,10 @@
 /* L2* 選中攤位 */
 .task-management-table .task-management-group-booth[data-active-booth='true'] td:first-child {
   background-color: var(--ui-accent-soft);
-  box-shadow: inset 3px 0 0 var(--ui-accent);
+  border-block-color: var(--ui-accent-soft-border);
+  box-shadow:
+    inset 3.5px 0 0 var(--ui-accent),
+    inset 0 -1px 0 var(--ui-accent-soft-border);
 }
 
 .task-management-table .task-management-group-booth[data-active-booth='true']:hover td:first-child {
@@ -64,8 +108,9 @@
 }
 
 .task-management-group-booth[data-active-booth='true'] .task-management-group-code {
-  border-color: var(--ui-accent-soft-border);
-  color: var(--ui-accent-soft-fg);
+  border-color: var(--ui-accent);
+  background-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
 }
 
 /* --------------------------------------------------------------------------
@@ -77,7 +122,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 10px;
   flex-wrap: wrap;
   text-align: start;
   background: transparent;
@@ -100,7 +145,7 @@
 .task-management-booth-heading {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px 9px;
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -117,16 +162,39 @@
   flex: none;
 }
 
+/* The stack ends in system-ui, so kana and kanji in booth codes keep the normal UI face. */
 .task-management-group-code {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
+  padding: 1px 8px;
   border-radius: var(--ui-r-xs);
   background-color: var(--ui-surface-lowest);
   border: 1px solid var(--ui-border-strong);
   color: var(--ui-ink);
-  font-size: 0.76rem;
-  font-weight: 700;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, 'Cascadia Mono', Consolas, system-ui, sans-serif;
+  font-size: 0.84rem;
+  font-weight: 760;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.task-management-booth-stats .task-management-group-meta {
+  padding: 2px 8px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: 999px;
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 0.71rem;
+  font-weight: 560;
+  line-height: 1.4;
+}
+
+.task-management-group-booth[data-active-booth='true'] .task-management-booth-stats .task-management-group-meta {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-surface-lowest);
 }
 
 .task-management-booth-heading .task-management-circle-name {
@@ -134,7 +202,8 @@
   text-overflow: ellipsis;
   white-space: pre;
   color: var(--ui-ink);
-  font-weight: 600;
+  font-size: 0.86rem;
+  font-weight: 640;
 }
 
 .task-management-circle-name {
@@ -143,48 +212,52 @@
 }
 
 .task-management-joined-tag {
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: var(--ui-r-xs);
   background-color: var(--ui-surface-high);
-  border: 1px solid var(--ui-border-subtle);
+  border: 1px solid var(--ui-border-hairline);
   color: var(--ui-ink-secondary);
-  font-size: 0.66rem;
+  font-size: 0.68rem;
   font-weight: 600;
 }
 
 .task-management-group-warn {
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: var(--ui-r-xs);
   background-color: var(--ui-warn-bg);
   border: 1px solid var(--ui-warn-border);
   color: var(--ui-warn-fg);
-  font-size: 0.68rem;
-  font-weight: 600;
+  font-size: 0.7rem;
+  font-weight: 640;
 }
 
 .task-management-group-recorded {
-  padding: 1px 7px;
+  padding: 2px 8px;
+  border: 1px solid var(--ui-ok-border);
   border-radius: 999px;
   background-color: var(--ui-ok-bg);
   color: var(--ui-ok-fg);
-  font-size: 0.68rem;
-  font-weight: 600;
+  font-size: 0.71rem;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
 }
 
 /* --------------------------------------------------------------------------
    熱區 A：獨立摺疊箭頭
+   Icon hovers are translucent ink, so they read on plain paper and on the active accent fill.
    -------------------------------------------------------------------------- */
 .task-management-booth-caret {
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   display: inline-grid;
   place-items: center;
   border: 1px solid transparent;
   border-radius: var(--ui-r-xs);
   background: transparent;
-  color: var(--ui-ink-secondary);
+  color: var(--ui-ink-muted);
   cursor: pointer;
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
     border-color var(--ui-dur-fast) var(--ui-ease-snappy),
@@ -192,7 +265,7 @@
 }
 
 .task-management-booth-caret:hover {
-  background-color: var(--ui-surface-highest);
+  background-color: color-mix(in oklch, var(--ui-ink) 8%, transparent);
   color: var(--ui-ink);
 }
 
@@ -214,8 +287,8 @@
    -------------------------------------------------------------------------- */
 .task-management-booth-infolink {
   flex: none;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   display: inline-grid;
   place-items: center;
   border: 1px solid transparent;
@@ -229,7 +302,7 @@
 }
 
 .task-management-booth-infolink:hover {
-  background-color: var(--ui-surface-highest);
+  background-color: color-mix(in oklch, var(--ui-ink) 8%, transparent);
   color: var(--ui-ink);
 }
 
@@ -243,15 +316,15 @@
    -------------------------------------------------------------------------- */
 .task-management-booth-quickadd {
   flex: none;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   display: inline-grid;
   place-items: center;
   border: 1px solid transparent;
   border-radius: var(--ui-r-xs);
   background: transparent;
-  color: var(--ui-ink-secondary);
+  color: var(--ui-accent);
   cursor: pointer;
   opacity: 0;
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
@@ -267,8 +340,8 @@
 }
 
 .task-management-booth-quickadd:hover {
-  background-color: var(--ui-surface-highest);
-  color: var(--ui-ink);
+  background-color: color-mix(in oklch, var(--ui-accent) 14%, transparent);
+  color: var(--ui-accent-hover);
 }
 
 .task-management-booth-quickadd:focus-visible {
@@ -278,7 +351,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   L1 展廳右側：添加任務（中性灰 Hover）
+   L1 展廳右側：添加任務（靜默強調色，懸停浮出紙面膠囊）
    -------------------------------------------------------------------------- */
 .task-management-group-content,
 .task-management-group-label,
@@ -302,14 +375,15 @@
 
 .task-management-group-add {
   flex: none;
+  gap: 5px;
   min-height: 28px;
-  padding: 3px 7px;
+  padding: 3px 11px;
   border: 1px solid transparent;
-  border-radius: var(--ui-r-xs);
-  background: transparent;
-  color: var(--ui-ink-secondary);
-  font-size: 0.72rem;
-  font-weight: 600;
+  border-radius: var(--ui-r-pill);
+  background-color: transparent;
+  color: var(--ui-accent);
+  font-size: 0.76rem;
+  font-weight: 640;
   cursor: pointer;
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
     border-color var(--ui-dur-fast) var(--ui-ease-snappy),
@@ -317,9 +391,9 @@
 }
 
 .task-management-group-add:hover {
-  background-color: var(--ui-surface-high);
-  border-color: var(--ui-border-subtle);
-  color: var(--ui-ink);
+  background-color: var(--ui-surface-lowest);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-hover);
 }
 
 .task-management-group-add:focus-visible {
@@ -332,54 +406,65 @@
 }
 
 .task-management-group-prefixes {
-  padding: 1px 7px;
+  padding: 2px 8px;
   border-radius: var(--ui-r-xs);
-  background-color: var(--ui-surface-lowest);
-  border: 1px solid var(--ui-border-hairline);
-  color: var(--ui-ink-secondary);
-  font-size: 0.68rem;
-  font-weight: 600;
+  background-color: var(--ui-accent-soft);
+  border: 1px solid transparent;
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.74rem;
+  font-weight: 740;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
 }
 
 .task-management-group-meta {
   color: var(--ui-ink-muted);
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 /* --------------------------------------------------------------------------
    L3 客戶列
+   Keep the 40px inset: the L4 tree line in task-management.css lines up with this row's arrow.
    -------------------------------------------------------------------------- */
 .task-management-table .task-management-group-customer td:first-child {
   position: relative;
-  padding: 3px 12px 3px 40px;
-  background-color: var(--ui-surface-low);
-  border-bottom: 1px solid var(--ui-border-hairline);
+  padding: 5px 14px 5px 40px;
+  background-color: var(--tm-customer-paper);
+  border-top: 1px solid var(--ui-border-hairline);
+  border-bottom: 0;
   color: var(--ui-ink-secondary);
-  font-size: 0.75rem;
+  font-size: 0.78rem;
 }
 
+/* Rail under the centre of the 28px booth caret (10px inset + 14px). */
 .task-management-table .task-management-group-customer td:first-child::before {
   content: '';
   position: absolute;
-  left: 22px;
-  top: 0;
+  left: 24px;
+  top: -1px;
   bottom: 0;
   width: 1px;
-  background-color: var(--ui-border-subtle);
+  background-color: color-mix(in oklch, var(--ui-accent) 20%, var(--ui-border-subtle));
   pointer-events: none;
+}
+
+.task-management-group-customer .task-management-group-toggle > strong {
+  color: var(--ui-ink);
+  font-weight: 650;
 }
 
 .task-management-group-customer .task-management-group-toggle {
   min-width: 0;
-  min-height: 24px;
-  padding: 2px 6px 2px 1px;
-  gap: 6px;
+  min-height: 26px;
+  padding: 2px 8px 2px 1px;
+  gap: 7px;
   border: 1px solid transparent;
   border-radius: var(--ui-r-xs);
   background: transparent;
   color: var(--ui-ink-secondary);
-  font-size: 0.75rem;
+  font-size: 0.78rem;
   flex-wrap: wrap;
   text-align: start;
   overflow-wrap: anywhere;
@@ -390,7 +475,7 @@
 }
 
 .task-management-group-customer .task-management-group-toggle:hover {
-  background-color: var(--ui-surface-base);
+  background-color: color-mix(in oklch, var(--ui-ink) 6%, transparent);
   color: var(--ui-ink);
 }
 
@@ -409,13 +494,14 @@
 }
 
 .task-management-group-priority {
-  padding: 1px 6px;
-  border-radius: var(--ui-r-xs);
+  padding: 1px 8px;
+  border-radius: var(--ui-r-pill);
   background-color: var(--ui-warn-bg);
   border: 1px solid var(--ui-warn-border);
   color: var(--ui-warn-fg);
-  font-size: 0.68rem;
-  font-weight: 600;
+  font-size: 0.69rem;
+  font-weight: 660;
+  line-height: 1.4;
 }
 
 /* --------------------------------------------------------------------------
@@ -440,6 +526,21 @@
 
   .task-management-table .task-management-group-customer td:first-child::before {
     left: 26px;
+  }
+}
+
+/* Narrow desktop: the list shares the page with the inspector, so only the outer insets tighten. */
+@media (min-width: 860px) and (max-width: 1179px) {
+  .task-management-table .task-management-group-hall-sticky {
+    padding: 7px 10px;
+  }
+
+  .task-management-table .task-management-group-booth td:first-child {
+    padding: 8px 10px;
+  }
+
+  .task-management-table .task-management-group-customer td:first-child {
+    padding-right: 10px;
   }
 }
 

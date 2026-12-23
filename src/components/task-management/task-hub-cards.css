@@ -1,0 +1,332 @@
+/* ==========================================================================
+   Task management: detached hall cards (desktop task list + product summary)
+   Loaded after task-management.css and task-inspector.css.
+   Colours: --ui-* tokens and oklch() only. Column widths live on .tm-hall-stream,
+   so every booth row in every hall lines up.
+   ========================================================================== */
+.tm-hall-stream {
+  --tm-paper: var(--ui-surface-lowest);
+  --tm-well: color-mix(in oklch, var(--ui-surface-low) 62%, var(--ui-surface-lowest));
+  --tm-line: var(--ui-border-hairline);
+  --tm-col-prio: min(calc(var(--tm-prio-em, 2) * 0.7rem + 14px), 92px);
+  --tm-col-code: 84px;
+  --tm-col-status: 60px;
+  --tm-col-mate: 64px;
+  --tm-col-faces: 78px;
+  --tm-col-count: 82px;
+  --tm-col-sum: 74px;
+  --tm-col-end: 0px;
+  /* Menu slot + four columns + their 8px gaps. A hidden column is set to -8px, which cancels its gap. */
+  --tm-meta-w: calc(48px + var(--tm-col-status) + var(--tm-col-mate) + var(--tm-col-faces) + var(--tm-col-count));
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 18px;
+  min-width: 0;
+}
+[data-ui-resolved-mode='dark'] .tm-hall-stream {
+  --tm-paper: var(--ui-surface-low);
+  --tm-well: var(--ui-surface-lowest);
+  --tm-line: var(--ui-border-subtle);
+}
+.tm-hall-stream:lang(en) { --tm-col-status: 88px; --tm-col-count: 112px; }
+.tm-hall-stream:lang(ja) { --tm-col-status: 80px; }
+.tm-hall-stream[data-priority-mode='off'] { --tm-col-prio: 0px; }
+.tm-hall-stream[data-assignment='off'] { --tm-col-mate: -8px; }
+.tm-hall-stream[data-review='on'] { --tm-col-end: 45px; }
+
+/* ---------- Customer tones, same hues as the runner tones in the UX lab ---------- */
+.tm-hall-stream [data-runner-tone='emerald'] { --tm-tone-h: 162; }
+.tm-hall-stream [data-runner-tone='violet'] { --tm-tone-h: 298; }
+.tm-hall-stream [data-runner-tone='terracotta'] { --tm-tone-h: 46; }
+.tm-hall-stream [data-runner-tone='sky'] { --tm-tone-h: 240; }
+.tm-hall-stream [data-runner-tone='rose'] { --tm-tone-h: 12; }
+.tm-hall-stream [data-runner-tone='amber'] { --tm-tone-h: 78; }
+.tm-hall-stream [data-runner-tone] {
+  --tm-tone: oklch(0.535 0.112 var(--tm-tone-h));
+  --tm-tone-fg: oklch(0.99 0.006 var(--tm-tone-h));
+  --tm-tone-soft: oklch(0.945 0.032 var(--tm-tone-h));
+  --tm-tone-ink: oklch(0.385 0.09 var(--tm-tone-h));
+}
+[data-ui-resolved-mode='dark'] .tm-hall-stream [data-runner-tone] {
+  --tm-tone: oklch(0.775 0.105 var(--tm-tone-h));
+  --tm-tone-fg: oklch(0.2 0.035 var(--tm-tone-h));
+  --tm-tone-soft: oklch(0.29 0.045 var(--tm-tone-h));
+  --tm-tone-ink: oklch(0.875 0.075 var(--tm-tone-h));
+}
+
+/* ---------- Hall ---------- */
+.tm-hall-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
+.tm-hall-card[data-empty='true'] + .tm-hall-card[data-empty='true'] { margin-top: -10px; }
+/* The upward shadow paints the canvas over rows that would show behind the rounded top corners. */
+.tm-hall-card-head {
+  position: sticky;
+  top: var(--ui-topbar-height, 0px);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 46px;
+  padding: 4px 6px 4px 14px;
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-high);
+  box-shadow: 0 calc(var(--ui-r-md) * -1) 0 var(--ui-canvas);
+  white-space: nowrap;
+}
+.tm-hall-card[data-empty='true'] > .tm-hall-card-head { position: static; background-color: var(--ui-surface-base); box-shadow: none; }
+.tm-hall-card-head > h3 { min-width: 0; margin: 0; overflow: hidden; color: var(--ui-ink); font-size: 15.5px; font-weight: 760; line-height: 1.35; letter-spacing: -0.01em; text-overflow: ellipsis; }
+.tm-hall-card[data-empty='true'] h3 { color: var(--ui-ink-secondary); font-weight: 660; }
+.tm-hall-day { flex: none; padding: 2px 9px; border: 1px solid var(--ui-border-hairline); border-radius: 999px; background-color: var(--tm-paper); color: var(--ui-ink-secondary); font-size: 0.72rem; font-weight: 640; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.tm-hall-range { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--ui-ink-muted); font-size: 0.75rem; text-overflow: ellipsis; }
+.tm-hall-prefix-chip { margin-left: 5px; padding: 3px 8px; border-radius: 7px; background-color: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); font-size: 0.76rem; font-weight: 740; }
+.tm-hall-count { flex: none; margin-left: auto; padding-right: 6px; color: var(--ui-ink-muted); font-size: 0.76rem; font-weight: 560; }
+.tm-hall-add {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--ui-r-sm);
+  background-color: transparent;
+  color: var(--ui-accent);
+  font: inherit;
+  font-size: 0.79rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.tm-hall-add:hover { background-color: var(--ui-surface-lowest); color: var(--ui-accent-hover); }
+.tm-hall-card-list {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: clip;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-surface-lowest);
+}
+[data-ui-resolved-mode='dark'] .tm-hall-card-list { border-color: var(--ui-border-subtle); background-color: var(--ui-surface-low); }
+
+/* ---------- Booth row: check, caret, the wide button, trailing actions. The drawer takes its own line. ---------- */
+.tm-booth-card-row {
+  --tm-row-bg: var(--tm-paper);
+  position: relative;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  min-width: 0;
+  border-top: 1px solid var(--tm-line);
+  background-color: var(--tm-row-bg);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.tm-booth-card-row:first-child { border-top: 0; }
+.tm-booth-card-row:hover { --tm-row-bg: color-mix(in oklch, var(--ui-accent) 4%, var(--tm-paper)); }
+.tm-booth-card-row[data-picked='true'] { --tm-row-bg: color-mix(in oklch, var(--ui-accent) 9%, var(--tm-paper)); }
+.tm-booth-card-row:is([data-active-booth='true'], [data-contains-active='true']) { --tm-row-bg: var(--ui-accent-soft); }
+/* Unfolded around the open task: the ring stays, the tint moves to the task itself. */
+.tm-booth-card-row[data-expanded='true'][data-contains-active='true']:not([data-active-booth='true']) { --tm-row-bg: var(--tm-paper); }
+.tm-booth-card-row:is([data-active-booth='true'], [data-contains-active='true'])::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border: 2px solid var(--ui-accent);
+  border-radius: calc(var(--ui-r-lg) - 3px);
+  pointer-events: none;
+}
+/* Keyboard focus never lands under the sticky hall head or the batch dock. */
+.tm-hall-card-list :is(button, a, input) { scroll-margin-block: calc(var(--ui-topbar-height, 0px) + 60px) 80px; }
+.tm-hall-stream :is(button, a):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -3px; box-shadow: none; }
+
+.tm-booth-card-check { display: grid; place-items: center; gap: 0; width: 36px; min-height: 44px; padding-left: 6px; box-sizing: border-box; cursor: pointer; }
+.tm-booth-card-caret { display: grid; place-items: center; width: 30px; min-height: 44px; padding: 0; border: 0; border-radius: var(--ui-r-sm); background: transparent; color: var(--ui-ink-muted); cursor: pointer; }
+.tm-booth-card-caret:hover { color: var(--ui-ink); }
+.tm-booth-card-caret > svg { transition: transform var(--ui-dur-fast) var(--ui-ease-snappy); }
+.tm-booth-card-caret[aria-expanded='true'] > svg { transform: rotate(90deg); }
+
+.tm-booth-card-open {
+  display: grid;
+  grid-template-columns: var(--tm-col-prio) fit-content(46%) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 9px;
+  width: 100%;
+  min-width: 0;
+  min-height: 60px;
+  padding: 8px 12px 8px 2px;
+  border: 0;
+  border-radius: var(--ui-r-sm);
+  background: transparent;
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 0.86rem;
+  text-align: start;
+  cursor: pointer;
+}
+.tm-booth-card-prio { grid-area: 1 / 1; display: flex; min-width: 0; }
+.tm-booth-card-prio > .field-priority-pill { flex: 0 1 auto; max-width: 100%; overflow: hidden; white-space: nowrap; }
+.tm-booth-card-code { grid-area: 1 / 2; min-width: 0; overflow: hidden; font-weight: 760; text-overflow: ellipsis; white-space: nowrap; }
+.tm-booth-card-name { grid-area: 1 / 3; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.tm-booth-card-name > :not(.tm-booth-card-circle) { flex: none; }
+.tm-booth-card-circle { min-width: 0; overflow: hidden; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
+.tm-booth-card-sum { grid-area: 1 / 4; justify-self: end; display: inline-flex; flex-direction: column; align-items: flex-end; gap: 1px; font-weight: 740; font-variant-numeric: tabular-nums; line-height: 1.15; white-space: nowrap; }
+.tm-booth-card-sum > b { font-weight: 740; }
+.tm-booth-card-sum > small { color: var(--ui-ink-muted); font-size: 0.64rem; font-weight: 600; line-height: 1.1; }
+.tm-booth-card-sum[data-incomplete='true'] > small { color: var(--ui-warn-fg); }
+.tm-booth-card-meta { grid-area: 2 / 1 / 3 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; min-width: 0; color: var(--ui-ink-muted); font-size: 0.76rem; }
+.tm-booth-card-menu { display: grid; place-items: center; flex: none; width: 16px; color: var(--ui-accent); }
+.tm-booth-card-menu:empty { display: none; }
+.tm-booth-card-meta > .task-management-status { flex: none; justify-content: center; }
+.tm-booth-card-mate { min-width: 0; max-width: 140px; overflow: hidden; color: var(--ui-ink-secondary); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.tm-booth-card-mate[data-empty='true'] { color: var(--ui-ink-muted); font-weight: 450; }
+.tm-booth-card-count { margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.tm-booth-faces { display: inline-flex; flex: none; }
+:is(.tm-booth-face, .tm-booth-face-more, .tm-booth-customer-face) {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 23px;
+  height: 23px;
+  border-radius: 50%;
+  background-color: var(--tm-tone, var(--ui-surface-highest));
+  color: var(--tm-tone-fg, var(--ui-ink-secondary));
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 740;
+  line-height: 1;
+}
+.tm-booth-faces > * { box-shadow: 0 0 0 2px var(--ui-surface-lowest); }
+[data-ui-resolved-mode='dark'] .tm-booth-faces > * { box-shadow: 0 0 0 2px var(--tm-paper); }
+.tm-booth-faces > * + * { margin-left: -5px; }
+.tm-booth-face-more { font-size: 10px; font-variant-numeric: tabular-nums; }
+
+.tm-booth-card-end { display: flex; align-items: center; justify-content: flex-end; }
+.tm-booth-card-actions { display: inline-flex; align-items: center; gap: 2px; padding-right: 8px; }
+.tm-booth-tick { display: grid; place-items: center; flex: none; box-sizing: border-box; width: 36px; height: 36px; margin-right: 9px; padding: 0; border: 1.5px solid var(--ui-border-strong); border-radius: 11px; background-color: var(--tm-paper); color: var(--ui-ink-subtle); cursor: pointer; transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-snappy); }
+.tm-booth-tick:is(:hover, [data-partial='true']) { border-color: var(--ui-accent); color: var(--ui-accent); }
+.tm-booth-tick:active { transform: scale(0.93); }
+.tm-booth-tick[aria-pressed='true'] { border-color: transparent; background-color: var(--ui-accent); color: var(--ui-accent-fg); }
+
+/* ---------- Drawer: a recessed well under the booth ---------- */
+:is(.tm-booth-sublist, .tm-product-lines) { grid-column: 1 / -1; min-width: 0; margin: 0 10px 10px; padding: 0; list-style: none; overflow: clip; border: 1px solid var(--tm-line); border-radius: min(var(--ui-r-md), 12px); background-color: var(--tm-well); }
+.tm-booth-tasks { margin: 0; padding: 0; list-style: none; }
+.tm-booth-customer + .tm-booth-customer { border-top: 1px solid var(--tm-line); }
+.tm-booth-customer-head { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; min-height: 38px; padding: 5px 12px; border: 0; background: transparent; color: var(--ui-ink-muted); font: inherit; font-size: 0.76rem; text-align: start; cursor: pointer; }
+.tm-booth-customer-head:hover { background-color: color-mix(in oklch, var(--ui-ink) 4%, transparent); }
+.tm-booth-customer-head > svg { flex: none; transition: transform var(--ui-dur-fast) var(--ui-ease-snappy); }
+.tm-booth-customer-head[aria-expanded='true'] > svg { transform: rotate(90deg); }
+.tm-booth-customer-head > strong { min-width: 0; overflow: hidden; color: var(--ui-ink-secondary); font-weight: 660; text-overflow: ellipsis; white-space: nowrap; }
+.tm-booth-customer-head > .ui-num { flex: none; margin-left: auto; }
+.tm-booth-customer-face { width: 20px; height: 20px; font-size: 10.5px; }
+
+.tm-booth-tasks > .task-management-task-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; padding: 4px 10px 4px 0; box-sizing: border-box; border-top: 1px solid var(--tm-line); cursor: pointer; transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy); }
+.tm-booth-tasks > .task-management-task-row[data-flat-row='true']:first-child { border-top: 0; }
+.tm-booth-tasks > .task-management-task-row:hover { background-color: color-mix(in oklch, var(--ui-accent) 5%, var(--tm-well)); }
+.tm-booth-tasks > .task-management-task-row[data-picked='true'] { background-color: color-mix(in oklch, var(--ui-accent) 9%, var(--tm-well)); }
+.tm-booth-tasks > .task-management-task-row[data-current='true'] { background-color: var(--ui-accent-soft); box-shadow: inset 3px 0 0 var(--ui-accent); }
+.tm-booth-task-check { display: grid; place-items: center; gap: 0; flex: none; width: 38px; min-height: 36px; cursor: pointer; }
+.tm-booth-tasks .task-management-item-trigger { display: flex; flex: 1 1 160px; flex-wrap: wrap; align-items: baseline; gap: 1px 9px; width: auto; padding: 6px 0; }
+.tm-booth-tasks .task-management-item-trigger > small { color: var(--ui-ink-muted); font-size: 0.74rem; white-space: nowrap; }
+.tm-booth-tasks .task-management-status { flex: none; justify-content: center; }
+.tm-booth-tasks .task-management-assignees > em { font-style: normal; }
+.tm-booth-tasks .task-management-confirm { min-height: 36px; }
+
+/* ---------- Product summary ---------- */
+.tm-product-card-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+.tm-product-card-row > .tm-booth-card-caret { width: 36px; padding-left: 6px; }
+.tm-product-card-row > .tm-booth-card-end { min-width: 66px; }
+.tm-product-lines > .tm-product-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 14px; min-width: 0; padding: 10px 12px; border-top: 1px solid var(--tm-line); cursor: pointer; transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy); }
+.tm-product-lines > .tm-product-row:first-child { border-top: 0; }
+.tm-product-lines > .tm-product-row:hover { background-color: color-mix(in oklch, var(--ui-accent) 4%, var(--tm-well)); }
+.tm-product-lines > .tm-product-row[data-has-active='true'] { background-color: color-mix(in oklch, var(--ui-accent-soft) 60%, var(--tm-well)); box-shadow: inset 3px 0 0 var(--ui-accent); }
+.tm-product-lines .tm-product-main-wrap { grid-row: 1 / span 2; }
+.tm-product-lines :is(.tm-product-cell-price, .tm-product-cell-progress) { grid-column: 2; justify-self: end; text-align: end; }
+.tm-product-lines .tm-customer-pill[data-runner-tone]:not([data-current='true']) { border-color: color-mix(in oklch, var(--tm-tone) 26%, transparent); background-color: var(--tm-tone-soft); color: var(--tm-tone-ink); }
+.tm-product-lines .tm-customer-pill[data-runner-tone]:not([data-current='true']):hover { border-color: var(--tm-tone); }
+.tm-product-lines .tm-customer-pill[data-runner-tone] .tm-customer-pill-qty { color: inherit; }
+
+/* ---------- List column around the stream ---------- */
+.tm-card-list-wrap { flex: 1 1 auto; min-width: 0; }
+.tm-card-list-wrap[data-has-batch='true'] { padding-bottom: 68px; }
+.tm-card-list-empty { display: grid; place-items: center; min-height: 240px; padding: 24px 16px; }
+.tm-card-select-all { display: inline-flex; flex-direction: row; align-items: center; gap: 7px; min-height: 30px; color: var(--ui-ink-secondary); font-size: 0.76rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
+
+/* The workspace scrollport already starts below the topbar, so offsets inside it are local. */
+.ws-body-scroll .tm-hall-card-head { top: 0; }
+.ws-body-scroll .tm-hall-card-list :is(button, a, input) { scroll-margin-top: 60px; }
+@media (min-width: 860px) { .ws-body-scroll .task-management-detail { top: 12px; } }
+
+/* ---------- Narrow column (wide inspector): the prefix goes before the hall name shrinks ---------- */
+@container tm-list-col (max-width: 519.98px) {
+  .tm-hall-range { display: none; }
+}
+
+/* ---------- One aligned line per booth ---------- */
+@container tm-list-col (min-width: 720px) {
+  .tm-booth-card-open { grid-template-columns: var(--tm-col-prio) var(--tm-col-code) minmax(0, 1fr) auto var(--tm-col-sum); min-height: 50px; padding-block: 4px; }
+  .tm-booth-card-sum { grid-area: 1 / 5; }
+  .tm-booth-card-meta { grid-area: 1 / 4; flex-wrap: nowrap; }
+  .tm-booth-card-menu:empty { display: grid; } /* keeps the column when a booth has no menu */
+  .tm-booth-card-meta > .task-management-status { box-sizing: border-box; min-width: var(--tm-col-status); }
+  .tm-booth-card-mate { flex: none; width: var(--tm-col-mate); }
+  .tm-booth-faces { width: var(--tm-col-faces); }
+  .tm-booth-card-count { flex: none; width: var(--tm-col-count); margin-left: 0; text-align: end; }
+  .tm-booth-sublist { margin: 0 12px 10px 44px; }
+
+  .tm-booth-tasks > .task-management-task-row { flex-wrap: nowrap; }
+  .tm-booth-tasks .task-management-status { box-sizing: border-box; min-width: var(--tm-col-status); }
+  .tm-booth-tasks .task-management-assignees { flex: none; width: 116px; }
+  .tm-booth-tasks .task-management-confirm { flex: none; min-width: 72px; }
+
+  .tm-product-card-row > .tm-booth-card-open { grid-template-columns: var(--tm-col-prio) var(--tm-col-code) minmax(0, 1fr) auto; }
+  .tm-product-card-row .tm-booth-card-count { width: auto; }
+  .tm-product-lines { margin: 0 12px 10px 38px; }
+  .tm-product-lines > .tm-product-row { grid-template-columns: minmax(0, 1fr) 108px minmax(150px, auto); }
+  .tm-product-lines .tm-product-main-wrap { grid-row: 1; }
+  .tm-product-lines .tm-product-cell-progress { grid-column: 3; }
+}
+@container tm-list-col (min-width: 720px) and (max-width: 819.98px) {
+  .tm-hall-stream { --tm-col-code: 78px; --tm-col-mate: 52px; --tm-col-faces: 60px; --tm-col-sum: 70px; }
+  .tm-booth-faces > * + * { margin-left: -11px; }
+  /* The tick, or the longer English labels, need the room more than the avatars do. */
+  .tm-hall-stream:is([data-review='on'], :lang(en)) { --tm-col-faces: -8px; }
+  .tm-hall-stream:is([data-review='on'], :lang(en)) .tm-booth-faces { display: none; }
+}
+@container tm-list-col (min-width: 980px) {
+  .tm-hall-stream { --tm-col-code: 92px; --tm-col-mate: 96px; --tm-col-count: 92px; --tm-col-sum: 84px; }
+}
+
+/* With a mouse, a booth's link and add buttons float over the end of its name, so the columns never move. */
+@media (hover: hover) and (pointer: fine) {
+  @container tm-list-col (min-width: 720px) {
+    .tm-booth-card-row:not(.tm-product-card-row) .tm-booth-card-actions {
+      position: absolute;
+      top: 4px;
+      right: calc(var(--tm-col-end) + var(--tm-col-sum) + var(--tm-meta-w) + 30px);
+      height: 42px;
+      padding: 0 0 0 22px;
+      background: linear-gradient(to right, transparent, var(--tm-row-bg) 16px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity var(--ui-dur-fast) var(--ui-ease-snappy);
+    }
+    .tm-booth-card-row:is(:hover, :focus-within) .tm-booth-card-actions { opacity: 1; }
+    .tm-booth-card-row:is(:hover, :focus-within) .tm-booth-card-actions > * { pointer-events: auto; }
+  }
+}
+/* Touch keeps them in the row, in a fixed slot. */
+@media (hover: none), (pointer: coarse) {
+  .tm-booth-card-row:not(.tm-product-card-row) > .tm-booth-card-end { min-width: calc(66px + var(--tm-col-end)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tm-hall-add, .tm-booth-card-row, .tm-booth-card-caret > svg, .tm-booth-tick, .tm-booth-card-actions, .tm-booth-customer-head > svg,
+  .tm-booth-tasks > .task-management-task-row, .tm-product-lines > .tm-product-row { transition: none; }
+  .tm-booth-tick:active { transform: none; }
+}

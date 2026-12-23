@@ -139,4 +139,46 @@ export const tasksManageViewsZh = {
   tmFiltCustomerEmpty: '没有匹配的客户',
   tmFiltReviewStatusLabel: '核对确认状态',
   tmFiltNoActiveFilters: '当前无激活筛选',
+
+  // TaskGalleryView.tsx
+  tmProdViewGallery: '大图纵览',
+  tmGalleryAria: '按摊位大图纵览',
+  tmGalleryNoImage: '暂无品书图',
+  tmGalleryPreviewImageAria: '放大查看 {code} 参考图',
+  tmGalleryImageCaption: '{code} · 参考图 {index}',
+  tmGalleryImageCaptionSingle: '{code} · 参考图',
+  tmGalleryOpenBoothAria: '查看摊位 {code} 详情',
+  tmGalleryItemQtyMeta: '{items} 品 · {qty} 份',
+  tmGalleryCustomersAria: '委托客户',
+  tmGalleryReviewBoothAria: '核对摊位 {code}',
+  tmGalleryBudgetPending: '待补价',
+  tmGallerySummaryBooths: '{booths} 个摊位',
+
+  // TaskBatchBar.tsx
+  tmBatchDockAria: '批量操作栏',
+
+  // TaskInspectorChrome.tsx
+  tmInspPanelName: '详情栏',
+  tmInspExpand: '展开详情栏',
+  tmInspCollapse: '收起详情栏',
+  tmInspResizeAria: '调整详情栏宽度',
+  tmInspResizeTitle: '拖动调整宽度，双击恢复默认（{px}px），按住 Alt 可不吸附微调',
+  tmInspWidthDefault: '默认 · {px}px',
+  tmInspResetWidth: '当前 {px}px，恢复默认宽度',
+  tmInspModeTask: '任务',
+  tmInspModeBooth: '整摊',
+  tmInspModeAdd: '新增任务',
+  tmInspModeAi: 'AI 追加',
+  tmInspModeBatch: '改日',
+  tmInspModeEmpty: '未选择任务',
+
+  // TaskHubCardList.tsx
+  tmHubAddTask: '添任务',
+  tmHubHallBoothCount: '{booths} 摊',
+  tmHubItemQty: '{items} 品 {qty} 份',
+  tmHubHasMenu: '有品书图',
+  tmHubCustomersAria: '委托客户：{names}',
+  tmHubSelectBoothAria: '选中摊位 {code} 的全部任务',
+  tmHubOverview: '{booths} 摊，{items} 品 {qty} 份',
+  tmHubOverviewPriced: '{booths} 摊，{items} 品 {qty} 份，{total}',
 } as const;
