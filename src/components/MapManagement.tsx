@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { ArrowRight, ArrowUpDown, Building2, CalendarDays, ChevronRight, Copy, Eye, FilePlus2, FolderOpen, ImagePlus, LayoutGrid, Layers3, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import { evaluateActivityLocationRemovalClick, getActivityLocationRemovalGuard, type activityRemovalDirectory, type ActivityLocationRemoval } from '../lib/activity-map-venues.ts';
 import { draftBoothCount, draftCellCount, type CloudMapDraft } from '../lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices, type EventMapHallConfiguration, type UnapplyActivityMapResult } from '../lib/map-management.ts';
 import { computeReorderedIds, moveLocationId, type PerDayApplyOverride } from '../lib/map-lifecycle-preferences.ts';
+import { buildActivityCrossDayMatrix } from '../lib/map-matrix-view.ts';
 import { formatShortEventDay, hallAssociatedOnDay, summarizeHallMultiDayCoverage, type MultiDayActivitySyncResult, type MultiDayConflict,
   type MultiDayTeamApplyResult, type NumberedEventDay } from '../lib/map-multiday.ts';
 import type { AppliedActivityMapTemplate } from '../lib/activity-map-template-selection.ts';
@@ -23,10 +24,14 @@ import TeamLibrarySaveModePanel, { type SaveActivityMapToLibraryRequest } from '
 import TemplateVenuePicker, { type TemplateLocation } from './TemplateVenuePicker.tsx';
 import InlineUnapplyMapButton from './map-workbench/InlineUnapplyMapButton.tsx';
 import MapApplyPreferencesPanel from './map-workbench/MapApplyPreferencesPanel.tsx';
+import MapCrossDayMatrix, { MapDaySwitch } from './map-workbench/MapCrossDayMatrix.tsx';
+import MapTemplateDropZone from './map-workbench/MapTemplateDropZone.tsx';
+import MapReplacementStatusCard from './map-workbench/MapReplacementStatusCard.tsx';
 import SortableLocationRow from './map-workbench/SortableLocationRow.tsx';
 import type { ApplyTemplateWithPreferencesInput, ApplyTemplateWithPreferencesResult } from './map-workbench/mapLifecycleActions.ts';
 import './map-management.css';
 import './map-template-ux-refine.css';
+import './map-workbench/map-matrix-upgrade.css';
 
 export { MapGeometryPreview };
 
@@ -127,6 +132,7 @@ export type MapManagementProps = {
   ) => Promise<CloudMapDraft>;
   onLoadDraftFile?: (draft: CloudMapDraft, signal: AbortSignal) => Promise<CloudMapDraft>;
   onImportTemplate?: (selectedHall?: HallRow) => void;
+  onImportTemplateFile?: (file: File, selectedHall?: HallRow) => void | Promise<void>;
   onAssignTemplateHall?: (template: CloudMapDraft, location: TemplateLocation) => Promise<CloudMapDraft>;
   onCreatePickerVenue?: (name: string) => Promise<Pick<Venue, 'id' | 'name'>>;
   onApplyTemplateMultiDay?: (
@@ -211,18 +217,6 @@ function RemovalFeedback({ id, reason, onDismiss }: { id: string; reason: string
   return <div id={id} className="map-management-removal-feedback" role="status">
     <span>{reason}</span>
     <button type="button" className="map-management-icon" aria-label={t('mgmtCloseHint')} title={t('mgmtCloseHint')} onClick={onDismiss}><X size={13} aria-hidden="true" /></button>
-  </div>;
-}
-
-/** Per-day conflict report for multi-day apply/sync. Any conflict means zero days were written. */
-function MultiDayConflictList({ conflicts }: { conflicts: readonly MultiDayConflict[] }) {
-  const { t } = useMapsMessages();
-  return <div className="map-management-replacement-status is-blocked" role="alert">
-    <p>{t('dlgMultiDayConflictIntro', { count: conflicts.length })}</p>
-    <ul className="map-management-day-conflicts">{conflicts.map(conflict => <li key={conflict.day}>
-      <strong>{t('selectorDayNumbered', { dayNumber: conflict.dayNumber, day: formatShortEventDay(conflict.day) })}</strong>
-      <ul className="map-management-conflicts">{conflict.blocked.map(code => <li key={code}>{code}</li>)}</ul>
-    </li>)}</ul>
   </div>;
 }
 
@@ -338,7 +332,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   onAttachVenue, onAttachHall, onCreateTemplate, onEditTemplate, onDeleteVenue, onDeleteHall, onDeleteTemplate, onOpenActivityDraft, onApplyTemplate, onApplyTemplateWithPreferences, onUnapplyTemplate,
   onUnapplyActivityMap, onReorderActivityLocations,
   onRemoveActivityVenue, onRemoveActivityHall, onRemoveActivityTemplate, onPreviewReplacement, onPinLegacyReplacement, onViewActivityMap, onEditActivityMap, onSaveActivityMapToLibrary, onLoadDraftFile,
-  onImportTemplate, onAssignTemplateHall, onCreatePickerVenue, onApplyTemplateMultiDay, onSyncActivityMapDays, onPrepareActivityTemplate,
+  onImportTemplate, onImportTemplateFile, onAssignTemplateHall, onCreatePickerVenue, onApplyTemplateMultiDay, onSyncActivityMapDays, onPrepareActivityTemplate,
   onBusyChange, onDialogOpenChange }: MapManagementProps) {
   const { t, locale } = useMapsMessages();
   const errorMessage = (failure: unknown) => failure instanceof Error ? failure.message : t('mgmtActionError');
@@ -377,6 +371,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const replacementRequest = useRef(0);
   const autoCheckedReplacement = useRef<string | undefined>(undefined);
   const [pending, setPending] = useState(false);
+  const [inspectingFile, setInspectingFile] = useState<string>();
   const [auxiliaryPending, setAuxiliaryPending] = useState(false);
   const [saveModeSubmitting, setSaveModeSubmitting] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -431,6 +426,11 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const templateChoices = pickTemplateChoices?.matching ?? [];
   const activityDays: readonly NumberedEventDay[] = activity?.days ?? [];
   const multiDayActivity = activityDays.length > 1;
+  const matrix = useMemo(() => activityView && multiDayActivity && activity ? buildActivityCrossDayMatrix({
+    halls: activity.attachedHalls, days: activityDays, configurations: activity.allConfigurations ?? [],
+    publishedMaps: activity.publishedMaps ?? [], contentHashes: activity.mapContentHashes,
+  }) : undefined, [activityView, multiDayActivity, activity, activityDays]);
+  const dayDisabled = blocked || Boolean(activity?.dayChangeDisabled) || !activity?.onDayChange;
   const returnPicker = modal && 'picker' in modal ? modal.picker : undefined;
   const applyHall = modal?.kind === 'apply' ? modal.hall : undefined;
   const applyConfiguration = hallConfigurations.get(applyHall?.id ?? '');
@@ -657,20 +657,6 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     setSaveToLibrarySession(undefined);
     setRemovalFeedback(null);
     activity.onDayChange(date);
-  }
-  function moveDay(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    const count = activityDays.length;
-    let next: number;
-    switch (event.key) {
-      case 'ArrowLeft': next = (index - 1 + count) % count; break;
-      case 'ArrowRight': next = (index + 1) % count; break;
-      case 'Home': next = 0; break;
-      case 'End': next = count - 1; break;
-      default: return;
-    }
-    event.preventDefault();
-    chooseDay(activityDays[next].date);
-    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
   }
 
   /** Keep-one guard is evaluated only on click: blocked removals show a dismissible notice and never open the confirm dialog. */
@@ -1277,27 +1263,11 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   return <section className="map-management" aria-labelledby={headingId} aria-busy={loading || pending || auxiliaryPending}>
     <header className="map-management-header">
       <div className="map-management-brand"><Layers3 size={21} aria-hidden="true" /><div><h2 id={headingId}>{activityView ? t('mgmtWorkspaceHeading') : t('mgmtTeamHeading')}</h2>
-        <p>{activityView && activity ? activity.name : `ソクバイ · ${teamName}`}</p>
+        <p>{activityView && activity ? activity.name : t('mgmtTeamBrand', { teamName })}</p>
       </div></div>
-      {activityView && activity && (multiDayActivity ? (() => {
-        const activeDate = activity.day ?? activityDays[0].date;
-        const dayDisabled = blocked || Boolean(activity.dayChangeDisabled) || !activity.onDayChange;
-        return <div className="map-management-day-switch">
-          <span className="map-management-day-switch-label"><CalendarDays size={15} aria-hidden="true" />{t('mgmtMapDate')}</span>
-          <div className="map-management-day-pills" role="tablist" aria-label={t('mgmtActivityDaysAria')}>
-            {activityDays.map(({ date, number }, index) => {
-              const active = date === activeDate;
-              return <button key={date} type="button" role="tab" className="map-management-day-pill" aria-selected={active}
-                data-active={active || undefined} tabIndex={active ? 0 : -1} title={t('mgmtDayTitle', { dayNumber: number, date })} disabled={dayDisabled}
-                onKeyDown={event => moveDay(event, index)} onClick={() => chooseDay(date)}>
-                <span className="map-management-day-pill-number">{t('mgmtDayShort', { dayNumber: number })}</span>
-                <span className="map-management-day-pill-sep" aria-hidden="true">·</span>
-                <span className="map-management-day-pill-date">{formatShortEventDay(date)}</span>
-              </button>;
-            })}
-          </div>
-        </div>;
-      })() : <span className="map-management-muted map-management-day-static">
+      {activityView && activity && (multiDayActivity
+        ? <MapDaySwitch days={activityDays} activeDay={activity.day} disabled={dayDisabled} onChange={chooseDay} />
+        : <span className="map-management-muted map-management-day-static">
         <CalendarDays size={14} aria-hidden="true" />{activity.day ? t('mgmtDayTitle', { dayNumber: activity.dayNumber, date: activity.day }) : `${t('mgmtDayShort', { dayNumber: activity.dayNumber })}${t('mgmtDayPendingSuffix')}`}
       </span>)}
       {!activityOnly && activity && <nav className="map-management-tabs" aria-label={t('mgmtTabsAria')}>
@@ -1308,6 +1278,14 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     {error && <div className="map-management-feedback"><p className="map-management-error" role="alert">{error}</p>{onRetry && <button className="map-management-link" type="button" disabled={blocked} onClick={() => void act(onRetry)}><RefreshCw size={14} />{t('mgmtRetryLoad')}</button>}</div>}
     {loading && <p className="map-management-feedback map-management-muted" role="status">{t('mgmtLoadingCatalog')}</p>}
     {!modal && localError && <div className="map-management-feedback">{localError}</div>}
+    {matrix && <MapCrossDayMatrix matrix={matrix} days={activityDays} activeHallId={selectedHall?.id}
+      activeDay={activity?.day ?? activityDays[0].date} disabled={dayDisabled} onSelectCell={(day, id) => {
+        const row = matrix.rows.find(item => item.hallId === id);
+        if (!row || dayDisabled) return;
+        setVenueId(row.venueId);
+        chooseHall(id);
+        chooseDay(day);
+      }} />}
     {!canEdit && activeTab === 'venues' && !activityOnly && <p className="map-management-permission">{t('mgmtReadOnlyNote')}</p>}
     <div className="map-management-columns">
       <aside className="map-management-column map-management-venues" aria-label={t('mgmtVenuesAria')}>
@@ -1554,6 +1532,13 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           </div>
           <div className="map-ux-actions-extra" data-map-ux-slot="apply-preferences" />
         </div>
+        {!activityView && canEdit && onImportTemplateFile && <MapTemplateDropZone compact={displayedTemplates.length > 0} disabled={mutationDisabled}
+          phase={inspectingFile !== undefined ? 'parsing' : undefined} fileName={inspectingFile}
+          onSelectFile={file => void act(async () => {
+            setInspectingFile(file.name);
+            try { await onImportTemplateFile(file, showUnassigned ? undefined : selectedHall); }
+            finally { if (mounted.current) setInspectingFile(undefined); }
+          })} />}
         {!showUnassigned && selectedHall && renderBackgroundLibrary?.(selectedHall, blocked, activityView, setAuxiliaryBusy)}
         {activityView && selectedHall ? (() => {
           const hallActivityUses = activityTabUses.filter(use => use.template.hallId === selectedHall.id);
@@ -1776,7 +1761,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
                 : !associatedOn(modal.hall.id, day.date) ? t('dlgSyncNoteAttachAndApply') : t('dlgSyncNoteCopyApply')}</small>
             </label>)}
           </fieldset> : <p className="map-management-muted">{t('dlgNoOtherDays')}</p>}
-          {multiDayConflicts?.length ? <MultiDayConflictList conflicts={multiDayConflicts} /> : null}
+          <MapReplacementStatusCard multiDayConflicts={multiDayConflicts} />
           {localError}
           <div className="map-management-dialog-actions">
             <button className="map-management-button" type="button" disabled={blocked} onClick={closeModal}>{t('bgLibCancel')}</button>
@@ -1873,7 +1858,6 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
             : applyMap
               ? t('dlgPrepareReplaceNote')
               : t('dlgPrepareApplyNote')}</p>}
-        {multiDayConflicts?.length ? <MultiDayConflictList conflicts={multiDayConflicts} /> : null}
         {modal.kind === 'apply' && canEditActivity && (applyRoute === 'single' || applyEmpty || applyDateChanged) && <p className="map-management-picker-note">
           {applyDateChanged ? t('dlgApplyDateChanged') : isApplied ? t('dlgApplyAlreadyApplied') : applyEmpty
             ? t('dlgApplyEmptyTemplate')
@@ -1885,17 +1869,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
                 ? t('dlgApplyTeamReplaceNote', { teamLabel: mapsTeamTemplateLabel(t, modal.template.revision), dayNumber: modal.dayNumber })
                 : t('dlgApplyTeamNewNote')}
         </p>}
-        {checkingReplacement && <p className="map-management-replacement-status is-checking" role="status">
-          <RefreshCw size={13} aria-hidden="true" />{t('dlgCheckingReplacement')}
-        </p>}
-        {replacementPreview && (replacementGate.conflicts.length
-          ? <div className="map-management-replacement-status is-blocked" role="alert">
-            <p>{t('dlgReplacementBlocked', { count: replacementGate.conflicts.length })}</p>
-            <ul className="map-management-conflicts">{replacementGate.conflicts.map(code => <li key={code}>{code}</li>)}</ul>
-          </div>
-          : <p className="map-management-replacement-status is-clear" role="status">
-            {t('dlgReplacementClear', { matched: replacementPreview.matched_count, total: replacementPreview.booth_count })}
-          </p>)}
+        <MapReplacementStatusCard checking={checkingReplacement} preview={replacementPreview} multiDayConflicts={multiDayConflicts} />
         {localError}
         <div className="map-management-dialog-actions">
           {previewDeleteTarget && <button className="map-management-button map-management-danger map-management-dialog-delete" type="button" disabled={blocked}

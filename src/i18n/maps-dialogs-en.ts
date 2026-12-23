@@ -5,6 +5,11 @@
 import type { MapsDialogsMessages } from './maps-dialogs-zh.ts';
 
 export const mapsDialogsEn: Record<keyof MapsDialogsMessages, string> = {
+  dlgVersionGuard: 'Published version preserved in full',
+  dlgRematchById: 'Booths are automatically rematched by their underlying IDs.',
+  dlgMatchedRatio: 'Matched {matched} / {total}',
+  applyPrefsPreview: 'Booth code preview',
+
   /* ----------------------------------------------------- MapNormalizeDialog */
   normInvalidSettings: 'These standardization settings are not valid.',
   normApplyBlocked: 'Nothing has been applied yet. Check the map input and try again.',
