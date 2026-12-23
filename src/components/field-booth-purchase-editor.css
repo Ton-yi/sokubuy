@@ -1,5 +1,27 @@
 .booth-purchase { min-width:0; color:var(--ui-ink); }
 .booth-purchase[data-summary-hidden] { display:contents; }
+
+/* One outcome colour per booth, shared by the seal, the card tint and the confirm button.
+   Each element carries its own data-outcome because the seal and confirm can be portalled away. */
+:is(.booth-purchase-status, .booth-purchase-summary, .booth-purchase-confirm)[data-outcome='purchased'] {
+  --booth-seal: oklch(0.51 0.112 158); --booth-seal-fg: oklch(0.99 0.012 158);
+}
+:is(.booth-purchase-status, .booth-purchase-summary, .booth-purchase-confirm)[data-outcome='partial'] {
+  --booth-seal: oklch(0.755 0.142 76); --booth-seal-fg: oklch(0.25 0.05 76);
+}
+:is(.booth-purchase-status, .booth-purchase-summary, .booth-purchase-confirm)[data-outcome='unavailable'] {
+  --booth-seal: oklch(0.50 0.128 22); --booth-seal-fg: oklch(0.99 0.012 22);
+}
+[data-ui-resolved-mode='dark'] :is(.booth-purchase-status, .booth-purchase-summary, .booth-purchase-confirm)[data-outcome='purchased'] {
+  --booth-seal: oklch(0.54 0.116 158); --booth-seal-fg: oklch(0.99 0.012 158);
+}
+[data-ui-resolved-mode='dark'] :is(.booth-purchase-status, .booth-purchase-summary, .booth-purchase-confirm)[data-outcome='partial'] {
+  --booth-seal: oklch(0.77 0.128 78); --booth-seal-fg: oklch(0.22 0.048 76);
+}
+[data-ui-resolved-mode='dark'] :is(.booth-purchase-status, .booth-purchase-summary, .booth-purchase-confirm)[data-outcome='unavailable'] {
+  --booth-seal: oklch(0.55 0.135 22); --booth-seal-fg: oklch(0.99 0.012 22);
+}
+
 /* Purchase operation card: sits right under the products card so the hand reads
    "check above → confirm below". Padding, surface and ring apply to middle/high
    and non-map sheets only; field-detail-sheet.css resets them for the low strip. */
@@ -12,6 +34,16 @@
   border-radius:var(--ui-r-md);
   background:var(--ui-surface-low);
   box-shadow:inset 0 0 0 1px var(--ui-border-hairline), 0 1px 2px var(--ui-shadow-color);
+  transition: background-color var(--ui-dur-base) var(--ui-ease-snappy), box-shadow var(--ui-dur-base) var(--ui-ease-snappy);
+}
+.booth-purchase-summary[data-outcome] {
+  background: color-mix(in oklch, var(--booth-seal) 6%, var(--ui-surface-lowest));
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--booth-seal) 42%, var(--ui-border-hairline)), 0 2px 10px -6px var(--ui-shadow-color-deep);
+}
+/* :where keeps this at the light rule's specificity, so the low strip's flat reset still wins in dark mode. */
+:where([data-ui-resolved-mode='dark']) .booth-purchase-summary[data-outcome] {
+  background: color-mix(in oklch, var(--booth-seal) 10%, var(--ui-surface-low));
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--booth-seal) 46%, var(--ui-border-hairline)), 0 2px 10px -6px var(--ui-shadow-color-deep);
 }
 .booth-purchase-headings {
   display:flex; align-items:baseline; gap:var(--purchase-column-gap); grid-column:1 / -1; min-width:0;
@@ -44,12 +76,35 @@
 .booth-purchase :is(.booth-purchase-note-entry, .booth-purchase-amount-entry):not(:disabled):active {
   border-color:var(--ui-accent-soft-border); transform:scale(var(--ui-press-scale,.98));
 }
-.booth-purchase-note-entry { display:block; padding:10px 8px; line-height:22px; }
-.booth-purchase-note-entry > span, .booth-purchase-amount-entry > :last-child {
+.booth-purchase-note-entry { display: flex; align-items: center; gap: 6px; padding: 0 8px; }
+.booth-purchase-note-icon { flex: none; color: var(--ui-ink-muted); }
+.booth-purchase-note-entry > span {
+  flex: 1 1 auto; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 0.85rem; line-height: 1.35;
+}
+.booth-purchase-photo-count {
+  flex: none; min-width: 18px; padding: 0 4px; border-radius: 999px; background: var(--ui-accent); color: var(--ui-accent-fg);
+  font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums;
+}
+@media (max-width: 339.98px) { .booth-purchase-note-icon { display: none; } }
+.booth-purchase-amount-entry > :last-child {
   display:block; min-width:0;
   white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
 }
 .booth-purchase-summary [data-placeholder] { color:var(--ui-ink-muted); }
+.booth-purchase-note-entry[data-filled='true'] > span { color: var(--ui-ink); }
+/* The reset sits beside the amount button, not inside it, so the two controls never nest. */
+.booth-purchase-amount-wrap { position: relative; display: flex; align-items: center; min-width: 0; width: 100%; }
+.booth-purchase-amount-wrap[data-has-reset='true'] .booth-purchase-amount-entry { padding-inline-end: 30px; }
+.booth-purchase-amount-reset {
+  position: absolute; inset-inline-end: 5px; top: 50%; transform: translateY(-50%);
+  display: grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
+  background: var(--ui-warn-bg); color: var(--ui-warn-fg); cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.booth-purchase-amount-reset::after { content: ''; position: absolute; inset: -9px -4px; }
+.booth-purchase-amount-reset:hover { background: color-mix(in oklch, var(--ui-warn-fg) 14%, var(--ui-warn-bg)); }
+.booth-purchase-amount-reset:active { background: color-mix(in oklch, var(--ui-warn-fg) 20%, var(--ui-warn-bg)); transform: translateY(-50%) scale(0.88); }
+.booth-purchase-amount-reset:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 .booth-purchase-money { display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-rows:100%; align-items:center; gap:3px; min-width:0; padding-inline:8px; height:44px; font-variant-numeric:tabular-nums; }
 .booth-purchase-money > span { flex:none; font-size:.9rem; font-weight:500; color:var(--ui-ink-muted); }
 .booth-purchase-amount-entry > :last-child { color:inherit; font-size:16px; font-variant-numeric:tabular-nums; }
@@ -66,30 +121,33 @@
   border:0; border-radius:var(--ui-r-pill); background:var(--ui-accent); color:var(--ui-accent-fg); font-size:.92rem; font-weight:650; letter-spacing:.01em; white-space:nowrap;
   box-shadow:var(--ui-cta-shadow, 0 4px 12px -4px var(--ui-accent-ring));
   -webkit-tap-highlight-color:transparent;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-snappy), opacity var(--ui-dur-fast) var(--ui-ease-snappy);
+  transition: background-color var(--ui-dur-base) var(--ui-ease-snappy), color var(--ui-dur-base) var(--ui-ease-snappy), filter var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-snappy), opacity var(--ui-dur-fast) var(--ui-ease-snappy);
 }
-.booth-purchase-confirm:not(:disabled):hover { background:var(--ui-accent-hover); }
-.booth-purchase-confirm:not(:disabled):active { background:var(--ui-accent-hover); transform:scale(var(--ui-press-scale,.97)); }
+.booth-purchase-confirm[data-outcome] {
+  background: var(--booth-seal); color: var(--booth-seal-fg);
+  box-shadow: inset 0 1px 0 color-mix(in oklch, var(--booth-seal-fg) 34%, transparent), 0 8px 16px -10px var(--booth-seal);
+}
+.booth-purchase-confirm[data-outcome]:not(:disabled):hover { background: var(--booth-seal); filter: brightness(1.06); }
+.booth-purchase-confirm[data-outcome]:not(:disabled):active { background: var(--booth-seal); transform: scale(0.96); }
+/* After the outcome rule on purpose: equal specificity, and a disabled button drops its shadow. */
 .booth-purchase-confirm:disabled { opacity:.45; cursor:not-allowed; box-shadow:none; }
 .booth-purchase-route-confirm { min-height:44px; padding-inline:16px; }
 
-/* 全/少/无 semantic status pill — MUST preserve semantic color distinction */
+/* 全/少/无 seal: engraved inner rim, lit top edge and a springy press. Its colour is the outcome. */
 .booth-purchase-status {
-  position:relative; display:inline-grid; place-items:center; box-sizing:border-box; min-width:38px; height:27px;
-  min-height:27px; padding:0 9px; border:1px solid var(--ui-ok-border); border-radius:var(--ui-r-pill); font-weight:700; font-size:14px;
-  background:var(--ui-ok-bg); color:var(--ui-ok-fg); line-height:1; cursor:pointer;
-  /* Inner highlight + hairline drop: reads as a tappable switch, not a badge. */
-  box-shadow:var(--ui-specular-top, inset 0 1px 0 transparent), 0 1px 2px var(--ui-shadow-color);
-  -webkit-tap-highlight-color:transparent;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-snappy);
+  position: relative; display: inline-grid; place-items: center; box-sizing: border-box;
+  min-width: 40px; height: 40px; min-height: 40px; padding: 0 7px; border: 0; border-radius: 13px;
+  background: var(--booth-seal); color: var(--booth-seal-fg); font-size: 18px; font-weight: 800; line-height: 1; cursor: pointer;
+  box-shadow: inset 0 0 0 2.5px var(--booth-seal), inset 0 0 0 3.5px color-mix(in oklch, var(--booth-seal-fg) 52%, transparent), inset 0 4px 4px 1px color-mix(in oklch, var(--booth-seal-fg) 22%, transparent), 0 8px 15px -8px color-mix(in oklch, var(--booth-seal) 86%, transparent);
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--ui-dur-base), color var(--ui-dur-base), box-shadow var(--ui-dur-base), transform 420ms cubic-bezier(0.34, 1.7, 0.5, 1);
 }
-.booth-purchase-status:not(:disabled):active { transform:scale(.92); }
-.booth-purchase-status:disabled { cursor:default; }
-.booth-purchase-status::after { content:''; position:absolute; inset:-7px -2px; border-radius:inherit; }
-/* 少货 = partial = warn */
-.booth-purchase-status[data-outcome='partial'] { background:var(--ui-warn-bg); border-color:var(--ui-warn-border); color:var(--ui-warn-fg); }
-/* 无货 = unavailable = danger */
-.booth-purchase-status[data-outcome='unavailable'] { background:var(--ui-danger-bg); border-color:var(--ui-danger-border); color:var(--ui-danger-fg); }
+.booth-purchase-status:not(:disabled):active { transform: scale(0.88) rotate(-3deg); transition-duration: 90ms; }
+.booth-purchase-status:disabled { cursor: default; }
+.booth-purchase-status:lang(en) { min-width: 44px; font-size: 14px; }
+.booth-purchase-status::after { content: ''; position: absolute; inset: -5px -2px; border-radius: inherit; }
+.booth-purchase-dock .booth-purchase-status { min-width: 36px; height: 36px; min-height: 36px; border-radius: 11px; font-size: 15px; }
+.booth-purchase-dock .booth-purchase-status:lang(en) { min-width: 40px; font-size: 13px; }
 
 .booth-purchase-products { min-width:0; }
 .booth-purchase-products table { table-layout:fixed; width:100%; }
@@ -106,6 +164,7 @@
 }
 .booth-purchase-products td { vertical-align:top; }
 .booth-purchase-products td:first-child, .booth-purchase-products td:last-child { padding-block-start:9px; }
+.booth-purchase-products tr[data-out='true'] > td:first-child { color: var(--ui-ink-muted); }
 .booth-purchase-products td input {
   box-sizing:border-box; display:block; min-width:0; width:100%; height:36px; padding:2px 5px; margin:0;
   text-align:right; font-size:16px; font-variant-numeric:tabular-nums; color:var(--ui-ink); background:var(--ui-surface-lowest); border:1px solid var(--ui-border-subtle); border-radius:var(--ui-r-xs);
@@ -212,9 +271,11 @@
 .booth-purchase-tools button:hover:not(:disabled) { background:var(--ui-surface-high); }
 .booth-purchase-tools button:active:not(:disabled) { transform:scale(.92); }
 @media(prefers-reduced-motion:reduce) {
-  .booth-purchase :is(.booth-purchase-note-entry, .booth-purchase-money),
-  .booth-purchase-confirm, .booth-purchase-status, .booth-purchase-tools button,
-  .booth-purchase-dialog .booth-purchase-note-link, .booth-purchase-dialog .booth-purchase-close::before { transition:none; }
+  .booth-purchase :is(.booth-purchase-note-entry, .booth-purchase-money), .booth-purchase-summary, .booth-purchase-amount-reset,
+  .booth-purchase-confirm, .booth-purchase-status, .booth-purchase-tools button, .booth-purchase-qty-stepper button,
+  .booth-purchase-dialog .booth-purchase-note-link, .booth-purchase-dialog .booth-purchase-close,
+  .booth-purchase-dialog .booth-purchase-close::before { transition:none; }
+  .booth-purchase-status:not(:disabled):active { transform: none; }
 }
 @media(max-width:359px) {
   .booth-purchase-summary { --purchase-column-gap:5px; --note-column-share:.407; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(68px,.82fr); padding:7px 7px 8px; }

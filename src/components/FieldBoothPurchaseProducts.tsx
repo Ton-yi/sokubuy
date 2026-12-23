@@ -31,7 +31,7 @@ export default function FieldBoothPurchaseProducts({ products, scope, input, dis
         const reference = product.unitPriceMinor;
         const range = product.referencePrices.length > 1 ? formatReferencePriceRange(product.referencePrices) : undefined;
         const qtyValue = fieldInteger(productQuantityInput(input, product), MAX_FIELD_PRODUCT_QUANTITY);
-        return <tr key={product.key} data-product-key={product.key}>
+        return <tr key={product.key} data-product-key={product.key} data-out={qtyValue === 0 ? 'true' : undefined}>
           <td>{scope ? <FieldProductName product={product} scope={scope} /> : label}</td>
           <td><input data-product-field="price" inputMode="numeric" type="text" aria-label={t('boothPurchasePriceAria', { name: label })} value={focused?.key === product.key && focused.field === 'price' ? focused.text : unitPrice}
             title={t('boothPurchaseRefTitle', { value: range ?? fieldMoney(reference) })} data-reference={unitPrice === String(reference) || undefined}

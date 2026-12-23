@@ -2,11 +2,12 @@ import { ImageHdToggle } from './ImageHdToggle.tsx';
 import FieldCachedImage from './FieldCachedImage.tsx';
 import { useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type Ref } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { Camera, Image as ImageIcon, X } from 'lucide-react';
+import { Camera, Image as ImageIcon, RotateCcw, X } from 'lucide-react';
 import { fieldBoothProductGroups, summarizeFieldBoothTodos, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { validateUploadImageInput } from '../lib/upload-image.ts';
 import { boothRecordingRows, type BoothPurchaseDraft, type BoothProductEdit } from '../lib/field-booth-purchase.ts';
 import { boothAmountInput, boothAmountSource, boothPurchaseSubmission, clearBoothPurchaseDraft, fromBoothSubmission, hasPositiveBoothProductCount, initialBoothPurchaseInput, migrateBoothPurchaseInput, productQuantityInput, readBoothPurchaseDraft, writeBoothPurchaseDraft, type BoothPurchaseInput } from '../lib/field-booth-purchase-draft.ts';
+import { boothAutoProductTotalInput, canResetManualBoothAmount } from '../lib/field-booth-dense-filter.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
 import { operationId } from '../lib/id.ts';
@@ -363,7 +364,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
       initialFocus.current = undefined;
       applyOutcome(nextOutcome[input.outcome]);
     }}>{symbols[input.outcome]}</button>;
-  const renderConfirmButton = (className: string) => <button type="button" className={className} data-no-swipe disabled={productsLocked || changed || !!pendingOutcome}
+  const renderConfirmButton = (className: string) => <button type="button" className={className} data-outcome={input.outcome} data-no-swipe disabled={productsLocked || changed || !!pendingOutcome}
     onMouseDown={event => event.preventDefault()} onClick={() => void confirm()}>{saving ? t('boothSavingEllipsis') : t('boothConfirmOutcome', { outcome: labels[input.outcome] })}</button>;
   const confirmButton = renderConfirmButton('booth-purchase-confirm');
   const feedback = <>
@@ -380,6 +381,9 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
     <ImageHdToggle scene="expressive" pressed={Boolean(input.hdImages)} disabled={locked}
       onPressedChange={hdImages => setFields({ hdImages, images: input.images.map(image => ({ ...image, id: operationId() })) })} /></>;
   const amountValue = boothAmountInput(input, products);
+  const autoProductTotal = useMemo(() => boothAutoProductTotalInput(input, products), [input, products]);
+  const showAmountReset = !locked && canResetManualBoothAmount(input, autoProductTotal, productless);
+  const autoProductTotalLabel = autoProductTotal !== '' ? fieldMoney(Number(autoProductTotal)) : '';
   // Keep the bottom-aligned detail sheet at its real return height behind the lifted goods.
   const showDetailSurroundings = !view || view === 'products';
 
@@ -388,22 +392,36 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
     {!productless && estimateTarget && createPortal(expectedLabel, estimateTarget)}
     {confirmTarget && createPortal(renderConfirmButton('booth-purchase-confirm booth-purchase-route-confirm'), confirmTarget)}
     {showDetailSurroundings && (statusTarget ? createPortal(statusButton, statusTarget) : !hideSummary && statusButton)}
-    {!hideSummary && <div className="booth-purchase-summary">
+    {!hideSummary && <div className="booth-purchase-summary" data-outcome={input.outcome}>
       <div className="booth-purchase-headings">
         <span>{t('boothPurchaseNoteHeading')}</span>
         <span>{t('boothPurchaseActualHeading')}</span>
         {!productless && <span title={expectedLabel}>{expectedLabel}</span>}
       </div>
-      <button type="button" data-field-purchase-note data-no-swipe className="booth-purchase-note-entry"
-        aria-label={t('boothPurchaseNoteHeading')} aria-describedby={summaryId + '-note'} aria-haspopup="dialog" disabled={waiting}
+      <button type="button" data-field-purchase-note data-no-swipe className="booth-purchase-note-entry" data-filled={input.note.trim() ? 'true' : undefined}
+        aria-label={t('boothPurchaseNoteHeading')} aria-describedby={input.images.length > 0 ? `${summaryId}-note ${summaryId}-photo-count` : `${summaryId}-note`} aria-haspopup="dialog" disabled={waiting}
         onClick={event => startEditing('note', event.currentTarget)}>
+        <Camera size={15} className="booth-purchase-note-icon" aria-hidden="true" />
         <span id={summaryId + '-note'} data-placeholder={!input.note || undefined}>{input.note || t('boothPurchaseNotePlaceholder')}</span>
+        {input.images.length > 0 && <><b className="booth-purchase-photo-count">{input.images.length}</b><span id={summaryId + '-photo-count'} hidden>{t('boothPurchasePhotoCountAria', { count: input.images.length })}</span></>}
       </button>
-      <button type="button" data-field-price data-no-swipe className="booth-purchase-money booth-purchase-amount-entry"
-        aria-label={t('boothPurchaseAmountAria')} aria-describedby={summaryId + '-amount'} aria-haspopup="dialog" disabled={locked}
-        onClick={event => startEditing('amount', event.currentTarget)}>
-        <span aria-hidden="true">¥</span><span id={summaryId + '-amount'} data-placeholder={!amountValue || undefined}>{amountValue || t('boothPurchaseAmountPlaceholder')}</span>
-      </button>
+      <div className="booth-purchase-amount-wrap" data-has-reset={showAmountReset || undefined}>
+        <button type="button" data-field-price data-no-swipe className="booth-purchase-money booth-purchase-amount-entry"
+          aria-label={t('boothPurchaseAmountAria')} aria-describedby={summaryId + '-amount'} aria-haspopup="dialog" disabled={locked}
+          onClick={event => startEditing('amount', event.currentTarget)}>
+          <span aria-hidden="true">¥</span><span id={summaryId + '-amount'} data-placeholder={!amountValue || undefined}>{amountValue || t('boothPurchaseAmountPlaceholder')}</span>
+        </button>
+        {showAmountReset && <button type="button" className="booth-purchase-amount-reset" data-no-swipe
+          aria-label={t('boothAmountResetAria', { amount: autoProductTotalLabel })}
+          title={t('boothAmountResetTitle', { amount: autoProductTotalLabel })}
+          onClick={event => {
+            event.stopPropagation();
+            setFields({ amount: '', amountSource: 'products' });
+            // The reset unmounts with this update; hand keyboard focus to the amount beside it.
+            const amountBtn = event.currentTarget.previousElementSibling;
+            if (amountBtn instanceof HTMLElement) amountBtn.focus({ preventScroll: true });
+          }}><RotateCcw size={13} aria-hidden="true" /></button>}
+      </div>
       {confirmButton}
     </div>}
     {!hideSummary && showDetailSurroundings && <>{photos}{feedback}</>}
