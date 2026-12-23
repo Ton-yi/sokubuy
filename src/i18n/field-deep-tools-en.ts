@@ -144,6 +144,7 @@ export const fieldDeepToolsEn: Record<keyof FieldDeepToolsMessages, string> = {
   timeWheelGroupAria: 'Deferral time',
   timeWheelHourLabel: 'Hour',
   timeWheelMinuteLabel: 'Min',
+  deferralModeGroupAria: 'Time input mode',
   /* ---------------------------------------------- FieldPage & EventFieldPage */
   rehearsalDockAria: 'Local rehearsal controls',
   rehearsalTabCollapseAria: 'Close rehearsal controls',
