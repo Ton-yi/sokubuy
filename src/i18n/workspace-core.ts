@@ -10,24 +10,34 @@ import {
 } from './index.ts';
 import { workspaceShellZh } from './workspace-shell-zh.ts';
 import { workspaceShellJa } from './workspace-shell-ja.ts';
+import { workspaceShellEn } from './workspace-shell-en.ts';
 import { workspaceEnvZh } from './workspace-env-zh.ts';
 import { workspaceEnvJa } from './workspace-env-ja.ts';
+import { workspaceEnvEn } from './workspace-env-en.ts';
 import { workspaceProfileZh } from './workspace-profile-zh.ts';
 import { workspaceProfileJa } from './workspace-profile-ja.ts';
+import { workspaceProfileEn } from './workspace-profile-en.ts';
 import { workspaceDirectoryZh } from './workspace-directory-zh.ts';
 import { workspaceDirectoryJa } from './workspace-directory-ja.ts';
+import { workspaceDirectoryEn } from './workspace-directory-en.ts';
 import { workspaceTeamsZh } from './workspace-teams-zh.ts';
 import { workspaceTeamsJa } from './workspace-teams-ja.ts';
+import { workspaceTeamsEn } from './workspace-teams-en.ts';
 import { workspaceActivityZh } from './workspace-activity-zh.ts';
 import { workspaceActivityJa } from './workspace-activity-ja.ts';
+import { workspaceActivityEn } from './workspace-activity-en.ts';
 import { workspaceScheduleZh } from './workspace-schedule-zh.ts';
 import { workspaceScheduleJa } from './workspace-schedule-ja.ts';
+import { workspaceScheduleEn } from './workspace-schedule-en.ts';
 import { workspaceManageZh } from './workspace-manage-zh.ts';
 import { workspaceManageJa } from './workspace-manage-ja.ts';
+import { workspaceManageEn } from './workspace-manage-en.ts';
 import { workspaceAccessZh } from './workspace-access-zh.ts';
 import { workspaceAccessJa } from './workspace-access-ja.ts';
+import { workspaceAccessEn } from './workspace-access-en.ts';
 import { workspaceMembersZh } from './workspace-members-zh.ts';
 import { workspaceMembersJa } from './workspace-members-ja.ts';
+import { workspaceMembersEn } from './workspace-members-en.ts';
 
 export const workspaceZh = {
   ...workspaceShellZh,
@@ -59,7 +69,20 @@ export const workspaceJa: Record<WorkspaceMessageKey, string> = {
   ...workspaceMembersJa,
 };
 
-const translateWorkspace = createScopedTranslator(workspaceZh, { ja: workspaceJa });
+export const workspaceEn: Record<WorkspaceMessageKey, string> = {
+  ...workspaceShellEn,
+  ...workspaceEnvEn,
+  ...workspaceProfileEn,
+  ...workspaceDirectoryEn,
+  ...workspaceTeamsEn,
+  ...workspaceActivityEn,
+  ...workspaceScheduleEn,
+  ...workspaceManageEn,
+  ...workspaceAccessEn,
+  ...workspaceMembersEn,
+};
+
+const translateWorkspace = createScopedTranslator(workspaceZh, { ja: workspaceJa, en: workspaceEn });
 
 export function getWorkspaceTranslator(locale: SupportedLocale): WorkspaceTranslator {
   return translateWorkspace(locale);

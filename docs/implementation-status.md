@@ -1,6 +1,22 @@
 # 基础版本交付状态
 
-2026-12-14（日本时间） · 应用版本 0.5.0
+2026-12-23（日本时间） · 应用版本 0.6.0
+
+## v0.6.0 · 全站三语化、C109 极限性能、实时队友气息圈与双语 Excel 协作
+
+封版以 PR #115–#151（`45f62e3`）为功能基线，并在封板分支 `release/v060-trilingual-roadmap-and-freeze` 上补齐 Wave 11-EN 全站英语化、三语 `#roadmap` 里程碑更新及首屏主包减法巡检；本次封板无新增数据库迁移。
+
+- **C109 极限性能与地图模板演进（PR #116、#118、#120、#123、#134、#137、#145）**：消除 33,000+ 摊位 TOAST 读库超时，引入前端 2-gram 亚毫秒检索、跨日摊位共用与地图模板写时复制（CoW）；补齐按日展厅配置、活动地图取消套用、套用首选项与展厅自定义排序。
+- **现场交互、双滞后互斥、实时队友与图片查看器 v2（PR #116–#117、#121、#124–#125、#132、#138、#140–#143）**：落地低缩放防遮挡 LOD、路线进入段高亮与抽屉避让镜头、一般／签名双滞后互斥体系（个人开关独立控制）、方案 C 实时队友位置气息圈与同摊 `+N` 叠卡、图片查看器 v2 浮島控件与手势面板。
+- **展厅聊天室、9×9 文件夹、团队门面与语义 Slug 合言葉（PR #126–#131、#133、#139、#146–#147）**：新增展厅×活动日绑定聊天室与随地图自动切房；上线团队共享与个人跨团队 9×9 多归属活动文件夹、个人活动笔记（含图文）、16:9／9:16 双比例横幅与团队品牌门面；上线单日＆分角色合言葉、干净语义 Slug 路由与团队自定义优先级展示样式。
+- **双语 Excel、复数客户录单、团队客户资产与检查点（PR #136、#144、#148–#150）**：落地四工作表 9 切分中／日双语 `.xlsx` 模板导出与冲突预检导入、零价与无商品任务闭环、`+` 复数客户聚焦录单与按商品汇总视角、团队常用客户资产严格活动隔离、以及操作日志唯读手动检查点与差异对比。
+- **全站中／日／英三语与首屏减法治理（PR #125、#146、#150–#151 及本次封板 PR）**：全站 8 大业务域（`login`、`showcase`、`portal`、`field`、`field-deep`、`maps`、`tasks`、`workspace`）完整落地简体中文、日本語与 English 三语及 `#glossary` 术语对照页；解除 `RouteErrorBoundary` 与 `FieldThumbnailHoverPreview` 对整包词库的静态依赖，首屏入口包由 `790.83 kB` 降至 `205.25 kB`（gzip `66.31 kB`），并消除构建期无用动态导入告警。
+
+### v0.6.0 托管数据库增量基线（18 份）
+
+v0.5.0 之后新增以下 18 份向后兼容增量迁移，最新为 `20261222150000_v060_team_customer_presets_and_isolation.sql`：
+
+- `20261215130000_v060_event_preferences_and_dual_deferrals.sql`、`20261216020000_v060_per_day_halls_and_map_separator.sql`、`20261217020000_v060_event_official_url_and_dual_banner.sql`、`20261217120000_v060_activity_folders.sql`、`20261218010000_v060_personal_event_notes.sql`、`20261218020000_v060_team_profiles_and_assets.sql`、`20261218030000_v060_c109_cross_day_booths_and_template_cow.sql`、`20261218040000_v060_media_authorize_reads_cross_day_note.sql`、`20261218050000_v060_wave2b_zero_price_partial_and_productless_tasks.sql`、`20261218060000_v060_c109_no_toast_summaries_and_fast_field_map.sql`、`20261218070000_v060_dual_deferral_single_active_queue.sql`、`20261221150000_v060_wave6_map_unapply_apply_prefs_and_sort_order.sql`、`20261221220000_v060_d4_hall_and_day_chat_rooms.sql`、`20261221221000_v060_d1_plus_multi_folder_tags.sql`、`20261222010000_v060_d3_day_role_passphrases_and_slugs.sql`、`20261222011000_v060_priority_display_styles.sql`、`20261222120000_v060_multi_customer_task_entry.sql`、`20261222150000_v060_team_customer_presets_and_isolation.sql`。
 
 ## v0.5.0 · 三万摊位、现场图库与跨端工作区
 

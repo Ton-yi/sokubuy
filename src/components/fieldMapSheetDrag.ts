@@ -20,12 +20,14 @@ export type MapSheetOptions = {
 
 /** Accessible label of the grip button for the current resting level. */
 export function mapSheetExpandLabel(current: MapSheetLevel, isFree: boolean) {
-  const isJa = getLocale() === 'ja';
+  const locale = getLocale();
   if (isFree) {
-    if (isJa) return current === 'high' ? '半分の高さに戻す' : '全画面に広げる';
+    if (locale === 'ja') return current === 'high' ? '半分の高さに戻す' : '全画面に広げる';
+    if (locale === 'en') return current === 'high' ? 'Restore to half height' : 'Expand to full screen';
     return current === 'high' ? '收至半展开' : '展开至全屏';
   }
-  if (isJa) return current === 'high' ? '中段に戻す' : '1段上に広げる';
+  if (locale === 'ja') return current === 'high' ? '中段に戻す' : '1段上に広げる';
+  if (locale === 'en') return current === 'high' ? 'Return to mid level' : 'Expand one level';
   return current === 'high' ? '收至中档' : '向上展开一档';
 }
 type Point = { y: number; at: number };

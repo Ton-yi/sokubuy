@@ -144,6 +144,16 @@ const timeFormatJa = new Intl.DateTimeFormat('ja-JP', {
   hourCycle: 'h23',
 });
 
+const timeFormatEn = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Tokyo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
 export function getAccessLabels(locale: SupportedLocale = 'zh-CN'): Record<CustomerPortalAccessMode, string> {
   const t = getTasksTranslator(locale);
   return {
@@ -311,7 +321,7 @@ export function isTerminalManagerRejection(cause: unknown): boolean {
 export function formatTime(value: string | null | undefined, locale: SupportedLocale = 'zh-CN'): string {
   if (!value) return '—';
   const parsed = new Date(value);
-  const formatter = locale === 'ja' ? timeFormatJa : timeFormat;
+  const formatter = locale === 'ja' ? timeFormatJa : locale === 'en' ? timeFormatEn : timeFormat;
   return Number.isFinite(parsed.getTime()) ? formatter.format(parsed) : '—';
 }
 

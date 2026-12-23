@@ -326,9 +326,12 @@ export type CalendarDayCell = {
 /** Monday-first weekday headings. */
 export const CALENDAR_WEEKDAY_LABELS: readonly string[] = Object.freeze(['一', '二', '三', '四', '五', '六', '日']);
 export const CALENDAR_WEEKDAY_LABELS_JA: readonly string[] = Object.freeze(['月', '火', '水', '木', '金', '土', '日']);
+export const CALENDAR_WEEKDAY_LABELS_EN: readonly string[] = Object.freeze(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
 
-export function getCalendarWeekdayLabels(locale: 'zh-CN' | 'ja' = 'zh-CN'): readonly string[] {
-  return locale === 'ja' ? CALENDAR_WEEKDAY_LABELS_JA : CALENDAR_WEEKDAY_LABELS;
+export function getCalendarWeekdayLabels(locale: 'zh-CN' | 'ja' | 'en' = 'zh-CN'): readonly string[] {
+  if (locale === 'ja') return CALENDAR_WEEKDAY_LABELS_JA;
+  if (locale === 'en') return CALENDAR_WEEKDAY_LABELS_EN;
+  return CALENDAR_WEEKDAY_LABELS;
 }
 
 /**
@@ -449,7 +452,7 @@ export function selectCustomExactDateTime(current: ChildLinkExpiryValue, exactAt
   };
 }
 
-export function getFollowMotherTabLabel(value: ChildLinkExpiryValue, locale: 'zh-CN' | 'ja' = 'zh-CN'): string {
+export function getFollowMotherTabLabel(value: ChildLinkExpiryValue, locale: 'zh-CN' | 'ja' | 'en' = 'zh-CN'): string {
   if (value.mode === 'follow_mother') {
     const offset = clampFollowMotherOffset(value.offsetDays);
     if (locale === 'ja') {
@@ -457,27 +460,38 @@ export function getFollowMotherTabLabel(value: ChildLinkExpiryValue, locale: 'zh
       if (offset > 0) return `親リンクの ${offset}日後`;
       return '親リンクに連動';
     }
+    if (locale === 'en') {
+      if (offset < 0) return `${Math.abs(offset)}d before parent`;
+      if (offset > 0) return `${offset}d after parent`;
+      return 'Follow parent link';
+    }
     if (offset < 0) return `母链接前 ${Math.abs(offset)} 天`;
     if (offset > 0) return `母链接后 ${offset} 天`;
   }
-  return locale === 'ja' ? '親リンクに連動' : '跟随母链接';
+  return locale === 'ja' ? '親リンクに連動' : locale === 'en' ? 'Follow parent link' : '跟随母链接';
 }
 
-export function getCustomExpiryTabLabel(value: ChildLinkExpiryValue, locale: 'zh-CN' | 'ja' = 'zh-CN'): string {
-  if (value.mode !== 'custom') return locale === 'ja' ? '日時を指定' : '自定日期时间';
+export function getCustomExpiryTabLabel(value: ChildLinkExpiryValue, locale: 'zh-CN' | 'ja' | 'en' = 'zh-CN'): string {
+  if (value.mode !== 'custom') return locale === 'ja' ? '日時を指定' : locale === 'en' ? 'Custom date/time' : '自定日期时间';
   if (value.exactAt) return formatFrostedDateTimeLabel(value.exactAt);
   const days = clampCustomExpiryDays(value.days);
   if (locale === 'ja') return days > 0 ? `発行後 ${days}日間` : '指定（無期限）';
+  if (locale === 'en') return days > 0 ? `${days}d after claim` : 'Custom (no expiry)';
   return days > 0 ? `领取后 ${days} 天` : '自定（长期有效）';
 }
 
 /** Direction hint for the follow-mother stepper. */
-export function describeFollowMotherOffset(offsetDays: number, locale: 'zh-CN' | 'ja' = 'zh-CN'): string {
+export function describeFollowMotherOffset(offsetDays: number, locale: 'zh-CN' | 'ja' | 'en' = 'zh-CN'): string {
   const offset = clampFollowMotherOffset(offsetDays);
   if (locale === 'ja') {
     if (offset < 0) return `${Math.abs(offset)}日前`;
     if (offset > 0) return `${offset}日後`;
     return '親リンクと同時';
+  }
+  if (locale === 'en') {
+    if (offset < 0) return `${Math.abs(offset)}d earlier`;
+    if (offset > 0) return `${offset}d later`;
+    return 'Same as parent';
   }
   if (offset < 0) return `提前 ${Math.abs(offset)} 天`;
   if (offset > 0) return `延后 ${offset} 天`;

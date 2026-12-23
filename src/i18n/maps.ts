@@ -5,16 +5,22 @@
 import { createScopedTranslator, useLocale, type SupportedLocale } from './index.ts';
 import { mapsManageZh } from './maps-manage-zh.ts';
 import { mapsManageJa } from './maps-manage-ja.ts';
+import { mapsManageEn } from './maps-manage-en.ts';
 import { mapsLibraryZh } from './maps-library-zh.ts';
 import { mapsLibraryJa } from './maps-library-ja.ts';
+import { mapsLibraryEn } from './maps-library-en.ts';
 import { mapsWorkbenchZh } from './maps-workbench-zh.ts';
 import { mapsWorkbenchJa } from './maps-workbench-ja.ts';
+import { mapsWorkbenchEn } from './maps-workbench-en.ts';
 import { mapsEditorZh } from './maps-editor-zh.ts';
 import { mapsEditorJa } from './maps-editor-ja.ts';
+import { mapsEditorEn } from './maps-editor-en.ts';
 import { mapsToolsZh } from './maps-tools-zh.ts';
 import { mapsToolsJa } from './maps-tools-ja.ts';
+import { mapsToolsEn } from './maps-tools-en.ts';
 import { mapsDialogsZh } from './maps-dialogs-zh.ts';
 import { mapsDialogsJa } from './maps-dialogs-ja.ts';
+import { mapsDialogsEn } from './maps-dialogs-en.ts';
 
 export {
   mapsActivityApplyActionLabel,
@@ -61,7 +67,16 @@ export const mapsJa: Record<MapsMessageKey, string> = {
   ...mapsDialogsJa,
 };
 
-const translateMaps = createScopedTranslator(mapsZh, { ja: mapsJa });
+export const mapsEn: Record<MapsMessageKey, string> = {
+  ...mapsManageEn,
+  ...mapsLibraryEn,
+  ...mapsWorkbenchEn,
+  ...mapsEditorEn,
+  ...mapsToolsEn,
+  ...mapsDialogsEn,
+};
+
+const translateMaps = createScopedTranslator(mapsZh, { ja: mapsJa, en: mapsEn });
 
 export function getMapsTranslator(locale: SupportedLocale) {
   return translateMaps(locale);

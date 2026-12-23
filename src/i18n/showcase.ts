@@ -2,6 +2,7 @@ import type { SupportedLocale } from './index.ts';
 import type { ShowcaseCopy } from './showcase-types.ts';
 import { showcaseZh } from './showcase-zh.ts';
 import { showcaseJa } from './showcase-ja.ts';
+import { showcaseEn } from './showcase-en.ts';
 
 function pickText(candidate: string | undefined, fallback: string): string {
   return typeof candidate === 'string' && candidate.trim().length > 0 ? candidate : fallback;
@@ -28,7 +29,10 @@ function mergeWithFallback<T>(base: T, override: T | undefined): T {
 }
 
 const resolvedJaCopy: ShowcaseCopy = mergeWithFallback(showcaseZh, showcaseJa);
+const resolvedEnCopy: ShowcaseCopy = mergeWithFallback(showcaseZh, showcaseEn);
 
 export function resolveShowcaseCopy(locale: SupportedLocale): ShowcaseCopy {
-  return locale === 'ja' ? resolvedJaCopy : showcaseZh;
+  if (locale === 'ja') return resolvedJaCopy;
+  if (locale === 'en') return resolvedEnCopy;
+  return showcaseZh;
 }

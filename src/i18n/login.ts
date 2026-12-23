@@ -1,8 +1,9 @@
 import { createScopedTranslator, useLocale, type SupportedLocale } from './index.ts';
 import { loginZh, type LoginMessageKey } from './login-zh.ts';
 import { loginJa } from './login-ja.ts';
+import { loginEn } from './login-en.ts';
 
-const translateLogin = createScopedTranslator(loginZh, { ja: loginJa });
+const translateLogin = createScopedTranslator(loginZh, { ja: loginJa, en: loginEn });
 
 const directJoinZh = {
   sectionAria: '凭合言葉直达加入',
@@ -73,7 +74,40 @@ const directJoinJa: Record<DirectJoinMessageKey, string> = {
   errorNetwork: '参加結果を確認できませんでした。入力を保持したまま再度お試しください。',
 };
 
-const translateDirectJoin = createScopedTranslator(directJoinZh, { ja: directJoinJa });
+const directJoinEn: Record<DirectJoinMessageKey, string> = {
+  sectionAria: 'Direct join via passphrase link',
+  eyebrow: 'DIRECT JOIN · PASSPHRASE LINK',
+  scopeTeam: 'Team',
+  scopeEvent: 'Full Event',
+  scopeDay: 'Single Day',
+  headingTeam: 'Join Team via Link',
+  headingEvent: 'Join Event via Link',
+  headingDay: 'Join Event Day via Link',
+  signedOutDesc: 'Direct join link detected. Sign in or create a Sokubuy account below to return here and confirm.',
+  signedInDesc: 'Confirm your display name and passphrase below. Your assigned role is set automatically by the admin passphrase.',
+  signedOutNote: 'Sign in below with Google or email first. After signing in, this join confirmation will resume automatically.',
+  codeReadyBadge: 'Passphrase pre-filled',
+  redirectFieldHint: 'Opens Field Mode automatically after joining',
+  targetLabel: 'Target',
+  dayPrefix: 'Day {day}',
+  displayNameLabel: 'Display name',
+  displayNamePlaceholder: 'Name shown to teammates',
+  passphraseLabel: 'Passphrase',
+  passphrasePlaceholder: 'Enter the passphrase from your admin',
+  submitButton: 'Confirm Join',
+  submitBusy: 'Joining…',
+  dismissSignedOut: 'Dismiss invite',
+  dismissSignedIn: 'Not now',
+  serviceUnavailable: 'Account service is temporarily unavailable. Please try again shortly.',
+  errorDisplayName: 'Enter a display name between 1 and 80 characters.',
+  errorPassphrase: 'Enter a valid passphrase (at least 6 bytes).',
+  errorUnavailable: 'Could not join with this passphrase. Verify the link and passphrase, or contact an admin.',
+  errorRateLimited: 'Too many attempts. Please try again in {seconds}s.',
+  errorRateLimitedGeneric: 'Too many attempts. Please try again shortly.',
+  errorNetwork: 'Join status could not be confirmed. Keep your input and retry.',
+};
+
+const translateDirectJoin = createScopedTranslator(directJoinZh, { ja: directJoinJa, en: directJoinEn });
 
 export function getLoginTranslator(locale: SupportedLocale) {
   return translateLogin(locale);

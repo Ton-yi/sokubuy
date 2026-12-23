@@ -311,7 +311,7 @@ export function mapsFormatImageIntakeNotice(
     ? t('uploadIntakeLimitCap', { capacity: options.capacity }) : '';
   const skipped: string[] = [];
   const localizedFormatHint = options.formatHint === '（仅限 JPG、PNG、WebP）'
-    ? '（JPG・PNG・WebPのみ）'
+    ? (locale === 'en' ? ' (JPG, PNG, WebP only)' : '（JPG・PNG・WebPのみ）')
     : (options.formatHint ?? '');
   if (unsupported > 0) skipped.push(t('uploadIntakeSkippedUnsupported', { count: unsupported, formatHint: localizedFormatHint }));
   if (nonImage > 0) skipped.push(t('uploadIntakeSkippedNonImage', { count: nonImage }));
@@ -323,7 +323,7 @@ export function mapsFormatImageIntakeNotice(
 }
 
 export function mapsFormatDateTime(value: string, locale: SupportedLocale): string {
-  const tag = locale === 'ja' ? 'ja-JP' : 'zh-CN';
+  const tag = locale === 'ja' ? 'ja-JP' : locale === 'en' ? 'en-US' : 'zh-CN';
   try {
     return new Date(value).toLocaleString(tag);
   } catch {
@@ -335,7 +335,7 @@ export function mapsFormatSavedTimestamp(saved: string | undefined, locale: Supp
   if (!saved) return fallback;
   const ms = Date.parse(saved);
   if (!Number.isFinite(ms)) return fallback;
-  const tag = locale === 'ja' ? 'ja-JP' : 'zh-CN';
+  const tag = locale === 'ja' ? 'ja-JP' : locale === 'en' ? 'en-US' : 'zh-CN';
   try {
     const date = new Date(ms);
     const d = new Intl.DateTimeFormat(tag, { year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);

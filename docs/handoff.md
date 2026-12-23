@@ -1,24 +1,37 @@
 # 开发接续
 
-更新于 2026-12-14（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
+更新于 2026-12-23（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
 
 ## 源码与线上基线
 
 | 项目 | 值 |
 | --- | --- |
-| 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`。 |
+| 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`（当前 `0.6.0`）。 |
 | 迁出前基线 | `sites-baseline-v0.1.106` 指向 `b7a4c23be6d55445beb542f2ed57f0f3d93aa13f`，v0.1.106，Sites 发布 112。 |
-| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/) 继续由 `sokubuy` 承载。v0.5.0 封版已通过 PR #114 合入 `main`（合并提交 `ea83dafc1749d2d94d9f14153b30cc5d30007736`，功能基线 `beb993e`／PR #113），正式及预览 Worker 构建检查均已通过。 |
-| 数据库与函数 | 沿用东京 `stallrun-staging`（`muatxhjhpynhkpogkbog`）。按发版交接，v0.4.0 后已同步 20 份增量迁移，最新为 `20261214040000_v050_comiket_30k_sparse_catalog_and_map_replace.sql`。 |
+| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/) 继续由 `sokubuy` 承载。v0.6.0 功能基线覆盖 PR #115–#151（`45f62e3`）及本次 Wave 11-EN 全站英语化、首屏瘦身与封板发版 PR（分支 `release/v060-trilingual-roadmap-and-freeze`）。 |
+| 数据库与函数 | 沿用东京 `stallrun-staging`（`muatxhjhpynhkpogkbog`）。v0.5.0 后新增 18 份兼容增量迁移，最新为 `20261222150000_v060_team_customer_presets_and_isolation.sql`（本次封板 PR 无新增 SQL 迁移）。 |
 | 验证记录 | 功能与历史验收见[交付状态](implementation-status.md)。 |
 
 新会话先核对 GitHub 分支和当前部署提交，再检查数据库迁移与本地未提交改动。新检出使用 Node 24 和 `npm run dev:setup`。开发服务与构建默认连接现有共享数据库。只用本机数据时运行 `npm run dev:rehearsal`，打开 `/#field`。
 
 ## 当前工作
 
-v0.5.0 功能范围从 PR #62 起算。三万摊位的字典缓存和稀疏目录覆盖现场、门户及任务录入；图库优先显示本机缓存，现场按四维水位线刷新。地图新增共线贝兹路线与自由停靠抽屉；旧页面遇到跨部署资源失效时可自动恢复。平台超管管理 AI 配额并支持通用网页识图，三合一合言葉、活动目录、团队预设、手机核对与桌面工作区同步升级。
+v0.6.0 功能范围覆盖 PR #115–#151 及本次封板分支 `release/v060-trilingual-roadmap-and-freeze`。在 v0.5.0 三万摊位动静分离底座之上，全面落地 C109 33,000+ 摊位无 TOAST 超时读库与 2-gram 亚毫秒检索、跨日摊位共用与地图模板 CoW、低缩放防遮挡 LOD 与路线进入段高亮／抽屉避让、一般／签名双滞后互斥体系、方案 C 实时队友位置气息圈、展厅×活动日聊天室及自动切房、团队／个人 9×9 多归属活动文件夹与个人活动笔记、团队品牌门面与双比例横幅、单日／分角色合言葉与干净语义 Slug 路由、四工作表 9 切分双语 `.xlsx` 汇出入、`+` 复数客户聚焦录单与按商品汇总视角、团队常用客户资产、自定义优先级展示样式、图片查看器 v2 浮岛控件、操作日志唯读检查点快照，以及全站 8 大业务域简体中文／日本語／English 三语与 `#glossary` 术语对照页。
 
-本次封版拆分现场、客户门户、AI 填单、地图工作台和任务管理入口。Node 24 本地通过全部 25 项综合检查、1,726 项领域测试和前端构建；入口行数及子模块清单见封版 PR。后续发布由 `main` 触发，正式域名与共享数据库沿用现有配置。
+本次封板同步完成首屏主包减法巡检：解除 `RouteErrorBoundary` 与 `FieldThumbnailHoverPreview` 对整包 `workspace` / `field-deep` 词库的静态依赖，首屏同步入口包由 `790.83 kB` 降至 `205.25 kB`（gzip `66.31 kB`，减少 74%），并消除 `MapManagement` 的无效动态导入告警；重型模块（`ExcelIoModals`、`UxLabPage`、`DesktopReconciliation`、`TeamVenueWorkspace`、`PublicShowcasePages`、`TranslationGlossaryPage`）均严格保持按需懒加载。后续发版合入 `main` 后由 Cloudflare Worker 自动部署，共享数据库与正式域名沿用现有配置。
+
+### v0.5.0 后新增的增量迁移（18 份）
+
+- 现场偏好、双滞后、按日展厅与横幅：`20261215130000_v060_event_preferences_and_dual_deferrals.sql`、`20261216020000_v060_per_day_halls_and_map_separator.sql`、`20261217020000_v060_event_official_url_and_dual_banner.sql`。
+- 文件夹、个人笔记与团队门面：`20261217120000_v060_activity_folders.sql`、`20261218010000_v060_personal_event_notes.sql`、`20261218020000_v060_team_profiles_and_assets.sql`、`20261221221000_v060_d1_plus_multi_folder_tags.sql`。
+- C109 跨日摊位、模板 CoW、零价／无商品任务与双滞后互斥：`20261218030000_v060_c109_cross_day_booths_and_template_cow.sql`、`20261218040000_v060_media_authorize_reads_cross_day_note.sql`、`20261218050000_v060_wave2b_zero_price_partial_and_productless_tasks.sql`、`20261218060000_v060_c109_no_toast_summaries_and_fast_field_map.sql`、`20261218070000_v060_dual_deferral_single_active_queue.sql`。
+- 地图生命周期、展厅聊天、Slug 合言葉、优先级样式与复数客户资产：`20261221150000_v060_wave6_map_unapply_apply_prefs_and_sort_order.sql`、`20261221220000_v060_d4_hall_and_day_chat_rooms.sql`、`20261222010000_v060_d3_day_role_passphrases_and_slugs.sql`、`20261222011000_v060_priority_display_styles.sql`、`20261222120000_v060_multi_customer_task_entry.sql`、`20261222150000_v060_team_customer_presets_and_isolation.sql`。
+
+## 历史版本
+
+v0.5.0（PR #62–#114，合并提交 `ea83dafc1749d2d94d9f14153b30cc5d30007736`，功能基线 `beb993e`）已合入以下功能，并同步 20 份增量迁移至 `20261214040000_v050_comiket_30k_sparse_catalog_and_map_replace.sql`：
+
+- 三万摊位的字典缓存和稀疏目录覆盖现场、门户及任务录入；图库优先显示本机缓存，现场按四维水位线刷新。地图新增共线贝兹路线与自由停靠抽屉；旧页面遇到跨部署资源失效时可自动恢复。平台超管管理 AI 配额并支持通用网页识图，三合一合言葉、活动目录、团队预设、手机核对与桌面工作区同步升级，并拆分现场、客户门户、AI 填单、地图工作台和任务管理入口。
 
 ### v0.4.0 后已应用的增量迁移
 
@@ -27,8 +40,6 @@ v0.5.0 功能范围从 PR #62 起算。三万摊位的字典缓存和稀疏目�
 - 平台治理、展厅与路线：`20261209020000_platform_super_admin_ai_governance.sql`、`20261209030000_activity_hall_delete_and_bg_rename.sql`、`20261210105207_field_route_collinear_style.sql`、`20261210230000_v050_closing_media_and_location_guard.sql`。
 - 大图加载、批量媒体与任务删除：`20261211160000_large_map_metadata_and_fast_field_load.sql`、`20261212020000_v050_pr92_98_audit_fixes.sql`、`20261212040000_large_map_sql_perf_and_media_batch.sql`、`20261212100000_v050_sql_perf_and_transacted_task_delete.sql`。
 - 现场同步与三万摊位目录：`20261213020000_v050_nano_sql_perf_and_watermarks.sql`、`20261214040000_v050_comiket_30k_sparse_catalog_and_map_replace.sql`。
-
-## 历史版本
 
 v0.4.0（PR #42–#60）已合入以下功能。
 

@@ -51,9 +51,12 @@ export interface WorkspaceSelection { teamId: string; eventId: string | null }
 interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const safeLangQuerySuffix = /\?lang=[a-zA-Z0-9_-]{2,16}$/;
+
 export function workspaceRoute(hash: string): WorkspaceSelection | undefined {
   if (!hash.startsWith('#')) return;
-  const [section, teamId, eventId, ...extra] = hash.slice(1).split('/');
+  const cleaned = hash.replace(safeLangQuerySuffix, '');
+  const [section, teamId, eventId, ...extra] = cleaned.slice(1).split('/');
   if (extra.length || !teamId || !uuid.test(teamId)) return;
   if (section === 'team' && eventId === undefined) return { teamId: teamId.toLowerCase(), eventId: null };
   if (section === 'event' && eventId && uuid.test(eventId)) return { teamId: teamId.toLowerCase(), eventId: eventId.toLowerCase() };

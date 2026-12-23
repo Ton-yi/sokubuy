@@ -36,8 +36,7 @@ export default function TaskPriorityPicker({
   const labelId = useId();
   const { locale: uiLocale } = useLocale();
   const activeLocale = locale ?? uiLocale;
-  const isJa = activeLocale === 'ja';
-  const resolvedLabel = label ?? (isJa ? '優先度' : '优先级');
+  const resolvedLabel = label ?? (activeLocale === 'ja' ? '優先度' : activeLocale === 'en' ? 'Priority' : '优先级');
   const ctx = usePriorityDisplayStyle();
   if (mode === 'off') return null;
 
@@ -49,8 +48,8 @@ export default function TaskPriorityPicker({
     <div className="task-priority-picker" data-disabled={disabled || undefined}>
       <div className="task-priority-picker__head">
         <span id={labelId} className="task-priority-picker__label">{resolvedLabel}</span>
-        {mixed && <span className="task-priority-picker__tag" data-tone="mixed">{isJa ? '複数の優先度が混在 · 選ぶと統一' : '多档混合 · 点选统一'}</span>}
-        {!mixed && currentIsLegacy && <span className="task-priority-picker__tag" data-tone="legacy">{isJa ? '段階変更前の値です' : '当前为降档前旧值'}</span>}
+        {mixed && <span className="task-priority-picker__tag" data-tone="mixed">{activeLocale === 'ja' ? '複数の優先度が混在 · 選ぶと統一' : activeLocale === 'en' ? 'Mixed tiers · select to unify' : '多档混合 · 点选统一'}</span>}
+        {!mixed && currentIsLegacy && <span className="task-priority-picker__tag" data-tone="legacy">{activeLocale === 'ja' ? '段階変更前の値です' : activeLocale === 'en' ? 'Previous tier value' : '当前为降档前旧值'}</span>}
       </div>
       <div className="task-priority-picker__pills" role="group" aria-labelledby={labelId}>
         {options.map(tier => {
@@ -69,7 +68,7 @@ export default function TaskPriorityPicker({
               data-active={active || undefined}
               data-legacy={legacy || undefined}
               aria-pressed={active}
-              aria-label={isJa ? `${ariaLabelText}に設定` : `设为${ariaLabelText}`}
+              aria-label={activeLocale === 'ja' ? `${ariaLabelText}に設定` : activeLocale === 'en' ? `Set to ${ariaLabelText}` : `设为${ariaLabelText}`}
               disabled={pillDisabled}
               onClick={() => {
                 if (legacy) return;
@@ -77,7 +76,7 @@ export default function TaskPriorityPicker({
               }}
             >
               <span>{display.label}</span>
-              {legacy && <small>{isJa ? '旧段階' : '旧档'}</small>}
+              {legacy && <small>{activeLocale === 'ja' ? '旧段階' : activeLocale === 'en' ? 'Legacy' : '旧档'}</small>}
             </button>
           );
         })}

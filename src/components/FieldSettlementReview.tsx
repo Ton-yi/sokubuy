@@ -792,7 +792,7 @@ function RecQuantity({ item }: { item: RecItem }) {
       : item.resultStatus === 'cancelled'
         ? t('fsrResultCancelShort')
         : undefined;
-  const resultSuffix = result ? `${locale === 'ja' ? '、' : '，'}${result}` : '';
+  const resultSuffix = result ? `${locale === 'ja' ? '、' : locale === 'en' ? ', ' : '，'}${result}` : '';
   return <span className="field-rec-qty" data-diff={kind} aria-label={t('fsrOriginalVsActualWithResult', { req: item.quantityRequested ?? '—', actual, resultSuffix })}>
     <b className="ui-mono">{item.quantityRequested ?? '—'}</b><span aria-hidden="true">→</span>
     <b className={item.quantityActual === null ? undefined : 'ui-mono'}>{actual}</b>{result && <small>{result}</small>}

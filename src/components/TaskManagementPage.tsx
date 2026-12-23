@@ -1175,7 +1175,7 @@ function ManagementWorkspace({
               if (result.addedCount > 0) parts.push(t('tmExcelImportedAdded', { count: result.addedCount }));
               if (result.updatedCount > 0) parts.push(t('tmExcelImportedUpdated', { count: result.updatedCount }));
               if (result.deletedCount > 0) parts.push(t('tmExcelImportedDeleted', { count: result.deletedCount }));
-              if (parts.length) setNotice(t('tmExcelImportedSummary', { parts: parts.join(locale === 'ja' ? '、' : '，') }));
+              if (parts.length) setNotice(t('tmExcelImportedSummary', { parts: parts.join(locale === 'ja' ? '、' : locale === 'en' ? ', ' : '，') }));
               setMetadataAttempt(value => value + 1);
               await Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog()]);
             }}

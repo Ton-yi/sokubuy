@@ -11,12 +11,16 @@ import {
 } from '../lib/customer-portal.ts';
 import { portalCoreZh } from './portal-core-zh.ts';
 import { portalCoreJa } from './portal-core-ja.ts';
+import { portalCoreEn } from './portal-core-en.ts';
 import { portalIntakeZh } from './portal-intake-zh.ts';
 import { portalIntakeJa } from './portal-intake-ja.ts';
+import { portalIntakeEn } from './portal-intake-en.ts';
 import { portalFormsZh } from './portal-forms-zh.ts';
 import { portalFormsJa } from './portal-forms-ja.ts';
+import { portalFormsEn } from './portal-forms-en.ts';
 import { portalDetailZh } from './portal-detail-zh.ts';
 import { portalDetailJa } from './portal-detail-ja.ts';
+import { portalDetailEn } from './portal-detail-en.ts';
 
 export const portalZh = {
   ...portalCoreZh,
@@ -35,7 +39,14 @@ export const portalJa: Record<PortalMessageKey, string> = {
   ...portalDetailJa,
 };
 
-const translatePortal = createScopedTranslator(portalZh, { ja: portalJa });
+export const portalEn: Record<PortalMessageKey, string> = {
+  ...portalCoreEn,
+  ...portalIntakeEn,
+  ...portalFormsEn,
+  ...portalDetailEn,
+};
+
+const translatePortal = createScopedTranslator(portalZh, { ja: portalJa, en: portalEn });
 
 export function getPortalTranslator(locale: SupportedLocale) {
   return translatePortal(locale);
@@ -62,6 +73,7 @@ const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' 
 const dateFormatByLocale: Record<SupportedLocale, Intl.DateTimeFormat> = {
   'zh-CN': new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', timeZone: 'Asia/Tokyo' }),
   ja: new Intl.DateTimeFormat('ja-JP', { month: '2-digit', day: '2-digit', timeZone: 'Asia/Tokyo' }),
+  en: new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'Asia/Tokyo' }),
 };
 const timeFormatByLocale: Record<SupportedLocale, Intl.DateTimeFormat> = {
   'zh-CN': new Intl.DateTimeFormat('zh-CN', {
@@ -69,6 +81,9 @@ const timeFormatByLocale: Record<SupportedLocale, Intl.DateTimeFormat> = {
   }),
   ja: new Intl.DateTimeFormat('ja-JP', {
     timeZone: 'Asia/Tokyo', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }),
+  en: new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Tokyo', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }),
 };
 
@@ -232,7 +247,7 @@ export function portalChatRoomDisplay(
   const t = translatePortal(locale);
   const dateLabel = portalChatRoomDateLabel(room.eventDay, days, locale);
   const heading = dateLabel && !room.label.includes(dateLabel)
-    ? `${room.label}（${dateLabel}）`
+    ? (locale === 'en' ? `${room.label} (${dateLabel})` : `${room.label}（${dateLabel}）`)
     : room.label;
   const permLabel = room.permission === 'write' ? t('chatPermWrite') : t('chatPermRead');
   const ariaLabel = [room.label, dateLabel, permLabel].filter(Boolean).join(' · ');

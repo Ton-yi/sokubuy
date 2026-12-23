@@ -44,7 +44,9 @@ export function parseTaskManagementLocation(hash: string): TaskManagementLocatio
 
   const params = new URLSearchParams(match[3]);
   const keys = [...params.keys()];
-  if (keys.some(key => key !== 'tab') || params.getAll('tab').length > 1) return undefined;
+  if (keys.some(key => key !== 'tab' && key !== 'lang') || params.getAll('tab').length > 1 || params.getAll('lang').length > 1) return undefined;
+  const lang = params.get('lang');
+  if (lang !== null && !/^[a-zA-Z0-9_-]{2,16}$/.test(lang)) return undefined;
   const tab = params.get('tab');
   if (tab === null) return { teamId, eventId };
   if (!isTaskManagementTab(tab)) return undefined;

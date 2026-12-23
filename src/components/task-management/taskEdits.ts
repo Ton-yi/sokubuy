@@ -202,7 +202,7 @@ export function describeDeleteSelection(total: number, locked: number, transacte
   const parts = [t('tmEditDeleteSelectedPart', { total })];
   if (locked) parts.push(t('tmEditDeleteLockedPart', { locked }));
   if (transacted) parts.push(t('tmEditDeleteTransactedPart', { transacted }));
-  return t('tmEditDeleteSummaryIrreversible', { parts: parts.join(locale === 'ja' ? '、' : '，') });
+  return t('tmEditDeleteSummaryIrreversible', { parts: parts.join(locale === 'ja' ? '、' : locale === 'en' ? ', ' : '，') });
 }
 
 export function deleteConfirmLabel({ count, plainCount, partial, transacted, handling, locale = 'zh-CN' }: {

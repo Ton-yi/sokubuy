@@ -31,7 +31,7 @@ test('roadmap chronicle toggle helpers manage single-card and expand-all transit
     toggleAllRoadmapChronicles?: (expanded: ReadonlySet<string>, keys: readonly string[]) => Set<string>;
   };
 
-  assert.deepEqual(mod.ROADMAP_CHRONICLE_KEYS, ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5']);
+  assert.deepEqual(mod.ROADMAP_CHRONICLE_KEYS, ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5', 'v0.6']);
   assert.equal(typeof mod.toggleRoadmapChronicle, 'function');
   assert.equal(typeof mod.toggleAllRoadmapChronicles, 'function');
 
@@ -60,7 +60,7 @@ test('roadmap chronicle toggle helpers manage single-card and expand-all transit
   assert.deepEqual([...expandedFromEmpty], [...keys]);
 });
 
-test('roadmap SSR keeps initial timeline scannable while rendering structured v0.6 and v0.7+ plans', async t => {
+test('roadmap SSR keeps initial timeline scannable while rendering structured v0.6 chronicle and v0.7 / v0.7+ plans', async t => {
   const server = await createServer({
     appType: 'custom',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
@@ -82,62 +82,55 @@ test('roadmap SSR keeps initial timeline scannable while rendering structured v0
     ROADMAP_CHRONICLE_KEYS?: readonly string[];
   };
 
-  // 1. Default collapsed view: scannable, all 5 chronicle toggles default to aria-expanded="false"
+  // 1. Default collapsed view: scannable, all 6 chronicle toggles default to aria-expanded="false"
   const collapsedHtml = renderToStaticMarkup(
     createElement(mod.default as never, {
       section: 'roadmap',
-      appVersion: '0.5.0',
+      appVersion: '0.6.0',
       onNavigate() {},
     }),
   );
 
-  for (const ver of ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5.0']) {
+  for (const ver of ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5', 'v0.6.0']) {
     assert.ok(collapsedHtml.includes(ver), `missing version ${ver} in collapsed roadmap`);
   }
 
-  const collapsedButtons = collapsedHtml.match(/aria-expanded="false"[^>]*aria-controls="roadmap-chronicle-v0\.[1-5]"|aria-controls="roadmap-chronicle-v0\.[1-5]"[^>]*aria-expanded="false"/g) ?? [];
-  assert.equal(collapsedButtons.length, 5, 'expected 5 collapsed chronicle toggle buttons with aria-controls');
+  const collapsedButtons = collapsedHtml.match(/aria-expanded="false"[^>]*aria-controls="roadmap-chronicle-v0\.[1-6]"|aria-controls="roadmap-chronicle-v0\.[1-6]"[^>]*aria-expanded="false"/g) ?? [];
+  assert.equal(collapsedButtons.length, 6, 'expected 6 collapsed chronicle toggle buttons with aria-controls');
   assert.doesNotMatch(collapsedHtml, /data-roadmap-chronicle-panel="true"/, 'chronicle detail panels should stay collapsed by default');
 
-  // Structured future roadmap: near-term v0.6 + mid/long-term v0.7+
-  assert.match(collapsedHtml, /v0\.6/);
+  // Structured future roadmap: near-term v0.7 + mid/long-term v0.7+
+  assert.match(collapsedHtml, /v0\.7/);
   assert.match(collapsedHtml, /v0\.7\+/);
-  assert.match(collapsedHtml, /お品書き/);
-  assert.match(collapsedHtml, /合体スペース/);
-  assert.match(collapsedHtml, /完売/);
-  assert.match(collapsedHtml, /頒布/);
-  assert.match(collapsedHtml, /\.xlsx/);
-  assert.match(collapsedHtml, /反向/);
-  assert.match(collapsedHtml, /展厅/);
-  assert.match(collapsedHtml, /活动文件夹/);
-  assert.match(collapsedHtml, /16:9/);
-  assert.match(collapsedHtml, /9:16/);
-  assert.match(collapsedHtml, /skby\.app/);
-  assert.match(collapsedHtml, /合言葉/);
+  assert.match(collapsedHtml, /Gallery View/);
+  assert.match(collapsedHtml, /Realtime/);
+  assert.match(collapsedHtml, /TSP/);
+  assert.match(collapsedHtml, /双层权限/);
+  assert.match(collapsedHtml, /#portal/);
   assert.match(collapsedHtml, /\.zip/);
-  assert.match(collapsedHtml, /模板市场/);
+  assert.match(collapsedHtml, /模板共享市场|模板市场/);
   assert.match(collapsedHtml, /AI/);
   assert.match(collapsedHtml, /冷启动/);
   assert.match(collapsedHtml, /离线/);
   assert.match(collapsedHtml, /生产/);
 
-  // 2. Expanded view: reveals real field-tested chronicles across v0.1 .. v0.5
+  // 2. Expanded view: reveals real field-tested chronicles across v0.1 .. v0.6
   assert.equal(typeof mod.RoadmapSection, 'function');
   const expandedHtml = renderToStaticMarkup(
     createElement(mod.RoadmapSection as never, {
-      appVersion: '0.5.0',
+      appVersion: '0.6.0',
       onNavigate() {},
       initialExpandedKeys: mod.ROADMAP_CHRONICLE_KEYS,
     }),
   );
 
-  const expandedButtons = expandedHtml.match(/aria-expanded="true"[^>]*aria-controls="roadmap-chronicle-v0\.[1-5]"|aria-controls="roadmap-chronicle-v0\.[1-5]"[^>]*aria-expanded="true"/g) ?? [];
-  assert.equal(expandedButtons.length, 5, 'expected all 5 chronicle buttons marked aria-expanded="true"');
+  const expandedButtons = expandedHtml.match(/aria-expanded="true"[^>]*aria-controls="roadmap-chronicle-v0\.[1-6]"|aria-controls="roadmap-chronicle-v0\.[1-6]"[^>]*aria-expanded="true"/g) ?? [];
+  assert.equal(expandedButtons.length, 6, 'expected all 6 chronicle buttons marked aria-expanded="true"');
 
   const panelMatches = expandedHtml.match(/data-roadmap-chronicle-panel="true"/g) ?? [];
-  assert.equal(panelMatches.length, 5, 'expected 5 expanded chronicle panels');
+  assert.equal(panelMatches.length, 6, 'expected 6 expanded chronicle panels');
 
-  for (const key of ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5']) {
+  for (const key of ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5', 'v0.6']) {
     assert.ok(expandedHtml.includes(`id="roadmap-chronicle-${key}"`), `missing panel id for ${key}`);
   }
 
@@ -153,6 +146,8 @@ test('roadmap SSR keeps initial timeline scannable while rendering structured v0
     '多模型', 'Canvas', '公开招单母链接', '6 位找回码', '至活动结束', '五档优先级', '12,288px', 'S3', 'CloudFront', '解耦',
     // v0.5
     'IndexedDB', '98%', '本机优先', '四维水位线', '自愈', '平台超管', '三合一合言葉', '贝兹', '自由', '摇杆', '悬浮',
+    // v0.6
+    '33,000+', 'TOAST', '2-gram', 'CoW', 'LOD', '双滞后', '气息圈', '展厅×活动日', '9×9', 'Slug', '.xlsx', '检查点', 'English',
   ];
   for (const phrase of requiredChroniclePhrases) {
     assert.ok(expandedHtml.includes(phrase), `expanded roadmap chronicle missing grounded detail: ${phrase}`);

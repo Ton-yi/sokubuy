@@ -6,28 +6,40 @@ import type { ProductQuickPresetApplyMode } from '../lib/team-product-quick-pres
 import type { CheckpointTaskSnapshot } from '../lib/task-manual-checkpoints.ts';
 import { tasksSharedZh } from './tasks-shared-zh.ts';
 import { tasksSharedJa } from './tasks-shared-ja.ts';
+import { tasksSharedEn } from './tasks-shared-en.ts';
 import { tasksManageZh } from './tasks-manage-zh.ts';
 import { tasksManageJa } from './tasks-manage-ja.ts';
+import { tasksManageEn } from './tasks-manage-en.ts';
 import { tasksManageViewsZh } from './tasks-manage-views-zh.ts';
 import { tasksManageViewsJa } from './tasks-manage-views-ja.ts';
+import { tasksManageViewsEn } from './tasks-manage-views-en.ts';
 import { tasksEntryZh } from './tasks-entry-zh.ts';
 import { tasksEntryJa } from './tasks-entry-ja.ts';
+import { tasksEntryEn } from './tasks-entry-en.ts';
 import { tasksBoothZh } from './tasks-booth-zh.ts';
 import { tasksBoothJa } from './tasks-booth-ja.ts';
+import { tasksBoothEn } from './tasks-booth-en.ts';
 import { tasksAiZh } from './tasks-ai-zh.ts';
 import { tasksAiJa } from './tasks-ai-ja.ts';
+import { tasksAiEn } from './tasks-ai-en.ts';
 import { tasksReconcileZh } from './tasks-reconcile-zh.ts';
 import { tasksReconcileJa } from './tasks-reconcile-ja.ts';
+import { tasksReconcileEn } from './tasks-reconcile-en.ts';
 import { tasksSettlementZh } from './tasks-settlement-zh.ts';
 import { tasksSettlementJa } from './tasks-settlement-ja.ts';
+import { tasksSettlementEn } from './tasks-settlement-en.ts';
 import { tasksImportZh } from './tasks-import-zh.ts';
 import { tasksImportJa } from './tasks-import-ja.ts';
+import { tasksImportEn } from './tasks-import-en.ts';
 import { tasksPortalAdminZh } from './tasks-portal-admin-zh.ts';
 import { tasksPortalAdminJa } from './tasks-portal-admin-ja.ts';
+import { tasksPortalAdminEn } from './tasks-portal-admin-en.ts';
 import { tasksPortalRulesZh } from './tasks-portal-rules-zh.ts';
 import { tasksPortalRulesJa } from './tasks-portal-rules-ja.ts';
+import { tasksPortalRulesEn } from './tasks-portal-rules-en.ts';
 import { tasksPortalDialogsZh } from './tasks-portal-dialogs-zh.ts';
 import { tasksPortalDialogsJa } from './tasks-portal-dialogs-ja.ts';
+import { tasksPortalDialogsEn } from './tasks-portal-dialogs-en.ts';
 
 export const tasksZh = {
   ...tasksSharedZh,
@@ -62,7 +74,22 @@ export const tasksJa: Record<TasksMessageKey, string> = {
   ...tasksPortalDialogsJa,
 };
 
-const translateTasks = createScopedTranslator(tasksZh, { ja: tasksJa });
+export const tasksEn: Record<TasksMessageKey, string> = {
+  ...tasksSharedEn,
+  ...tasksManageEn,
+  ...tasksManageViewsEn,
+  ...tasksEntryEn,
+  ...tasksBoothEn,
+  ...tasksAiEn,
+  ...tasksReconcileEn,
+  ...tasksSettlementEn,
+  ...tasksImportEn,
+  ...tasksPortalAdminEn,
+  ...tasksPortalRulesEn,
+  ...tasksPortalDialogsEn,
+};
+
+const translateTasks = createScopedTranslator(tasksZh, { ja: tasksJa, en: tasksEn });
 
 export function getTasksTranslator(locale: SupportedLocale) {
   return translateTasks(locale);

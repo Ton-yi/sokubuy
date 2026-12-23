@@ -46,6 +46,16 @@ const DOMAIN_LABELS: Readonly<Record<SupportedLocale, Record<DomainFilter, strin
     settlement: '照合・精算',
     workspace: 'ワークスペース・権限',
   },
+  en: {
+    all: 'All Terms',
+    catalog: 'Catalog & Items',
+    venue: 'Venue & Maps',
+    purchase: 'Booth Run',
+    deferral: 'Deferral & Revisit',
+    collaboration: 'Team & Collab',
+    settlement: 'Reconciliation',
+    workspace: 'Workspace & Roles',
+  },
 };
 
 const PAGE_COPY: Readonly<Record<SupportedLocale, {
@@ -82,7 +92,7 @@ const PAGE_COPY: Readonly<Record<SupportedLocale, {
     colDomain: '分类',
     colNote: '用法与统一规范',
     emptyText: '没有找到匹配的术语，请尝试更换关键词或切换全部分类。',
-    footerNote: '当前覆盖简体中文与日本語；未来追加繁體中文、English 等语种时，会在本页自动追加对应语言列并持续同步更新。',
+    footerNote: '当前覆盖简体中文、日本語与 English；未来追加繁體中文等语种时，会在本页自动追加对应语言列并持续同步更新。',
   },
   ja: {
     pageAria: 'ソクバイ 多言語翻訳用語集',
@@ -100,7 +110,25 @@ const PAGE_COPY: Readonly<Record<SupportedLocale, {
     colDomain: 'カテゴリ',
     colNote: '使い分け・統一ルール',
     emptyText: '一致する用語がありません。キーワードを変えるか「すべて」を選んでください。',
-    footerNote: '現在は簡体字中国語と日本語に対応しています。今後、繁體中文や English などの言語を追加する際も、この用語集に各言語の対訳を随時記録します。',
+    footerNote: '現在は簡体字中国語・日本語・English に対応しています。今後、繁體中文などの言語を追加する際も、この用語集に各言語の対訳を随時記録します。',
+  },
+  en: {
+    pageAria: 'Sokubuy Multilingual Translation Glossary',
+    backLabel: 'Back',
+    eyebrow: 'TRANSLATION GLOSSARY · TERMINOLOGY STANDARD',
+    title: 'Translation Glossary',
+    subtitle: 'Standard multilingual terminology used across Sokubuy (即売会オーダーメイド) for doujin conventions, floor maps, booth runs, and reconciliation.',
+    activeLangsLabel: 'Active Languages',
+    plannedLangsLabel: 'Planned',
+    searchPlaceholder: 'Search English, Chinese, Japanese, kana reading, or notes…',
+    searchAria: 'Search glossary terms',
+    clearSearchAria: 'Clear search',
+    filterAria: 'Filter terms by domain',
+    countSummary: (shown, total) => `Showing ${shown} of ${total} terms`,
+    colDomain: 'Domain',
+    colNote: 'Usage & Convention',
+    emptyText: 'No matching terms found. Try another keyword or switch to All Terms.',
+    footerNote: 'Currently live in Simplified Chinese, Japanese, and English. Future languages such as Traditional Chinese will appear here automatically.',
   },
 };
 
@@ -133,6 +161,7 @@ export default function TranslationGlossaryPage({ onBack }: { onBack: () => void
         entry.reading,
         entry.usageNote,
         entry.usageNoteJa ?? '',
+        entry.usageNoteEn ?? '',
         extra,
       ].join('\n').toLowerCase();
       return haystack.includes(q);
@@ -246,7 +275,11 @@ export default function TranslationGlossaryPage({ onBack }: { onBack: () => void
               </thead>
               <tbody>
                 {filtered.map(entry => {
-                  const note = locale === 'ja' ? (entry.usageNoteJa ?? entry.usageNote) : entry.usageNote;
+                  const note = locale === 'ja'
+                    ? (entry.usageNoteJa ?? entry.usageNote)
+                    : locale === 'en'
+                      ? (entry.usageNoteEn ?? entry.usageNote)
+                      : entry.usageNote;
                   return (
                     <tr key={entry.key}>
                       <td className="glossary-cell-domain" data-label={copy.colDomain}>

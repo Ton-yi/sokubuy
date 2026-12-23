@@ -68,11 +68,15 @@ const uuidPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const fieldPattern = new RegExp(`^#field/(${uuidPattern})/(${uuidPattern})/(${uuidPattern})(?:\\?([^#]+))?$`, 'i');
 const uuid = new RegExp(`^${uuidPattern}$`, 'i');
 
+const safeLangParam = /^[a-zA-Z0-9_-]{2,16}$/;
+
 export function eventFieldLocation(hash: string): EventMapLocation | null {
   const match = fieldPattern.exec(hash);
   if (!match) return null;
   const params = new URLSearchParams(match[4]);
-  if ([...params.keys()].some(key => !['task', 'ref', 'view', 'room'].includes(key) || params.getAll(key).length !== 1)) return null;
+  if ([...params.keys()].some(key => !['task', 'ref', 'view', 'room', 'lang'].includes(key) || params.getAll(key).length !== 1)) return null;
+  const lang = params.get('lang');
+  if (lang !== null && !safeLangParam.test(lang)) return null;
   const task = params.get('task');
   const reference = params.get('ref');
   const view = params.get('view');

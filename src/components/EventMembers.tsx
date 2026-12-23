@@ -29,6 +29,7 @@ const inviteNameKeys: Record<'pending' | 'accepted' | 'revoked' | 'expired', Wor
 const dateFormatByLocale: Record<SupportedLocale, Intl.DateTimeFormat> = {
   'zh-CN': new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' }),
   ja: new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' }),
+  en: new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Tokyo' }),
 };
 const dateLabel = (value: string, locale: SupportedLocale) => dateFormatByLocale[locale].format(new Date(value));
 // Both panels share the same saved operation. Do not discard it while its

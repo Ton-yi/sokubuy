@@ -315,8 +315,8 @@ test('EventPreferenceSwitches renders exactly 4 activity-level switches without 
 test('i18n resolves ?lang= > localStorage > navigator.languages > zh-CN, syncs document lang, and falls back missing entries safely to zh-CN', async () => {
   const i18n = await server.ssrLoadModule('/src/i18n/index.ts');
 
-  assert.deepEqual([...i18n.SUPPORTED_LOCALES], ['zh-CN', 'ja']);
-  assert.deepEqual([...i18n.RESERVED_LOCALES], ['zh-TW', 'en']);
+  assert.deepEqual([...i18n.SUPPORTED_LOCALES], ['zh-CN', 'ja', 'en']);
+  assert.deepEqual([...i18n.RESERVED_LOCALES], ['zh-TW']);
 
   const memStorage = (val: string | null) => ({ getItem: () => val });
 
@@ -330,8 +330,9 @@ test('i18n resolves ?lang= > localStorage > navigator.languages > zh-CN, syncs d
   assert.equal(i18n.resolveLocale({ search: '', hash: '', storage: memStorage('ja'), languages: ['zh-CN'] }), 'ja');
   assert.equal(i18n.resolveLocale({ search: '', hash: '', storage: memStorage('zh-CN'), languages: ['ja-JP'] }), 'zh-CN');
 
-  // Priority 3: navigator.languages (skipping unsupported locales like en-US)
-  assert.equal(i18n.resolveLocale({ search: '', hash: '', storage: memStorage(null), languages: ['en-US', 'ja-JP'] }), 'ja');
+  // Priority 3: navigator.languages (skipping unsupported locales like fr-FR; en-US resolves to en)
+  assert.equal(i18n.resolveLocale({ search: '', hash: '', storage: memStorage(null), languages: ['fr-FR', 'ja-JP'] }), 'ja');
+  assert.equal(i18n.resolveLocale({ search: '', hash: '', storage: memStorage(null), languages: ['en-US', 'ja-JP'] }), 'en');
   assert.equal(i18n.resolveLocale({ search: '', hash: '', storage: memStorage(null), languages: ['zh-Hans-CN', 'ja'] }), 'zh-CN');
 
   // Priority 4: default zh-CN
