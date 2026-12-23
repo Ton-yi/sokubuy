@@ -173,4 +173,14 @@ export const tasksManageViewsJa: Record<keyof typeof tasksManageViewsZh, string>
   tmInspModeAi: 'AI 追加',
   tmInspModeBatch: '日程変更',
   tmInspModeEmpty: 'タスク未選択',
+
+  // TaskHubCardList.tsx
+  tmHubAddTask: 'タスク追加',
+  tmHubHallBoothCount: '{booths}スペース',
+  tmHubItemQty: '{items}種 {qty}点',
+  tmHubHasMenu: 'お品書き画像あり',
+  tmHubCustomersAria: '依頼者：{names}',
+  tmHubSelectBoothAria: 'スペース {code} のタスクをすべて選択',
+  tmHubOverview: '{booths}スペース、{items}種 {qty}点',
+  tmHubOverviewPriced: '{booths}スペース、{items}種 {qty}点、{total}',
 };

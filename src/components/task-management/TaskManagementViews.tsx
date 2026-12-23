@@ -154,15 +154,15 @@ export function AssignmentEditor({ scope, task, members, writable, onSaved, onRe
   </form>;
 }
 
-export function TaskSelectionCheck({ checked, indeterminate, disabled, onChange }: {
-  checked: boolean; indeterminate: boolean; disabled?: boolean; onChange: (checked: boolean) => void;
+export function TaskSelectionCheck({ checked, indeterminate, disabled, label, onChange }: {
+  checked: boolean; indeterminate: boolean; disabled?: boolean; label?: string; onChange: (checked: boolean) => void;
 }) {
   const { t } = useTasksMessages();
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (input.current) input.current.indeterminate = indeterminate;
   }, [indeterminate]);
-  return <input type="checkbox" ref={input} aria-label={t('tmvSelectFilteredAria')} checked={checked} disabled={disabled}
+  return <input type="checkbox" ref={input} aria-label={label ?? t('tmvSelectFilteredAria')} checked={checked} disabled={disabled}
     onChange={event => onChange(event.currentTarget.checked)} />;
 }
 

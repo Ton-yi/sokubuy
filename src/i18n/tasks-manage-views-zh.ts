@@ -171,4 +171,14 @@ export const tasksManageViewsZh = {
   tmInspModeAi: 'AI 追加',
   tmInspModeBatch: '改日',
   tmInspModeEmpty: '未选择任务',
+
+  // TaskHubCardList.tsx
+  tmHubAddTask: '添任务',
+  tmHubHallBoothCount: '{booths} 摊',
+  tmHubItemQty: '{items} 品 {qty} 份',
+  tmHubHasMenu: '有品书图',
+  tmHubCustomersAria: '委托客户：{names}',
+  tmHubSelectBoothAria: '选中摊位 {code} 的全部任务',
+  tmHubOverview: '{booths} 摊，{items} 品 {qty} 份',
+  tmHubOverviewPriced: '{booths} 摊，{items} 品 {qty} 份，{total}',
 } as const;

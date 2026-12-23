@@ -186,7 +186,7 @@ export function buildAdaptiveTaskGroups(tasks: readonly ManagedTask[], halls: re
 }
 
 
-function compareBooths(a: BoothGroup, b: BoothGroup) {
+export function compareBooths(a: BoothGroup, b: BoothGroup) {
   if (a.booth && b.booth) return compareMapPrefixes(a.booth.prefix, b.booth.prefix)
     || a.booth.number - b.booth.number || nameOrder.compare(a.booth.suffix, b.booth.suffix);
   if (a.booth || b.booth) return a.booth ? -1 : 1;

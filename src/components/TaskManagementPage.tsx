@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft, CalendarDays, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCheck,
@@ -17,13 +17,13 @@ import {
   ensureDayBoothDictionariesLoaded, isTaskEntryCatalogDayLoaded, loadTaskEntryCatalog,
   mergeHydratedDayIntoCatalog, patchTaskEntryCatalog, type TaskEntryBooth, type TaskEntryCatalog, type TaskEntryHall,
 } from '../lib/task-entry.ts';
-import { loadManagedTasks, managedTaskStatus, taskBoothGroup, type ManagedTask, type ManagedTasks, type TaskManagementScope } from '../lib/task-management.ts';
+import { loadManagedTasks, taskBoothGroup, type ManagedTask, type ManagedTasks, type TaskManagementScope } from '../lib/task-management.ts';
 import {
   isTaskManagementConfirmed, readTaskManagementReview, setTaskManagementConfirmation,
   startTaskManagementReview, taskManagementReviewKey, toggleTaskManagementReview, writeTaskManagementReview,
   type TaskManagementReview,
 } from '../lib/task-management-review.ts';
-import { isInteractiveRowTarget, resolveListFocus, taskTableColSpan } from '../lib/task-management-ux.ts';
+import { resolveListFocus } from '../lib/task-management-ux.ts';
 import { shouldTriggerAddTaskHotkey } from '../lib/task-entry-ux.ts';
 import { Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle, SegmentedControl, SegmentedControlItem, Tabs, TabsList, TabsTrigger } from '../ui/index.ts';
 import { subscribeFieldTaskCommentSaves } from '../lib/field-task-comments.ts';
@@ -37,6 +37,8 @@ import {
 } from '../lib/task-management-product-view.ts';
 import { buildTaskGalleryCards } from '../lib/task-management-gallery.ts';
 import { applyGlobalCollapseToggle, collectCollapsibleGroupIds, computeGlobalCollapseState } from '../lib/task-management-collapse.ts';
+import { resolveDefaultCollapsedSet, summarizeDisplayedOverview } from '../lib/task-management-booth-summary.ts';
+import { formatBoothProductReferencePrice } from '../lib/booth-product-catalog.ts';
 import RouteErrorBoundary from './RouteErrorBoundary.tsx';
 import FieldTaskActivityLog from './FieldTaskActivityLog.tsx';
 import BoothManagementEditor from './BoothManagementEditor.tsx';
@@ -51,11 +53,11 @@ import TweetAiConfirmModal from './TweetAiConfirmModal.tsx';
 import TaskManagementGroups, { collectDesktopCollapsibleGroups } from './TaskManagementGroups.tsx';
 import { TaskManagementMobileList, TaskManagementMobileSheet } from './TaskManagementMobileShell.tsx';
 import {
-  getDetailTabLabel, getSubPageLabel, noDay, getLocalStorage, statusLabels, yen, dayLabel, AssignmentEditor,
+  getDetailTabLabel, getSubPageLabel, noDay, getLocalStorage, dayLabel, AssignmentEditor,
   TaskSelectionCheck, DetailHeader, TaskReviewSummary, type TaskManagementSubPage, type DetailTab, type Editor,
   type EntryTarget, type EntryContext,
 } from './task-management/TaskManagementViews.tsx';
-import { tasksPurchaseStatusLabel, useTasksMessages } from '../i18n/tasks.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import { describeDeleteTask, describeDeleteSelection, deleteConfirmLabel, useTaskDeletion, useTaskEditorActions } from './task-management/taskEdits.ts';
 import { useTaskListFilters } from './task-management/useTaskListFilters.tsx';
 import { useTaskAiEntry, useTaskEditorGuard } from './task-management/taskEditorTransitions.ts';
@@ -69,6 +71,7 @@ import './field-page.css';
 import './task-management.css';
 import './task-management-mobile.css';
 import './task-management/task-inspector.css';
+import './task-management/task-hub-cards.css';
 
 const DesktopReconciliation = lazy(() => import('./DesktopReconciliation.tsx'));
 const ExcelIoModals = lazy(() => import('./excel-io/ExcelIoModals.tsx'));
@@ -143,6 +146,8 @@ function ManagementWorkspace({
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [listViewMode, setListViewMode] = useState<TaskManagementListViewMode>(() => readTaskListViewMode(getLocalStorage()));
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
+  // 桌面任务卡片默认收起，因此只记录已展开的摊位与手动收起的客户；商品汇总与手机列表默认展开，沿用 collapsedGroups。
+  const [{ taskExpandedBooths, taskCollapsedCustomers }, setTaskFold] = useState(() => ({ taskExpandedBooths: new Set<string>(), taskCollapsedCustomers: new Set<string>() }));
   const [activeId, setActiveId] = useState<string | null>();
   const [detailTab, setDetailTab] = useState<DetailTab>('edit');
   const [editor, setEditor] = useState<Editor>('task');
@@ -362,26 +367,48 @@ function ManagementWorkspace({
   const writable = canWrite && !error;
   const lockedDates = data?.snapshot.frozenDays;
   const canAdd = !!catalog?.canAdd && writable && !catalogError;
-  // 手机列表只折叠摊位；桌面分组表同时折叠摊位与客户。两者与商品汇总共用同一组摊位折叠状态。
+  // 手机列表与商品汇总只折叠摊位，共用 collapsedGroups；桌面任务卡片同时折叠摊位与客户，状态另存。
   // 「全部收起／展开」以摊位为单位判断与收起，手动收起全部摊位后按钮即切换为「全部展开」。
-  const desktopGroups = useMemo(() => (isMobile || listViewMode !== 'tasks') ? undefined : buildDesktopTaskGroups(displayed, visibleHalls, showEmptyHalls), [isMobile, listViewMode, displayed, visibleHalls, showEmptyHalls]);
+  const isTaskCards = !isMobile && listViewMode === 'tasks';
+  const desktopGroups = useMemo(() => isTaskCards ? buildDesktopTaskGroups(displayed, visibleHalls, showEmptyHalls) : undefined, [isTaskCards, displayed, visibleHalls, showEmptyHalls]);
   const desktopCollapsibleGroups = useMemo(() => desktopGroups ? collectDesktopCollapsibleGroups(desktopGroups) : [], [desktopGroups]);
+  const desktopBoothIds = useMemo(() => desktopCollapsibleGroups.map(group => group.id), [desktopCollapsibleGroups]);
+  const taskOverview = useMemo(() => isTaskCards ? summarizeDisplayedOverview(displayed, desktopBoothIds.length) : undefined, [isTaskCards, displayed, desktopBoothIds]);
   const productSummaryGroups = useMemo(() => listViewMode === 'products' ? buildTaskProductSummaryGroups(displayed, visibleHalls, showEmptyHalls, { priorityMode }) : [], [listViewMode, displayed, visibleHalls, showEmptyHalls, priorityMode]);
   const productSummaryStats = useMemo(() => listViewMode === 'products' ? summarizeTaskProductGroups(productSummaryGroups) : undefined, [listViewMode, productSummaryGroups]);
   const galleryCards = useMemo(() => listViewMode === 'gallery' ? buildTaskGalleryCards(displayed, { priorityMode }) : [], [listViewMode, displayed, priorityMode]);
   const collapsibleBoothIds = useMemo(() => listViewMode === 'gallery' ? [] : collectCollapsibleGroupIds(listViewMode === 'products'
     ? collectProductSummaryCollapsibleBoothIds(productSummaryGroups).map(id => ({ id }))
     : isMobile ? buildAdaptiveTaskGroups(displayed, visibleHalls, showEmptyHalls).flatMap(d => d.halls.flatMap(h => h.booths.map(b => ({ id: b.id }))))
-      : desktopCollapsibleGroups.map(group => ({ id: group.id }))),
-  [listViewMode, productSummaryGroups, isMobile, displayed, visibleHalls, showEmptyHalls, desktopCollapsibleGroups]);
-  const globalCollapse = useMemo(() => computeGlobalCollapseState(collapsibleBoothIds, collapsedGroups),
-    [collapsibleBoothIds, collapsedGroups]);
+      : desktopBoothIds.map(id => ({ id }))),
+  [listViewMode, productSummaryGroups, isMobile, displayed, visibleHalls, showEmptyHalls, desktopBoothIds]);
+  const activeCollapsedGroups = useMemo(() => isTaskCards
+    ? resolveDefaultCollapsedSet(desktopBoothIds, taskExpandedBooths, taskCollapsedCustomers) : collapsedGroups,
+  [isTaskCards, desktopBoothIds, taskExpandedBooths, taskCollapsedCustomers, collapsedGroups]);
+  const globalCollapse = useMemo(() => computeGlobalCollapseState(collapsibleBoothIds, activeCollapsedGroups),
+    [collapsibleBoothIds, activeCollapsedGroups]);
+  function updateActiveCollapsed(action: SetStateAction<Set<string>>) {
+    if (!isTaskCards) { setCollapsedGroups(action); return; }
+    setTaskFold(previous => {
+      const collapsed = resolveDefaultCollapsedSet(desktopBoothIds, previous.taskExpandedBooths, previous.taskCollapsedCustomers);
+      const next = typeof action === 'function' ? action(collapsed) : action;
+      if (next === collapsed) return previous;
+      // 只改写当前可见的摊位；被筛选隐藏的摊位保留原来的展开状态。
+      const expanded = new Set(previous.taskExpandedBooths);
+      for (const id of desktopBoothIds) {
+        if (next.has(id)) expanded.delete(id);
+        else expanded.add(id);
+      }
+      const boothIds = new Set(desktopBoothIds);
+      return { taskExpandedBooths: expanded, taskCollapsedCustomers: new Set([...next].filter(id => !boothIds.has(id))) };
+    });
+  }
   function handleToggleGlobalCollapse() {
-    setCollapsedGroups(previous => {
+    updateActiveCollapsed(previous => {
       const wasAllCollapsed = computeGlobalCollapseState(collapsibleBoothIds, previous).allCollapsed;
       const next = applyGlobalCollapseToggle(collapsibleBoothIds, previous);
       if (wasAllCollapsed) {
-        // 无论从桌面还是手机点击「全部展开」，一并清掉对应桌面客户分组的折叠状态，避免切回桌面时客户行仍停留在收起态。
+        // 桌面任务卡片「全部展开」时一并展开客户分组，否则摊位打开后仍看不到任务。
         for (const group of desktopCollapsibleGroups) {
           for (const customerId of group.customerIds ?? []) next.delete(customerId);
         }
@@ -941,6 +968,9 @@ function ManagementWorkspace({
           {listViewMode === 'gallery' ? <><strong className="ui-num">{t('tmGallerySummaryBooths', { booths: galleryCards.length })}</strong><span className="ui-num">{t('tmCountSummaryTasks', { count: displayed.length })}</span></>
             : listViewMode === 'products' && productSummaryStats
             ? <><strong className="ui-num">{t('tmCountSummaryProducts', { products: productSummaryStats.productCount })}</strong><span className="ui-num">{t('tmCountSummaryTasksPieces', { tasks: displayed.length, pieces: productSummaryStats.totalRequested })}</span></>
+            : taskOverview ? <><strong className="ui-num" title={taskOverview.unpricedCount ? t('tmvPlannedUnknown', { count: taskOverview.unpricedCount }) : undefined}>
+              {t(taskOverview.pricedCount ? 'tmHubOverviewPriced' : 'tmHubOverview', { booths: taskOverview.boothCount, items: taskOverview.itemCount, qty: taskOverview.totalQuantity, total: formatBoothProductReferencePrice(taskOverview.knownTotalMinor) })}
+            </strong><span className="ui-num">{t('tmCountSummaryEventTotal', { count: tasks.length })}</span></>
             : <><strong className="ui-num">{t('tmCountSummaryTasks', { count: displayed.length })}</strong><span className="ui-num">{t('tmCountSummaryEventTotal', { count: tasks.length })}</span></>}
           {commentSearch.loading && <span className="task-management-searching-pill">{t('tmSearchingComments')}</span>}
         </div>
@@ -949,6 +979,8 @@ function ManagementWorkspace({
           {isMobile && listViewMode === 'tasks' && <label className="tm-select-all"><TaskSelectionCheck checked={!!displayed.length && numberSelectedInFilter === displayed.length}
             indeterminate={numberSelectedInFilter > 0 && numberSelectedInFilter < displayed.length} disabled={!displayed.length}
             onChange={checked => selectTasks(displayed, checked)} />{t('tmSelectAllFiltered')}</label>}
+          {isTaskCards && displayed.length > 0 && <label className="tm-card-select-all"><TaskSelectionCheck checked={numberSelectedInFilter === displayed.length}
+            indeterminate={numberSelectedInFilter > 0 && numberSelectedInFilter < displayed.length} onChange={checked => selectTasks(displayed, checked)} />{t('tmSelectAllFiltered')}</label>}
           {globalCollapse.total > 0 && <button type="button" className="task-management-collapse-toggle"
             aria-pressed={globalCollapse.allCollapsed}
             aria-label={t(globalCollapse.allCollapsed ? 'tmExpandAllAria' : 'tmCollapseAllAria')}
@@ -976,58 +1008,17 @@ function ManagementWorkspace({
           review={review} activeTaskId={activeTaskId} activeBoothId={activeBoothId} empty={emptyList}
           onTask={requestOpenTask} onBooth={requestOpenBooth} onAdd={canAdd ? requestOpenEntry : undefined}
           onSelect={selectTasks} onConfirm={confirmTasks}
-          collapsed={collapsedGroups} onCollapsedChange={setCollapsedGroups} /> : <div className="task-management-list-col"><div className="task-management-surface task-management-table-wrap" data-has-batch={selectedTasks.length > 0 || undefined}>
-          <div className="task-management-table-scroll">
-            {displayed.length || (showEmptyHalls && visibleHalls.length) ? <table aria-label={t('tmTableAria')} className="task-management-table">
-              <thead><tr>
-                <th scope="col"><TaskSelectionCheck checked={displayed.length > 0 && numberSelectedInFilter === displayed.length}
-                  indeterminate={numberSelectedInFilter > 0 && numberSelectedInFilter < displayed.length}
-                  disabled={!displayed.length} onChange={checked => selectTasks(displayed, checked)} /></th>
-                <th scope="col">{t('tmColProduct')}</th><th scope="col">{t('tmColStatus')}</th>{assignmentEnabled && <th scope="col">{t('tmColAssign')}</th>}
-                {review && <th scope="col">{t('tmColConfirm')}</th>}<th scope="col"><span className="task-management-sr">{t('tmColActions')}</span></th>
-              </tr></thead>
-              <TaskManagementGroups groups={desktopGroups} priorityMode={priorityMode} tasks={displayed} catalog={catalog} colSpan={taskTableColSpan(Boolean(review)) - Number(!assignmentEnabled)}
-                dayLabel={value => dayLabel(value, days, locale)} selectedDay={day} selectedHall={halls}
-                activeTaskId={activeTaskId} activeBoothId={activeBoothId}
-                showEmptyHalls={showEmptyHalls} lockedDays={lockedDates}
-                collapsed={collapsedGroups} onCollapsedChange={setCollapsedGroups}
-                onSelectBooth={requestOpenBooth}
-                onQuickAddBooth={canAdd ? requestOpenEntry : undefined}
-                onAddHall={canAdd ? requestOpenEntry : undefined} renderTask={(task, meta) => {
-                const { row, state } = task;
-                const assignees = state.assigneeIds ?? [];
-                const taskStatus = managedTaskStatus(task);
-                const isCurrent = activeTaskId === row.taskId;
-                const itemLabel = row.itemName.trim() || t('commonPureBoothTask');
-                return <tr key={row.taskId} className="task-management-task-row" data-current={isCurrent || undefined}
-                  data-last-item={meta.isLastInCustomer || undefined} data-flat-row={meta.hideCustomerRow || undefined}
-                  onClick={event => {
-                    if (isInteractiveRowTarget(event.target)) return;
-                    requestOpenTask(row.taskId);
-                  }}>
-                  <td data-stop-row><input type="checkbox" aria-label={t('tmSelectRowAria', { name: `${row.boothCode} · ${itemLabel}` })}
-                    checked={selected.has(row.taskId)} onChange={event => selectTasks([task], event.currentTarget.checked)} /></td>
-                  <td><button type="button" className="task-management-item-trigger" aria-current={isCurrent ? 'true' : undefined}
-                    onClick={() => requestOpenTask(row.taskId)}>
-                    <strong className="task-management-item">{itemLabel}</strong>
-                    <small className="ui-mono">{row.referenceUnitPriceMinor != null && `${yen.format(row.referenceUnitPriceMinor)} `}× {row.quantityRequested}</small>
-                  </button></td>
-                  <td><span className="task-management-status" data-status={taskStatus}>{locale === 'zh-CN' ? statusLabels[taskStatus] : tasksPurchaseStatusLabel(taskStatus, locale)}</span></td>
-                  {assignmentEnabled && <td>{assignees.length ? <div className="task-management-assignees">
-                    {assignees.map(id => <span key={id}>{memberNames.get(id) ?? t('commonMember')}</span>)}
-                  </div> : <span className="task-management-muted">{t('commonUnassigned')}</span>}</td>}
-                  {review && <td data-stop-row><label className="task-management-confirm" data-stop-row>
-                    <input type="checkbox" checked={isTaskManagementConfirmed(review, state)}
-                      aria-label={t('tmConfirmRowAria', { name: `${row.boothCode} · ${itemLabel}` })}
-                      onChange={event => confirmTasks([task], event.currentTarget.checked)} />
-                    <span>{t(isTaskManagementConfirmed(review, state) ? 'tmConfirmed' : 'tmUnconfirmed')}</span>
-                  </label></td>}
-                  <td><span className="task-management-row-chevron" aria-hidden="true"><ChevronRight size={15} /></span></td>
-                </tr>;
-              }} />
-            </table> : emptyList}
+          collapsed={collapsedGroups} onCollapsedChange={setCollapsedGroups} /> : <div className="task-management-list-col">
+          <div className="tm-card-list-wrap" data-has-batch={selectedTasks.length > 0 || undefined}>
+            {displayed.length || (showEmptyHalls && visibleHalls.length) ? <TaskManagementGroups layout="cards" groups={desktopGroups} priorityMode={priorityMode} tasks={displayed} catalog={catalog}
+              dayLabel={value => dayLabel(value, days, locale)} selectedDay={day} selectedHall={halls} showEmptyHalls={showEmptyHalls} lockedDays={lockedDates}
+              activeTaskId={activeTaskId} activeBoothId={activeBoothId} revealActiveTask={Boolean(activeId)}
+              collapsed={activeCollapsedGroups} onCollapsedChange={updateActiveCollapsed}
+              assignmentEnabled={assignmentEnabled} memberNames={memberNames} selected={selected} review={review}
+              onSelectBooth={requestOpenBooth} onSelectTask={requestOpenTask} onSelectTasks={selectTasks} onConfirmTasks={confirmTasks}
+              onQuickAddBooth={canAdd ? requestOpenEntry : undefined} onAddHall={canAdd ? requestOpenEntry : undefined} />
+              : <div className="task-management-surface tm-card-list-empty">{emptyList}</div>}
           </div>
-        </div>
           {selectedTasks.length > 0 && <TaskBatchBar selectedCount={selectedTasks.length} canMove={writable && canMoveSelection} canDelete={writable} deleting={deleting}
             scene={viewport.scene} moveDisabledTitle={moveDisabledTitle} onMoveDay={requestOpenBatch} onDelete={() => requestDelete(selectedTasks)} onClear={clearSelection} />}
         </div>}

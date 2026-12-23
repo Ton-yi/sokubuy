@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } from 'react';
-import { ChevronDown, ChevronRight, ExternalLink, Plus } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } from 'react';
+import { ChevronDown, ExternalLink, Plus } from 'lucide-react';
 import type { EventPriorityMode } from '../../domain/priority.ts';
 import { openBoothInfoUrl } from '../../lib/booth-info-url.ts';
 import type { FieldImageGalleryEntry } from '../../lib/field-image-gallery.ts';
@@ -10,9 +10,9 @@ import type {
   TaskProductSummaryDayGroup,
   TaskProductSummaryRow,
 } from '../../lib/task-management-product-view.ts';
-import { isInteractiveRowTarget } from '../../lib/task-management-ux.ts';
 import { Button } from '../../ui/index.ts';
 import FieldImageViewer from '../FieldImageViewer.tsx';
+import { BoothCardActions, BoothCardCaret, TaskHallCard, usePrioritySlotStyle } from './TaskHubCardList.tsx';
 import { ProductPriorityBadge, TaskProductSummaryRowItem } from './TaskProductSummaryRowItem.tsx';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 
@@ -53,6 +53,7 @@ export default function TaskProductSummaryView({
 }: Props) {
   const { t } = useTasksMessages();
   const [viewer, setViewer] = useState<ViewerState>();
+  const prioritySlotStyle = usePrioritySlotStyle(priorityMode);
   const updateCollapsedRef = useRef(onCollapsedChange);
   updateCollapsedRef.current = onCollapsedChange;
 
@@ -102,8 +103,8 @@ export default function TaskProductSummaryView({
 
   if (!days.some(dayGroup => dayGroup.halls.length > 0)) {
     return isMobile ? <>{empty}</> : (
-      <div className="task-management-surface task-management-table-wrap">
-        <div className="task-management-table-scroll">{empty}</div>
+      <div className="task-management-list-col">
+        <div className="task-management-surface tm-card-list-empty">{empty}</div>
       </div>
     );
   }
@@ -189,97 +190,55 @@ export default function TaskProductSummaryView({
   }
 
   return <>
-    <div className="task-management-surface task-management-table-wrap">
-      <div className="task-management-table-scroll">
-        <table aria-label={t('tmProdDesktopTableAria')} className="task-management-table task-product-table">
-          <thead>
-            <tr>
-              <th scope="col">{t('tmProdColProductAlloc')}</th>
-              <th scope="col" className="tm-product-col-price">{t('tmProdColRefPrice')}</th>
-              <th scope="col" className="tm-product-col-progress">{t('tmProdColDemandProgress')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {days.map(({ day, halls }) => <Fragment key={day ?? 'undated'}>
-              {halls.map(hall => {
-                const hallLabel = [hall.venueName, hall.name].filter(Boolean).join(' · ') || t('commonUnspecifiedHall');
-                const appliedHall = hall.hall;
-                const canAddAtHall = appliedHall && appliedHall.canAdd !== false && !lockedDays?.includes(appliedHall.day);
-                return <Fragment key={hall.id}>
-                  <tr className="task-management-group task-management-group-hall">
-                    <td colSpan={3} className="task-management-group-hall-sticky">
-                      <div className="task-management-group-content">
-                        <div className="task-management-group-label">
-                          <strong>{hallLabel}</strong>
-                          <span className="task-management-group-day-pill">{dayLabel(day)}</span>
-                          {hall.prefixes && <span className="task-management-group-prefixes ui-mono">{t('tmGroupBoothPrefix')} {hall.prefixes}</span>}
-                          <span className="task-management-group-meta ui-num">
-                            {hall.productCount ? t('tmProdHallCountLong', { products: hall.productCount, tasks: hall.taskCount }) : hall.emptyStatus}
-                          </span>
-                        </div>
-                        {canAddAtHall && appliedHall.booths.length > 0 && onAddHall && (
-                          <button type="button" className="task-management-group-add" aria-label={t('tmGroupAddTaskInHallAria', { hall: hallLabel })} onClick={() => onAddHall(appliedHall)}>
-                            <Plus size={13} aria-hidden="true" />{t('tmAddTask')}
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                  {hall.booths.map(booth => {
-                    const boothExpanded = !collapsed.has(booth.id);
-                    const isActiveBooth = Boolean(activeBoothId && taskBoothGroup(booth.representativeTask.row) === activeBoothId);
-                    const code = booth.code || t('commonUnmatchedBooth');
-                    return <Fragment key={booth.id}>
-                      <tr className="task-management-group task-management-group-booth" data-active-booth={isActiveBooth || undefined}
-                        onClick={e => { if (!isInteractiveRowTarget(e.target)) onSelectBooth(booth.representativeTask); }}>
-                        <td colSpan={3}>
-                          <div className="task-management-booth-row">
-                            <button type="button" className="task-management-booth-caret" aria-expanded={boothExpanded}
-                              aria-label={t(boothExpanded ? 'tmGroupToggleBoothCollapse' : 'tmGroupToggleBoothExpand', { code })} onClick={() => toggleBooth(booth.id)}>
-                              <ChevronRight size={14} aria-hidden="true" />
-                            </button>
-                            <button type="button" className="task-management-booth-select" aria-pressed={isActiveBooth}
-                              onClick={() => onSelectBooth(booth.representativeTask)}>
-                              <span className="task-management-booth-heading">
-                                <strong className="task-management-group-code ui-mono">{code}</strong>
-                                {booth.boothName && <span className="task-management-circle-name" title={booth.boothName}>{booth.boothName}</span>}
-                                {booth.joined && <span className="task-management-joined-tag">{t('commonJoinedBooth')}</span>}
-                                {booth.unmatched && booth.code && <span className="task-management-group-warn">{t('commonUnmapped')}</span>}
-                                <ProductPriorityBadge priority={booth.highestPriority} mode={priorityMode} variant="verbose" className="task-management-group-priority" />
-                              </span>
-                              <span className="task-management-booth-stats ui-num">
-                                <span className="task-management-group-meta">
-                                  {t('tmProdBoothSummaryDesktop', { products: booth.productCount, customers: booth.customerCount, pieces: booth.totalRequested })}
-                                </span>
-                                {booth.recordedTaskCount > 0 && (
-                                  <span className="task-management-group-recorded">{t('tmProdPurchasedPrefix')} {booth.totalPurchased}/{booth.totalRequested}</span>
-                                )}
-                              </span>
-                            </button>
-                            {booth.boothInfoUrl && <a href={booth.boothInfoUrl} target="_blank" rel="noopener noreferrer"
-                              className="task-management-booth-infolink" aria-label={t('tmGroupOpenUrlAria', { code })} title={t('tmGroupOpenUrlTitle')}
-                              onClick={e => handleBoothLinkClick(e, booth.boothInfoUrl!)}>
-                              <ExternalLink size={13} aria-hidden="true" />
-                            </a>}
-                            {canAddAtHall && booth.booth && onQuickAddBooth && <button type="button" className="task-management-booth-quickadd"
-                              aria-label={t('tmAddCustomerForBooth', { code: booth.code })} title={t('tmGroupAddCustomerForBoothTitle')}
-                              onClick={() => onQuickAddBooth(appliedHall, booth.booth!, booth.joined ? booth.code : undefined)}>
-                              <Plus size={14} aria-hidden="true" />
-                            </button>}
-                          </div>
-                        </td>
-                      </tr>
-                      {boothExpanded && booth.products.map(product => (
-                        <TaskProductSummaryRowItem key={product.id} product={product} scope={scope} priorityMode={priorityMode}
-                          activeTaskId={activeTaskId} isMobile={false} onSelectTask={onSelectTask} onPreviewImages={handlePreviewImages} />
-                      ))}
-                    </Fragment>;
-                  })}
-                </Fragment>;
-              })}
-            </Fragment>)}
-          </tbody>
-        </table>
+    <div className="task-management-list-col">
+      <div className="task-product-table tm-hall-stream" role="group" aria-label={t('tmProdDesktopTableAria')} data-priority-mode={priorityMode} style={prioritySlotStyle}>
+        {days.flatMap(({ day, halls }) => halls.map(hall => {
+          const hallLabel = [hall.venueName, hall.name].filter(Boolean).join(' · ') || t('commonUnspecifiedHall');
+          const appliedHall = hall.hall;
+          const canAddAtHall = appliedHall && appliedHall.canAdd !== false && !lockedDays?.includes(appliedHall.day);
+          return <TaskHallCard key={hall.id} name={hallLabel} dayText={dayLabel(day)} prefixes={hall.prefixes} empty={hall.booths.length === 0}
+            countText={hall.productCount ? t('tmProdHallCountLong', { products: hall.productCount, tasks: hall.taskCount }) : hall.emptyStatus}
+            onAdd={canAddAtHall && appliedHall.booths.length > 0 && onAddHall ? () => onAddHall(appliedHall) : undefined}>
+            {hall.booths.map(booth => {
+              const boothExpanded = !collapsed.has(booth.id);
+              const isActiveBooth = Boolean(activeBoothId && taskBoothGroup(booth.representativeTask.row) === activeBoothId);
+              const containsActive = boothContainsActiveTask(booth, activeTaskId);
+              const code = booth.code || t('commonUnmatchedBooth');
+              const mapped = booth.booth;
+              return <li key={booth.id} className="task-management-group-booth tm-booth-card-row tm-product-card-row"
+                data-active-booth={isActiveBooth || undefined} data-contains-active={containsActive || undefined} data-expanded={boothExpanded || undefined}>
+                <BoothCardCaret code={code} expanded={boothExpanded} onToggle={() => toggleBooth(booth.id)} />
+                <button type="button" className="tm-booth-card-open" aria-pressed={isActiveBooth} onClick={() => onSelectBooth(booth.representativeTask)}>
+                  {priorityMode !== 'off' && <span className="tm-booth-card-prio"><ProductPriorityBadge priority={booth.highestPriority} mode={priorityMode} /></span>}
+                  <b className="tm-booth-card-code ui-mono" title={code}>{code}</b>
+                  <span className="tm-booth-card-name">
+                    {booth.boothName && <span className="tm-booth-card-circle" title={booth.boothName}>{booth.boothName}</span>}
+                    {booth.joined && <span className="task-management-joined-tag">{t('commonJoinedBooth')}</span>}
+                    {booth.unmatched && booth.code && <span className="task-management-group-warn">{t('commonUnmapped')}</span>}
+                  </span>
+                  <span className="tm-booth-card-meta">
+                    {booth.recordedTaskCount > 0 && (
+                      <span className="task-management-group-recorded">{t('tmProdPurchasedPrefix')} {booth.totalPurchased}/{booth.totalRequested}</span>
+                    )}
+                    <span className="tm-booth-card-count ui-num">
+                      {t('tmProdBoothSummaryDesktop', { products: booth.productCount, customers: booth.customerCount, pieces: booth.totalRequested })}
+                    </span>
+                  </span>
+                </button>
+                <span className="tm-booth-card-end">
+                  <BoothCardActions code={booth.code} infoUrl={booth.boothInfoUrl} onAddCustomer={canAddAtHall && mapped && onQuickAddBooth
+                    ? () => onQuickAddBooth(appliedHall, mapped, booth.joined ? booth.code : undefined) : undefined} />
+                </span>
+                {boothExpanded && <ul className="tm-product-lines" aria-label={t('tmProdColProductAlloc')}>
+                  {booth.products.map(product => (
+                    <TaskProductSummaryRowItem key={product.id} product={product} scope={scope} priorityMode={priorityMode}
+                      activeTaskId={activeTaskId} isMobile={false} onSelectTask={onSelectTask} onPreviewImages={handlePreviewImages} />
+                  ))}
+                </ul>}
+              </li>;
+            })}
+          </TaskHallCard>;
+        }))}
       </div>
     </div>
     {viewerModal}

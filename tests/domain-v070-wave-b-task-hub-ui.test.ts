@@ -54,6 +54,7 @@ type TaskOverrides = {
   resultStatus?: ManagedTask['state']['resultStatus'];
   purchase?: ManagedTask['state']['purchase'];
   boothPurchase?: ManagedTask['state']['boothPurchase'];
+  assigneeIds?: string[];
 };
 
 function makeManagedTask(id: string, overrides: TaskOverrides = {}): ManagedTask {
@@ -99,6 +100,7 @@ function makeManagedTask(id: string, overrides: TaskOverrides = {}): ManagedTask
       provisional: null,
       purchase,
       ...(overrides.boothPurchase !== undefined ? { boothPurchase: overrides.boothPurchase } : {}),
+      ...(overrides.assigneeIds !== undefined ? { assigneeIds: overrides.assigneeIds } : {}),
     },
   };
 }
@@ -733,5 +735,219 @@ test('B2-7: TaskInspectorChrome SSR, separator ARIA, line caps, and OKLCH-only i
   for (const [key, value] of Object.entries(tasksManageViewsZh)) {
     assert.equal(value.includes('口令'), false, `tasks-manage-views-zh.${key} must never use 口令`);
     assert.equal(value.includes('合言葉'), false, `tasks-manage-views-zh.${key} must never use 合言葉`);
+  }
+});
+
+// ============================================================================
+// 6. Lab Hall-card Task List, Product Summary cards & Reconciliation unification
+// ============================================================================
+
+test('B2-8: task-management-booth-summary aggregates booth metrics, tones, status, overview, and default-collapsed state', async () => {
+  const mod = await server.ssrLoadModule('/src/lib/task-management-booth-summary.ts');
+  assert.equal(typeof mod.customerAvatarTone, 'function');
+  assert.equal(typeof mod.customerAvatarInitial, 'function');
+  assert.equal(typeof mod.summarizeBoothCard, 'function');
+  assert.equal(typeof mod.summarizeDisplayedOverview, 'function');
+  assert.equal(typeof mod.resolveDefaultCollapsedSet, 'function');
+
+  // Deterministic customer avatar tones and initials
+  const t1 = mod.customerAvatarTone('田中');
+  const t2 = mod.customerAvatarTone('田中');
+  assert.equal(t1, t2, 'same customer name must always produce the same avatar tone');
+  assert.ok(['emerald', 'violet', 'terracotta', 'sky', 'rose', 'amber'].includes(t1));
+  assert.equal(mod.customerAvatarInitial('田中'), '田');
+  assert.equal(mod.customerAvatarInitial('  Alice '), 'A');
+
+  const tasks = [
+    makeManagedTask('b1-1', {
+      eventBoothId: 'booth-a12',
+      boothCode: '東A-12a',
+      boothName: '蒼月書房',
+      customerName: '田中',
+      itemName: '新刊套组',
+      quantityRequested: 2,
+      referenceUnitPriceMinor: 3000,
+      priority: 'high',
+      resultStatus: 'purchased',
+      assigneeIds: ['u-1'],
+      catalogImages: [{ url: 'https://example.com/menu.jpg', alt: '品书图' }],
+    }),
+    makeManagedTask('b1-2', {
+      eventBoothId: 'booth-a12',
+      boothCode: '東A-12a',
+      boothName: '蒼月書房',
+      customerName: '佐藤',
+      itemName: '挂画',
+      quantityRequested: 3,
+      referenceUnitPriceMinor: 2000,
+      priority: 'normal',
+      resultStatus: 'not_recorded',
+      assigneeIds: ['u-1', 'u-2'],
+    }),
+  ];
+
+  const memberNames = new Map([['u-1', 'アキラ'], ['u-2', 'ミナ']]);
+  const card = mod.summarizeBoothCard(tasks, { memberNames, priorityMode: 'three_tier', assignmentEnabled: true });
+  assert.equal(card.highestPriority, 'high');
+  assert.equal(card.hasOshinagaki, true);
+  assert.equal(card.status, 'partial', 'mixed purchased + pending booth aggregates to partial');
+  assert.deepEqual(card.assignees, ['アキラ', 'ミナ']);
+  assert.equal(card.customers.length, 2);
+  assert.equal(card.customers[0].initial, '田');
+  assert.equal(card.customers[1].initial, '佐');
+  assert.equal(card.itemCount, 2);
+  assert.equal(card.totalQuantity, 5);
+  assert.equal(card.knownTotalMinor, 12000);
+  assert.equal(card.unpricedCount, 0);
+
+  const overview = mod.summarizeDisplayedOverview(tasks, 1);
+  assert.equal(overview.boothCount, 1);
+  assert.equal(overview.itemCount, 2);
+  assert.equal(overview.totalQuantity, 5);
+  assert.equal(overview.knownTotalMinor, 12000);
+
+  // Default collapsed in tasks view: every booth starts collapsed unless explicitly expanded
+  const collapsedAll = mod.resolveDefaultCollapsedSet(['b1', 'b2'], new Set(), new Set());
+  assert.equal(collapsedAll.has('b1'), true);
+  assert.equal(collapsedAll.has('b2'), true);
+  const oneExpanded = mod.resolveDefaultCollapsedSet(['b1', 'b2'], new Set(['b1']), new Set(['c1']));
+  assert.equal(oneExpanded.has('b1'), false);
+  assert.equal(oneExpanded.has('b2'), true);
+  assert.equal(oneExpanded.has('c1'), true);
+});
+
+test('B2-9: Lab Hall-card TaskHubCardList, Product Summary Lab cards, Reconciliation OKLCH CSS, and line caps', async () => {
+  const i18n = await server.ssrLoadModule('/src/i18n/index.ts');
+  const cardListMod = await server.ssrLoadModule('/src/components/task-management/TaskHubCardList.tsx');
+  const productViewMod = await server.ssrLoadModule('/src/components/task-management/TaskProductSummaryView.tsx');
+  assert.equal(typeof cardListMod.default, 'function');
+
+  const sampleTasks = [
+    makeManagedTask('c1', {
+      eventBoothId: 'b-a12',
+      boothCode: '東A-12a',
+      boothName: '蒼月書房',
+      hallName: '東1-3',
+      venueName: '',
+      customerName: '田中',
+      itemName: '新刊套组',
+      quantityRequested: 2,
+      referenceUnitPriceMinor: 3000,
+      priority: 'high',
+      resultStatus: 'partial',
+      assigneeIds: ['u-1'],
+      catalogImages: [{ url: 'https://example.com/menu.jpg', alt: '品书图' }],
+    }),
+    makeManagedTask('c2', {
+      eventBoothId: 'b-a12',
+      boothCode: '東A-12a',
+      boothName: '蒼月書房',
+      hallName: '東1-3',
+      venueName: '',
+      customerName: '佐藤',
+      itemName: '挂画',
+      quantityRequested: 3,
+      referenceUnitPriceMinor: 2000,
+      priority: 'normal',
+      resultStatus: 'not_recorded',
+      assigneeIds: ['u-1'],
+    }),
+  ];
+  const groups = buildDesktopTaskGroups(sampleTasks, [], false);
+  const boothId = [...[...groups.days[0].halls.values()][0].booths.keys()][0];
+  const memberNames = new Map([['u-1', 'アキラ']]);
+
+  try {
+    for (const locale of ['zh-CN', 'ja', 'en'] as const) {
+      i18n.setLocale(locale);
+      // Collapsed default state renders single-line Lab booth card without expanded task rows
+      const collapsedHtml = renderToStaticMarkup(createElement(cardListMod.default, {
+        groups,
+        tasks: sampleTasks,
+        priorityMode: 'three_tier',
+        assignmentEnabled: true,
+        memberNames,
+        selected: new Set<string>(),
+        dayLabel: () => '第 1 日',
+        activeBoothId: taskBoothGroup(sampleTasks[0].row),
+        collapsed: new Set([boothId]),
+        onCollapsedChange() {},
+        onSelectBooth() {},
+        onSelectTask() {},
+        onSelectTasks() {},
+      }));
+      assert.match(collapsedHtml, /tm-hall-card/, `TaskHubCardList (${locale}) must render detached .tm-hall-card sections`);
+      assert.match(collapsedHtml, /task-management-group-booth/, `TaskHubCardList (${locale}) must preserve .task-management-group-booth`);
+      assert.match(collapsedHtml, /data-active-booth="true"/, `TaskHubCardList (${locale}) must mark active booth`);
+      assert.match(collapsedHtml, /data-runner-tone=/, `TaskHubCardList (${locale}) must render colored customer avatars`);
+      assert.match(collapsedHtml, /東A-12a/);
+      assert.match(collapsedHtml, /蒼月書房/);
+      assert.match(collapsedHtml, /¥12,000/);
+      assert.doesNotMatch(collapsedHtml, /task-management-task-row/, 'collapsed booth must hide task sub-rows');
+      assert.equal(collapsedHtml.includes('undefined'), false);
+
+      // Expanded state reveals customer & task sub-rows cleanly inside the booth card
+      const expandedHtml = renderToStaticMarkup(createElement(cardListMod.default, {
+        groups,
+        tasks: sampleTasks,
+        priorityMode: 'three_tier',
+        assignmentEnabled: true,
+        memberNames,
+        selected: new Set<string>(),
+        dayLabel: () => '第 1 日',
+        activeTaskId: 'c1',
+        collapsed: new Set<string>(),
+        onCollapsedChange() {},
+        onSelectBooth() {},
+        onSelectTask() {},
+        onSelectTasks() {},
+      }));
+      assert.match(expandedHtml, /task-management-task-row/, `expanded booth (${locale}) must render .task-management-task-row`);
+      assert.match(expandedHtml, /新刊套组/);
+    }
+
+    // Desktop Product Summary also uses detached .tm-hall-card sections while preserving .task-product-table
+    i18n.setLocale('zh-CN');
+    const prodDays = buildTaskProductSummaryGroups(sampleTasks, [], false, { priorityMode: 'three_tier' });
+    const prodHtml = renderToStaticMarkup(createElement(productViewMod.default, {
+      days: prodDays,
+      scope: dummyScope,
+      priorityMode: 'three_tier',
+      isMobile: false,
+      dayLabel: () => '第 1 日',
+      collapsed: new Set<string>(),
+      onCollapsedChange() {},
+      onSelectTask() {},
+      onSelectBooth() {},
+      empty: createElement('div', null, 'empty'),
+    }));
+    assert.match(prodHtml, /task-product-table/, 'desktop product summary must keep .task-product-table class');
+    assert.match(prodHtml, /tm-hall-card/, 'desktop product summary must adopt .tm-hall-card sections');
+  } finally {
+    i18n.setLocale('zh-CN');
+  }
+
+  // Modular line caps & OKLCH-only CSS across new Task Hub card files & Reconciliation CSS
+  for (const [rel, max] of [
+    ['src/lib/task-management-booth-summary.ts', 180],
+    ['src/components/task-management/TaskHubCardList.tsx', 320],
+    ['src/components/task-management/task-hub-cards.css', 350],
+    ['src/components/TaskManagementPage.tsx', 1199],
+  ] as const) {
+    assert.ok(fileExists(rel), `${rel} must exist`);
+    const lines = countLines(rel);
+    assert.ok(lines <= max, `${rel} has ${lines} lines (limit <= ${max})`);
+  }
+
+  for (const cssRel of [
+    'src/components/task-management/task-hub-cards.css',
+    'src/components/desktop-reconciliation.css',
+  ]) {
+    const css = stripCssComments(readSource(cssRel));
+    assert.doesNotMatch(
+      css,
+      /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(/,
+      `${cssRel} must use OKLCH / --ui-* tokens only (zero hardcoded hex/rgb/hsl)`,
+    );
   }
 });

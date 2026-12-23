@@ -173,4 +173,14 @@ export const tasksManageViewsEn: Record<keyof typeof tasksManageViewsZh, string>
   tmInspModeAi: 'Add with AI',
   tmInspModeBatch: 'Change day',
   tmInspModeEmpty: 'No task selected',
+
+  // TaskHubCardList.tsx
+  tmHubAddTask: 'Add task',
+  tmHubHallBoothCount: 'Booths: {booths}',
+  tmHubItemQty: '{items} items, {qty} pcs',
+  tmHubHasMenu: 'Has a menu image',
+  tmHubCustomersAria: 'Clients: {names}',
+  tmHubSelectBoothAria: 'Select all tasks for booth {code}',
+  tmHubOverview: '{booths} booths, {items} items, {qty} pcs',
+  tmHubOverviewPriced: '{booths} booths, {items} items, {qty} pcs, {total}',
 };
