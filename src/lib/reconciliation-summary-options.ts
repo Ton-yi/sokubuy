@@ -58,8 +58,15 @@ export function normalizeSummaryCustomOptions(raw: unknown): SummaryImageCustomO
   };
 }
 
-function browserStorage() {
-  return typeof window !== 'undefined' ? window.localStorage : null;
+function browserStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) return window.localStorage;
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis) {
+      const candidate = (globalThis as { localStorage?: Storage }).localStorage;
+      if (candidate && typeof candidate.getItem === 'function' && typeof candidate.setItem === 'function') return candidate;
+    }
+  } catch { /* Storage access may throw in restricted origins or Node without --localstorage-file. */ }
+  return null;
 }
 
 export function loadSummaryCustomOptions(storage?: Pick<Storage, 'getItem'> | null): SummaryImageCustomOptions {
