@@ -64,7 +64,7 @@ export const workspaceTeamsZh = {
   teamSlugPreview: '简洁网址预览：{url}',
   teamSlugReservedErr: '「{slug}」为系统保留路径，请更换其他名称。',
   teamSlugFormatErr: '需为 3–32 位小写字母、数字或连字符，且首尾不能为连字符。',
-  teamSlugHint: '设置后可通过简洁网址访问团队及生成直达合言葉链接，如 https://s.bbeday.cc/matsu-team；留空则使用默认编号。',
+  teamSlugHint: '设置后可通过简洁网址访问团队及生成直达合言葉链接，如 https://skby.app/matsu-team；留空则使用默认编号。',
   teamShortCodeLabel: '短码',
   teamIconInitialLabel: '首字缩写',
   teamIconInitialPlaceholder: '松',

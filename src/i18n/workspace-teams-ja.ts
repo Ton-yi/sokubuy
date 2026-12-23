@@ -66,7 +66,7 @@ export const workspaceTeamsJa: Record<WorkspaceTeamsMessageKey, string> = {
   teamSlugPreview: '短縮URLのプレビュー：{url}',
   teamSlugReservedErr: '「{slug}」はシステムで予約されているため使えません。別の名前を入力してください。',
   teamSlugFormatErr: '半角の英小文字・数字・ハイフンを使い、3〜32文字で入力してください。先頭と末尾にハイフンは使えません。',
-  teamSlugHint: '設定すると、https://s.bbeday.cc/matsu-team のような短縮URLでチームを開いたり、合言葉入りの招待リンクを作成したりできます。空欄の場合は既定の番号を使います。',
+  teamSlugHint: '設定すると、https://skby.app/matsu-team のような短縮URLでチームを開いたり、合言葉入りの招待リンクを作成したりできます。空欄の場合は既定の番号を使います。',
   teamShortCodeLabel: '短縮コード',
   teamIconInitialLabel: '頭文字',
   teamIconInitialPlaceholder: '松',

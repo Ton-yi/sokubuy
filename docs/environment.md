@@ -5,14 +5,14 @@
 「地图与模板」`#maps` 已实现团队会场／展厅目录、共享模板及活动地图配置。所有有效团队成员可读写团队模板与目录，作者仅用于审计；活动配置按服务端活动能力读取和修改。统一能力入口已接入，细分权限界面后置。私有图片共享读取兼容原作者路径；个人绘制预设仍按账号隔离。
 ## 公开试用与 Google 登录
 
-站点根路径是独立登录入口。邮箱验证和 Google 的 PKCE 回调都返回发起登录的来源。Supabase 回调允许列表已有 `https://s.bbeday.cc/` 及原 Sites 根地址。邀请凭据留在原标签页，完成登录后再由受邀者确认。更换站点来源时，浏览器会话与本机演练按来源分别保存。
+站点根路径是独立登录入口。邮箱验证和 Google 的 PKCE 回调都返回发起登录的来源。Supabase 回调允许列表包含 `https://skby.app/`、`https://preview.skby.app/`、`https://s.bbeday.cc/` 及原 Sites 根地址。邀请凭据留在原标签页，完成登录后再由受邀者确认。更换站点来源时，浏览器会话与本机演练按来源分别保存。
 
 StallRun 的 Google Web OAuth 客户端配置如下。
 
 | Google Auth Platform 字段 | 值 |
 | --- | --- |
 | 应用类型 | Web application |
-| 授权 JavaScript 来源 | `https://s.bbeday.cc` |
+| 授权 JavaScript 来源 | `https://skby.app`、`https://preview.skby.app`、`https://s.bbeday.cc` |
 | 授权重定向 URI | `https://muatxhjhpynhkpogkbog.supabase.co/auth/v1/callback` |
 
 将 Client ID 与 Client Secret 直接保存在 [Supabase 的 StallRun Google 提供方设置](https://supabase.com/dashboard/project/muatxhjhpynhkpogkbog/auth/providers?provider=Google)。2026-11-10 重新读取公开 Auth settings：Google 与邮箱提供方均已启用，注册开放，邮箱确认仍开启。这仅验证提供方配置与读取连通性，真实 Google 授权回跳、注册邮件送达和双设备登录仍须单独验收。配置步骤参考 [Supabase Google 登录](https://supabase.com/docs/guides/auth/social-sign-in/auth-google) 和 [SMTP 说明](https://supabase.com/docs/guides/auth/auth-smtp)。
@@ -35,7 +35,7 @@ StallRun 的 Google Web OAuth 客户端配置如下。
 
 1. 项目已在用户现有组织 Tongyi butsuryuu 创建，项目引用 muatxhjhpynhkpogkbog。区域为东京，PostgreSQL 17.11。Sites 站点当前接入这个 staging。
 2. v0.1.3 的数据库基线与 `database/bootstrap.sql` 已部署，早期托管事务验证的临时数据均回滚。后续工作区、成员、地图、团队资产、合言葉等使用独立兼容增量。不要在已有实例重跑 `database/schema.sql`；本地基线不证明远端已有相同购买价格语义。待补价兼容的实际迁移和验证结果以本轮交付状态为准。
-3. Supabase 回调允许列表包含原站点和 `https://s.bbeday.cc/`，详见 [域名配置](domain-setup.md)。真实 Google 授权、注册邮件和确认跳转待友测验收。
+3. Supabase 回调允许列表包含 `https://skby.app/`、`https://preview.skby.app/`、`https://s.bbeday.cc/` 及原站点，详见 [域名配置](domain-setup.md)。真实 Google 授权、注册邮件和确认跳转待友测验收。
 4. .env.staging 保存可公开的项目 URL、publishable key 和 staging 环境名，开发与构建命令默认读取。可用被 Git 忽略的 .env.local 做本机覆盖。Vite 会在构建时编译公开配置，修改后需要重新构建并发布。
 5. 用两个测试账号完成注册、确认邮箱、登录、刷新恢复、退出与跨团队读取验证。会话按项目与环境分别存储。本机演练中的示例记录继续只供本机演练。
 

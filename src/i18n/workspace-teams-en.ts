@@ -66,7 +66,7 @@ export const workspaceTeamsEn: Record<WorkspaceTeamsMessageKey, string> = {
   teamSlugPreview: 'Short URL preview: {url}',
   teamSlugReservedErr: '"{slug}" is reserved by the system. Choose another name.',
   teamSlugFormatErr: 'Use 3–32 lowercase letters, numbers, or hyphens. It cannot start or end with a hyphen.',
-  teamSlugHint: 'Gives the team a short URL, such as https://s.bbeday.cc/matsu-team, and lets you create direct passphrase links. Leave blank to use the default ID.',
+  teamSlugHint: 'Gives the team a short URL, such as https://skby.app/matsu-team, and lets you create direct passphrase links. Leave blank to use the default ID.',
   teamShortCodeLabel: 'Short code',
   teamIconInitialLabel: 'Initial',
   teamIconInitialPlaceholder: 'M',

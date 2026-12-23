@@ -138,7 +138,7 @@ test('Next-Gen pure domain covers Studios 1-6 including 全/少/无 3-state cycl
   const wizard = fixtures.createInitialEventWizard();
   assert.equal(wizard.priorityMode, 'three_tier');
   assert.equal(model.normalizeEventSlug(' Kanto C109!! Winter '), 'kanto-c109-winter');
-  assert.equal(model.buildEventShortUrl('Kanto_C109'), 'https://s.bbeday.cc/e/kanto-c109');
+  assert.equal(model.buildEventShortUrl('Kanto_C109'), 'https://skby.app/e/kanto-c109');
 
   // Studio 3: Booth delimiter preview & day-override toggle
   const cells = fixtures.createInitialMapBoothCells();

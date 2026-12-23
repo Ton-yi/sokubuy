@@ -100,10 +100,12 @@ test('generateReadablePassphrase always produces distinct-word, NFKC-stable, ser
 });
 
 test('resolveInviteSiteUrl normalizes origins and falls back safely for invalid URLs', () => {
+  assert.equal(DEFAULT_SITE_URL, 'https://skby.app/');
   assert.equal(resolveInviteSiteUrl(undefined), DEFAULT_SITE_URL);
   assert.equal(resolveInviteSiteUrl(''), DEFAULT_SITE_URL);
   assert.equal(resolveInviteSiteUrl('javascript:alert(1)'), DEFAULT_SITE_URL);
   assert.equal(resolveInviteSiteUrl('not a url'), DEFAULT_SITE_URL);
+  assert.equal(resolveInviteSiteUrl('https://skby.app'), 'https://skby.app/');
   assert.equal(resolveInviteSiteUrl('https://s.bbeday.cc'), 'https://s.bbeday.cc/');
   assert.equal(resolveInviteSiteUrl('https://preview.example.workers.dev/?foo=1#team'), 'https://preview.example.workers.dev/');
   assert.equal(resolveInviteSiteUrl('http://localhost:5173/app#home'), 'http://localhost:5173/app');
@@ -157,7 +159,7 @@ test('buildPassphraseInviteText assembles complete, single-line-sanitized invita
   assert.match(dayInvite, /活动：M3 秋 2026/);
   assert.match(dayInvite, /日期：第 1 天 · 2026-10-25/);
   assert.doesNotMatch(dayInvite, /加入角色：/);
-  assert.match(dayInvite, /入口网址：https:\/\/s\.bbeday\.cc\//);
+  assert.match(dayInvite, /入口网址：https:\/\/skby\.app\//);
   assert.match(dayInvite, /选择「活动 → 活动单日」/);
   assert.match(dayInvite, /合言葉：0123456789abcdef0123456789abcdef/);
 });

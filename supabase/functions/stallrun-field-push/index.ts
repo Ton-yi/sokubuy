@@ -85,7 +85,7 @@ Deno.serve(async (request: Request) => {
                 taskId: target.taskId, kind: target.kind, deferralKind: target.deferralKind, title: target.title, body: target.body,
               }), {
                 vapidDetails: {
-                  subject: 'https://s.bbeday.cc/',
+                  subject: 'https://skby.app/',
                   publicKey: batch.publicKey,
                   privateKey: batch.privateKey,
                 },

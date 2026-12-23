@@ -8,7 +8,7 @@
 | --- | --- |
 | 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`（当前 `0.6.0`）。 |
 | 迁出前基线 | `sites-baseline-v0.1.106` 指向 `b7a4c23be6d55445beb542f2ed57f0f3d93aa13f`，v0.1.106，Sites 发布 112。 |
-| 正式入口 | [即売会オーダーメイド](https://s.bbeday.cc/) 继续由 `sokubuy` 承载。v0.6.0 功能基线覆盖 PR #115–#151（`45f62e3`）及本次 Wave 11-EN 全站英语化、首屏瘦身与封板发版 PR（分支 `release/v060-trilingual-roadmap-and-freeze`）。 |
+| 正式入口 | [即売会オーダーメイド](https://skby.app/)（2026-12-24 正式切域上线，旧入口 [s.bbeday.cc](https://s.bbeday.cc/) 过渡期双域并行；共享预览 [preview.skby.app](https://preview.skby.app/)），由 `sokubuy` 承载。v0.6.0 功能基线覆盖 PR #115–#151（`45f62e3`）及发版 PR，v0.7.0 正在推进 Wave A–C。 |
 | 数据库与函数 | 沿用东京 `stallrun-staging`（`muatxhjhpynhkpogkbog`）。v0.5.0 后新增 18 份兼容增量迁移，最新为 `20261222150000_v060_team_customer_presets_and_isolation.sql`（本次封板 PR 无新增 SQL 迁移）。 |
 | 验证记录 | 功能与历史验收见[交付状态](implementation-status.md)。 |
 

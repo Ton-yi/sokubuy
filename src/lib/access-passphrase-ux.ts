@@ -14,7 +14,7 @@ export const PASSPHRASE_MIN_BYTES = 6;
 export const PASSPHRASE_MAX_CHARS = 64;
 export const PASSPHRASE_MAX_BYTES = 128;
 export const EVENT_DAY_CODE_LENGTH = 32;
-export const DEFAULT_SITE_URL = 'https://s.bbeday.cc/';
+export const DEFAULT_SITE_URL = 'https://skby.app/';
 
 const utf8 = new TextEncoder();
 const byteLength = (value: string) => utf8.encode(value).length;
