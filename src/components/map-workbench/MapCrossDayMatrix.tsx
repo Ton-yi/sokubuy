@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from 'react';
 import { CalendarDays, ChevronRight } from 'lucide-react';
-import { useMapsMessages } from '../../i18n/maps.ts';
+import { useMapsMessages, type MapsTranslator } from '../../i18n/maps.ts';
 import type { ActivityCrossDayMatrix } from '../../lib/map-matrix-view.ts';
 import { formatShortEventDay, type NumberedEventDay } from '../../lib/map-multiday.ts';
 import './map-matrix-upgrade.css';
@@ -15,10 +15,10 @@ type Props = {
   onSelectCell?: (day: string, hallId: string) => void;
 };
 
-export function MapDaySwitch({ days, activeDay, disabled, onChange }: Pick<Props, 'days' | 'activeDay' | 'disabled'> & {
+export function renderMapDaySwitch({ days, activeDay, disabled, onChange, t }: Pick<Props, 'days' | 'activeDay' | 'disabled'> & {
   onChange: (date: string) => void;
+  t: MapsTranslator;
 }) {
-  const { t } = useMapsMessages();
   function moveDay(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const count = days.length;
     let next: number;

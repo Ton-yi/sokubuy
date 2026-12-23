@@ -24,7 +24,7 @@ import TeamLibrarySaveModePanel, { type SaveActivityMapToLibraryRequest } from '
 import TemplateVenuePicker, { type TemplateLocation } from './TemplateVenuePicker.tsx';
 import InlineUnapplyMapButton from './map-workbench/InlineUnapplyMapButton.tsx';
 import MapApplyPreferencesPanel from './map-workbench/MapApplyPreferencesPanel.tsx';
-import MapCrossDayMatrix, { MapDaySwitch } from './map-workbench/MapCrossDayMatrix.tsx';
+import MapCrossDayMatrix, { renderMapDaySwitch } from './map-workbench/MapCrossDayMatrix.tsx';
 import MapTemplateDropZone from './map-workbench/MapTemplateDropZone.tsx';
 import MapReplacementStatusCard from './map-workbench/MapReplacementStatusCard.tsx';
 import SortableLocationRow from './map-workbench/SortableLocationRow.tsx';
@@ -1266,7 +1266,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         <p>{activityView && activity ? activity.name : t('mgmtTeamBrand', { teamName })}</p>
       </div></div>
       {activityView && activity && (multiDayActivity
-        ? <MapDaySwitch days={activityDays} activeDay={activity.day} disabled={dayDisabled} onChange={chooseDay} />
+        ? renderMapDaySwitch({ days: activityDays, activeDay: activity.day, disabled: dayDisabled, onChange: chooseDay, t })
         : <span className="map-management-muted map-management-day-static">
         <CalendarDays size={14} aria-hidden="true" />{activity.day ? t('mgmtDayTitle', { dayNumber: activity.dayNumber, date: activity.day }) : `${t('mgmtDayShort', { dayNumber: activity.dayNumber })}${t('mgmtDayPendingSuffix')}`}
       </span>)}
