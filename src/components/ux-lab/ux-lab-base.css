@@ -70,6 +70,22 @@
   .ux-lab-hero h1 { font-size: 21px; }
 }
 
+/* ---------- Next-gen spotlight, archive strip and studio tour ---------- */
+.ux-lab-tabs--main { grid-template-columns: minmax(0, 1fr) auto; }
+.ux-lab .ux-lab-tab--lead { color: var(--ui-accent); font-weight: 700; }
+.ux-lab-archive {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; padding: 8px;
+  border: 1px dashed var(--ui-border-subtle); border-radius: var(--ui-r-lg);
+}
+.ux-lab-archive > p { flex: 1 1 220px; min-width: 0; color: var(--ui-ink-muted); font-size: 12.5px; }
+.nx-shell > .nx-rail { grid-auto-columns: minmax(max-content, 1fr); } /* studio names stay whole on phones */
+.nx-stage-tour { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin-top: 6px; }
+.nx-stage-tour > span { margin-right: auto; color: var(--ui-ink-secondary); font-size: 12.5px; font-weight: 650; white-space: nowrap; }
+@media (min-width: 900px) {
+  .nx-stage > :is(.nx-stage-index, .nx-stage-copy) { grid-row: 1 / span 2; }
+  .nx-stage > .nx-stage-tour { grid-area: 2 / 3; align-self: end; margin: 0; }
+}
+
 /* ---------- Buttons, segmented, chips ---------- */
 .ux-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
