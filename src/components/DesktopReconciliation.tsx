@@ -21,6 +21,8 @@ import {
   type ReconciliationAnomalyKind, type ReconciliationGroup, type ReconciliationGroupBy, type ReconciliationMetricSlot,
 } from '../lib/reconciliation-grouped-view.ts';
 import { summaryRowsFromLedgerLines } from '../lib/reconciliation-summary-image.ts';
+import type { SummaryThumbnailSource } from '../lib/reconciliation-summary-thumbnails.ts';
+import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
 import { useAppearance } from '../lib/use-appearance.ts';
 import { matchesTaskSearch, taskSearchTerms } from '../lib/field-task-search.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
@@ -669,20 +671,47 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
         return onRevision?.();
       }} />}
 
-    {shareTarget && <ReconciliationShareSheet open variant={mobile ? 'mobile' : 'desktop'} onClose={() => setShareTarget(null)}
-      title={shareGroupTitle ? t('recShareGroupTitle', { title: shareGroupTitle }) : undefined}
-      input={{
-        eventName: report?.eventName ?? t('recPurchaseReconcileTitle'),
-        dayLabel: selectedDay === undefined ? t('recAllEventDays') : selectedDay ?? t('recUndatedEventDay'), theme,
-        scopeChips: [...comparisonScopeLabels({ ...filters, customer: shareGroup ? all : filters.customer, hall: selectedHalls }, {
-          search: terms.join(' '),
-          purchase: purchaseStatus === 'all' ? undefined : t('recFilterPrefixStatus') + (locale === 'zh-CN' ? desktopPurchaseStatusLabel(purchaseStatus) : tasksPurchaseStatusLabel(purchaseStatus, locale)),
-        }), ...(kind === 'all' ? [] : [{ key: 'queue', label: t('recFilterPrefixQueue') + categoryLabel }]),
-        ...(assignmentEnabled && assignees.length ? [{ key: 'assignee', label: t('recFilterPrefixAssignee') + memberOptions
-          .filter(member => assignees.includes(member.value)).map(member => member.label).join('、') }] : []),
-        ...(shareGroupTitle ? [{ key: 'customer', label: t('recFilterPrefixCustomer') + shareGroupTitle, tone: 'accent' as const }] : [])],
-        rows: summaryRowsFromLedgerLines(shareRows, lineKind), fileKey: eventId,
-      }} />}
+    {shareTarget && (() => {
+      const pickThumb = (row: ManagedTask['row']): SummaryThumbnailSource | null => {
+        const image = taskCatalogImages(row)[0] ?? taskBoothPhoto(row);
+        const path = image?.path?.trim() || undefined;
+        const url = image?.url?.trim() || undefined;
+        return path || url ? { path, url } : null;
+      };
+      const thumbByBooth = new Map<string, SummaryThumbnailSource>();
+      for (const { row } of tasks) {
+        const thumb = pickThumb(row);
+        if (!thumb) continue;
+        const key = JSON.stringify([row.eventDay ?? null, row.venueName || null, row.hallName || null, row.boothCode]);
+        if (!thumbByBooth.has(key)) thumbByBooth.set(key, thumb);
+      }
+      const rowsWithMeta = summaryRowsFromLedgerLines(shareRows, lineKind).map((summaryRow, index) => {
+        const line = shareRows[index];
+        const task = line.taskId ? taskMap.get(line.taskId)?.row : undefined;
+        const boothThumbnail = (task ? pickThumb(task) : null)
+          ?? (summaryRow.boothKey ? thumbByBooth.get(summaryRow.boothKey) ?? null : null);
+        return {
+          ...summaryRow,
+          confirmed: Boolean(line.recorderId && !line.proposal && !line.boothPricing?.pendingAllocation),
+          boothThumbnail,
+        };
+      });
+      return <ReconciliationShareSheet open variant={mobile ? 'mobile' : 'desktop'} onClose={() => setShareTarget(null)}
+        title={shareGroupTitle ? t('recShareGroupTitle', { title: shareGroupTitle }) : undefined}
+        mediaScope={scope} locale={locale}
+        input={{
+          eventName: report?.eventName ?? t('recPurchaseReconcileTitle'),
+          dayLabel: selectedDay === undefined ? t('recAllEventDays') : selectedDay ?? t('recUndatedEventDay'), theme, locale,
+          scopeChips: [...comparisonScopeLabels({ ...filters, customer: shareGroup ? all : filters.customer, hall: selectedHalls }, {
+            search: terms.join(' '),
+            purchase: purchaseStatus === 'all' ? undefined : t('recFilterPrefixStatus') + (locale === 'zh-CN' ? desktopPurchaseStatusLabel(purchaseStatus) : tasksPurchaseStatusLabel(purchaseStatus, locale)),
+          }), ...(kind === 'all' ? [] : [{ key: 'queue', label: t('recFilterPrefixQueue') + categoryLabel }]),
+          ...(assignmentEnabled && assignees.length ? [{ key: 'assignee', label: t('recFilterPrefixAssignee') + memberOptions
+            .filter(member => assignees.includes(member.value)).map(member => member.label).join('、') }] : []),
+          ...(shareGroupTitle ? [{ key: 'customer', label: t('recFilterPrefixCustomer') + shareGroupTitle, tone: 'accent' as const }] : [])],
+          rows: rowsWithMeta, fileKey: eventId,
+        }} />;
+    })()}
   </>;
 
   if (mobile) {

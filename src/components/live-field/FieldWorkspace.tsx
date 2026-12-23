@@ -430,8 +430,9 @@ export function renderFieldWorkspace(
       </nav>
       {comparisonShareTarget && <ReconciliationShareSheet open={Boolean(comparisonShareTarget)} variant="mobile" onClose={() => setComparisonShareTarget(null)}
         title={comparisonShareTarget.customerLabel ? t('reconcileShareTitle', { customer: comparisonShareTarget.customerLabel }) : undefined}
+        mediaScope={{ client, teamId, eventId, userId }} locale={locale}
         input={{
-          eventName: activity?.eventName ?? t('panelDifferencesAria'), dayLabel: dayName ?? selectedDay ?? null, theme: appearanceTheme,
+          eventName: activity?.eventName ?? t('panelDifferencesAria'), dayLabel: dayName ?? selectedDay ?? null, theme: appearanceTheme, locale,
           scopeChips: comparisonScopeLabels(comparisonShareTarget.customerKey
             ? { ...comparisonFilters, customer: comparisonShareTarget.customerKey } : comparisonFilters, {
             purchase: purchaseStatusFilterSummary(purchaseFilter),
