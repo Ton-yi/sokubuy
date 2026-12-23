@@ -151,6 +151,34 @@ test('B3-1: buildActivityCrossDayMatrix classifies universal, override, draft, e
     ['closed', 'universal'],
     'unassociated day for hall associated elsewhere -> closed',
   );
+
+  // Legacy hall with publishedMaps only (no configurations) must classify unassociated days as 'closed'
+  // and must fall back to EventMapRow.template_content_hash when contentHashes omits map IDs.
+  const venue = { id: VENUE_ID, name: '東京ビッグサイト' };
+  const legacyMatrix = mod.buildActivityCrossDayMatrix({
+    halls: [HALL_CLOSED, HALL_UNIV],
+    days: DAYS,
+    configurations: [],
+    publishedMaps: [
+      { id: 'legacy-c2', name: '南12 D2', event_day: '2026-12-31', published_booth_count: 60, template_version_id: 'ver-lc2', template_content_hash: 'h-lc2', hall: { id: HALL_CLOSED.id, name: HALL_CLOSED.name, venue }, template: { version: 1 } },
+      { id: 'legacy-u1', name: '東123 D1', event_day: '2026-12-30', published_booth_count: 120, template_version_id: 'ver-lu1', template_content_hash: 'h-shared', hall: { id: HALL_UNIV.id, name: HALL_UNIV.name, venue }, template: { version: 1 } },
+      { id: 'legacy-u2', name: '東123 D2', event_day: '2026-12-31', published_booth_count: 120, template_version_id: 'ver-lu2', template_content_hash: 'h-shared', hall: { id: HALL_UNIV.id, name: HALL_UNIV.name, venue }, template: { version: 2 } },
+    ],
+    contentHashes: new Map(),
+  });
+  const legacyByHall = new Map<string, { cells: Array<{ scope: string }> }>(
+    legacyMatrix.rows.map((r: { hallId: string; cells: Array<{ scope: string }> }) => [r.hallId, r]),
+  );
+  assert.deepEqual(
+    legacyByHall.get(HALL_CLOSED.id)?.cells.map(c => c.scope),
+    ['closed', 'universal'],
+    'legacy hall published on Day 2 without configurations must mark Day 1 as closed',
+  );
+  assert.deepEqual(
+    legacyByHall.get(HALL_UNIV.id)?.cells.map(c => c.scope),
+    ['universal', 'universal'],
+    'matching EventMapRow.template_content_hash must classify multi-day maps as universal even when contentHashes misses',
+  );
 });
 
 test('B3-2: buildBoothSeparatorPreviewSamples extracts 1..4 distinct real previews with exact split tokens and empty fallback', async () => {
@@ -274,11 +302,12 @@ test('B3-4: MapCrossDayMatrix, MapTemplateDropZone, MapReplacementStatusCard, an
         assert.equal(dropHtml.includes('undefined'), false, `MapTemplateDropZone (${locale}/${phase}) leaked undefined`);
       }
 
-      // 3) MapReplacementStatusCard: clear (version guard + ratio), single-day blocked, multi-day blocked
+      // 3) MapReplacementStatusCard: clear (version guard + clear match copy), single-day blocked, multi-day blocked
       const clearHtml = renderToStaticMarkup(createElement(MapReplacementStatusCard, {
         preview: clearPreview,
       }));
-      assert.ok(clearHtml.includes('18') && clearHtml.includes('24'), `MapReplacementStatusCard clear (${locale}) missing matched/total ratio 18/24`);
+      assert.ok(clearHtml.includes('18') && clearHtml.includes('24'), `MapReplacementStatusCard clear (${locale}) missing matched/total counts 18 & 24`);
+      assert.equal(clearHtml.includes('18 / 24'), false, `MapReplacementStatusCard clear (${locale}) must not display ambiguous 18 / 24 fraction`);
       const guardPattern = locale === 'ja' ? /保持|旧版|公開済/ : locale === 'en' ? /preserved|kept|version/i : /保留|原发布版本|旧版/;
       assert.match(clearHtml, guardPattern, `MapReplacementStatusCard clear (${locale}) missing version-preservation guard copy`);
       assert.equal(clearHtml.includes('undefined'), false, `MapReplacementStatusCard clear (${locale}) leaked undefined`);

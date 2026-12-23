@@ -50,11 +50,12 @@ export function buildActivityCrossDayMatrix({
   let overrideCount = 0;
   const rows = halls.map(hall => {
     const coverage = summarizeHallMultiDayCoverage({ hallId: hall.id, days, configurations, publishedMaps, contentHashes });
-    const hallHasExplicitConfigs = configurations.some(row => row.hall.id === hall.id);
+    const hallHasExplicitScope = configurations.some(row => row.hall.id === hall.id)
+      || publishedMaps.some(row => row.hall?.id === hall.id);
     const groups = new Map<string, MapMatrixCell[]>();
     const cells = days.map(({ date, number }): MapMatrixCell => {
       const slot = { day: date, dayNumber: number };
-      if (hallHasExplicitConfigs && !hallAssociatedOnDay(hall.id, date, configurations, publishedMaps)) {
+      if (hallHasExplicitScope && !hallAssociatedOnDay(hall.id, date, configurations, publishedMaps)) {
         return { ...slot, scope: 'closed' };
       }
       openSlots++;
@@ -64,7 +65,7 @@ export function buildActivityCrossDayMatrix({
       if (!mapId) {
         return config?.draft ? { ...slot, scope: 'draft', mapName: config.draft.file.name } : { ...slot, scope: 'empty' };
       }
-      const hash = contentHashes?.get(mapId);
+      const hash = contentHashes?.get(mapId) ?? map?.template_content_hash;
       const fingerprint = hash ? `hash:${hash}` : map?.template_version_id ? `ver:${map.template_version_id}` : `map:${mapId}`;
       const cell: MapMatrixCell = { ...slot, scope: 'universal', mapId, mapName: map?.name, version: map?.template?.version };
       const group = groups.get(fingerprint);

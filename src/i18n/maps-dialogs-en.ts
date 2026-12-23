@@ -7,7 +7,6 @@ import type { MapsDialogsMessages } from './maps-dialogs-zh.ts';
 export const mapsDialogsEn: Record<keyof MapsDialogsMessages, string> = {
   dlgVersionGuard: 'Published version preserved in full',
   dlgRematchById: 'Booths are automatically rematched by their underlying IDs.',
-  dlgMatchedRatio: 'Matched {matched} / {total}',
   applyPrefsPreview: 'Booth code preview',
 
   /* ----------------------------------------------------- MapNormalizeDialog */

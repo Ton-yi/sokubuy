@@ -46,8 +46,8 @@ export default function MapReplacementStatusCard({ checking, preview, multiDayCo
     <span className="map-replace-icon"><ShieldCheck size={20} aria-hidden="true" /></span>
     <div className="map-replace-body">
       <strong>{t('dlgVersionGuard')}</strong>
-      <span>{t('dlgRematchById')}</span>
+      <span>{t('dlgReplacementClear', counts)}</span>
+      <small>{t('dlgRematchById')}</small>
     </div>
-    <span className="map-replace-ratio" title={t('dlgReplacementClear', counts)}>{t('dlgMatchedRatio', counts)}</span>
   </div>;
 }

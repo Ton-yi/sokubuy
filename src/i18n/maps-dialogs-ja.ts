@@ -7,7 +7,6 @@ import type { MapsDialogsMessages } from './maps-dialogs-zh.ts';
 export const mapsDialogsJa: Record<keyof MapsDialogsMessages, string> = {
   dlgVersionGuard: '公開済みの旧版はそのまま保持',
   dlgRematchById: '各スペースは内部 ID で自動的に再照合されます。',
-  dlgMatchedRatio: '照合済み {matched} / {total}',
   applyPrefsPreview: '配置番号のプレビュー',
 
   /* ----------------------------------------------------- MapNormalizeDialog */

@@ -53,6 +53,7 @@ type TaskOverrides = {
   boothTaskNoteText?: string | null;
   resultStatus?: ManagedTask['state']['resultStatus'];
   purchase?: ManagedTask['state']['purchase'];
+  boothPurchase?: ManagedTask['state']['boothPurchase'];
 };
 
 function makeManagedTask(id: string, overrides: TaskOverrides = {}): ManagedTask {
@@ -97,6 +98,7 @@ function makeManagedTask(id: string, overrides: TaskOverrides = {}): ManagedTask
       resultStatus,
       provisional: null,
       purchase,
+      ...(overrides.boothPurchase !== undefined ? { boothPurchase: overrides.boothPurchase } : {}),
     },
   };
 }
@@ -324,6 +326,47 @@ test('B2-2: buildTaskGalleryCards aggregates multi-customer booths, pricing, ima
   for (const card of cardsOff) {
     assert.equal(card.priority, undefined, 'priorityMode: "off" must omit card priority');
   }
+
+  // Pending-allocation or unallocated booth receipt must report 'partial' (never 'purchased' or 'pending')
+  const tPendingAlloc = makeManagedTask('t-pa', {
+    eventBoothId: 'booth-pa',
+    boothCode: 'C-01a',
+    resultStatus: 'purchased',
+    purchase: {
+      id: 'p-pa',
+      quantity: 1,
+      unitPriceMinor: 1000,
+      amountMinor: 1000,
+      note: '',
+      resultStatus: 'purchased',
+      recordedBy: 'runner-1',
+      recordedAt: '2026-12-30T03:10:00Z',
+    },
+    boothPurchase: {
+      id: 'bp-pa',
+      outcome: 'purchased',
+      amountMinor: 2000,
+      note: '',
+      products: [{ key: '["新刊",1000]', quantity: 2 }],
+      pendingAllocation: true,
+    },
+  });
+  const tUnallocOnly = makeManagedTask('t-ua', {
+    eventBoothId: 'booth-ua',
+    boothCode: 'C-02a',
+    resultStatus: 'not_recorded',
+    boothPurchase: {
+      id: 'bp-ua',
+      outcome: 'purchased',
+      amountMinor: 1000,
+      note: '',
+      products: [{ key: '["新刊",1000]', quantity: 1 }],
+      pendingAllocation: false,
+    },
+  });
+  const receiptCards = galleryMod.buildTaskGalleryCards([tPendingAlloc, tUnallocOnly]);
+  assert.equal(receiptCards.find((c: { boothCode: string }) => c.boothCode === 'C-01a')?.purchaseStatus, 'partial');
+  assert.equal(receiptCards.find((c: { boothCode: string }) => c.boothCode === 'C-02a')?.purchaseStatus, 'partial');
 });
 
 // ============================================================================
@@ -496,6 +539,11 @@ test('B2-5: Task Hub line caps, OKLCH-only CSS, i18n parity, and single-row comp
     galleryCss,
     /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(/,
     'task-gallery-view.css must use OKLCH / --ui-* tokens only (zero hardcoded hex/rgb/hsl)',
+  );
+  assert.match(
+    galleryCss,
+    /@media\s*\(\s*min-width:\s*860px\s*\)[\s\S]*\.tm-gallery-scroll[\s\S]*overflow-y:\s*auto/,
+    'task-gallery-view.css must bound desktop gallery scroll so the right inspector stays beside long lists',
   );
 
   // i18n key parity + <= 350 lines

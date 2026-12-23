@@ -365,6 +365,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const [applyMapName, setApplyMapName] = useState('');
   const [applyBoothHyphenated, setApplyBoothHyphenated] = useState(true);
   const [applyDayOverrides, setApplyDayOverrides] = useState<Record<string, PerDayApplyOverride | undefined>>({});
+  const [applyHydratedDraft, setApplyHydratedDraft] = useState<{ key: string; draft: CloudMapDraft }>();
   const [dragLocation, setDragLocation] = useState<{ kind: 'venue' | 'hall'; fromIndex: number; overIndex: number } | null>(null);
   const [syncDaySelection, setSyncDaySelection] = useState<readonly string[]>([]);
   const [multiDayConflicts, setMultiDayConflicts] = useState<readonly MultiDayConflict[]>();
@@ -470,6 +471,19 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     modal?.kind === 'apply' && canEditActivity && !isApplied && !applyDateChanged && !applyEmpty
     && applyRoute !== 'blocked' && onApplyTemplateWithPreferences,
   );
+  const applyTemplate = modal?.kind === 'apply' ? modal.template : undefined;
+  const applyTemplateKey = applyTemplate ? `${applyTemplate.eventId ?? 'template'}:${templateKey(applyTemplate)}` : undefined;
+  const resolvedApplyTemplate = applyTemplate && applyTemplateKey && applyHydratedDraft && applyHydratedDraft.key === applyTemplateKey
+    ? applyHydratedDraft.draft : applyTemplate;
+  useEffect(() => {
+    if (!applyTemplate || !applyTemplateKey || !onLoadDraftFile || !applyTemplate.fileSummaryOnly
+      || applyTemplate.file.cells.length > 0 || draftCellCount(applyTemplate) === 0 || applyHydratedDraft?.key === applyTemplateKey) return;
+    const controller = new AbortController();
+    void onLoadDraftFile(applyTemplate, controller.signal).then(full => {
+      if (!controller.signal.aborted) setApplyHydratedDraft({ key: applyTemplateKey, draft: full });
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [applyTemplate, applyTemplateKey, onLoadDraftFile, applyHydratedDraft?.key]);
   // Replacing a live map always runs the booth-match preview; confirmation stays gated on zero blocked booths.
   const replacing = modal?.kind === 'apply' && applyRoute === 'single' && Boolean(applyMap) && canEditActivity && !isApplied && !applyDateChanged && !applyEmpty;
   const replacementKey = replacing && modal?.kind === 'apply' && applyMap
@@ -601,6 +615,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     const previewOptions = applyWithPreferencesActive ? { boothHyphenated: applyBoothHyphenated } : undefined;
     const request = ++replacementRequest.current;
     const current = () => mounted.current && replacementRequest.current === request;
+    setMultiDayConflicts(undefined);
     setReplacementResult(undefined);
     setReplacementChecking(key);
     setReplacementNeedsPinKey(undefined);
@@ -628,6 +643,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     const previewOptions = applyWithPreferencesActive ? { boothHyphenated: applyBoothHyphenated } : undefined;
     const request = ++replacementRequest.current;
     const current = () => mounted.current && replacementRequest.current === request;
+    setMultiDayConflicts(undefined);
     setReplacementResult(undefined);
     setReplacementChecking(key);
     setReplacementNeedsPinKey(undefined);
@@ -1788,7 +1804,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         {localError}<div className="map-management-dialog-actions"><button className="map-management-button" type="button" disabled={blocked} onClick={closeModal}>{t('bgLibCancel')}</button><button className="map-management-button is-primary" type="submit" disabled={blocked || !hallName.trim()}>{pending ? t('dlgSaving') : modal.attachToActivity ? t('dlgCreateAndAttach') : t('dlgSaveHall')}</button></div>
       </form>}
       {(modal.kind === 'preview' || modal.kind === 'apply') && <>
-        <LazyMapGeometryPreview draft={modal.template} large onLoadDraftFile={onLoadDraftFile} />
+        <LazyMapGeometryPreview draft={modal.kind === 'apply' && resolvedApplyTemplate ? resolvedApplyTemplate : modal.template} large onLoadDraftFile={onLoadDraftFile} />
         <div className="map-management-preview-meta">
           <span>{t('mgmtBoothCount', { count: draftBoothCount(modal.template) })}</span>
           {previewLabels.map(label => <span key={label.text} className={label.tone ? `map-management-revision-label is-${label.tone}` : undefined}>{label.text}</span>)}
@@ -1840,7 +1856,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
         })()}
         {modal.kind === 'apply' && applyWithPreferencesActive && (
           <MapApplyPreferencesPanel
-            template={modal.template}
+            template={resolvedApplyTemplate ?? modal.template}
             hall={modal.hall}
             selectedDays={applyMultiDayPicker ? selectedApplyDays : [{ date: modal.day, number: modal.dayNumber }]}
             uniformName={applyMapName}

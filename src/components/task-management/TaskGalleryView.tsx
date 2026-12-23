@@ -223,23 +223,25 @@ export default function TaskGalleryView({
 
   return <>
     <div className="tm-gallery-wrap">
-      <ul className="tm-gallery-grid" aria-label={t('tmGalleryAria')}>
-        {cards.map(card => (
-          <GalleryCard
-            key={card.boothId}
-            card={card}
-            isActive={card.boothId === activeBoothId || card.tasks.some(({ row }) => row.taskId === activeTaskId)}
-            isSelected={Boolean(selected?.size) && card.tasks.every(({ row }) => selected?.has(row.taskId))}
-            scope={scope}
-            priorityMode={priorityMode}
-            dayLabel={dayLabel}
-            review={review}
-            onSelectBooth={onSelectBooth}
-            onConfirmTasks={onConfirmTasks}
-            onPreview={handlePreview}
-          />
-        ))}
-      </ul>
+      <div className="tm-gallery-scroll">
+        <ul className="tm-gallery-grid" aria-label={t('tmGalleryAria')}>
+          {cards.map(card => (
+            <GalleryCard
+              key={card.boothId}
+              card={card}
+              isActive={card.boothId === activeBoothId || card.tasks.some(({ row }) => row.taskId === activeTaskId)}
+              isSelected={Boolean(selected?.size) && card.tasks.every(({ row }) => selected?.has(row.taskId))}
+              scope={scope}
+              priorityMode={priorityMode}
+              dayLabel={dayLabel}
+              review={review}
+              onSelectBooth={onSelectBooth}
+              onConfirmTasks={onConfirmTasks}
+              onPreview={handlePreview}
+            />
+          ))}
+        </ul>
+      </div>
     </div>
     {viewer && (
       <FieldImageViewer
