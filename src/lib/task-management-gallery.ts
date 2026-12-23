@@ -43,7 +43,7 @@ const safeQty = (value: number | null | undefined) => (
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
 );
 
-function hasUnresolvedBoothPurchase(tasks: readonly ManagedTask[]): boolean {
+export function hasUnresolvedBoothPurchase(tasks: readonly ManagedTask[]): boolean {
   return tasks.some(({ state }) => {
     const bp = state.boothPurchase;
     if (!bp) return false;
@@ -52,11 +52,12 @@ function hasUnresolvedBoothPurchase(tasks: readonly ManagedTask[]): boolean {
   });
 }
 
-function resolvePurchaseStatus(
+export function resolveBoothAggregateStatus(
   statuses: readonly TaskGalleryPurchaseStatus[],
   hasUnresolvedReceipt: boolean,
 ): TaskGalleryPurchaseStatus {
   if (hasUnresolvedReceipt) return 'partial';
+  if (statuses.length === 0) return 'pending';
   const [first] = statuses;
   if (statuses.every(status => status === first)) return first;
   if (statuses.every(status => status === 'unavailable' || status === 'cancelled')) return 'unavailable';
@@ -142,7 +143,7 @@ function buildCard(boothId: string, tasks: readonly ManagedTask[], priorityMode?
     unmatched: tasks.some(task => task.row.boothIsMapped === false),
     priority: priorityMode === 'off' ? undefined
       : highestPriority(tasks.map(task => (isDemandPriority(task.row.priority) ? task.row.priority : 'normal'))),
-    purchaseStatus: resolvePurchaseStatus(statuses, hasUnresolvedBoothPurchase(tasks)),
+    purchaseStatus: resolveBoothAggregateStatus(statuses, hasUnresolvedBoothPurchase(tasks)),
     itemCount: tasks.length,
     totalRequested: tasks.reduce((sum, task) => sum + safeQty(task.row.quantityRequested), 0),
     recordedCount: statuses.filter(status => status !== 'pending').length,

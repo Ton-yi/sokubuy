@@ -261,8 +261,14 @@ export default function TaskHubCardList({
                       <CustomerFaces customers={summary.customers} />
                       <span className="tm-booth-card-count ui-num">{t('tmHubItemQty', { items: summary.itemCount, qty: summary.totalQuantity })}</span>
                     </span>
-                    {summary.pricedCount > 0 && <b className="tm-booth-card-sum ui-num"
-                      title={summary.unpricedCount ? t('tmvPlannedUnknown', { count: summary.unpricedCount }) : undefined}>{formatYen(summary.knownTotalMinor)}</b>}
+                    {(summary.pricedCount > 0 || summary.unpricedCount > 0) && <span className="tm-booth-card-sum ui-num"
+                      data-incomplete={summary.pricedCount > 0 && summary.unpricedCount > 0 || undefined}
+                      data-pending={summary.pricedCount === 0 || undefined}
+                      title={summary.unpricedCount ? t('tmvPlannedUnknown', { count: summary.unpricedCount }) : undefined}>
+                      {summary.pricedCount > 0
+                        ? <><b>{formatYen(summary.knownTotalMinor)}{summary.unpricedCount > 0 ? '+' : ''}</b>{summary.unpricedCount > 0 && <small>{t('tmGalleryBudgetPending')}</small>}</>
+                        : <small>{t('tmGalleryBudgetPending')}</small>}
+                    </span>}
                   </button>
                   <span className="tm-booth-card-end">
                     <BoothCardActions code={booth.code} infoUrl={booth.boothInfoUrl} onAddCustomer={canAdd && location && mapped && onQuickAddBooth

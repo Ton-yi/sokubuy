@@ -806,6 +806,49 @@ test('B2-8: task-management-booth-summary aggregates booth metrics, tones, statu
   assert.equal(overview.totalQuantity, 5);
   assert.equal(overview.knownTotalMinor, 12000);
 
+  // Regression: duplicate product name across two customers counts as 1 distinct product,
+  // unresolved boothPurchase receipt yields partial status, boothPhoto alone does not set hasOshinagaki,
+  // and distinct unresolved assignee IDs do not collapse into one fallback label.
+  const sharedProductTasks = [
+    makeManagedTask('dup-1', {
+      eventBoothId: 'booth-dup',
+      customerName: '田中',
+      itemName: '新刊　A',
+      quantityRequested: 2,
+      referenceUnitPriceMinor: 0,
+      resultStatus: 'not_recorded',
+      assigneeIds: ['u-unknown-1', 'u-unknown-2'],
+      boothPhoto: { url: 'https://example.com/booth.jpg', alt: '摊位照' },
+      boothPurchase: {
+        version: '1',
+        pendingAllocation: true,
+        memberPendingAllocation: true,
+        totalAmountMinor: 1000,
+        products: [{ name: '新刊 A', quantity: 2, unitPriceMinor: 500 }],
+      } as never,
+    }),
+    makeManagedTask('dup-2', {
+      eventBoothId: 'booth-dup',
+      customerName: '佐藤',
+      itemName: '新刊 a',
+      quantityRequested: 3,
+      referenceUnitPriceMinor: null,
+      resultStatus: 'not_recorded',
+      assigneeIds: ['u-unknown-1'],
+    }),
+  ];
+  const dupCard = mod.summarizeBoothCard(sharedProductTasks, { memberNames: new Map(), priorityMode: 'three_tier', assignmentEnabled: true });
+  assert.equal(dupCard.itemCount, 1, 'same normalized product across 2 customers counts as 1 product');
+  assert.equal(dupCard.totalQuantity, 5);
+  assert.equal(dupCard.status, 'partial', 'unresolved booth receipt must display partial, not pending');
+  assert.equal(dupCard.hasOshinagaki, false, 'boothPhoto alone must not trigger oshinagaki menu icon');
+  assert.equal(dupCard.assignees.length, 2, 'distinct assignee IDs must deduplicate by ID rather than display label');
+  assert.equal(dupCard.pricedCount, 1);
+  assert.equal(dupCard.unpricedCount, 1);
+  const dupOverview = mod.summarizeDisplayedOverview(sharedProductTasks, 1);
+  assert.equal(dupOverview.itemCount, 1);
+  assert.equal(dupOverview.unpricedCount, 1);
+
   // Default collapsed in tasks view: every booth starts collapsed unless explicitly expanded
   const collapsedAll = mod.resolveDefaultCollapsedSet(['b1', 'b2'], new Set(), new Set());
   assert.equal(collapsedAll.has('b1'), true);
@@ -885,6 +928,30 @@ test('B2-9: Lab Hall-card TaskHubCardList, Product Summary Lab cards, Reconcilia
       assert.match(collapsedHtml, /¥12,000/);
       assert.doesNotMatch(collapsedHtml, /task-management-task-row/, 'collapsed booth must hide task sub-rows');
       assert.equal(collapsedHtml.includes('undefined'), false);
+
+      // Mixed priced + unpriced booth exposes inline incomplete-price indicator (data-incomplete="true")
+      const partialPriceTasks = [
+        makeManagedTask('p1', { eventBoothId: 'b-p', boothCode: '西あ-01a', referenceUnitPriceMinor: 0, quantityRequested: 1 }),
+        makeManagedTask('p2', { eventBoothId: 'b-p', boothCode: '西あ-01a', itemName: '色纸', referenceUnitPriceMinor: null, quantityRequested: 1 }),
+      ];
+      const partialGroups = buildDesktopTaskGroups(partialPriceTasks, [], false);
+      const partialBoothId = [...[...partialGroups.days[0].halls.values()][0].booths.keys()][0];
+      const partialHtml = renderToStaticMarkup(createElement(cardListMod.default, {
+        groups: partialGroups,
+        tasks: partialPriceTasks,
+        priorityMode: 'three_tier',
+        assignmentEnabled: false,
+        memberNames: new Map(),
+        selected: new Set<string>(),
+        dayLabel: () => '第 1 日',
+        collapsed: new Set([partialBoothId]),
+        onCollapsedChange() {},
+        onSelectBooth() {},
+        onSelectTask() {},
+        onSelectTasks() {},
+      }));
+      assert.match(partialHtml, /data-incomplete="true"/, `mixed priced+unpriced card (${locale}) must mark incomplete total visibly`);
+      assert.match(partialHtml, /¥0\+/, `mixed ¥0+unpriced card (${locale}) must append + suffix`);
 
       // Expanded state reveals customer & task sub-rows cleanly inside the booth card
       const expandedHtml = renderToStaticMarkup(createElement(cardListMod.default, {

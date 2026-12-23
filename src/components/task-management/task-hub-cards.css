@@ -173,7 +173,10 @@
 .tm-booth-card-name { grid-area: 1 / 3; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
 .tm-booth-card-name > :not(.tm-booth-card-circle) { flex: none; }
 .tm-booth-card-circle { min-width: 0; overflow: hidden; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
-.tm-booth-card-sum { grid-area: 1 / 4; justify-self: end; font-weight: 740; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tm-booth-card-sum { grid-area: 1 / 4; justify-self: end; display: inline-flex; flex-direction: column; align-items: flex-end; gap: 1px; font-weight: 740; font-variant-numeric: tabular-nums; line-height: 1.15; white-space: nowrap; }
+.tm-booth-card-sum > b { font-weight: 740; }
+.tm-booth-card-sum > small { color: var(--ui-ink-muted); font-size: 0.64rem; font-weight: 600; line-height: 1.1; }
+.tm-booth-card-sum[data-incomplete='true'] > small { color: var(--ui-warn-fg); }
 .tm-booth-card-meta { grid-area: 2 / 1 / 3 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; min-width: 0; color: var(--ui-ink-muted); font-size: 0.76rem; }
 .tm-booth-card-menu { display: grid; place-items: center; flex: none; width: 16px; color: var(--ui-accent); }
 .tm-booth-card-menu:empty { display: none; }

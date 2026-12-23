@@ -969,8 +969,8 @@ function ManagementWorkspace({
             : listViewMode === 'products' && productSummaryStats
             ? <><strong className="ui-num">{t('tmCountSummaryProducts', { products: productSummaryStats.productCount })}</strong><span className="ui-num">{t('tmCountSummaryTasksPieces', { tasks: displayed.length, pieces: productSummaryStats.totalRequested })}</span></>
             : taskOverview ? <><strong className="ui-num" title={taskOverview.unpricedCount ? t('tmvPlannedUnknown', { count: taskOverview.unpricedCount }) : undefined}>
-              {t(taskOverview.pricedCount ? 'tmHubOverviewPriced' : 'tmHubOverview', { booths: taskOverview.boothCount, items: taskOverview.itemCount, qty: taskOverview.totalQuantity, total: formatBoothProductReferencePrice(taskOverview.knownTotalMinor) })}
-            </strong><span className="ui-num">{t('tmCountSummaryEventTotal', { count: tasks.length })}</span></>
+              {t(taskOverview.pricedCount ? 'tmHubOverviewPriced' : 'tmHubOverview', { booths: taskOverview.boothCount, items: taskOverview.itemCount, qty: taskOverview.totalQuantity, total: `${formatBoothProductReferencePrice(taskOverview.knownTotalMinor)}${taskOverview.unpricedCount ? '+' : ''}` })}
+            </strong>{taskOverview.unpricedCount > 0 && <span className="task-management-unpriced-note ui-num">{t('tmvPlannedUnknown', { count: taskOverview.unpricedCount })}</span>}<span className="ui-num">{t('tmCountSummaryEventTotal', { count: tasks.length })}</span></>
             : <><strong className="ui-num">{t('tmCountSummaryTasks', { count: displayed.length })}</strong><span className="ui-num">{t('tmCountSummaryEventTotal', { count: tasks.length })}</span></>}
           {commentSearch.loading && <span className="task-management-searching-pill">{t('tmSearchingComments')}</span>}
         </div>

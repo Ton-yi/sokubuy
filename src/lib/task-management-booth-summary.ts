@@ -1,11 +1,12 @@
 import { highestPriority, type DemandPriority, type EventPriorityMode } from '../domain/priority.ts';
-import { taskBoothPhoto, taskCatalogImages } from './field-task-images.ts';
+import { normalizeProductName } from '../domain/product-names.ts';
+import { taskCatalogImages } from './field-task-images.ts';
 import type { PurchaseStatusKey } from './field-task-search.ts';
-import { managedTaskStatus, type ManagedTask } from './task-management.ts';
+import { managedTaskStatus, taskBoothGroup, type ManagedTask } from './task-management.ts';
+import { hasUnresolvedBoothPurchase, resolveBoothAggregateStatus } from './task-management-gallery.ts';
 
 export const BOOTH_CUSTOMER_TONES = ['emerald', 'violet', 'terracotta', 'sky', 'rose', 'amber'] as const;
 export type BoothCustomerTone = (typeof BOOTH_CUSTOMER_TONES)[number];
-
 export type BoothCustomerBadge = { key: string; name: string; initial: string; tone: BoothCustomerTone };
 
 export type BoothCardSummary = {
@@ -30,6 +31,11 @@ export type DisplayedTaskOverview = {
   unpricedCount: number;
 };
 
+const normalizeProductKey = (name: string) => {
+  const trimmed = name.normalize('NFKC').trim();
+  return trimmed ? normalizeProductName(trimmed) : '__productless__';
+};
+
 /** Deterministic OKLCH runner/customer tone keyed by normalized customer name. */
 export function customerAvatarTone(name: string): BoothCustomerTone {
   const normalized = name.normalize('NFKC').trim().toLowerCase();
@@ -49,17 +55,6 @@ export function customerAvatarInitial(name: string): string {
   return /^[a-z]$/.test(first) ? first.toUpperCase() : first;
 }
 
-function aggregateBoothStatus(statuses: readonly PurchaseStatusKey[]): PurchaseStatusKey {
-  if (statuses.length === 0) return 'pending';
-  if (statuses.every(status => status === 'purchased')) return 'purchased';
-  if (statuses.every(status => status === 'unavailable' || status === 'cancelled')) {
-    return statuses.every(status => status === 'cancelled') ? 'cancelled' : 'unavailable';
-  }
-  if (statuses.some(status => status === 'purchased' || status === 'partial')) return 'partial';
-  if (statuses.some(status => status === 'unavailable')) return 'partial';
-  return 'pending';
-}
-
 export function summarizeBoothCard(
   tasks: readonly ManagedTask[],
   options: {
@@ -71,10 +66,10 @@ export function summarizeBoothCard(
   },
 ): BoothCardSummary {
   const { memberNames, priorityMode, assignmentEnabled, fallbackMemberLabel = '成员', unspecifiedCustomerLabel = '未指定客户' } = options;
-
   const statuses: PurchaseStatusKey[] = [];
   const priorities: DemandPriority[] = [];
-  const assigneeSet = new Set<string>();
+  const assigneeIds = new Set<string>();
+  const productKeys = new Set<string>();
   const customerMap = new Map<string, BoothCustomerBadge>();
   let hasOshinagaki = false;
   let totalQuantity = 0;
@@ -86,13 +81,10 @@ export function summarizeBoothCard(
     const { row, state } = task;
     statuses.push(managedTaskStatus(task));
     if (row.priority) priorities.push(row.priority);
-    if (!hasOshinagaki && (taskCatalogImages(row).length > 0 || Boolean(taskBoothPhoto(row)))) {
-      hasOshinagaki = true;
-    }
+    productKeys.add(normalizeProductKey(row.itemName));
+    if (!hasOshinagaki && taskCatalogImages(row).length > 0) hasOshinagaki = true;
     if (assignmentEnabled) {
-      for (const id of state.assigneeIds ?? []) {
-        assigneeSet.add(memberNames?.get(id) ?? fallbackMemberLabel);
-      }
+      for (const id of state.assigneeIds ?? []) assigneeIds.add(id);
     }
     const rawName = row.customerName?.trim() ?? '';
     const customerKey = rawName ? rawName.normalize('NFKC').toLowerCase() : '__unspecified__';
@@ -117,15 +109,26 @@ export function summarizeBoothCard(
 
   return {
     highestPriority: priorityMode === 'off' ? undefined : highestPriority(priorities),
-    hasOshinagaki, status: aggregateBoothStatus(statuses), assignees: [...assigneeSet],
-    customers: [...customerMap.values()], itemCount: tasks.length, totalQuantity,
-    knownTotalMinor, pricedCount, unpricedCount,
+    hasOshinagaki,
+    status: resolveBoothAggregateStatus(statuses, hasUnresolvedBoothPurchase(tasks)),
+    assignees: [...assigneeIds].map(id => memberNames?.get(id) ?? fallbackMemberLabel),
+    customers: [...customerMap.values()],
+    itemCount: productKeys.size,
+    totalQuantity,
+    knownTotalMinor,
+    pricedCount,
+    unpricedCount,
   };
 }
 
 export function summarizeDisplayedOverview(tasks: readonly ManagedTask[], boothCount: number): DisplayedTaskOverview {
-  let totalQuantity = 0, knownTotalMinor = 0, pricedCount = 0, unpricedCount = 0;
+  const boothProducts = new Set<string>();
+  let totalQuantity = 0;
+  let knownTotalMinor = 0;
+  let pricedCount = 0;
+  let unpricedCount = 0;
   for (const { row } of tasks) {
+    boothProducts.add(`${taskBoothGroup(row)}\u0000${normalizeProductKey(row.itemName)}`);
     const qty = Number.isFinite(row.quantityRequested) && row.quantityRequested > 0 ? row.quantityRequested : 0;
     totalQuantity += qty;
     if (typeof row.referenceUnitPriceMinor === 'number' && Number.isFinite(row.referenceUnitPriceMinor)) {
@@ -135,7 +138,7 @@ export function summarizeDisplayedOverview(tasks: readonly ManagedTask[], boothC
       unpricedCount += 1;
     }
   }
-  return { boothCount, itemCount: tasks.length, totalQuantity, knownTotalMinor, pricedCount, unpricedCount };
+  return { boothCount, itemCount: boothProducts.size, totalQuantity, knownTotalMinor, pricedCount, unpricedCount };
 }
 
 /** Computes the effective collapsed set where every booth starts collapsed unless listed in `expandedBoothIds`. */
