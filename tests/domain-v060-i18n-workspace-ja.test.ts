@@ -205,7 +205,7 @@ test('WorkspaceShell and PersonalProfile mount LanguageSwitcher and render clean
         user: mockUser,
         onUpdated() {},
       }));
-      assert.ok(profileHtml.includes('中文') && profileHtml.includes('日本語'), `PersonalProfile (${locale}) must mount LanguageSwitcher`);
+      assert.equal(profileHtml.includes('personal-profile-language-row'), false, `PersonalProfile (${locale}) must not duplicate language row (unified into AppearanceSwitcher in v0.6.1)`);
       assert.ok(profileHtml.includes(RAW_USER), `PersonalProfile (${locale}) must preserve raw display name`);
       assert.doesNotMatch(profileHtml, RAW_KEY_LEAK_RE);
       assert.equal(profileHtml.includes('undefined'), false);

@@ -127,6 +127,12 @@
   letter-spacing: 0;
 }
 
+@media (max-width: 859px) {
+  .language-switcher--desktop-only {
+    display: none;
+  }
+}
+
 @media (max-width: 420px) {
   .language-switcher:not(.language-switcher--compact) .language-switcher__option {
     padding: 0 8px;

@@ -153,7 +153,7 @@ export default function UxLabPage({ initialTab = 'd1', initialScheme, initialTea
           </button>
         </nav>
         <div className="ux-lab-tools">
-          <LanguageSwitcher compact />
+          <LanguageSwitcher compact className="language-switcher--desktop-only" />
           <AppearanceSwitcher compact className="size-[38px]" />
           <button type="button" className="ux-btn" aria-label={t('lab.reset')} title={t('lab.reset')} onClick={resetLab}>
             <RotateCcw size={15} aria-hidden="true" />

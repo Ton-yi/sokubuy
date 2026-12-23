@@ -9,9 +9,11 @@ import {
   canHideFieldTab,
   defaultFieldPreferences,
   DEFAULT_FIELD_REMINDER,
+  FIELD_DEFERRAL_TIME_INPUT_MODES,
   FIELD_REMINDER_MINUTES,
   resolveVisibleFieldTab,
   setFieldTabVisibility,
+  type FieldDeferralTimeInputMode,
   type FieldPreferencesValue,
   type FieldTab,
   type FieldTimeStep,
@@ -205,6 +207,14 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
           onChange={gesture => update({ trigger: { tab: effectiveTriggerTab, gesture } })}
         />
         {effectiveTriggerTab === 'map' && <p className="field-settings-hint">{t('setDeferralMapHoldOnlyHint')}</p>}
+        <SegmentedRow<FieldDeferralTimeInputMode>
+          label={t('setDeferralTimeInputModeLabel')}
+          value={deferral.timeInputMode}
+          options={FIELD_DEFERRAL_TIME_INPUT_MODES}
+          labels={{ relative: t('setDeferralTimeInputModeRelative'), absolute: t('setDeferralTimeInputModeAbsolute') }}
+          onChange={timeInputMode => update({ timeInputMode })}
+          hint={t('setDeferralTimeInputModeHint')}
+        />
         <SegmentedRow<string>
           label={t('setDeferralTimeStepLabel')}
           value={String(deferral.timeStep)}

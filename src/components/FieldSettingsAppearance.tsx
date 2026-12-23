@@ -7,6 +7,7 @@ import {
   type AppearanceMode, type AppearanceTheme,
 } from '../lib/appearance.ts';
 import { useAppearance } from '../lib/use-appearance.ts';
+import { SUPPORTED_LOCALES, type SupportedLocale } from '../i18n/index.ts';
 import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import { fieldDeepAppearanceModeLabels, fieldDeepAppearanceThemeMeta } from '../i18n/field-deep-helpers.ts';
 import { SegmentedControl, SegmentedControlItem } from '../ui/SegmentedControl.tsx';
@@ -55,7 +56,7 @@ export function FieldSettingsAppearanceTrigger() {
 }
 
 function AppearancePopover({ anchor, onClose }: { anchor: RefObject<HTMLButtonElement | null>; onClose: () => void }) {
-  const { locale, t } = useFieldDeepMessages();
+  const { locale, setLocale, t } = useFieldDeepMessages();
   const { theme, mode, resolvedMode, setTheme, setMode } = useAppearance();
   const layers = useContext(FieldSheetLayers);
   const surface = useRef<HTMLElement>(null);
@@ -65,6 +66,10 @@ function AppearancePopover({ anchor, onClose }: { anchor: RefObject<HTMLButtonEl
   const modeLabels = fieldDeepAppearanceModeLabels(locale);
   const themeMeta = fieldDeepAppearanceThemeMeta(locale);
   const resolved = resolvedMode === 'dark' ? modeLabels.dark : modeLabels.light;
+  // Every catalog keeps these in their native script, so users can always find their own language.
+  const languageLabels: Record<SupportedLocale, string> = {
+    'zh-CN': t('setAppearLanguageZhCN'), ja: t('setAppearLanguageJa'), en: t('setAppearLanguageEn'),
+  };
 
   // Anchor under the trigger; narrow screens fall back to a centered inset card via CSS.
   useLayoutEffect(() => {
@@ -121,6 +126,14 @@ function AppearancePopover({ anchor, onClose }: { anchor: RefObject<HTMLButtonEl
             <SegmentedControlItem key={option} value={option} aria-label={modeLabels[option]}>
               {option === 'system' && locale === 'ja' ? '自動' : option === 'system' && locale === 'en' ? 'Auto' : modeLabels[option]}
             </SegmentedControlItem>)}
+        </SegmentedControl>
+      </div>
+      <div className="field-settings-appearance-group">
+        <span className="field-settings-label" aria-hidden="true">{t('setAppearLanguageLabel')}</span>
+        <SegmentedControl<SupportedLocale> aria-label={t('setAppearLanguageLabel')} value={locale}
+          onValueChange={next => setLocale(next)} fullWidth size="sm" scene="expressive">
+          {SUPPORTED_LOCALES.map(option =>
+            <SegmentedControlItem key={option} value={option} lang={option}>{languageLabels[option]}</SegmentedControlItem>)}
         </SegmentedControl>
       </div>
       <div className="field-settings-appearance-group">

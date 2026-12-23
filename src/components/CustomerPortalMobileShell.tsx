@@ -11,7 +11,6 @@ import type { TaskEntryBooth, TaskEntryHall } from '../lib/task-entry.ts';
 import type { ManagedTask } from '../lib/task-management.ts';
 import { Button } from '../ui/index.ts';
 import { MobileBottomSheet } from './MobileBottomSheet.tsx';
-import LanguageSwitcher from './LanguageSwitcher.tsx';
 import { portalCompactSummary, portalPriorityShortLabel, usePortalMessages } from '../i18n/portal.ts';
 import { usePriorityDisplayStyle } from '../lib/priority-display-style.ts';
 import './live-field-task-card.css';
@@ -40,12 +39,9 @@ export function MobilePortalSummary({ customer, badges, summary }: {
         <ChevronDown size={16} />
       </button>
     </div>
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-      <div className="portal-mobile-summary__metrics ui-mono" style={{ flex: '1 1 180px' }}>
-        <span>{metrics.count}</span><span>{t('mobileSummaryProgress', { percent: metrics.progress })}</span>
-        <span>{metrics.planned}</span><span>{metrics.actual}</span>
-      </div>
-      <LanguageSwitcher compact />
+    <div className="portal-mobile-summary__metrics ui-mono">
+      <span>{metrics.count}</span><span>{t('mobileSummaryProgress', { percent: metrics.progress })}</span>
+      <span>{metrics.planned}</span><span>{metrics.actual}</span>
     </div>
     <div className="customer-portal__kpi-bar" aria-hidden="true"><span style={{ width: `${metrics.progress}%` }} /></div>
     {expanded && <div className="portal-mobile-summary__details">

@@ -598,14 +598,14 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
 
   if (phase === 'invalid') {
     return <main className="customer-portal" lang={locale} data-ui-root="" data-ui-scene={portalScene} data-portal-state="invalid">
-      <PortalTopbar scene={portalScene} languageSwitcher={<LanguageSwitcher compact />} />
+      <PortalTopbar scene={portalScene} languageSwitcher={<LanguageSwitcher compact className="language-switcher--desktop-only" />} />
       <PortalStateCard tone="danger" title={t('invalidTitle')} message={t('invalidMessage')} />
     </main>;
   }
 
   if (phase === 'unavailable' || (phase === 'loading' && !client)) {
     return <main className="customer-portal" lang={locale} data-ui-root="" data-ui-scene={portalScene} data-portal-state="unavailable">
-      <PortalTopbar scene={portalScene} languageSwitcher={<LanguageSwitcher compact />} />
+      <PortalTopbar scene={portalScene} languageSwitcher={<LanguageSwitcher compact className="language-switcher--desktop-only" />} />
       <PortalStateCard tone="warn" title={t('unavailableTitle')}
         message={client ? t('unavailableNetwork') : t('unavailableService')}
         action={client ? <Button variant="primary" size="md" scene={portalScene} loading={refreshing} onClick={() => void load()}>
@@ -616,7 +616,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
 
   if (phase === 'loading' || !snapshot || !portal) {
     return <main className="customer-portal" lang={locale} data-ui-root="" data-ui-scene={portalScene} data-portal-state="loading">
-      <PortalTopbar scene={portalScene} languageSwitcher={<LanguageSwitcher compact />} />
+      <PortalTopbar scene={portalScene} languageSwitcher={<LanguageSwitcher compact className="language-switcher--desktop-only" />} />
       <PortalSkeleton />
     </main>;
   }
@@ -886,7 +886,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   return <PriorityDisplayStyleProvider mode={priorityMode} style={priorityDisplayStyle} locale={locale}>
     <main className="customer-portal" lang={locale} data-ui-root="" data-ui-scene={portalScene} data-portal-mode={portal.accessMode}
     data-portal-state={portalState} data-active-tab={effectiveTab}>
-    <PortalTopbar scene={portalScene} languageSwitcher={!isMobileTouch ? <LanguageSwitcher compact /> : undefined}>
+    <PortalTopbar scene={portalScene} languageSwitcher={!isMobileTouch ? <LanguageSwitcher compact className="language-switcher--desktop-only" /> : undefined}>
       <div className="customer-portal__identity">
         <strong className="customer-portal__event" title={visibleEventTitle}>{visibleEventTitle}</strong>
         <span className="customer-portal__customer">

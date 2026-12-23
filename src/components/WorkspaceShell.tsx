@@ -1355,7 +1355,7 @@ export default function WorkspaceShell({
                 </Button>
               )}
               {topbarExtra}
-              <LanguageSwitcher compact />
+              <LanguageSwitcher compact className="language-switcher--desktop-only" />
               <AppearanceSwitcher
                 variant="popover"
                 compact={isNarrow}

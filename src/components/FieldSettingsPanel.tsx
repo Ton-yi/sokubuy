@@ -138,17 +138,6 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
       </section>
     )}
     <SectionCard title={t('settingsSectionGeneral')} icon={<SlidersHorizontal size={CARD_ICON} />}>
-      <div className="field-settings-embedded">
-        <SegmentedRow<SupportedLocale>
-          icon={<Globe size={16} />}
-          label={t('settingsLanguageLabel')}
-          value={locale}
-          options={SUPPORTED_LOCALES}
-          labels={{ 'zh-CN': t('settingsLanguageZhCN'), ja: t('settingsLanguageJa'), en: 'English' }}
-          onChange={next => setLocale(next)}
-          hint={t('settingsLanguageHint')}
-        />
-      </div>
       <DrillRow id="nav-device" icon={<PanelBottom size={ROW_ICON} />} title={t('settingsSubpageNavDevice')} summary={navSummary}
         onClick={opener => onOpenSubpage('nav-device', opener)} />
       <QuickAdjustGroup preferences={preferences} onChange={onChange} />
@@ -220,6 +209,19 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
         <FieldImagePreload {...imagePreload} />
       </div>
     </SectionCard>
+    <section className="field-settings-card field-settings-footer-language" aria-label={t('settingsLanguageLabel')}>
+      <div className="field-settings-card-body">
+        <SegmentedRow<SupportedLocale>
+          icon={<Globe size={16} />}
+          label={t('settingsLanguageLabel')}
+          value={locale}
+          options={SUPPORTED_LOCALES}
+          labels={{ 'zh-CN': t('settingsLanguageZhCN'), ja: t('settingsLanguageJa'), en: 'English' }}
+          onChange={next => setLocale(next)}
+          hint={t('settingsLanguageHint')}
+        />
+      </div>
+    </section>
     <p className="field-settings-version">{t('settingsVersionFooter', { version: appVersion })}</p>
   </div>;
 }

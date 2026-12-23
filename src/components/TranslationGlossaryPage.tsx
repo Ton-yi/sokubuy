@@ -138,6 +138,16 @@ function readEntryTerm(entry: DoujinGlossaryEntry, lang: GlossaryLanguageMeta['c
   return entry.translations?.[lang] ?? '—';
 }
 
+/** Puts the current interface language first (as active); the rest keep their order. Never mutates input. */
+export function orderGlossaryLanguages(
+  languages: readonly GlossaryLanguageMeta[],
+  currentLocale: SupportedLocale,
+): GlossaryLanguageMeta[] {
+  const found = languages.find(lang => lang.code === currentLocale);
+  if (!found) return [...languages];
+  return [{ ...found, active: true }, ...languages.filter(lang => lang !== found).map(lang => ({ ...lang }))];
+}
+
 export default function TranslationGlossaryPage({ onBack }: { onBack: () => void }) {
   const { locale } = useLocale();
   const copy = PAGE_COPY[locale];
@@ -145,8 +155,9 @@ export default function TranslationGlossaryPage({ onBack }: { onBack: () => void
   const [domain, setDomain] = useState<DomainFilter>('all');
   const [query, setQuery] = useState('');
 
-  const activeLanguages = useMemo(() => GLOSSARY_LANGUAGES.filter(lang => lang.active), []);
-  const plannedLanguages = useMemo(() => GLOSSARY_LANGUAGES.filter(lang => !lang.active), []);
+  const orderedLanguages = useMemo(() => orderGlossaryLanguages(GLOSSARY_LANGUAGES, locale), [locale]);
+  const activeLanguages = orderedLanguages.filter(lang => lang.active);
+  const plannedLanguages = orderedLanguages.filter(lang => !lang.active);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -177,7 +188,7 @@ export default function TranslationGlossaryPage({ onBack }: { onBack: () => void
             <span>{copy.backLabel}</span>
           </Button>
           <div className="glossary-topbar__right">
-            <LanguageSwitcher compact />
+            <LanguageSwitcher compact className="language-switcher--desktop-only" />
             <AppearanceSwitcher compact scene="crisp" />
           </div>
         </div>
@@ -198,7 +209,12 @@ export default function TranslationGlossaryPage({ onBack }: { onBack: () => void
                 {copy.activeLangsLabel}
               </span>
               {activeLanguages.map(lang => (
-                <span key={lang.code} className="glossary-lang-pill" data-active="true">
+                <span
+                  key={lang.code}
+                  className="glossary-lang-pill"
+                  data-active="true"
+                  data-current={lang.code === locale ? 'true' : undefined}
+                >
                   {lang.label}
                   <small>{lang.code}</small>
                 </span>
@@ -264,12 +280,17 @@ export default function TranslationGlossaryPage({ onBack }: { onBack: () => void
             <table className="glossary-table">
               <thead>
                 <tr>
-                  <th scope="col" className="glossary-col-domain">{copy.colDomain}</th>
                   {activeLanguages.map(lang => (
-                    <th key={lang.code} scope="col" className="glossary-col-term">
+                    <th
+                      key={lang.code}
+                      scope="col"
+                      className="glossary-col-term"
+                      data-current={lang.code === locale ? 'true' : undefined}
+                    >
                       {lang.label}
                     </th>
                   ))}
+                  <th scope="col" className="glossary-col-domain">{copy.colDomain}</th>
                   <th scope="col" className="glossary-col-note">{copy.colNote}</th>
                 </tr>
               </thead>
@@ -282,9 +303,6 @@ export default function TranslationGlossaryPage({ onBack }: { onBack: () => void
                       : entry.usageNote;
                   return (
                     <tr key={entry.key}>
-                      <td className="glossary-cell-domain" data-label={copy.colDomain}>
-                        <span className="glossary-domain-badge">{domainLabels[entry.domain]}</span>
-                      </td>
                       {activeLanguages.map(lang => (
                         <td key={lang.code} className="glossary-cell-term" data-label={lang.label} lang={lang.code}>
                           <strong>{readEntryTerm(entry, lang.code)}</strong>
@@ -293,6 +311,9 @@ export default function TranslationGlossaryPage({ onBack }: { onBack: () => void
                           )}
                         </td>
                       ))}
+                      <td className="glossary-cell-domain" data-label={copy.colDomain}>
+                        <span className="glossary-domain-badge">{domainLabels[entry.domain]}</span>
+                      </td>
                       <td className="glossary-cell-note" data-label={copy.colNote}>
                         <p>{note}</p>
                       </td>

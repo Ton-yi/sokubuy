@@ -54,7 +54,6 @@ import { getLocale } from '../i18n/index.ts';
 import { getWorkspaceTranslator, useWorkspaceMessages } from '../i18n/workspace.ts';
 import AvatarCropDialog from './AvatarCropDialog.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
-import LanguageSwitcher from './LanguageSwitcher.tsx';
 import { MarkdownModeToggle, SafeMarkdown, type MarkdownEditorMode } from './SafeMarkdown.tsx';
 import './personal-profile.css';
 
@@ -974,11 +973,6 @@ function ProfileContent({ client, user, onUpdated, onAvatarUpdated, onBusyChange
       </div>
       <p className="personal-profile-copy-notice" role="status">{copyNotice}</p>
     </details>
-
-    <div className="personal-profile-language-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
-      <span className="personal-profile-field-label">{t('commonLanguageLabel')}</span>
-      <LanguageSwitcher compact />
-    </div>
 
     {editing && (
       <form className="personal-profile-form" onSubmit={event => void save(event)}>
