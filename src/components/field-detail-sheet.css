@@ -262,12 +262,12 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 }
 .field-detail-menu-items button[data-confirm-armed='true'] {
   background: var(--ui-danger-fg);
-  color: #fff;
+  color: oklch(0.99 0.01 24);
   font-weight: 650;
 }
 .field-detail-menu-items button[data-confirm-armed='true']:not(:disabled):is(:hover,:focus-visible) {
   background: color-mix(in oklch, var(--ui-danger-fg) 88%, black);
-  color: #fff;
+  color: oklch(0.99 0.01 24);
 }
 [data-ui-resolved-mode='dark'] .field-detail-menu-items button[data-confirm-armed='true'] {
   background: oklch(0.56 0.19 24);
@@ -489,9 +489,16 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 .field-page .field-backdrop[data-map-preview] .field-booth-detail-header :is(.field-detail-header-close, .field-detail-more) svg {
   width:calc(16px + 2px * var(--map-header-t)); height:calc(16px + 2px * var(--map-header-t));
 }
+/* Outcome seal: 28px at low (inside the 38px compact row), 40px engraved at middle/high. */
 .field-page .field-backdrop[data-map-preview] .field-detail-header-status .booth-purchase-status {
-  min-width:calc(34px + 4px * var(--map-header-t));
-  height:calc(24px + 3px * var(--map-header-t)); min-height:calc(24px + 3px * var(--map-header-t));
+  min-width:calc(34px + 6px * var(--map-header-t));
+  height:calc(28px + 12px * var(--map-header-t));
+  min-height:calc(28px + 12px * var(--map-header-t));
+  border-radius:calc(9px + 4px * var(--map-header-t));
+  font-size:calc(13px + 5px * var(--map-header-t));
+}
+.field-page .field-backdrop[data-map-preview] .field-detail-header-status .booth-purchase-status:lang(en) {
+  min-width:calc(36px + 8px * var(--map-header-t));
   font-size:calc(12px + 2px * var(--map-header-t));
 }
 .field-page .field-backdrop[data-map-preview] .field-booth-detail-header .field-detail-subtitle {
@@ -631,14 +638,31 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 .field-sheet[data-map-level="low"] .booth-purchase > .booth-purchase-photos { display:none; }
 /* The compact strip keeps its fixed formula height: the purchase card's padding,
    surface and lift are middle/high only, and the stepper capsule adds no box. */
-.field-sheet[data-map-level="low"] .booth-purchase-summary {
+.field-sheet[data-map-level="low"] .booth-purchase-summary,
+.field-sheet[data-map-level="low"] .booth-purchase-summary[data-outcome] {
   row-gap:0; column-gap:5px; padding:0; border-radius:0; background:transparent; box-shadow:none;
 }
-.field-sheet[data-map-level="low"] .booth-purchase-summary > .booth-purchase-confirm { box-shadow:0 2px 6px -3px var(--ui-accent-ring); }
-.field-sheet[data-map-level="low"] .booth-purchase-summary > button {
-  min-height:var(--map-compact-action); height:var(--map-compact-action); padding:4px 6px; font-size:.82rem;
+.field-sheet[data-map-level="low"] .booth-purchase-summary > .booth-purchase-confirm {
+  box-shadow:0 2px 6px -3px color-mix(in oklch, var(--booth-seal, var(--ui-accent)) 65%, transparent);
 }
+.field-sheet[data-map-level="low"] .booth-purchase-summary > :is(button, .booth-purchase-amount-wrap),
+.field-sheet[data-map-level="low"] .booth-purchase-amount-wrap > .booth-purchase-amount-entry {
+  min-height:var(--map-compact-action); height:var(--map-compact-action);
+}
+/* The reset is hidden here, so its 30px [data-has-reset] inset on the amount goes too. */
+.field-sheet[data-map-level="low"] .booth-purchase-summary > button,
+.field-sheet[data-map-level="low"] .booth-purchase-amount-wrap > .booth-purchase-amount-entry,
+.field-sheet[data-map-level="low"] .booth-purchase-amount-wrap[data-has-reset='true'] > .booth-purchase-amount-entry {
+  padding:4px 6px; font-size:.82rem;
+}
+.field-sheet[data-map-level="low"] .booth-purchase-note-entry > span,
 .field-sheet[data-map-level="low"] .booth-purchase-amount-entry > :last-child { font-size:inherit; }
+.field-sheet[data-map-level="low"] .booth-purchase-photo-count {
+  min-width:15px; line-height:15px; font-size:10px;
+}
+.field-sheet[data-map-level="low"] :is(.booth-purchase-amount-reset, .booth-purchase-note-icon, .booth-products-filter) {
+  display:none;
+}
 .field-sheet[data-map-level="low"] .booth-detail-products .field-shared-empty {
   margin:0; min-height:var(--map-compact-product-row); font-size:.8rem;
 }

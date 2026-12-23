@@ -7,6 +7,7 @@ import { Image as ImageIcon, Minus, Plus } from 'lucide-react';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { boothProductLabel, hasNamedBoothProducts, fieldBoothProductGroups, fieldBoothTodoKey, type FieldBoothProductGroup } from '../lib/field-booth-todos.ts';
 import { boothProductSummary, boothWorkingProductBounds } from '../lib/field-booth-purchase-draft.ts';
+import { selectVisibleDenseProducts, shouldShowDenseProductFilter, toggleDenseProductFilter, type DenseProductFilterSnapshot } from '../lib/field-booth-dense-filter.ts';
 import type { FieldTaskState } from '../lib/field-operations.ts';
 import { boothRecordingRows, loadBoothPurchaseNotePhotos, type BoothProductEdit } from '../lib/field-booth-purchase.ts';
 import { buildFieldImageGallery, useFieldImageSource, type FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
@@ -142,7 +143,29 @@ export function FieldBoothProducts({ priorityMode, compact = false, rows, scope,
     .map(product => [product.normalizedName, product])), [workingRows]);
   const summary = useMemo(() => states ? boothProductSummary(rows, workingRows, states, edits ?? new Map()) : undefined, [rows, workingRows, states, edits]);
   const bounds = useMemo(() => onStepQuantity && states ? boothWorkingProductBounds(workingRows, states, edits ?? new Map()) : undefined, [onStepQuantity, workingRows, states, edits]);
+  const boothKey = rows[0] ? fieldBoothTodoKey(rows[0]) : '';
+  const [filterState, setFilterState] = useState<{ boothKey: string; keptKeys: readonly string[] | null }>({ boothKey, keptKeys: null });
+  // Drop the old booth's filter for good, so coming back to it also starts from every product.
+  if (filterState.boothKey !== boothKey) setFilterState({ boothKey, keptKeys: null });
+  const keptKeys = filterState.boothKey === boothKey ? filterState.keptKeys : null;
   if (!hasNamedBoothProducts(products)) return null;
+  const snapshotsList = products.map((product): DenseProductFilterSnapshot => {
+    const value = summary?.get(product.key);
+    const price = value ? value.price : product.unitPriceMinor;
+    const quantity = value?.quantity ?? product.quantity;
+    const editKey = workingByNorm.get(product.normalizedName)?.key ?? product.key;
+    const rowRecorded = product.rows.length > 0 && product.rows.every(row => {
+      const state = states?.get(row.taskId);
+      return Boolean(state?.boothPurchase || state?.purchase || (state?.executionStatus ?? row.executionStatus) === 'done');
+    });
+    return { key: product.key, isChanged: quantity !== product.quantity || price !== product.unitPriceMinor,
+      isRecorded: rowRecorded || Boolean(edits?.has(editKey)) };
+  });
+  const snapshotMap = new Map(snapshotsList.map(snapshot => [snapshot.key, snapshot]));
+  const showDenseFilter = shouldShowDenseProductFilter(products.length, compact);
+  const visibleProducts = showDenseFilter ? selectVisibleDenseProducts(products, snapshotMap, keptKeys) : products;
+  const recordedCount = snapshotsList.filter(snapshot => snapshot.isRecorded).length;
+  const changedCount = snapshotsList.filter(snapshot => snapshot.isChanged).length;
   const anyPrice = products.some(p => summary && summary.get(p.key)?.price !== p.unitPriceMinor);
   const anyQuantity = products.some(p => summary && summary.get(p.key)?.quantity !== p.quantity);
   return <section className="booth-detail-products" aria-label={t('boothProductsSectionAria')} data-editable={Boolean(onEdit) || undefined}
@@ -150,8 +173,17 @@ export function FieldBoothProducts({ priorityMode, compact = false, rows, scope,
     {onEdit && <button type="button" className="booth-product-keyboard-edit" onClick={event => {
       event.stopPropagation(); onEdit(undefined, undefined, event.currentTarget);
     }}>{t('boothProductsEditBtn')}</button>}
-    <div className="booth-product-list" data-product-rows={Math.min(products.length, 3)}><table><thead><tr><th scope="col">{t('boothProductsColName')}</th><th scope="col">{anyPrice ? t('boothProductsColPrice') : t('boothProductsColRefPrice')}</th><th className="booth-product-times" aria-label={t('boothProductsColTimesAria')} /><th scope="col" className="booth-product-quantity">{anyQuantity ? t('boothProductsColQty') : t('boothProductsColNeedQty')}</th></tr></thead>
-      <tbody>{products.map((product, index) => {
+    {showDenseFilter && <div className="booth-products-filter" onClick={event => event.stopPropagation()}>
+      <span className="booth-products-recorded">{t('boothProductsRecordedCount', { recorded: recordedCount, total: products.length })}</span>
+      <div className="booth-products-filter-tabs" role="group" aria-label={t('boothProductsFilterGroupAria')}>
+        <button type="button" data-no-swipe aria-pressed={keptKeys === null}
+          onClick={() => setFilterState({ boothKey, keptKeys: toggleDenseProductFilter(keptKeys, snapshotsList, 'all') })}>{t('boothProductsFilterAll', { count: products.length })}</button>
+        <button type="button" data-no-swipe aria-pressed={keptKeys !== null}
+          onClick={() => setFilterState({ boothKey, keptKeys: toggleDenseProductFilter(keptKeys, snapshotsList, 'changed') })}>{t('boothProductsFilterChanged', { count: changedCount })}</button>
+      </div>
+    </div>}
+    <div className="booth-product-list" data-product-rows={Math.min(products.length, 3)}><table><thead><tr><th scope="col">{t('boothProductsColName')} <small className="booth-products-count">{products.length}</small></th><th scope="col">{anyPrice ? t('boothProductsColPrice') : t('boothProductsColRefPrice')}</th><th className="booth-product-times" aria-label={t('boothProductsColTimesAria')} /><th scope="col" className="booth-product-quantity">{anyQuantity ? t('boothProductsColQty') : t('boothProductsColNeedQty')}</th></tr></thead>
+      <tbody>{visibleProducts.length === 0 ? <tr className="booth-products-allset"><td colSpan={4}>{t('boothProductsFilterAllSet')}</td></tr> : visibleProducts.map((product, index) => {
         const value = summary?.get(product.key);
         const price = value ? value.price : product.unitPriceMinor;
         const quantity = value?.quantity ?? product.quantity;
@@ -165,7 +197,7 @@ export function FieldBoothProducts({ priorityMode, compact = false, rows, scope,
         else if (price !== null && product.unpricedRowCount) priceHint = t('boothProductsUnpricedHint', { count: product.unpricedRowCount });
         const requested = quantity !== product.quantity ? <small className="booth-product-original">{t('boothProductsNeedBadge', { count: product.quantity })}</small> : null;
         const editable = Boolean(onEdit && (!editableKeys || editableKeys.has(editKey)));
-        return <tr key={product.key} inert={compact && index >= 2 || undefined} data-summary-product-key={editKey}>
+        return <tr key={product.key} inert={compact && index >= 2 || undefined} data-summary-product-key={editKey} data-out={quantity === 0 ? 'true' : undefined}>
           <td><FieldProductName product={product} scope={scope} />{mixedPriority && <FieldPriorityPill priority={highestPriority(product.rows.map(row => row.priority))} mode={priorityMode} />}</td>
           <td className="booth-product-price">{editable ? <button type="button" className="booth-product-value"
             onClick={event => { event.stopPropagation(); onEdit?.(editKey, 'price', event.currentTarget); }}

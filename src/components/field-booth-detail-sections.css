@@ -13,6 +13,39 @@
 .booth-detail-products tbody tr + tr > td { box-shadow: inset 0 1px 0 var(--ui-border-hairline); }
 .booth-detail-products :is(td,th):first-child { width:100%; white-space:normal; text-align:left; overflow-wrap:anywhere; }
 .booth-detail-products :is(td,th) + :is(td,th) { padding-inline-start:8px; }
+/* Nothing bought: the name recedes while price and quantity stay readable. */
+.booth-detail-products tbody tr[data-out="true"] > td:first-child { color:var(--ui-ink-muted); }
+.booth-detail-products tr.booth-products-allset td { padding:14px 4px; text-align:center; color:var(--ui-ink-secondary); font-size:.82rem; font-weight:500; white-space:normal; }
+.booth-products-count {
+  display:inline-block; margin-inline-start:3px; padding:1px 6px; border-radius:var(--ui-r-pill);
+  background:var(--ui-surface-high); color:var(--ui-ink-secondary);
+  font-size:.65rem; font-weight:700; line-height:1.3; font-variant-numeric:tabular-nums; vertical-align:middle;
+}
+
+/* Dense booths only (never rendered in the low map strip): recorded count and filter. */
+.booth-products-filter {
+  display:flex; align-items:center; gap:4px; flex-wrap:wrap; min-width:0;
+  margin:-2px -2px 6px; padding:0 0 6px; border-bottom:1px solid var(--ui-border-hairline); cursor:default;
+}
+.booth-products-recorded {
+  flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  color:var(--ui-ink-secondary); font-size:.74rem; font-weight:640; font-variant-numeric:tabular-nums;
+}
+.booth-products-filter-tabs { display:inline-flex; align-items:center; gap:2px; flex:none; }
+.booth-products-filter-tabs button {
+  position:relative; min-height:30px; padding:0 9px; border:0; border-radius:var(--ui-r-pill);
+  background:transparent; color:var(--ui-ink-muted); font-size:.74rem; font-weight:620; font-variant-numeric:tabular-nums;
+  cursor:pointer; white-space:nowrap; -webkit-tap-highlight-color:transparent;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+/* A taller touch target around the slim pill. */
+.booth-products-filter-tabs button::after { content:""; position:absolute; inset:-6px 0; }
+.booth-products-filter-tabs button:hover { color:var(--ui-ink); }
+.booth-products-filter-tabs button[aria-pressed="true"] {
+  background:var(--ui-surface-lowest); color:var(--ui-ink); font-weight:680;
+  box-shadow: inset 0 0 0 1px var(--ui-border-subtle), 0 1px 2px var(--ui-shadow-color);
+}
+.booth-products-filter-tabs button:focus-visible { outline:2px solid var(--ui-accent-ring); outline-offset:1px; }
 .booth-product-name { min-height:28px; font:inherit; color:inherit; padding:0; border:0; background:none; text-align:start; text-decoration:underline; text-decoration-color:color-mix(in oklch, currentColor 45%, transparent); text-underline-offset:.15em; overflow-wrap:anywhere; }
 
 /* Inline quantity stepper − [qty] + : one compact capsule. The capsule adds no
@@ -163,5 +196,5 @@
 }
 @media (prefers-reduced-motion:reduce) {
   .booth-detail-image-strip .booth-detail-image-placeholder { animation:none; background:var(--ui-surface-base); }
-  .booth-product-step, .booth-detail-note-toggle::after, .booth-detail-products .booth-product-value { transition:none; }
+  .booth-product-step, .booth-products-filter-tabs button, .booth-detail-note-toggle::after, .booth-detail-products .booth-product-value { transition:none; }
 }
