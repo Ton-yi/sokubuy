@@ -316,6 +316,11 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
     {!(compact && relative) && <span>{relative ? t('deferralModeSwitchToAbsolute') : t('deferralModeSwitchToRelative')}</span>}
   </button>;
 
+  const handleTimeChange = (nextTime: string) => {
+    recipientDueRef.current = null;
+    draft.saveTime(nextTime);
+  };
+
   return <section className="field-deferral-picker" data-no-swipe data-compact={compact || undefined} data-input-mode={activeInputMode}
     aria-label={t('deferralSectionAria')}
     onKeyDown={event => {
@@ -334,8 +339,8 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
         {relative
           ? <RelativeTimePicker day={day} time={time} due={due} nowMs={effectiveNow} getLiveNow={getLiveNow} range={range} step={step}
             useActivityDayWindow={useActivityDayWindow} compact={compact} status={statusInReadout ? compactStatus : undefined}
-            modeSwitch={compact ? modeSwitch : undefined} onChange={draft.saveTime} />
-          : <FieldTimeWheel value={time} step={step} compact={compact} disabled={busy || disabled || isPassiveSigningView} onChange={draft.saveTime} />}
+            modeSwitch={compact ? modeSwitch : undefined} onChange={handleTimeChange} />
+          : <FieldTimeWheel value={time} step={step} compact={compact} disabled={busy || disabled || isPassiveSigningView} onChange={handleTimeChange} />}
       </fieldset>
       <div className="field-deferral-confirm-stack">
         {deferralKinds.filter(kind => kind === 'general' || dualDeferralEnabled).map(kind => {
