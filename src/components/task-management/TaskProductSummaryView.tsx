@@ -208,7 +208,8 @@ export default function TaskProductSummaryView({
               return <li key={booth.id} className="task-management-group-booth tm-booth-card-row tm-product-card-row"
                 data-active-booth={isActiveBooth || undefined} data-contains-active={containsActive || undefined} data-expanded={boothExpanded || undefined}>
                 <BoothCardCaret code={code} expanded={boothExpanded} onToggle={() => toggleBooth(booth.id)} />
-                <button type="button" className="tm-booth-card-open" aria-pressed={isActiveBooth} onClick={() => onSelectBooth(booth.representativeTask)}>
+                <button type="button" className="tm-booth-card-open" aria-pressed={isActiveBooth}
+                  onClick={() => onSelectBooth(booth.representativeTask)} onDoubleClick={() => toggleBooth(booth.id)}>
                   {priorityMode !== 'off' && <span className="tm-booth-card-prio"><ProductPriorityBadge priority={booth.highestPriority} mode={priorityMode} /></span>}
                   <b className="tm-booth-card-code ui-mono" title={code}>{code}</b>
                   <span className="tm-booth-card-name">

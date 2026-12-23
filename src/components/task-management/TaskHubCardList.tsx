@@ -236,6 +236,7 @@ export default function TaskHubCardList({
               const allConfirmed = confirmedCount === boothTasks.length;
               const mate = summary.assignees.join(locale === 'en' ? ', ' : '、') || t('commonUnassigned');
               const mapped = booth.booth;
+              const toggleBooth = () => toggle(booth.id, hideCustomerRows ? [] : customers.map(customer => customer.id));
               return (
                 <li key={booth.id} className="task-management-group-booth tm-booth-card-row" data-active-booth={isActiveBooth || undefined}
                   data-contains-active={containsActive || undefined} data-expanded={boothExpanded || undefined}
@@ -244,9 +245,9 @@ export default function TaskHubCardList({
                     <TaskSelectionCheck label={t('tmHubSelectBoothAria', { code })} checked={allPicked} indeterminate={pickedCount > 0 && !allPicked}
                       onChange={checked => onSelectTasks(boothTasks, checked)} />
                   </label>
-                  <BoothCardCaret code={code} expanded={boothExpanded}
-                    onToggle={() => toggle(booth.id, hideCustomerRows ? [] : customers.map(customer => customer.id))} />
-                  <button type="button" className="tm-booth-card-open" aria-pressed={isActiveBooth} onClick={() => onSelectBooth(boothTasks[0])}>
+                  <BoothCardCaret code={code} expanded={boothExpanded} onToggle={toggleBooth} />
+                  <button type="button" className="tm-booth-card-open" aria-pressed={isActiveBooth}
+                    onClick={() => onSelectBooth(boothTasks[0])} onDoubleClick={toggleBooth}>
                     {priorityMode !== 'off' && <span className="tm-booth-card-prio"><FieldPriorityPill priority={summary.highestPriority} mode={priorityMode} /></span>}
                     <b className="tm-booth-card-code ui-mono" title={code}>{code}</b>
                     <span className="tm-booth-card-name">

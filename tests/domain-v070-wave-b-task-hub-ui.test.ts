@@ -990,6 +990,8 @@ test('B2-9: Lab Hall-card TaskHubCardList, Product Summary Lab cards, Reconcilia
     }));
     assert.match(prodHtml, /task-product-table/, 'desktop product summary must keep .task-product-table class');
     assert.match(prodHtml, /tm-hall-card/, 'desktop product summary must adopt .tm-hall-card sections');
+    assert.match(readSource('src/components/task-management/TaskHubCardList.tsx'), /className="tm-booth-card-open"[\s\S]{0,160}onDoubleClick=/);
+    assert.match(readSource('src/components/task-management/TaskProductSummaryView.tsx'), /className="tm-booth-card-open"[\s\S]{0,160}onDoubleClick=/);
   } finally {
     i18n.setLocale('zh-CN');
   }
