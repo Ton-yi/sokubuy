@@ -69,18 +69,30 @@ function browserStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
   return null;
 }
 
-export function loadSummaryCustomOptions(storage?: Pick<Storage, 'getItem'> | null): SummaryImageCustomOptions {
+function optionsStorageKey(scopeKey?: string | null): string {
+  const trimmed = scopeKey?.trim();
+  return trimmed ? `${SUMMARY_CUSTOM_OPTIONS_STORAGE_KEY}:${trimmed}` : SUMMARY_CUSTOM_OPTIONS_STORAGE_KEY;
+}
+
+export function loadSummaryCustomOptions(
+  storage?: Pick<Storage, 'getItem'> | null,
+  scopeKey?: string | null,
+): SummaryImageCustomOptions {
   try {
-    const raw = (storage === undefined ? browserStorage() : storage)?.getItem(SUMMARY_CUSTOM_OPTIONS_STORAGE_KEY);
+    const raw = (storage === undefined ? browserStorage() : storage)?.getItem(optionsStorageKey(scopeKey));
     if (raw) return normalizeSummaryCustomOptions(JSON.parse(raw));
   } catch { /* Storage may be blocked or the saved JSON damaged. */ }
   return createDefaultSummaryCustomOptions();
 }
 
-export function saveSummaryCustomOptions(options: SummaryImageCustomOptions, storage?: Pick<Storage, 'setItem'> | null): void {
+export function saveSummaryCustomOptions(
+  options: SummaryImageCustomOptions,
+  storage?: Pick<Storage, 'setItem'> | null,
+  scopeKey?: string | null,
+): void {
   try {
     const target = storage === undefined ? browserStorage() : storage;
-    target?.setItem(SUMMARY_CUSTOM_OPTIONS_STORAGE_KEY, JSON.stringify(normalizeSummaryCustomOptions(options)));
+    target?.setItem(optionsStorageKey(scopeKey), JSON.stringify(normalizeSummaryCustomOptions(options)));
   } catch { /* Export still works without persistent preferences. */ }
 }
 
@@ -105,7 +117,13 @@ export function computeSummaryFxTotals(
   const currency = options.fxCurrency;
   const fxRate = normalizeRate(options.fxRate, currency);
   const totalJpy = goods + serviceFeeJpy;
-  const convertedAmount = Math.round(totalJpy * fxRate * 100) / 100;
+  // Scaled integer arithmetic prevents binary FP drift at half-cent boundaries (e.g. 1225 * 0.0066 = 8.085 -> 8.09).
+  const scaledRate = BigInt(Math.round(fxRate * 1_000_000));
+  const numerator = BigInt(totalJpy) * scaledRate;
+  const sign = numerator < 0n ? -1n : 1n;
+  const abs = numerator < 0n ? -numerator : numerator;
+  const convertedCents = Number(((abs + 5_000n) / 10_000n) * sign);
+  const convertedAmount = convertedCents / 100;
   const formattedConverted = `≈ ${decimals.format(convertedAmount || 0)} ${currency}`;
   return { goodsJpy: goods, serviceFeeJpy, totalJpy, currency, fxRate, convertedAmount, formattedConverted };
 }
@@ -195,6 +213,7 @@ export function getSummaryCanvasCopy(locale: SupportedLocale = 'zh-CN') {
     fxServiceFee: t('手续费与运费', '手数料・送料', 'Service & shipping'),
     fxTotalJpy: t('应付合计 JPY', 'お支払い合計 JPY', 'Total due (JPY)'),
     fxRateCaption: (rate: number, currency: SummaryFxCurrency) => `1 JPY = ${rate} ${currency}`,
+    fxPartialCaveat: (n: number) => t(`另有 ${n} 项未计价，此为已知部分`, `価格未定 ${n} 件を除く判明分のみ`, `Partial total (${n} unpriced)`),
     footerNoteHeading: t('寄送与收款备注', '発送・お支払いメモ', 'Shipping & payment note'),
     omittedShortOnly: (n: number) => t(`另有 ${n} 项没买到，已隐藏`, `ほか ${n} 種は購入なしのため省略`, `${n} not bought, hidden here`),
     omittedPendingOnly: (n: number) => t(`另有 ${n} 项待处理或待分配，暂未列出`, `ほか ${n} 種は未処理・配分待ちのため省略`,

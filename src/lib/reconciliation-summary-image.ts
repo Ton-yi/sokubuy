@@ -1,6 +1,5 @@
 import type { SupportedLocale } from '../i18n/index.ts';
-import type { FieldImageScope } from './field-image-bytes.ts';
-import type { SummaryLoadedThumbnail, SummaryThumbnailSource } from './reconciliation-summary-thumbnails.ts';
+import type { SummaryThumbnailSource } from './reconciliation-summary-thumbnails.ts';
 import {
   computeSummaryFxTotals, createDefaultSummaryCustomOptions, deriveSummaryVerificationState,
   filterSummaryRowsForOptions, getSummaryCanvasCopy, normalizeSummaryCustomOptions,
@@ -250,6 +249,15 @@ export function buildSummaryImageFilename(options: {
   return `${SUMMARY_IMAGE_FILE_PREFIX}-${slug}-${day}${suffix}.png`;
 }
 
+export function filterSummaryScopeChips(
+  chips: readonly SummaryScopeChip[] | undefined,
+  showBoothInfo: boolean,
+): SummaryScopeChip[] {
+  const valid = (chips ?? []).filter(chip => Boolean(chip.label));
+  if (showBoothInfo) return valid;
+  return valid.filter(chip => chip.key !== 'hall' && !chip.key.startsWith('hall'));
+}
+
 export function summaryScopeChipsText(chips: readonly SummaryScopeChip[] | undefined): string {
   return (chips ?? []).map(chip => chip.label).filter(Boolean).join(' / ');
 }
@@ -315,7 +323,7 @@ export function wrapCanvasText(text: string, maxWidth: number, measure: (s: stri
   for (const token of tokenize(source)) {
     if (cur === '' && token === ' ') continue;
     if (measure(cur + token) <= maxWidth) { cur += token; continue; }
-    if (cur !== '' && NO_LINE_START.has(token)) { cur += token; continue; }
+    if (cur !== '' && NO_LINE_START.has(token) && measure(cur) <= maxWidth) { cur += token; continue; }
     if (cur !== '') flush();
     if (token === ' ') continue;
     if (measure(token) <= maxWidth) { cur = token; continue; }
@@ -746,7 +754,7 @@ function planHeader(ctx: Ctx): Block {
 }
 
 function planChips(ctx: Ctx): Block | null {
-  const chips = ctx.input.scopeChips?.filter(chip => chip.label) ?? [];
+  const chips = filterSummaryScopeChips(ctx.input.scopeChips, ctx.custom.showBoothInfo);
   if (chips.length === 0) return null;
   const f = fontOf(ctx);
   const rows: { chip: SummaryScopeChip; x: number; w: number; label: string }[][] = [];
@@ -809,7 +817,7 @@ function localizedDiff(stats: Pick<SummaryStats, 'diffCount' | 'pendingCount' | 
 function planKpis(ctx: Ctx): Block {
   const f = fontOf(ctx);
   const { stats, copy } = ctx;
-  const rows = ctx.filtered.visibleRows;
+  const rows = ctx.input.rows;
   const allocations = summaryAllocationTotals(rows);
   const hasProductAmount = rows.some(row => row.kind !== 'expense' && row.actualMinor !== null)
     || allocations.groups > allocations.unknown;
@@ -1069,27 +1077,49 @@ function omittedBlock(ctx: Ctx): Block {
 }
 
 function fxBlock(ctx: Ctx): Block {
-  const fx = computeSummaryFxTotals(ctx.stats.totalMinor, ctx.custom);
-  const { copy, accent } = ctx;
+  const { stats, copy, accent } = ctx;
+  const rows = ctx.input.rows;
+  const allocations = summaryAllocationTotals(rows);
+  const hasProductAmount = rows.some(row => row.kind !== 'expense' && row.actualMinor !== null)
+    || allocations.groups > allocations.unknown;
+  const hasExpenseAmount = rows.some(row => row.kind === 'expense' && row.actualMinor !== null);
+  const hasAnyKnownAmount = hasProductAmount || hasExpenseAmount;
+  const suppressFinalDue = !hasAnyKnownAmount && stats.unknownAmountCount > 0;
+  const fx = computeSummaryFxTotals(stats.totalMinor, ctx.custom);
   const f = fontOf(ctx);
   const x = GUTTER_X + 20;
   const right = GUTTER_X + CONTENT_W - 20;
-  const h = 196;
+  const expenseExtraH = stats.hasExpense ? 27 : 0;
+  const caveatExtraH = stats.unknownAmountCount > 0 ? 18 : 0;
+  const h = 196 + expenseExtraH + caveatExtraH;
   return {
     height: h + CARD_GAP,
     emit(ops, y) {
       rect(ops, GUTTER_X, y, CONTENT_W, h, 16, '#F5F2EA', SUMMARY_RULE);
       text(ops, x, baseline(y + 18, 16), copy.fxHeading, f.h3, accent.softFg);
-      text(ops, x, baseline(y + 51, 15), copy.fxGoodsSubtotal, f.body, SUMMARY_INK_SECONDARY);
-      text(ops, right, baseline(y + 51, 15), formatSummaryYen(fx.goodsJpy), f.monoRow, SUMMARY_INK, 'right');
-      text(ops, x, baseline(y + 78, 15), copy.fxServiceFee, f.body, SUMMARY_INK_SECONDARY);
-      text(ops, right, baseline(y + 78, 15), `+ ${formatSummaryYen(fx.serviceFeeJpy)}`, f.monoRow, SUMMARY_INK, 'right');
-      line(ops, x, y + 109, right, SUMMARY_RULE);
-      text(ops, x, baseline(y + 122, 13), copy.fxTotalJpy, f.detailStrong, SUMMARY_INK_SECONDARY);
-      text(ops, x, baseline(y + 142, 18), formatSummaryYen(fx.totalJpy), f.monoSub, SUMMARY_INK);
-      text(ops, x, baseline(y + 168, 12), copy.fxRateCaption(fx.fxRate, fx.currency), f.small, SUMMARY_INK_SECONDARY);
-      const size = Math.min(28, Math.floor(28 * 360 / ctx.measure(fx.formattedConverted, mono(700, 28))));
-      text(ops, right, baseline(y + 151 - size / 2, size), fx.formattedConverted, mono(700, size), accent.accent, 'right');
+      let rowY = y + 51;
+      text(ops, x, baseline(rowY, 15), copy.fxGoodsSubtotal, f.body, SUMMARY_INK_SECONDARY);
+      text(ops, right, baseline(rowY, 15), formatSummaryYen(hasProductAmount ? stats.productMinor : null), f.monoRow, SUMMARY_INK, 'right');
+      rowY += 27;
+      if (stats.hasExpense) {
+        text(ops, x, baseline(rowY, 15), copy.kpiBoothFee, f.body, SUMMARY_INK_SECONDARY);
+        text(ops, right, baseline(rowY, 15), formatSummaryYen(hasExpenseAmount ? stats.expenseMinor : null), f.monoRow, SUMMARY_INK, 'right');
+        rowY += 27;
+      }
+      text(ops, x, baseline(rowY, 15), copy.fxServiceFee, f.body, SUMMARY_INK_SECONDARY);
+      text(ops, right, baseline(rowY, 15), `+ ${formatSummaryYen(fx.serviceFeeJpy)}`, f.monoRow, SUMMARY_INK, 'right');
+      const sepY = rowY + 31;
+      line(ops, x, sepY, right, SUMMARY_RULE);
+      text(ops, x, baseline(sepY + 13, 13), copy.fxTotalJpy, f.detailStrong, SUMMARY_INK_SECONDARY);
+      text(ops, x, baseline(sepY + 33, 18), suppressFinalDue ? '—' : formatSummaryYen(fx.totalJpy), f.monoSub, SUMMARY_INK);
+      text(ops, x, baseline(sepY + 59, 12), copy.fxRateCaption(fx.fxRate, fx.currency), f.small, SUMMARY_INK_SECONDARY);
+      if (stats.unknownAmountCount > 0) {
+        text(ops, x, baseline(sepY + 77, 12), copy.fxPartialCaveat(stats.unknownAmountCount), f.small, SUMMARY_TONES.warn.fg);
+      }
+      const convertedDisplay = suppressFinalDue ? '—' : fx.formattedConverted;
+      const measuredW = Math.max(1, ctx.measure(convertedDisplay, mono(700, 28)));
+      const size = Math.min(28, Math.floor(28 * 360 / measuredW));
+      text(ops, right, baseline(sepY + 42 - size / 2, size), convertedDisplay, mono(700, size), accent.accent, 'right');
     },
   };
 }
@@ -1271,7 +1301,7 @@ export function measureSummaryImageLayout(
   const filtered = filterSummaryRowsForOptions(input.rows, custom.showUnfulfilled);
   const ctx: Ctx = {
     measure, compact: Boolean(options.compact), input, custom, filtered, copy: getSummaryCanvasCopy(input.locale),
-    stats: computeSummaryStats(filtered.visibleRows),
+    stats: computeSummaryStats(input.rows),
     accent: summaryAccent(input.theme), timestamp: formatSummaryTimestamp(input.generatedAt),
     multiDay: new Set(filtered.visibleRows.map(r => r.dayLabel ?? '')).size > 1,
     multiVenue: new Set(filtered.visibleRows.map(r => r.venueName ?? '')).size > 1,
@@ -1335,7 +1365,6 @@ export type SummaryImageResult = {
 };
 
 export type SummaryRenderOptions = {
-  mediaScope?: FieldImageScope | null;
   signal?: AbortSignal;
   preferredDpr?: number;
   createCanvas?: () => SummaryCanvasLike;
@@ -1487,23 +1516,7 @@ export async function renderReconciliationSummaryImages(
   };
   if (options.waitForFonts !== false) await ensureFonts(options.signal);
   throwIfAborted();
-  let loaded: Map<string, SummaryLoadedThumbnail> | undefined;
-  try {
-    if (!input.boothThumbnails && input.customOptions !== undefined
-      && normalizeSummaryCustomOptions(input.customOptions).includeOshinagaki
-      && (options.mediaScope || input.rows.some(row => row.boothThumbnail?.url))) {
-      // Keep the pure planner and legacy exports independent of the browser media stack.
-      const { loadSummaryBoothThumbnails } = await import('./reconciliation-summary-thumbnails.ts');
-      loaded = await loadSummaryBoothThumbnails(input.rows, options.mediaScope, options.signal);
-      throwIfAborted();
-    }
-    return await renderPages(loaded ? { ...input, boothThumbnails: loaded } : input, options, createCanvas, throwIfAborted);
-  } catch (error) {
-    throwIfAborted();
-    throw error;
-  } finally {
-    if (loaded) for (const thumb of loaded.values()) thumb.dispose();
-  }
+  return renderPages(input, options, createCanvas, throwIfAborted);
 }
 
 async function renderPages(

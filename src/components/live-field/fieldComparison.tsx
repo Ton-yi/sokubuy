@@ -257,7 +257,8 @@ export function useFieldComparison(
           boothInfoUrl: resolveBoothInfoUrl(row), itemName: row.itemName, unitLabel: row.unitLabel, customerName: row.customerName,
           quantityRequested: row.quantityRequested, referenceUnitPriceMinor: suggestedPurchasePrice(row),
           purchase: state?.purchase ?? null,
-          confirmed: Boolean(state?.purchase && !memberPending),
+          // Live-field snapshot records purchases, not formal reconciliation confirmation; leave unverified until confirmed in ledger.
+          confirmed: false,
           boothThumbnail: thumbPath || thumbUrl ? { path: thumbPath, url: thumbUrl } : null,
           receiptProduct: product ? { referenceUnitPriceMinor: product.referenceUnitPriceMinor, actualUnitPriceMinor: product.actualUnitPriceMinor } : null,
           comparisonKind: comparisonKinds.get(row.taskId),

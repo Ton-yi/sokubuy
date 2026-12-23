@@ -709,3 +709,112 @@ test('M06-12: tasks-reconcile trilingual i18n has exact key/placeholder parity, 
     assert.deepEqual(placeholdersOf(en), placeholdersOf(zh), `en.${key} placeholders must match zh.${key}`);
   }
 });
+
+test('M06-13: blind-review regressions — decimal-safe FX, account-scoped storage, paid allocation preservation, unpriced FX, booth fee separation, hall chip hiding, hanging punctuation cap, and field confirmation guard', async () => {
+  const optsMod = await import('../src/lib/reconciliation-summary-options.ts');
+  const { wrapCanvasText } = await import('../src/lib/reconciliation-summary-image.ts');
+
+  // 1. Half-cent decimal-safe rounding: 1225 * 0.0066 = 8.085 -> 8.09 (not 8.08)
+  const usdBoundary = optsMod.computeSummaryFxTotals(1225, { fxCurrency: 'USD', fxRate: 0.0066, serviceFeeJpy: 0 });
+  assert.equal(usdBoundary.convertedAmount, 8.09);
+  assert.equal(usdBoundary.formattedConverted, '≈ 8.09 USD');
+
+  // 2. Account-scoped persistence isolates payment notes and fees across accounts
+  const store = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+  };
+  optsMod.saveSummaryCustomOptions(
+    { ...optsMod.createDefaultSummaryCustomOptions(), showFooterNote: true, footerNote: 'Account A Alipay', serviceFeeJpy: 800 },
+    mockStorage,
+    'user-a:team-1',
+  );
+  const loadedA = optsMod.loadSummaryCustomOptions(mockStorage, 'user-a:team-1');
+  const loadedB = optsMod.loadSummaryCustomOptions(mockStorage, 'user-b:team-1');
+  assert.equal(loadedA.footerNote, 'Account A Alipay');
+  assert.equal(loadedA.serviceFeeJpy, 800);
+  assert.equal(loadedB.footerNote, '');
+  assert.equal(loadedB.serviceFeeJpy, 0);
+
+  // 3. Hiding unfulfilled rows preserves paid pendingAllocation money & diffCount in stats
+  const allocRow = row({
+    key: 'alloc-1',
+    boothCode: 'C-01',
+    itemName: '共购品',
+    actualQty: null,
+    actualMinor: null,
+    result: null,
+    pendingAllocation: { groupKey: 'g1', candidateCount: 1, productQty: 2, productAmountMinor: 4000, productUnitMinor: 2000 },
+  });
+  const unavailRow = row({
+    key: 'unavail-1',
+    boothCode: 'C-02',
+    itemName: '售罄品',
+    actualQty: 0,
+    actualMinor: 0,
+    result: 'unavailable',
+  });
+  const hiddenPlan = measureSummaryImageLayout(
+    input([row({ key: 'ok-1', actualMinor: 1000 }), allocRow, unavailRow], {
+      customOptions: { showUnfulfilled: false },
+    }),
+    measure,
+  );
+  assert.equal(hiddenPlan.stats.totalMinor, 5000, 'must preserve paid pendingAllocation amount in totals');
+  assert.equal(hiddenPlan.stats.diffCount, 1, 'must not claim zero differences when unavailable items were hidden');
+
+  // 4. Unpriced purchases do not render ¥0 / ≈ 0.00 in FX block
+  const unpricedPlan = measureSummaryImageLayout(
+    input([row({ key: 'u-1', actualQty: 1, actualUnitMinor: null, actualMinor: null, result: 'purchased' })], {
+      customOptions: { showFxSummary: true, fxCurrency: 'CNY', fxRate: 0.05, serviceFeeJpy: 0 },
+    }),
+    measure,
+  );
+  const unpricedTexts = allText(unpricedPlan.pages[0].ops);
+  assert.ok(!unpricedTexts.some(t => t.includes('≈ 0.00')), 'must suppress ¥0 ≈ 0.00 when all purchases are unpriced');
+  assert.ok(unpricedTexts.some(t => t.includes('未计价')), 'must display unpriced caveat in FX block');
+
+  // 5. FX block separates booth fee from goods subtotal
+  const feePlan = measureSummaryImageLayout(
+    input([
+      row({ key: 'g-1', actualMinor: 1000 }),
+      row({ key: 'e-1', kind: 'expense', itemName: '摊位费', plannedQty: null, actualQty: null, actualMinor: 500, result: null }),
+    ], {
+      customOptions: { showFxSummary: true, fxCurrency: 'CNY', fxRate: 0.05, serviceFeeJpy: 200 },
+    }),
+    measure,
+  );
+  const feeTexts = allText(feePlan.pages[0].ops);
+  assert.ok(feeTexts.includes('¥1,000'), 'FX goods subtotal must match productMinor (¥1,000)');
+  assert.ok(feeTexts.includes('¥500'), 'FX block must show booth fee separately (¥500)');
+  assert.ok(feeTexts.includes('¥1,700'), 'FX total due must equal goods + booth fee + service fee (¥1,700)');
+
+  // 6. Hiding booth info also hides hall filter chip
+  const noBoothPlan = measureSummaryImageLayout(
+    input([row()], {
+      scopeChips: [
+        { key: 'customer', label: '客户：佐藤' },
+        { key: 'hall', label: '展厅：东1厅' },
+      ],
+      customOptions: { showBoothInfo: false },
+    }),
+    measure,
+  );
+  const noBoothTexts = allText(noBoothPlan.pages[0].ops);
+  assert.ok(noBoothTexts.some(t => t.includes('客户：佐藤')));
+  assert.ok(!noBoothTexts.some(t => t.includes('展厅：东1厅')), 'hall scope chip must hide when showBoothInfo is false');
+
+  // 7. Long NO_LINE_START punctuation runs wrap cleanly instead of overflowing width
+  const longRun = wrapCanvasText('ー'.repeat(80), 100, s => measure(s, '500 10px x'), 6);
+  assert.ok(longRun.length >= 2, 'long full-width punctuation run must wrap onto multiple lines');
+  assert.ok(longRun.every(line => measure(line, '500 10px x') <= 115), 'wrapped punctuation lines must stay bounded');
+
+  // 8. Field comparison export does not auto-confirm purchases before reconciliation
+  const fieldComparisonTsx = read('src/components/live-field/fieldComparison.tsx');
+  assert.match(fieldComparisonTsx, /confirmed:\s*false\b/);
+  // 9. Share sheet gates export on !loadingThumbnails and uses scoped storage
+  const shareSheetTsx = read('src/components/ReconciliationShareSheet.tsx');
+  assert.match(shareSheetTsx, /!loadingThumbnails/);
+  assert.match(shareSheetTsx, /optionsScopeKey/);
+});

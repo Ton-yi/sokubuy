@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, Download, ImageDown, RotateCcw, Share2, Sliders
 import {
   SummaryImageError,
   canShareSummaryImageFiles,
+  filterSummaryScopeChips,
   formatSummaryFileSize,
   isSummaryInputEmpty,
   renderReconciliationSummaryImages,
@@ -89,9 +90,19 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title,
   const [zoom, setZoom] = useState<1 | 2>(1);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
+  const optionsScopeKey = mediaScope ? `${mediaScope.userId}:${mediaScope.teamId}` : undefined;
   const [mobileCustomizerOpen, setMobileCustomizerOpen] = useState(false);
-  const [customOptions, setCustomOptions] = useState(() => loadSummaryCustomOptions());
+  const [customOptions, setCustomOptions] = useState(() => loadSummaryCustomOptions(undefined, optionsScopeKey));
   const [debouncedOptions, setDebouncedOptions] = useState(customOptions);
+  const loadedScopeKeyRef = useRef(optionsScopeKey);
+  useEffect(() => {
+    if (loadedScopeKeyRef.current === optionsScopeKey) return;
+    loadedScopeKeyRef.current = optionsScopeKey;
+    clearTimeout(typingTimer.current);
+    const scoped = loadSummaryCustomOptions(undefined, optionsScopeKey);
+    setCustomOptions(scoped);
+    setDebouncedOptions(scoped);
+  }, [optionsScopeKey]);
   const [thumbnailCache, setThumbnailCache] = useState<ThumbnailCache>();
   const typingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const thumbnailCacheRef = useRef<ThumbnailCache | undefined>(undefined);
@@ -123,12 +134,12 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title,
 
   const changeOptions = useCallback((next: SummaryImageCustomOptions) => {
     setCustomOptions(next);
-    saveSummaryCustomOptions(next);
+    saveSummaryCustomOptions(next, undefined, optionsScopeKey);
     clearTimeout(typingTimer.current);
     if (onlyTypingChanged(customOptions, next)) {
       typingTimer.current = setTimeout(() => setDebouncedOptions(next), TYPING_DEBOUNCE_MS);
     } else setDebouncedOptions(next);
-  }, [customOptions]);
+  }, [customOptions, optionsScopeKey]);
   const resetOptions = useCallback(() => changeOptions(createDefaultSummaryCustomOptions()), [changeOptions]);
   useEffect(() => () => clearTimeout(typingTimer.current), []);
 
@@ -259,9 +270,10 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title,
     setBusy(true);
     setNotice('');
     try {
+      const visibleChips = filterSummaryScopeChips(input.scopeChips, customOptions.showBoothInfo);
       const outcome = await shareSummaryImageFiles(navigator, files, {
         title: t('recShareNativeTitle', { event: input.eventName }),
-        text: summaryScopeChipsText(input.scopeChips) || input.dayLabel || undefined,
+        text: summaryScopeChipsText(visibleChips) || input.dayLabel || undefined,
       });
       if (outcome === 'shared') setNotice(t('recShareOpened'));
     } catch {
@@ -269,7 +281,7 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title,
     } finally {
       setBusy(false);
     }
-  }, [generated, busy, files, input.eventName, input.scopeChips, input.dayLabel, t]);
+  }, [generated, busy, files, input.eventName, input.scopeChips, input.dayLabel, customOptions.showBoothInfo, t]);
 
   const onGrabberDown = (event: React.PointerEvent<HTMLElement>) => {
     if (variant !== 'mobile') return;
@@ -300,10 +312,10 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title,
   const first = pages[0];
   const totalBytes = pages.reduce((sum, page) => sum + page.byteSize, 0);
   const dataState = status === 'ready' && mode !== 'full' ? 'oversized' : status;
-  const chips = input.scopeChips ?? [];
-  // The shown image lags behind the options. It must not be sent out until it has caught up.
+  const chips = filterSummaryScopeChips(input.scopeChips, customOptions.showBoothInfo);
+  // The shown image lags behind options or pending covers; hold export until caught up.
   const updating = status === 'ready' && (generated?.signature !== signature || customOptions !== debouncedOptions);
-  const exportable = status === 'ready' && !updating;
+  const exportable = status === 'ready' && !updating && !loadingThumbnails;
   const customizer = <ReconciliationShareCustomizer options={customOptions} onChange={changeOptions} onReset={resetOptions}
     variant={variant} loadingThumbnails={loadingThumbnails} />;
 

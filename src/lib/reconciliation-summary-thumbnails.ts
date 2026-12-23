@@ -21,6 +21,36 @@ export interface SummaryLoadedThumbnail {
 
 const bucket = 'stallrun-demand-images';
 const timeoutMs = 4000;
+// Covers render at up to ~104x120 logical px (208x240 at 2x DPR); cap retained bitmaps to avoid mobile OOM.
+const MAX_THUMBNAIL_SIDE_PX = 280;
+
+function targetThumbnailSize(srcWidth: number, srcHeight: number) {
+  const longest = Math.max(srcWidth, srcHeight);
+  if (longest <= MAX_THUMBNAIL_SIDE_PX || longest <= 0) return { width: srcWidth, height: srcHeight, resized: false };
+  const scale = MAX_THUMBNAIL_SIDE_PX / longest;
+  return {
+    width: Math.max(1, Math.round(srcWidth * scale)),
+    height: Math.max(1, Math.round(srcHeight * scale)),
+    resized: true,
+  };
+}
+
+function drawToBoundedCanvas(source: CanvasImageSource, width: number, height: number): SummaryLoadedThumbnail | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) { canvas.width = 0; canvas.height = 0; return undefined; }
+  ctx.drawImage(source, 0, 0, width, height);
+  return {
+    key: '',
+    bitmap: canvas,
+    width,
+    height,
+    dispose: () => { canvas.width = 0; canvas.height = 0; },
+  };
+}
 
 // Shared byte reads and createImageBitmap cannot be cancelled by an individual consumer.
 async function withDeadline<T>(parent: AbortSignal | undefined, run: (active: AbortSignal) => Promise<T>) {
@@ -68,25 +98,49 @@ async function readBlob(
 async function decode(key: string, blob: Blob, signal: AbortSignal): Promise<SummaryLoadedThumbnail | undefined> {
   if (typeof createImageBitmap === 'function') {
     try {
-      const bitmap = await createImageBitmap(blob);
-      return { key, bitmap, width: bitmap.width, height: bitmap.height, dispose: () => bitmap.close() };
+      const full = await createImageBitmap(blob);
+      let handedOff = false;
+      try {
+        const { width, height, resized } = targetThumbnailSize(full.width, full.height);
+        if (!resized) {
+          handedOff = true;
+          return { key, bitmap: full, width: full.width, height: full.height, dispose: () => full.close() };
+        }
+        try {
+          const small = await createImageBitmap(full, { resizeWidth: width, resizeHeight: height, resizeQuality: 'medium' });
+          return { key, bitmap: small, width: small.width, height: small.height, dispose: () => small.close() };
+        } catch {
+          const canvasThumb = drawToBoundedCanvas(full, width, height);
+          if (canvasThumb) return { ...canvasThumb, key };
+        }
+      } finally {
+        if (!handedOff) full.close();
+      }
     } catch {
       signal.throwIfAborted();
     }
   }
   if (typeof Image === 'undefined') return;
-  const bitmap = new Image();
+  const img = new Image();
   const url = URL.createObjectURL(blob);
   try {
     await new Promise<void>((resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-      bitmap.onload = () => resolve();
-      bitmap.onerror = reject;
-      bitmap.src = url;
+      img.onload = () => resolve();
+      img.onerror = reject;
+      img.src = url;
     });
-    return { key, bitmap, width: bitmap.naturalWidth, height: bitmap.naturalHeight, dispose: () => {} };
+    const { width, height, resized } = targetThumbnailSize(img.naturalWidth, img.naturalHeight);
+    if (resized) {
+      const canvasThumb = drawToBoundedCanvas(img, width, height);
+      if (canvasThumb) {
+        img.src = '';
+        return { ...canvasThumb, key };
+      }
+    }
+    return { key, bitmap: img, width: img.naturalWidth, height: img.naturalHeight, dispose: () => { img.src = ''; } };
   } finally {
-    bitmap.onload = bitmap.onerror = null;
+    img.onload = img.onerror = null;
     URL.revokeObjectURL(url);
   }
 }
