@@ -65,6 +65,8 @@ export function useFieldRouteLiveCollab({
 }) {
   const handleRef = useRef<FieldRouteLiveCollabHandle | null>(null);
   const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const senderNameRef = useRef(senderName);
+  senderNameRef.current = senderName;
   const [remotePreview, setRemotePreview] = useState<RouteRemotePreview | null>(null);
 
   const clearPulseTimer = useCallback(() => {
@@ -83,6 +85,8 @@ export function useFieldRouteLiveCollab({
   useEffect(() => {
     if (!enabled || !routeId || !eventId) {
       handleRef.current = null;
+      setRemotePreview(null);
+      clearPulseTimer();
       return;
     }
     const handle = subscribeFieldRouteLiveCollab({
@@ -91,7 +95,7 @@ export function useFieldRouteLiveCollab({
       eventId,
       routeId,
       userId,
-      senderName,
+      getSenderName: () => senderNameRef.current,
       onRemoteOrder(payload) {
         setRemotePreview({
           routeId: payload.routeId,
@@ -109,20 +113,31 @@ export function useFieldRouteLiveCollab({
           setRemotePreview(prev => (prev ? { ...prev, pulsing: false } : null));
         }, 3200);
       },
+      onPeerIdle() {
+        clearPulseTimer();
+        setRemotePreview(null);
+      },
     });
     handleRef.current = handle;
     return () => {
       clearPulseTimer();
+      setRemotePreview(null);
       handle.dispose();
       if (handleRef.current === handle) handleRef.current = null;
     };
-  }, [client, enabled, eventId, routeId, userId, senderName, clearPulseTimer]);
+  }, [client, enabled, eventId, routeId, userId, clearPulseTimer]);
 
   const publishOrder = useCallback((mapId: string, stops: readonly FieldRouteStop[]) => {
     // Publishing a local edit supersedes any stale incoming preview on this device.
     setRemotePreview(null);
     clearPulseTimer();
     handleRef.current?.publishOrder(mapId, stops);
+  }, [clearPulseTimer]);
+
+  const publishClear = useCallback((mapId: string) => {
+    setRemotePreview(null);
+    clearPulseTimer();
+    handleRef.current?.publishClear(mapId);
   }, [clearPulseTimer]);
 
   const dismissRemotePreview = useCallback(() => {
@@ -152,7 +167,8 @@ export function useFieldRouteLiveCollab({
   return useMemo(() => ({
     remotePreview,
     publishOrder,
+    publishClear,
     dismissRemotePreview,
     resolvePreviewStops,
-  }), [remotePreview, publishOrder, dismissRemotePreview, resolvePreviewStops]);
+  }), [remotePreview, publishOrder, publishClear, dismissRemotePreview, resolvePreviewStops]);
 }

@@ -16,9 +16,11 @@ import FieldMapNavMenu from '../FieldMapNavMenu.tsx';
 import { FieldNavDialogs } from '../FieldNavDialog.tsx';
 import FieldChat from '../FieldChat.tsx';
 import FieldMentionToast from '../FieldMentionToast.tsx';
-import FieldRouteEditor from '../FieldRouteEditor.tsx';
 import FieldRouteArrowSettings from '../FieldRouteArrowSettings.tsx';
 import FieldEdgePullIndicator, { FieldListEdgePull } from '../FieldEdgePullIndicator.tsx';
+import { LiveCollabSyncBadge } from '../field-route/LiveCollabSyncBadge.tsx';
+import { FieldRouteDraftPanel } from '../field-route/FieldRouteDraftPanel.tsx';
+import type { useFieldRouteLiveCollab } from '../field-route/useFieldRouteLiveCollab.ts';
 import { tokyoDeferralTime, fieldEditableTarget, NavigationButton } from './fieldPageShared.tsx';
 import type { FieldPagePorts } from './fieldPageShared.tsx';
 import type { useFieldMapChatState, useFieldSessionState, useFieldViewportState } from './fieldPageState.tsx';
@@ -41,6 +43,9 @@ type FieldPageModels = Pick<FieldPagePorts, 'viewport' | 'routeUpdates' | 'props
   sheetNavigation: ReturnType<typeof createSheetNavigation>;
   list: ReturnType<typeof useFieldListSummary>;
   routeLibrary: ReturnType<typeof useRouteLibraryActions>;
+  routeCollab: ReturnType<typeof useFieldRouteLiveCollab>;
+  draftBoothCoords: ReadonlyMap<string, { x: number; y: number }>;
+  draftMapAspectRatio: number;
   routes: ReturnType<typeof useRouteNavigation>;
   navigationEffects: ReturnType<typeof useFieldNavigationEffects>;
   dayRoutes: ReturnType<typeof useDayRoutes>;
@@ -59,6 +64,7 @@ export function renderFieldWorkspace(
   model: Pick<FieldPageModels,
     'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'directory' | 'roster' | 'deferralUpdates' |
     'sync' | 'navigationEffects' | 'sheetNavigation' | 'purchases' | 'dayRoutes' | 'routeUpdates' | 'routeLibrary' |
+    'routeCollab' | 'draftBoothCoords' | 'draftMapAspectRatio' |
     'routes' | 'taskSearch' | 'comparison' | 'list' | 'chatActions' | 'mapActions' | 'boothActions' | 'menus' |
     'sheets' | 'viewport'>,
 ) {
@@ -108,11 +114,12 @@ export function renderFieldWorkspace(
     changeRouteHall, addRouteStop, saveRouteDraft, canManageRouteVisibility, canDeleteRoutes, duplicateRoute,
     deleteEditingRoute, useCloudRoutes,
   } = model.routeLibrary;
+  const { routeCollab, draftBoothCoords, draftMapAspectRatio } = model;
   const {
     routeProgress, canEditRouteStyle, handleRouteStyleOpenChange, effectiveRouteArrowStyle, capsuleMode,
     displayedRouteRecord, displayedUsePersonalStyle, toggleActiveRoutePersonalStyle, editActiveDisplayedRoute,
     openPersonalRouteSettings, displayedIntrinsicStyle, matchesPersonalDefaultStyle,
-    loadDraftPersonalDefaultStyle, patchDraftRouteStyle, stopRoute, startRoute, routeBoothSheet,
+    loadDraftPersonalDefaultStyle, patchDraftRouteStyle, stopRoute, startRoute, routeBoothSheet, isRemoteRoutePreview,
   } = model.routes;
   const {
     mapGroups, mapEmptyBooths, todoFocus, todoFocusId, shownReminders, commentSearch, searchTerms,
@@ -212,6 +219,12 @@ export function renderFieldWorkspace(
               </div>
             </header>}</FieldMapHeaderSearch>
             {!mapSearch && !eventMenuOpen && <div className="live-field-map-context">
+              <LiveCollabSyncBadge
+                active={isRemoteRoutePreview}
+                pulsing={routeCollab.remotePreview?.pulsing}
+                senderName={routeCollab.remotePreview?.senderName}
+                onDismiss={routeCollab.dismissRemotePreview}
+              />
               {(pageStatus || queueHasAttention) && <button type="button" className="live-field-map-context-button" title={pageStatus || queueTitle}
                 onClick={event => openSheet({ kind: queueHasAttention ? 'purchase-sync' : 'status' }, event.currentTarget)}>
                 <RotateCw size={15} /><span>{queueHasAttention ? syncLabel : pageStatus}</span></button>}
@@ -238,26 +251,22 @@ export function renderFieldWorkspace(
           </FieldMapSearchResults>}
         </section>
         <section hidden={tab !== 'tasks'} className="field-task-section" aria-label={routeDraft ? t('panelEditRouteAria') : inDeferred ? t('panelDeferredAria') : t('panelTasksAria')}>
-          {routeDraft ? <FieldRouteEditor draft={routeDraft} maps={dayMaps} groups={routeGroups.byMap.get(routeDraft.mapId) ?? []}
-            scope={{ client, teamId, eventId, userId }} priorityMode={priorityMode} resolveBooth={resolveRouteBooth} searchTarget={routeSearchTarget} footerTarget={routeFooterTarget}
-            onName={name => updateRouteDraft(current => ({ ...current, name }))} onMapChange={changeRouteHall}
-            onAdd={addRouteStop} onRemove={ids => updateRouteDraft(current => ({ ...current, stops: current.stops.filter(stop => !ids.includes(stop.boothId)) }))}
-            onOrder={stops => updateRouteDraft(current => ({ ...current, stops }))}
+          {routeDraft ? <FieldRouteDraftPanel
+            draft={routeDraft} maps={dayMaps} groups={routeGroups.byMap.get(routeDraft.mapId) ?? []}
+            scope={{ client, teamId, eventId, userId }} priorityMode={priorityMode} resolveBooth={resolveRouteBooth}
+            searchTarget={routeSearchTarget} footerTarget={routeFooterTarget}
+            boothCoords={draftBoothCoords} mapAspectRatio={draftMapAspectRatio} routeCollab={routeCollab}
+            originalVisibility={editingOriginalVisibility} canManageVisibility={canManageRouteVisibility}
+            canDelete={canDeleteRoutes} saving={cloudRoutes.saving} personalDefaultStyle={routeArrowStyle}
+            onUpdateDraft={updateRouteDraft} onChangeHall={changeRouteHall} onAddStop={addRouteStop}
             onOpenBooth={(stop, target) => openSheet(routeBoothSheet(stop), target)} onSave={() => void saveRouteDraft()}
-            onCancel={() => { if (cloudRoutes.saving) return; setRouteDraft(undefined); setRouteVisit(undefined); setRouteError(''); }}
-            onPreview={() => chooseTab('map')}
-            originalVisibility={editingOriginalVisibility}
-            canManageVisibility={canManageRouteVisibility}
-            canDelete={canDeleteRoutes}
-            saving={cloudRoutes.saving}
-            personalDefaultStyle={routeArrowStyle}
-            onVisibilityChange={visibility => updateRouteDraft(current => ({ ...current, visibility }))}
-            onStyleChange={patchDraftRouteStyle}
+            onCancel={() => { setRouteDraft(undefined); setRouteVisit(undefined); setRouteError(''); }}
+            onPreview={() => chooseTab('map')} onStyleChange={patchDraftRouteStyle}
             onLoadPersonalDefault={loadDraftPersonalDefaultStyle}
-            onTogglePersonalStyle={usePersonalStyle => updateRouteDraft(current => ({ ...current, usePersonalStyle }))}
             onDuplicate={!routeDraft.isNew ? () => duplicateRoute(routeDraft) : undefined}
             onDelete={!routeDraft.isNew && canDeleteRoutes ? () => void deleteEditingRoute() : undefined}
-            error={routeError || (!useCloudRoutes && localRouteLibrary.storageFailed ? t('routeStorageUnavailable') : undefined)} /> : <>
+            error={routeError || (!useCloudRoutes && localRouteLibrary.storageFailed ? t('routeStorageUnavailable') : undefined)}
+          /> : <>
           {preferences.deferral.enabled && deferrals.error && <p className="field-notice" role="status">{deferrals.error}</p>}
           {commentSearchError}
           {selected && <div className="live-field-list-tools"><span>{t('multiSelectSummary', { booths: selectedBoothCount, tasks: selected.size })}</span>

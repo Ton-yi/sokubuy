@@ -14,7 +14,9 @@ import { fieldChatBoothKey } from '../lib/field-chat-booths.ts';
 import { useFieldBoothMarks } from '../lib/field-booth-marks.ts';
 import { useFieldMarks } from '../lib/field-marks.ts';
 import { isLiveRouteStopSkipped } from '../lib/field-route-live.ts';
+import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
 import { useFieldCloudRoutes } from '../lib/field-cloud-routes.ts';
+import { buildRouteBoothCoordsMap, useFieldRouteLiveCollab } from './field-route/useFieldRouteLiveCollab.ts';
 import { taskProductImages } from '../lib/field-task-images.ts';
 import { buildFieldImageGallery } from '../lib/field-image-gallery.ts';
 import { operationId } from '../lib/id.ts';
@@ -78,6 +80,7 @@ type FieldPageModels = Pick<FieldPagePorts, 'props' | 'updates' | 'markUpdates' 
   sheetNavigation: ReturnType<typeof createSheetNavigation>;
   navigationEffects: ReturnType<typeof useFieldNavigationEffects>;
   routeLibrary: ReturnType<typeof useRouteLibraryActions>;
+  routeCollab: ReturnType<typeof useFieldRouteLiveCollab>;
   draftReader: ReturnType<typeof createBoothDraftReader>;
   directory: ReturnType<typeof useBoothDirectory>;
   sharing: ReturnType<typeof createChatShareAction>;
@@ -446,7 +449,7 @@ function createDetailLocationActions(
 function createFieldSheetRenderer(
   model: Pick<FieldPageModels,
     'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'directory' | 'markUpdates' | 'roster' |
-    'deferralUpdates' | 'sync' | 'sheetNavigation' | 'purchases' | 'dayRoutes' | 'routeLibrary' | 'routes' |
+    'deferralUpdates' | 'sync' | 'sheetNavigation' | 'purchases' | 'dayRoutes' | 'routeLibrary' | 'routeCollab' | 'routes' |
     'comparison' | 'list' | 'detailLocation' | 'chatActions' | 'mapActions' | 'sharing' | 'draftReader' |
     'deferralPanelView' | 'boothActions' | 'menus'>,
 ) {
@@ -492,6 +495,7 @@ function createFieldSheetRenderer(
   const { beginPhoto, save } = model.purchases;
   const { markBoothOptions, markHallOptions } = model.dayRoutes;
   const { routeOwnsDetail, routeVisit, routeDraft, addRouteStop, routeBoothCode } = model.routeLibrary;
+  const { routeCollab } = model;
   const { routeNavigation, advanceRecordedVisit, savePurchaseForRoute } = model.routes;
   const { progress } = model.comparison;
   const assignmentEnabled = progress?.assignmentEnabled !== false;
@@ -724,7 +728,12 @@ function createFieldSheetRenderer(
       </div>}
       {sheet.kind === 'booth' && sheet.routePick && routeDraft && (!compactMapDetail || !detailGroup) && <button type="button" className="primary"
         disabled={routeDraft.stops.some(stop => stop.boothId === sheet.routePick?.boothId)} onClick={() => {
-          if (sheet.routePick) addRouteStop(sheet.routePick);
+          if (sheet.routePick) {
+            addRouteStop(sheet.routePick);
+            if (routeDraft.mapId === sheet.routePick.mapId && !routeDraft.stops.some(item => item.boothId === sheet.routePick?.boothId) && routeDraft.stops.length < 500) {
+              routeCollab.publishOrder(routeDraft.mapId, [...routeDraft.stops, sheet.routePick]);
+            }
+          }
           closeEntry();
         }}>{routeDraft.stops.some(stop => stop.boothId === sheet.routePick?.boothId) ? t('detailInRouteAlready') : t('detailAddToRoute')}</button>}
       {sheet.kind === 'status' && <>
@@ -1089,7 +1098,31 @@ export default function LiveFieldPage({ backgroundLoading = false, mapsLoaded = 
   const teammatePresence = useLiveTeammatePresence({ props, session, updates, markUpdates, roster, dayRoutes });
   const routeUpdates = useFieldRouteUpdates({ ...shared, dayRoutes, teammatePresence });
   const routeLibrary = useRouteLibraryActions({ ...shared, dayRoutes, routeUpdates });
-  const routes = useRouteNavigation({ ...shared, dayRoutes, routeUpdates, routeLibrary },
+  const collabRouteRecord = routeLibrary.routeDisplayed ?? routeLibrary.routeDraft;
+  const collabRouteIsUnsavedNew = Boolean(routeLibrary.routeDraft?.isNew && collabRouteRecord?.id === routeLibrary.routeDraft.id);
+  const collabLiveRouteVersion = collabRouteRecord
+    ? (routeLibrary.availableRoutes.find(item => item.id === collabRouteRecord.id)?.version ?? collabRouteRecord.version)
+    : undefined;
+  const collabSenderName = roster.members.find(member => member.id === props.userId)?.name;
+  const routeCollab = useFieldRouteLiveCollab({
+    client: props.client,
+    enabled: routeLibrary.useCloudRoutes && !session.accessLost && session.online && !collabRouteIsUnsavedNew,
+    eventId: session.eventId,
+    routeId: collabRouteRecord?.id,
+    routeVersion: collabLiveRouteVersion,
+    userId: props.userId,
+    senderName: collabSenderName,
+  });
+  const draftBoothCoords = useMemo(
+    () => buildRouteBoothCoordsMap(
+      props.activity?.map.id === routeLibrary.routeDraft?.mapId ? props.activity?.map.units : undefined,
+      props.activity?.map.id === routeLibrary.routeDraft?.mapId ? directory.joinedBooths : undefined,
+    ),
+    [props.activity, routeLibrary.routeDraft?.mapId, directory.joinedBooths],
+  );
+  const draftMapCanvas = fieldMapCanvasSize(props.activity?.background);
+  const draftMapAspectRatio = draftMapCanvas.height > 0 ? draftMapCanvas.width / draftMapCanvas.height : 1;
+  const routes = useRouteNavigation({ ...shared, dayRoutes, routeUpdates, routeLibrary, routeCollab },
     (group, outcome) => boothActions.quickBoothPurchase(group, outcome));
   const taskSearch = useFieldTaskSearch({ ...shared, dayRoutes });
   const comparison = useFieldComparison({ ...shared, dayRoutes, taskSearch });
@@ -1118,9 +1151,9 @@ export default function LiveFieldPage({ backgroundLoading = false, mapsLoaded = 
   </main>;
 
   const menus = createFieldMenus({ ...shared, dayRoutes, routeUpdates, routeLibrary, routes, list, teammatePresence });
-  const sheets = createFieldSheetRenderer({ ...shared, dayRoutes, routeLibrary, routes, comparison, list, detailLocation, chatActions,
+  const sheets = createFieldSheetRenderer({ ...shared, dayRoutes, routeLibrary, routeCollab, routes, comparison, list, detailLocation, chatActions,
     mapActions, sharing, draftReader, deferralPanelView, boothActions, menus });
   const viewport = createFieldMapViewport({ ...shared, routeLibrary, routes, chatActions, mapActions, teammatePresence });
-  return renderFieldWorkspace({ ...shared, dayRoutes, routeUpdates, routeLibrary, routes, taskSearch, comparison, list, chatActions,
+  return renderFieldWorkspace({ ...shared, dayRoutes, routeUpdates, routeLibrary, routeCollab, draftBoothCoords, draftMapAspectRatio, routes, taskSearch, comparison, list, chatActions,
     mapActions, boothActions, menus, sheets, viewport });
 }

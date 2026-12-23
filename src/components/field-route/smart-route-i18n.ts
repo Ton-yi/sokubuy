@@ -22,14 +22,15 @@ const COPY = {
   previewReduced: ['预计减少总折返距离 {pct}%', '移動距離を約 {pct}% 短縮', 'Cuts travel distance by ~{pct}%'],
   previewAlreadyShort: ['当前顺序已接近最优，无需大幅折返', '現在の順序はすでに最短に近いです', 'Current order is already near-optimal'],
   previewPriorityReorder: ['已按优先级重排，总距离变化 +{pct}%', '優先度順に並べ替え（距離 +{pct}%）', 'Reordered by priority (+{pct}% distance)'],
-  previewUnlocatedNote: ['{n} 个未定位摊位将保留在末尾', '位置未設定の {n} スペースは末尾に保持', '{n} unmapped stops stay at the end'],
+  previewCornerReorder: ['按此起点重排，总距离变化 +{pct}%', 'この開始位置で並べ替え（距離 +{pct}%）', 'Distance +{pct}% from this start'],
+  previewUnlocatedNote: ['{n} 个未定位摊位将保留在末尾', '位置未設定の {n} スペースは末尾に保持', 'Unmapped stops kept at the end: {n}'],
   previewNeedMore: ['至少需要 2 个已定位摊位才能自动排线', '自動最適化には位置付きの 2 スペース以上が必要です', 'Add at least 2 mapped stops to auto-route'],
   applyBtn: ['一键套用排线', 'この順路を適用', 'Apply smart order'],
   closeBtn: ['收起', '閉じる', 'Close'],
   appliedNotice: ['已套用智慧排线（减少折返 {pct}%），点击保存后写入路线', '自動ルートを適用しました（約 {pct}% 短縮）。保存で確定します', 'Smart route applied ({pct}% shorter). Save to persist.'],
   appliedNoticeBasic: ['已套用智慧排线，点击保存后写入路线', '自動ルートを適用しました。保存で確定します', 'Smart route applied. Save to persist.'],
   collabBadgeLabel: ['跨端实时预览同步中', '他端末からリアルタイム同期中', 'Live cross-device preview'],
-  collabBadgeHint: ['手机调整顺序即时重绘，点击保存才正式写入', '別端末の並び替えを即時プレビュー中（保存で確定）', 'Live preview from another device · saves only on Save'],
+  collabBadgeHint: ['其他设备调整顺序时即时重绘，点击保存才正式写入', '別端末の並び替えを即時プレビュー中（保存で確定）', 'Live preview from another device · saves only on Save'],
   collabBadgeAria: ['正在接收跨设备实时路线预览同步', '他端末からのリアルタイムルートプレビューを受信中', 'Receiving live cross-device route preview'],
 } as const satisfies Record<string, Copy>;
 

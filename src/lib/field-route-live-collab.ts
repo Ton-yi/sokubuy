@@ -31,6 +31,8 @@ export interface FieldRouteCollabPayload {
   mapId: string;
   orderedBoothIds: readonly string[];
   stops?: readonly FieldRouteCollabStopRef[];
+  /** Explicit signal that the sender abandoned or finished their local draft preview. */
+  cleared?: boolean;
   updatedAt: number;
 }
 
@@ -193,6 +195,7 @@ export interface SubscribeFieldRouteLiveCollabOptions {
   eventId: string;
   routeId: string | undefined;
   userId: string;
+  getSenderName?: () => string | undefined;
   senderName?: string;
   selfTabId?: string;
   throttleMs?: number;
@@ -205,6 +208,7 @@ export interface FieldRouteLiveCollabHandle {
   readonly tabId: string;
   readonly active: boolean;
   publishOrder: (mapId: string, stops: readonly FieldRouteStop[]) => void;
+  publishClear: (mapId: string) => void;
   dispose: () => void;
 }
 
@@ -212,6 +216,7 @@ const NOOP_HANDLE = (tabId: string): FieldRouteLiveCollabHandle => ({
   tabId,
   active: false,
   publishOrder() {},
+  publishClear() {},
   dispose() {},
 });
 
@@ -223,7 +228,7 @@ export function subscribeFieldRouteLiveCollab(
   options: SubscribeFieldRouteLiveCollabOptions,
 ): FieldRouteLiveCollabHandle {
   const selfTabId = options.selfTabId ?? operationId();
-  const { client, enabled, eventId, routeId, userId, senderName, onRemoteOrder, onPeerIdle } = options;
+  const { client, enabled, eventId, routeId, userId, getSenderName, senderName, onRemoteOrder, onPeerIdle } = options;
 
   if (!enabled || !client || typeof client.channel !== 'function' || !eventId || !routeId) {
     return NOOP_HANDLE(selfTabId);
@@ -295,6 +300,11 @@ export function subscribeFieldRouteLiveCollab(
         if (disposed) return;
         const accepted = filter.accept(message?.payload, routeId);
         if (!accepted) return;
+        if (accepted.cleared) {
+          clearIdleTimer();
+          onPeerIdle?.();
+          return;
+        }
         bumpIdleTimer();
         onRemoteOrder(accepted);
       })
@@ -322,10 +332,11 @@ export function subscribeFieldRouteLiveCollab(
     publishOrder(mapId: string, stops: readonly FieldRouteStop[]) {
       if (disposed || !mapId) return;
       seq += 1;
+      const resolvedName = getSenderName ? getSenderName() : senderName;
       const payload: FieldRouteCollabPayload = {
         senderTabId: selfTabId,
         senderUserId: userId,
-        ...(senderName ? { senderName } : {}),
+        ...(resolvedName ? { senderName: resolvedName } : {}),
         seq,
         routeId,
         mapId,
@@ -334,6 +345,21 @@ export function subscribeFieldRouteLiveCollab(
         updatedAt: Date.now(),
       };
       throttle.schedule(payload);
+    },
+    publishClear(mapId: string) {
+      if (disposed || !mapId) return;
+      throttle.cancel();
+      seq += 1;
+      sendRaw({
+        senderTabId: selfTabId,
+        senderUserId: userId,
+        seq,
+        routeId,
+        mapId,
+        orderedBoothIds: [],
+        cleared: true,
+        updatedAt: Date.now(),
+      });
     },
     dispose() {
       if (disposed) return;

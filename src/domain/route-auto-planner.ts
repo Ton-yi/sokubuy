@@ -61,10 +61,6 @@ function nowMs(): number {
     : Date.now();
 }
 
-function isFiniteCoord(x: number | null | undefined, y: number | null | undefined): x is number {
-  return typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y);
-}
-
 function cornerPoint(anchor: Exclude<AutoRouteAnchor, 'keep_first'>): readonly [number, number] {
   switch (anchor) {
     case 'top_left': return [0, 0];
@@ -85,6 +81,12 @@ function resolveTierWeight(priority: DemandPriority | null | undefined, mode: Ev
   return PRIORITY_WEIGHT[resolved] ?? PRIORITY_WEIGHT.normal;
 }
 
+function dist(a: number, b: number, xs: Float64Array, ys: Float64Array): number {
+  const dx = xs[b]! - xs[a]!;
+  const dy = ys[b]! - ys[a]!;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
 /** Open-path Euclidean distance over an ordered list of global indices into `xs`/`ys`. */
 export function computePolylineDistance(
   order: readonly number[],
@@ -93,15 +95,9 @@ export function computePolylineDistance(
 ): number {
   let total = 0;
   for (let i = 1; i < order.length; i++) {
-    const a = order[i - 1]!;
-    const b = order[i]!;
-    total += Math.hypot(xs[b]! - xs[a]!, ys[b]! - ys[a]!);
+    total += dist(order[i - 1]!, order[i]!, xs, ys);
   }
   return total;
-}
-
-function dist(a: number, b: number, xs: Float64Array, ys: Float64Array): number {
-  return Math.hypot(xs[b]! - xs[a]!, ys[b]! - ys[a]!);
 }
 
 /** Pick the index in `candidates` closest to target `(tx, ty)` (tie-break: lowest candidate index). */
@@ -214,7 +210,7 @@ export function improveOpenPathTwoOpt(
   return path;
 }
 
-/** Optimize a single group starting at `startPos`, taking the better of 2-Opt(NN) and 2-Opt(natural order when same start). */
+/** Optimize a single group starting at `startPos`, guaranteeing result is never worse than input order when `compareAgainstInputOrder` is true. */
 function optimizeGroup(
   candidates: readonly number[],
   startPos: number,
@@ -229,10 +225,14 @@ function optimizeGroup(
   const nn = nearestNeighborOrder(candidates, startPos, xs, ys);
   const bestNn = improveOpenPathTwoOpt(nn, xs, ys);
   if (!compareAgainstInputOrder || startPos !== 0) return bestNn;
-  const bestInput = improveOpenPathTwoOpt(candidates, xs, ys);
-  return computePolylineDistance(bestInput, xs, ys) + EPSILON < computePolylineDistance(bestNn, xs, ys)
-    ? bestInput
-    : bestNn;
+  const nnDist = computePolylineDistance(bestNn, xs, ys);
+  const inputDist = computePolylineDistance(candidates, xs, ys);
+  // Only spend a second 2-Opt pass on the original order when it is already reasonably close to NN.
+  if (inputDist <= nnDist * 1.25) {
+    const bestInput = improveOpenPathTwoOpt(candidates, xs, ys);
+    if (computePolylineDistance(bestInput, xs, ys) + EPSILON < nnDist) return bestInput;
+  }
+  return inputDist + EPSILON < nnDist ? [...candidates] : bestNn;
 }
 
 export function planSmartAutoRoute(input: AutoRoutePlanInput): AutoRoutePlanResult {
@@ -250,7 +250,7 @@ export function planSmartAutoRoute(input: AutoRoutePlanInput): AutoRoutePlanResu
   for (const node of input.nodes) {
     if (!node.boothId || seen.has(node.boothId)) continue;
     seen.add(node.boothId);
-    if (isFiniteCoord(node.x, node.y)) {
+    if (typeof node.x === 'number' && typeof node.y === 'number' && Number.isFinite(node.x) && Number.isFinite(node.y)) {
       located.push({
         boothId: node.boothId,
         x: node.x * aspect,

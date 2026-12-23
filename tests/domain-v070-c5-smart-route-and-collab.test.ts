@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createServer } from 'vite';
 import { PRIORITY_WEIGHT, type DemandPriority } from '../src/domain/priority.ts';
 import {
   computePolylineDistance,
@@ -108,6 +113,11 @@ test('300-booth deterministic hall auto-route finishes under 20 ms and significa
   assert.ok(globalPlan.afterDistance < globalPlan.beforeDistance * 0.3, 'global sweep should drastically cut random distance');
   assert.ok(globalPlan.savedPercent >= 70, `expected >= 70% reduction, got ${globalPlan.savedPercent}%`);
   assert.ok(globalPlan.elapsedMs < 20, `expected global_sweep 300 booths < 20ms, took ${globalPlan.elapsedMs.toFixed(2)}ms`);
+
+  const keepFirstPlan = planSmartAutoRoute({ nodes, strategy: 'global_sweep', anchor: 'keep_first' });
+  assert.equal(keepFirstPlan.orderedBoothIds[0], 'booth-0');
+  assert.ok(keepFirstPlan.afterDistance <= keepFirstPlan.beforeDistance);
+  assert.ok(keepFirstPlan.elapsedMs < 20, `expected global_sweep keep_first 300 booths < 20ms, took ${keepFirstPlan.elapsedMs.toFixed(2)}ms`);
 
   const tieredPlan = planSmartAutoRoute({ nodes, strategy: 'priority_first', anchor: 'top_left', priorityMode: 'five_tier' });
   assert.equal(tieredPlan.orderedBoothIds.length, 300);
@@ -251,6 +261,7 @@ test('subscribeFieldRouteLiveCollab degrades silently when offline/rehearsal and
   };
 
   const received: FieldRouteCollabPayload[] = [];
+  let peerCleared = 0;
   const handle = subscribeFieldRouteLiveCollab({
     client: mockClient as never,
     enabled: true,
@@ -260,6 +271,7 @@ test('subscribeFieldRouteLiveCollab degrades silently when offline/rehearsal and
     selfTabId: 'desktop-tab',
     throttleMs: 0,
     onRemoteOrder: payload => received.push(payload),
+    onPeerIdle: () => { peerCleared += 1; },
   });
 
   assert.equal(handle.active, true);
@@ -287,6 +299,96 @@ test('subscribeFieldRouteLiveCollab degrades silently when offline/rehearsal and
   assert.equal(received.length, 1);
   assert.deepEqual(received[0]!.orderedBoothIds, ['b1', 'b2']);
 
+  // Explicit clear broadcast from peer immediately triggers onPeerIdle
+  broadcastHandler!({
+    payload: {
+      ...sentMessages[0]!.payload,
+      senderTabId: 'phone-tab',
+      seq: 2,
+      orderedBoothIds: [],
+      cleared: true,
+    },
+  });
+  assert.equal(peerCleared, 1);
+
+  handle.publishClear('map-1');
+  assert.equal(sentMessages.at(-1)?.payload.cleared, true);
+
   handle.dispose();
   assert.equal(removed, true);
+});
+
+test('Wave C5 structural guards: UI modules within line caps and CSS strictly OKLCH-only', () => {
+  const root = process.cwd();
+  const countLines = (rel: string) => readFileSync(resolve(root, rel), 'utf8').split(/\r?\n/).length;
+
+  for (const [rel, cap] of [
+    ['src/domain/route-auto-planner.ts', 400],
+    ['src/lib/field-route-live-collab.ts', 400],
+    ['src/components/field-route/SmartRoutePlannerPopover.tsx', 240],
+    ['src/components/field-route/LiveCollabSyncBadge.tsx', 100],
+    ['src/components/field-route/useFieldRouteLiveCollab.ts', 180],
+    ['src/components/field-route/smart-route-i18n.ts', 90],
+  ] as const) {
+    const lines = countLines(rel);
+    assert.ok(lines <= cap, `${rel} exceeded ${cap} lines (${lines})`);
+  }
+
+  const css = readFileSync(resolve(root, 'src/components/field-route/smart-route-collab.css'), 'utf8');
+  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, 'smart-route-collab.css must not contain hex colors');
+  assert.doesNotMatch(css, /\brgba?\s*\(|\bhsla?\s*\(/i, 'smart-route-collab.css must use OKLCH/tokens only');
+});
+
+test('Wave C5 SmartRoutePlanner and LiveCollabSyncBadge render cleanly via Vite SSR in zh-CN, ja, and en', async t => {
+  const server = await createServer({
+    configFile: false,
+    appType: 'custom',
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] },
+    logLevel: 'silent',
+  });
+  t.after(() => server.close());
+
+  const { setLocale } = await server.ssrLoadModule('/src/i18n/index.ts');
+  const { SmartRoutePlannerTrigger, SmartRoutePlannerPanel } = await server.ssrLoadModule('/src/components/field-route/SmartRoutePlannerPopover.tsx');
+  const { LiveCollabSyncBadge } = await server.ssrLoadModule('/src/components/field-route/LiveCollabSyncBadge.tsx');
+
+  const nodes: AutoRouteBoothNode[] = [
+    { boothId: 'b1', x: 0, y: 0, priority: 'high' },
+    { boothId: 'b2', x: 1, y: 1, priority: 'high' },
+    { boothId: 'b3', x: 0, y: 1, priority: 'high' },
+    { boothId: 'b4', x: 1, y: 0, priority: 'high' },
+  ];
+
+  try {
+    for (const locale of ['zh-CN', 'ja', 'en'] as const) {
+      setLocale(locale);
+      const html = renderToStaticMarkup(createElement(
+        'div',
+        null,
+        createElement(SmartRoutePlannerTrigger, { open: true, panelId: 'srp-test', onToggle() {} }),
+        createElement(SmartRoutePlannerPanel, {
+          id: 'srp-test',
+          open: true,
+          nodes,
+          priorityMode: 'three_tier',
+          onApply() {},
+          onClose() {},
+        }),
+        createElement(LiveCollabSyncBadge, {
+          active: true,
+          pulsing: true,
+          senderName: '花子',
+          onDismiss() {},
+        }),
+      ));
+      assert.match(html, /srp-trigger/);
+      assert.match(html, /srp-panel/);
+      assert.match(html, /srp-apply/);
+      assert.match(html, /srp-collab-badge/);
+      assert.match(html, /花子/);
+    }
+  } finally {
+    setLocale('zh-CN');
+  }
 });
