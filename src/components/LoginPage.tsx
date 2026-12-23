@@ -184,7 +184,7 @@ export default function LoginPage({ client, loading, restoreError, notice, invit
 
   return <main className="login-screen" lang={locale}>
     <div className="login-appearance-corner" data-ui-root="" data-ui-scene="crisp">
-      <LanguageSwitcher compact />
+      <LanguageSwitcher compact className="language-switcher--desktop-only" />
       <AppearanceSwitcher variant="popover" scene="crisp" side="bottom" align="end" />
     </div>
     <div className="login-layout">

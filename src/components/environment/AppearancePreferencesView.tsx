@@ -8,7 +8,6 @@ import {
   workspaceAppearanceThemeMeta,
 } from '../../i18n/workspace.ts';
 import InstallApp from '../InstallApp.tsx';
-import LanguageSwitcher from '../LanguageSwitcher.tsx';
 
 /** Personal scope → "外观与本机偏好". Everything here is stored in this browser only. */
 export default function AppearancePreferencesView({ appearance }: { appearance: ReturnType<typeof useAppearance> }) {
@@ -40,10 +39,6 @@ export default function AppearancePreferencesView({ appearance }: { appearance: 
             </p>
           </div>
           <div className="grid gap-2">
-            <div className="flex items-center justify-between gap-2 rounded-ui-sm border border-hairline bg-surface-low px-3 py-2 text-xs">
-              <span className="text-ink-muted">{t('commonLanguageLabel')}</span>
-              <LanguageSwitcher compact />
-            </div>
             <div className="flex items-center justify-between gap-2 rounded-ui-sm border border-hairline bg-surface-low px-3 py-2 text-xs">
               <span className="text-ink-muted">{t('appearanceCurrentTheme')}</span>
               <strong className="font-semibold text-ink">

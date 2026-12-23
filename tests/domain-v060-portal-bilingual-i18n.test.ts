@@ -200,9 +200,9 @@ test('LanguageSwitcher and portal translator are wired across CustomerPortalPage
   const addDemandSrc = readSource('src/components/customer-portal/AddDemandForm.tsx');
   const portalSessionSrc = readSource('src/components/customer-portal/PortalSession.tsx');
 
-  // LanguageSwitcher rendered in all 3 entry/shell components
+  // Desktop portal & intake wire LanguageSwitcher; mobile portal unifies language inside PortalTopbar AppearanceSwitcher (v0.6.1)
   assert.match(portalPageSrc, /LanguageSwitcher/, 'CustomerPortalPage must wire LanguageSwitcher');
-  assert.match(mobileShellSrc, /LanguageSwitcher/, 'CustomerPortalMobileShell must wire LanguageSwitcher');
+  assert.match(portalSessionSrc, /AppearanceSwitcher/, 'PortalSession topbar must mount AppearanceSwitcher for mobile language & theme switching');
   assert.match(intakePageSrc, /LanguageSwitcher/, 'CustomerPortalIntakePage must wire LanguageSwitcher');
 
   // Portal translator wired across all core portal components
@@ -383,13 +383,13 @@ test('portal components render cleanly in both zh-CN and ja, switch copy authent
       assert.doesNotMatch(invalidIntakeHtml, RAW_KEY_LEAK_RE);
       assert.equal(invalidIntakeHtml.includes('undefined'), false);
 
-      // 3. MobilePortalSummary + LanguageSwitcher + verbatim raw customer name
+      // 3. MobilePortalSummary preserves verbatim raw customer name (language moved into PortalTopbar AppearanceSwitcher in v0.6.1)
       const mobileSummaryHtml = renderToStaticMarkup(createElement(mobileShellMod.MobilePortalSummary, {
         customer: RAW_CUSTOMER,
         badges: null,
         summary,
       }));
-      assert.ok(mobileSummaryHtml.includes('中文') && mobileSummaryHtml.includes('日本語'), `MobilePortalSummary (${locale}) must render LanguageSwitcher`);
+      assert.equal(mobileSummaryHtml.includes('language-switcher'), false, `MobilePortalSummary (${locale}) must not expose standalone LanguageSwitcher on mobile`);
       assert.ok(mobileSummaryHtml.includes(RAW_CUSTOMER), `MobilePortalSummary (${locale}) must keep raw customer name verbatim`);
       assert.doesNotMatch(mobileSummaryHtml, RAW_KEY_LEAK_RE);
 

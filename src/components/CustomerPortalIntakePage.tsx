@@ -488,7 +488,7 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
         <span>{t('brandShort')}</span>
       </span>
       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none' }} data-ui-root="" data-ui-scene="crisp">
-        <LanguageSwitcher compact />
+        <LanguageSwitcher compact className="language-switcher--desktop-only" />
         <AppearanceSwitcher compact variant="popover" scene="crisp" side="bottom" align="end" />
       </div>
     </header>

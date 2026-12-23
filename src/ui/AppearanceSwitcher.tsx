@@ -1,6 +1,6 @@
 import { Radio } from '@base-ui/react/radio';
 import { RadioGroup } from '@base-ui/react/radio-group';
-import { Check, ChevronDown, Monitor, Moon, Palette, Sun } from 'lucide-react';
+import { Check, ChevronDown, Languages, Monitor, Moon, Palette, Sun } from 'lucide-react';
 import {
   APPEARANCE_MODE_META,
   APPEARANCE_SCENE_META,
@@ -113,10 +113,19 @@ function getSceneCopy(scene: AppearanceScene, locale: SupportedLocale) {
   return { label: base.label, title: `${base.context}：风格 ${base.code}（${base.english}）` };
 }
 
+/** Native labels: always shown in their own language so anyone can find theirs. */
+const LANGUAGE_OPTIONS: readonly { readonly locale: SupportedLocale; readonly label: string }[] = [
+  { locale: 'zh-CN', label: '简体中文' },
+  { locale: 'ja', label: '日本語' },
+  { locale: 'en', label: 'English' },
+];
+
 const APPEARANCE_UI_COPY: Readonly<Record<SupportedLocale, {
   heading: string;
   themeLabel: string;
   modeLabel: string;
+  languageLabel: string;
+  glossaryLink: string;
   systemNow: (resolved: 'light' | 'dark') => string;
   localOnlyNote: string;
   panelAria: string;
@@ -126,6 +135,8 @@ const APPEARANCE_UI_COPY: Readonly<Record<SupportedLocale, {
     heading: '外观偏好',
     themeLabel: '动态主题色',
     modeLabel: '色彩模式',
+    languageLabel: '界面语言',
+    glossaryLink: '打开翻译术语对照页',
     systemNow: resolved => `系统（当前${resolved === 'dark' ? '深色' : '浅色'}）`,
     localOnlyNote: '仅保存在本机浏览器，不影响团队成员与云端记录。',
     panelAria: '外观偏好设置',
@@ -135,6 +146,8 @@ const APPEARANCE_UI_COPY: Readonly<Record<SupportedLocale, {
     heading: '外観設定',
     themeLabel: 'テーマカラー',
     modeLabel: 'カラーモード',
+    languageLabel: '表示言語',
+    glossaryLink: '翻訳用語集を開く',
     systemNow: resolved => `端末に合わせる（現在：${resolved === 'dark' ? 'ダーク' : 'ライト'}）`,
     localOnlyNote: 'この端末のブラウザにのみ保存され、チームメンバーやクラウドの記録には影響しません。',
     panelAria: '外観設定',
@@ -144,6 +157,8 @@ const APPEARANCE_UI_COPY: Readonly<Record<SupportedLocale, {
     heading: 'Appearance',
     themeLabel: 'Theme Color',
     modeLabel: 'Color Mode',
+    languageLabel: 'Language',
+    glossaryLink: 'Open translation glossary',
     systemNow: resolved => `System (${resolved === 'dark' ? 'Dark' : 'Light'})`,
     localOnlyNote: 'Saved in this browser only. Does not affect teammates or cloud records.',
     panelAria: 'Appearance settings',
@@ -158,7 +173,7 @@ function AppearanceControls({
   sceneOverride?: AppearanceScene;
   showSceneInfo: boolean;
 }) {
-  const { locale } = useLocale();
+  const { locale, setLocale } = useLocale();
   const ui = APPEARANCE_UI_COPY[locale];
   const { theme, mode, resolvedMode, scene, setTheme, setMode } = useAppearance();
   const activeScene = sceneOverride ?? scene;
@@ -245,6 +260,35 @@ function AppearanceControls({
         </SegmentedControl>
       </div>
 
+      {/* Interface language; setLocale persists locally and syncs <html lang> */}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="font-medium text-ink-muted">{ui.languageLabel}</span>
+          <a
+            href="#glossary"
+            aria-label={ui.glossaryLink}
+            title={ui.glossaryLink}
+            className="-my-1 inline-flex size-6 items-center justify-center rounded-ui-pill text-ink-subtle outline-none transition-colors duration-[var(--ui-dur-fast)] hover:bg-accent-soft hover:text-accent-soft-fg focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"
+          >
+            <Languages size={13} strokeWidth={1.75} aria-hidden="true" />
+          </a>
+        </div>
+        <SegmentedControl<SupportedLocale>
+          aria-label={ui.languageLabel}
+          value={locale}
+          onValueChange={setLocale}
+          size="sm"
+          fullWidth
+          scene={sceneOverride}
+        >
+          {LANGUAGE_OPTIONS.map(option => (
+            <SegmentedControlItem key={option.locale} value={option.locale} lang={option.locale}>
+              {option.label}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      </div>
+
       <p className="text-[11px] leading-relaxed text-ink-subtle">
         {ui.localOnlyNote}
       </p>
@@ -302,7 +346,7 @@ export function AppearanceSwitcher({
           </>
         )}
       </PopoverTrigger>
-      <PopoverContent side={side} align={align} scene={scene} className="w-[272px]">
+      <PopoverContent side={side} align={align} scene={scene} className="w-[288px]">
         <AppearanceControls sceneOverride={scene} showSceneInfo={showSceneInfo} />
       </PopoverContent>
     </Popover>

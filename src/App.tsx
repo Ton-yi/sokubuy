@@ -22,7 +22,6 @@ const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'))
 const CustomerPortalPage = lazy(() => import('./components/CustomerPortalPage.tsx'));
 const CustomerPortalIntakePage = lazy(() => import('./components/CustomerPortalIntakePage.tsx'));
 const PublicShowcasePages = lazy(() => import('./components/PublicShowcasePages.tsx'));
-const LanguageSwitcher = lazy(() => import('./components/LanguageSwitcher.tsx'));
 // 员工工作区、规则演练与需求导入按需加载：#portal / #intake 等客户首屏不打包桌面工作区与演练模块。
 const EnvironmentPage = lazy(() => import('./components/EnvironmentPage.tsx'));
 const WorkspaceShell = lazy(() => import('./components/WorkspaceShell.tsx'));
@@ -308,7 +307,6 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   }
   function frame(content: ReactNode) {
     const copy = shellCopy[locale];
-    const isPublicShowcase = page === 'overview' || page === 'model' || page === 'roadmap';
     const currentLabel = navigation.find(item => item.id === page)?.label[locale] ?? copy.workspaceFallback;
     return (
       <RouteErrorBoundary resetKey={page}>
@@ -339,7 +337,6 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
           { label: 'ソクバイ', onClick: () => navigate('environment') },
           { label: currentLabel },
         ]}
-        topbarExtra={isPublicShowcase ? <LanguageSwitcher compact /> : undefined}
         alertMessage={navigationError || undefined}
       >
         {content}
