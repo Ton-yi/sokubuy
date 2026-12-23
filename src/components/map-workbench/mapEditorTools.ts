@@ -306,7 +306,11 @@ export function createMapFileActions({
   async function importFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
-    if (!file || !canImport || locked || (!workspaceOpen && entryDisabled)) return;
+    if (file) await importDroppedFile(file);
+  }
+
+  async function importDroppedFile(file: File) {
+    if (!canImport || locked || (!workspaceOpen && entryDisabled)) return;
     const t = getMapsTranslator(getLocale());
     setBusy(true);
     setError('');
@@ -367,6 +371,6 @@ export function createMapFileActions({
     finally { setBusy(false); }
   }
   return {
-    newMap, blankShortcut, newTemplateDialog, exportFile, attachImage, importFile, openImportedInEditor, canImport
+    newMap, blankShortcut, newTemplateDialog, exportFile, attachImage, importFile, importDroppedFile, openImportedInEditor, canImport
   };
 }

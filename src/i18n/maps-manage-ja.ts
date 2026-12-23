@@ -5,6 +5,26 @@
 import type { MapsManageMessages } from './maps-manage-zh.ts';
 
 export const mapsManageJa: Record<keyof MapsManageMessages, string> = {
+  matrixTitle: '日別・ホール別のマップ',
+  matrixOpenSlots: '開放枠 {count} 件',
+  matrixOverrides: '日別設定 {count} 件',
+  matrixShared: '共通マップ',
+  matrixNoShared: '共通マップなし',
+  matrixUniversal: '共通',
+  matrixOverride: '日別設定',
+  matrixDraft: '下書き',
+  matrixEmpty: '未設定',
+  matrixClosed: 'この日は閉場',
+  matrixVersion: '{name} · v{version}',
+  mgmtTeamBrand: 'ソクバイ · {teamName}',
+  dropTemplateTitle: 'マップテンプレートをドロップするか、クリックして選択',
+  dropTemplateOver: 'ここにドロップしてインポート',
+  dropTemplateFormats: '対応形式は .zip と .json です',
+  dropTemplateParsing: 'テンプレートを読み込み中…',
+  dropTemplateInspect: 'マップと背景画像を確認中…',
+  dropTemplateRejected: 'このファイル形式には対応していません',
+  dropTemplateRetry: '拡張子が .zip または .json のファイルを選んでください',
+
   /* ------------------------------------------------------------ ImageUpload */
   uploadDropLabel: '画像をここにドロップ、またはクリックしてアップロード',
   uploadPastePlaceholder: 'ここをクリックして画像を貼り付け',

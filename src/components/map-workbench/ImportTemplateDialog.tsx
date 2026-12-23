@@ -4,6 +4,7 @@ import type { InspectedTemplateImport, TemplateImage } from '../../lib/map-templ
 import TemplateVenuePicker, { type TemplateLocation } from '../TemplateVenuePicker.tsx';
 import { MapGeometryPreview } from '../MapGeometryPreview.tsx';
 import { useMapsMessages } from '../../i18n/maps.ts';
+import './map-matrix-upgrade.css';
 
 export type ImportedTemplatePayload = { template: InspectedTemplateImport['template']; image?: TemplateImage };
 export type ImportTemplatePickerProps = Omit<ComponentProps<typeof TemplateVenuePicker>, 'value' | 'onChange' | 'disabled'>;
@@ -93,7 +94,7 @@ export default function ImportTemplateDialog({
       <div className="map-import-heading">
         <h2 id={titleId}>{t('importTitle')}</h2>
         <p className="map-import-source">
-          <span className="map-import-format" data-format={inspected.sourceFormat}>
+          <span className="map-import-format map-import-badge" data-format={inspected.sourceFormat}>
             <FormatIcon size={13} aria-hidden="true" />{t(formatBadgeKeys[inspected.sourceFormat])}
           </span>
           <span className="map-import-file" title={inspected.fileName}>{inspected.fileName}</span>
@@ -104,7 +105,7 @@ export default function ImportTemplateDialog({
       </button>
     </header>
 
-    <section className="map-import-card" aria-label={t('importInfoAria')}>
+    <section className="map-import-card map-import-overview" aria-label={t('importInfoAria')}>
       <div className="map-import-preview"><MapGeometryPreview file={inspected.template} /></div>
       <div className="map-import-meta">
         <label className="map-workspace-name-field" htmlFor={nameId}>{t('importTemplateName')}

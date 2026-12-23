@@ -3,6 +3,11 @@
  * 保持既有默认中文文案逐字一致，避免影响回归测试与现有交互习惯。
  */
 export const mapsDialogsZh = {
+  dlgVersionGuard: '原发布版本完整保留',
+  dlgRematchById: '系统将按底层摊位 ID 自动重新匹配摊位。',
+  dlgMatchedRatio: '已匹配 {matched} / {total}',
+  applyPrefsPreview: '摊位号预览',
+
   /* ----------------------------------------------------- MapNormalizeDialog */
   normInvalidSettings: '规格化设置无效。',
   normApplyBlocked: '规格化尚未应用，请检查地图输入后重试。',
