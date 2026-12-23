@@ -63,89 +63,6 @@
 }
 .field-deferral-recipient-list small { color: var(--field-muted, var(--ui-ink-muted)); }
 .field-deferral-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.field-deferral-heading-actions { display: flex; align-items: center; gap: 4px; flex: none; }
-/* Expanded relative / absolute segments */
-.field-deferral-mode-segmented {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; width: 100%; min-width: 0; padding: 3px;
-  border: var(--ui-seg-border); border-radius: var(--ui-r-md); background: var(--ui-seg-bg);
-}
-.field-deferral-mode-segmented button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 36px; padding: 0 10px;
-  border: 0; border-radius: calc(var(--ui-r-md) - 3px); background: transparent; color: var(--ui-ink-secondary);
-  font-size: 12.5px; font-weight: 650; line-height: 1.2; white-space: nowrap;
-  touch-action: manipulation; user-select: none; -webkit-user-select: none;
-  transition: background-color var(--ui-dur-base, 200ms) var(--ui-ease-snappy, ease), color var(--ui-dur-fast, 140ms) ease,
-    box-shadow var(--ui-dur-base, 200ms) ease, transform var(--ui-dur-fast, 140ms) ease;
-}
-.field-deferral-mode-segmented button > svg { flex: none; }
-.field-deferral-mode-segmented button[aria-pressed='true'] {
-  background: var(--ui-seg-active-bg); color: var(--ui-seg-active-fg); box-shadow: var(--ui-seg-active-shadow);
-}
-.field-deferral-mode-segmented button:not(:disabled):active { transform: scale(var(--ui-press-scale, .975)); }
-/* Compact relative ⇄ absolute switch; the label names the mode it switches to. */
-.field-deferral-mode-switch {
-  position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  min-height: 34px; padding: 0 12px; border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-pill, 999px);
-  background: var(--ui-surface-lowest); color: var(--ui-ink-secondary);
-  font-size: 12px; font-weight: 600; line-height: 1.2; white-space: nowrap;
-  touch-action: manipulation; user-select: none; -webkit-user-select: none;
-  transition: background-color var(--ui-dur-fast, 140ms) ease, color var(--ui-dur-fast, 140ms) ease,
-    transform var(--ui-dur-fast, 140ms) var(--ui-ease-spring, ease);
-}
-.field-deferral-mode-switch::after { content: ''; position: absolute; inset: -6px -2px; }
-.field-deferral-mode-switch > svg { flex: none; }
-/* Relative picker: preset pills above a − / readout / + bar */
-.field-deferral-relative { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
-.field-deferral-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; min-width: 0; }
-.field-deferral-preset {
-  display: inline-flex; align-items: center; justify-content: center; min-width: 0; min-height: 40px; padding: 0 4px;
-  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-pill, 999px);
-  background: var(--ui-surface-lowest); color: var(--ui-ink-secondary);
-  font-size: 13px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap;
-  touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
-  transition: background-color var(--ui-dur-fast, 140ms) ease, border-color var(--ui-dur-fast, 140ms) ease,
-    color var(--ui-dur-fast, 140ms) ease, transform var(--ui-dur-fast, 140ms) var(--ui-ease-spring, ease);
-}
-.field-deferral-preset[aria-pressed='true'] {
-  border-color: var(--ui-accent-soft-border); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg);
-  box-shadow: inset 0 0 0 1px var(--ui-accent-soft-border);
-}
-.field-deferral-stepper {
-  display: flex; align-items: center; gap: 6px; min-width: 0; padding: 5px;
-  border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-md, var(--ui-r-sm)); background: var(--ui-surface-lowest);
-}
-.field-deferral-step {
-  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 2px;
-  width: auto; min-width: 54px; height: 44px; min-height: 0; padding: 0 10px;
-  border: 0; border-radius: var(--ui-r-sm); background: var(--ui-surface-high); color: var(--ui-ink);
-  font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums;
-  touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
-  transition: background-color var(--ui-dur-fast, 140ms) ease, transform var(--ui-dur-fast, 140ms) var(--ui-ease-spring, ease);
-}
-.field-deferral-step > svg { flex: none; }
-.field-deferral-step[aria-disabled='true'] { opacity: .4; cursor: default; }
-.field-deferral-readout {
-  position: relative; flex: 1; display: flex; flex-flow: column nowrap; align-items: center; justify-content: center;
-  gap: 2px; min-width: 0; padding: 2px 4px; text-align: center;
-}
-.field-deferral-target {
-  padding: 2px 10px; border-radius: var(--ui-r-pill, 999px); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg);
-  font-family: var(--ui-font-mono, monospace); font-size: 16px; font-weight: 720; line-height: 1.25; letter-spacing: -0.01em;
-  font-variant-numeric: tabular-nums; white-space: nowrap;
-}
-.field-deferral-duration {
-  color: var(--ui-ink-secondary); font-size: 11.5px; font-weight: 550; line-height: 1.25; font-variant-numeric: tabular-nums;
-}
-/* Buttons already dim through the global disabled style; match the readout to them. */
-.field-deferral-wheel:disabled .field-deferral-readout { opacity: .52; }
-@media (hover: hover) {
-  .field-deferral-mode-segmented button:not(:disabled, [aria-pressed='true']):hover { color: var(--ui-ink); }
-  .field-deferral-mode-switch:not(:disabled):hover,
-  .field-deferral-preset:not(:disabled, [aria-pressed='true']):hover { background: var(--ui-surface-high); color: var(--ui-ink); }
-  .field-deferral-preset[aria-pressed='true']:not(:disabled):hover { background: var(--ui-accent-soft-hover); }
-  .field-deferral-step:not(:disabled, [aria-disabled='true']):hover { background: var(--ui-surface-highest); }
-}
-:is(.field-deferral-mode-switch, .field-deferral-preset, .field-deferral-step):not(:disabled, [aria-disabled='true']):active { transform: scale(.95); }
 /* Compact swipe-rail variant — preserve all geometry */
 .field-deferral-picker[data-compact] {
   display: flex; flex-direction: column; justify-content: center; gap: 2px;
@@ -170,7 +87,7 @@
 .field-deferral-picker[data-compact]:has(> .field-deferral-clock-row:not([hidden]) [data-dual]) > * { grid-column: 1 / -1; }
 .field-deferral-picker[data-compact]:has(> .field-deferral-clock-row:not([hidden]) [data-dual]) > .field-deferral-clock-row { display: contents; }
 .field-deferral-picker[data-compact]:has(> .field-deferral-clock-row:not([hidden]) [data-dual]) .field-deferral-wheel { grid-area: 1 / 1; align-self: center; }
-.field-deferral-picker[data-compact]:has(> .field-deferral-clock-row:not([hidden]) [data-dual]) > .field-deferral-status-row { grid-area: 2 / 1; }
+.field-deferral-picker[data-compact]:has(> .field-deferral-clock-row:not([hidden]) [data-dual]) > .field-deferral-help { grid-area: 2 / 1; }
 .field-deferral-picker[data-compact]:has(> .field-deferral-clock-row:not([hidden]) [data-dual]) .field-deferral-confirm-stack {
   grid-area: 1 / 2 / -1 / 3; align-self: stretch; gap: 3px;
 }
@@ -183,61 +100,6 @@
   min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 1.2;
 }
 .field-deferral-picker[data-compact] .field-deferral-help { touch-action: pan-y; }
-/* Absolute mode: 52px wheel + 2px gap + 14px status row fills the 68px content box. The switch stays 14px tall
-   visually; its hit area borrows the rail padding below and the wheel's unselected peek above. */
-.field-deferral-status-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.field-deferral-status-row > .field-deferral-help { flex: 1; }
-.field-deferral-status-row > .field-deferral-mode-switch {
-  gap: 3px; height: 14px; min-height: 0; padding: 0 2px; border: 0; background: none;
-  color: var(--ui-accent-soft-fg); font-size: 10.5px; line-height: 14px; touch-action: pan-y;
-}
-.field-deferral-status-row > .field-deferral-mode-switch::after { inset: -9px -4px -4px -8px; }
-/* Relative mode: 32px chips + 3px + 32px controls = 67px of the 68px. When an error line appears both rows
-   shrink to 25px so the rail never clips. */
-.field-deferral-picker[data-compact][data-input-mode='relative'] { --defer-row: 32px; }
-.field-deferral-picker[data-compact][data-input-mode='relative']:has(> .field-deferral-status-row) { --defer-row: 25px; }
-.field-deferral-picker[data-compact][data-input-mode='relative']:not(:has(> .field-deferral-status-row)) { row-gap: 0; }
-.field-deferral-picker[data-compact] .field-deferral-relative { gap: 3px; }
-.field-deferral-picker[data-compact]:has(> .field-deferral-status-row) .field-deferral-relative { gap: 2px; }
-.field-deferral-picker[data-compact] .field-deferral-presets {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; min-width: 0;
-}
-.field-deferral-picker[data-compact] .field-deferral-preset {
-  min-width: 0; height: var(--defer-row); min-height: 0; padding: 0 3px; font-size: 12px; touch-action: pan-y;
-}
-.field-deferral-picker[data-compact] .field-deferral-stepper { gap: 3px; padding: 0; border: 0; background: none; touch-action: pan-y; }
-.field-deferral-picker[data-compact] .field-deferral-step {
-  width: 34px; min-width: 0; height: var(--defer-row); padding: 0; border-radius: var(--ui-r-xs); touch-action: pan-y;
-}
-.field-deferral-picker[data-compact] .field-deferral-readout { gap: 0; padding: 0; }
-.field-deferral-picker[data-compact] .field-deferral-target {
-  padding: 0; background: none; font-size: 14px; font-weight: 650; line-height: 1.15;
-}
-.field-deferral-picker[data-compact] .field-deferral-readout > small {
-  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--field-muted, var(--ui-ink-muted)); font-size: 10px; line-height: 1.2;
-}
-.field-deferral-picker[data-compact] .field-deferral-stepper > .field-deferral-mode-switch {
-  width: 30px; height: var(--defer-row); min-height: 0; padding: 0; border-radius: var(--ui-r-xs); touch-action: pan-y;
-}
-.field-deferral-picker[data-compact] .field-deferral-stepper > .field-deferral-mode-switch::after { content: none; }
-@media (max-width: 380px) {
-  .field-deferral-picker[data-compact] { padding-inline: 5px; }
-  .field-deferral-picker[data-compact] .field-deferral-presets { gap: 3px; }
-  .field-deferral-picker[data-compact] .field-deferral-preset { padding: 0 2px; font-size: 11px; }
-  .field-deferral-picker[data-compact] .field-deferral-stepper { gap: 2px; }
-  .field-deferral-picker[data-compact] .field-deferral-step { width: 26px; }
-  .field-deferral-picker[data-compact] .field-deferral-stepper > .field-deferral-mode-switch { width: 26px; }
-  .field-deferral-picker[data-compact] .field-deferral-readout { min-width: 58px; }
-  .field-deferral-picker[data-compact] .field-deferral-target { font-size: 12.5px; }
-  .field-deferral-picker[data-compact] .field-deferral-confirm[data-dual] {
-    min-width: 50px; padding: 0 5px; gap: 2px; font-size: 11px;
-  }
-  .field-deferral-picker[data-compact] .field-deferral-confirm[data-dual] > svg { width: 13px; height: 13px; }
-  /* Expanded: give the readout back the width the labelled steps take. */
-  .field-deferral-picker:not([data-compact]) .field-deferral-step { min-width: 44px; padding: 0 6px; }
-  .field-deferral-picker:not([data-compact]) .field-deferral-target { padding: 2px 6px; }
-}
 .field-deferral-picker[data-compact] .field-deferral-recipients { gap: 3px; padding: 0; border: 0; background: none; min-width: 0; }
 .field-deferral-recipient-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
 .field-deferral-recipient-search input { width: 100%; height: 32px; min-height: 0; padding: 3px 6px; }
@@ -274,8 +136,6 @@
 .field-deferral-picker:not([data-compact]) .field-deferral-confirm-stack {
   font-size: 11px; padding-block-start: 18px; padding-block-start: calc(1lh + 3px);
 }
-/* The relative picker has no wheel label to skip. */
-.field-deferral-picker:not([data-compact])[data-input-mode='relative'] .field-deferral-confirm-stack { padding-block-start: 0; }
 .field-deferral-picker:not([data-compact]) .field-time-wheels {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%;
 }
@@ -301,6 +161,4 @@
   .field-deferral-disclosure > button svg { transition: none; }
   .field-deferral-confirm { transition: none; }
   .field-deferral-confirm:not(:disabled):active { transform: none; opacity: .86; }
-  :is(.field-deferral-mode-segmented button, .field-deferral-mode-switch, .field-deferral-preset, .field-deferral-step) { transition: none; }
-  :is(.field-deferral-mode-segmented button, .field-deferral-mode-switch, .field-deferral-preset, .field-deferral-step):not(:disabled, [aria-disabled='true']):active { transform: none; opacity: .86; }
 }

@@ -142,7 +142,6 @@ export const fieldDeepToolsZh = {
   timeWheelGroupAria: '滞后时间',
   timeWheelHourLabel: '小时',
   timeWheelMinuteLabel: '分钟',
-  deferralModeGroupAria: '时间选择方式',
   /* ---------------------------------------------- FieldPage & EventFieldPage */
   rehearsalDockAria: '本机演练模式控制',
   rehearsalTabCollapseAria: '收起演练控制',
