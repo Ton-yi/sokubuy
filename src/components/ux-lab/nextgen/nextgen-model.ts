@@ -96,7 +96,7 @@ export function normalizeEventSlug(raw: string): string {
 }
 
 export function buildEventShortUrl(slug: string): string {
-  return `https://s.bbeday.cc/e/${normalizeEventSlug(slug)}`;
+  return `https://skby.app/e/${normalizeEventSlug(slug)}`;
 }
 
 export function formatBoothCodePreview(

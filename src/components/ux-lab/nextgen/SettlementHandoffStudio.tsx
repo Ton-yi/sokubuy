@@ -52,7 +52,7 @@ const TOGGLES: ReadonlyArray<readonly [key: 'includeOshinagaki' | 'showBoothInfo
 
 const lineKey = (boothCode: string, itemName: string) => `${boothCode} ${itemName}`;
 const lineId = (line: Line) => lineKey(line.boothCode, line.itemName);
-const portalUrl = (shortTag: string) => `https://s.bbeday.cc/#portal=c109-${shortTag}`;
+const portalUrl = (shortTag: string) => `https://skby.app/#portal=c109-${shortTag}`;
 
 /** Items nobody has settled on the floor yet, as line ids. */
 const waitingLines = (booths: readonly NextgenFieldBooth[]): ReadonlySet<string> => new Set(booths.flatMap(({ boothCode, items }) => items

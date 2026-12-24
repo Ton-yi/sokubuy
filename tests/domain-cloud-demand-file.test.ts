@@ -90,8 +90,8 @@ test('only the hosted built-in file can resolve relative fixture images', async 
   assert.equal(document.requests.length, 18);
   assert.equal(document.booths.length, 12);
   assert.ok(document.booths.every(row => row.day === 1));
-  assert.equal(document.booths[0].boothImage[0].url, 'https://s.bbeday.cc/fixtures/demand-import-v2/assets/a07a-e123-booth.png');
-  assert.ok(document.requests[0].requestImage.every(image => image.url.startsWith('https://s.bbeday.cc/fixtures/demand-import-v2/assets/')));
+  assert.equal(document.booths[0].boothImage[0].url, 'https://skby.app/fixtures/demand-import-v2/assets/a07a-e123-booth.png');
+  assert.ok(document.requests[0].requestImage.every(image => image.url.startsWith('https://skby.app/fixtures/demand-import-v2/assets/')));
   assert.deepEqual(document.booths.filter(row => row.boothCode === 'A-07a').map(row => row.hallName), ['東１２３', '東４５６']);
 });
 

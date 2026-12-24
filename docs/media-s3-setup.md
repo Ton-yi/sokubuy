@@ -24,6 +24,8 @@ HeadObject 使用 GetObject 權限。沒有 ListBucket 權限時，查無物件�
 ```json
 [{
   "AllowedOrigins": [
+    "https://skby.app",
+    "https://preview.skby.app",
     "https://s.bbeday.cc",
     "https://sokubuy-preview.bbeday.cc",
     "https://*-sokubuy-preview.tongyi.workers.dev",

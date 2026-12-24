@@ -702,7 +702,7 @@ test('6. UI SSR verifies DirectJoinCard (zh-CN/ja), EventSlugField, TeamBasicTab
     onPatch() {},
   }));
   assert.ok(teamBasicHtml.includes('matsu-team'));
-  assert.match(teamBasicHtml, /https:\/\/s\.bbeday\.cc\/matsu-team/);
+  assert.match(teamBasicHtml, /https:\/\/skby\.app\/matsu-team/);
 
   // AccessSettingsEditor SSR renders segmented role switcher [一般者 | 管理者 | 访客]
   const settingsMod = await server.ssrLoadModule('/src/components/AccessSettingsEditor.tsx');
