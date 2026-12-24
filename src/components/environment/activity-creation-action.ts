@@ -138,13 +138,20 @@ export function createActivityCreationAction({
         normalizedOfficialUrl = checkedUrl;
       }
       const customPortalDefaults = hasCustomInitialPortalDefaults(newEventPortalDefaults) ? newEventPortalDefaults : undefined;
+      const slugDraftCheck = inspectSlugInput(eventSlug);
+      const validEventSlug = !retry && slugDraftCheck.status === 'valid' && slugDraftCheck.normalized ? slugDraftCheck.normalized : undefined;
+      const requestedDayPassphraseDays = !retry
+        ? eventDates.filter(day => Boolean(day && eventDayPassphrases[day]?.trim()))
+        : [];
       attempt = retry ?? { id: operationId(), userId, input: { teamId: selectedTeam!.id, eventName: eventName.trim(),
         ...(normalizedOfficialUrl ? { officialUrl: normalizedOfficialUrl } : {}),
         ...(newEventInitialStatus !== 'draft' ? { initialStatus: newEventInitialStatus } : {}),
         priorityMode: newEventPriorityMode,
         ...(customPortalDefaults ? { portalDefaults: customPortalDefaults, portalDefaultsOpId: operationId() } : {}),
         eventDays: [...eventDates], eventHours: resolveEventHours(eventHours, eventDates.length), memberIds: [...eventMemberIds].sort(),
-        locations: normalizeActivityLocations(eventLocations, eventDates), ...(passphrase ? { configurePassphrase: true } : {}) } };
+        locations: normalizeActivityLocations(eventLocations, eventDates), ...(passphrase ? { configurePassphrase: true } : {}),
+        ...(validEventSlug ? { eventSlug: validEventSlug } : {}),
+        ...(requestedDayPassphraseDays.length > 0 ? { configureDayPassphraseDays: requestedDayPassphraseDays } : {}) } };
       if (attempt.userId !== userId) return;
       saveEventAttempt(window.sessionStorage, cloudConfig.projectRef, attempt);
     } catch (cause) {
@@ -258,10 +265,10 @@ export function createActivityCreationAction({
         if (!current()) return;
       }
       const locale = getLocale();
-      const slugCheck = inspectSlugInput(eventSlug);
-      if (slugCheck.status === 'valid' && slugCheck.normalized) {
+      const slugToSave = attempt.input.eventSlug ?? null;
+      if (slugToSave) {
         try {
-          await updateEventSlug(client, userId, value.teamId, value.eventId, slugCheck.normalized, AbortSignal.timeout(30_000));
+          await updateEventSlug(client, userId, value.teamId, value.eventId, slugToSave, AbortSignal.timeout(30_000));
         } catch {
           extraNotice += locale === 'ja'
             ? '（短縮URLの保存に失敗しました。イベント設定から再設定できます）'
@@ -271,11 +278,15 @@ export function createActivityCreationAction({
         }
         if (!current()) return;
       }
-      const validDayCodes = (attempt.input.eventDays ?? []).filter(day => Boolean(day && eventDayPassphrases[day]?.trim()));
+      const targetDayPassphraseDays = attempt.input.configureDayPassphraseDays ?? [];
       const failedDays: string[] = [];
-      for (const day of validDayCodes) {
+      const missingDaysAfterReload: string[] = [];
+      for (const day of targetDayPassphraseDays) {
         const rawCode = eventDayPassphrases[day]?.trim();
-        if (!rawCode) continue;
+        if (!rawCode) {
+          missingDaysAfterReload.push(day);
+          continue;
+        }
         try {
           const normalizedDayCode = normalizeAccessPassphrase(rawCode);
           await setAccessPassphraseSlot(
@@ -297,6 +308,14 @@ export function createActivityCreationAction({
           failedDays.push(day);
         }
         if (!current()) return;
+      }
+      if (missingDaysAfterReload.length > 0) {
+        const joinedMissing = missingDaysAfterReload.join(', ');
+        extraNotice += locale === 'ja'
+          ? `（再読み込みにより未設定となった日別合言葉：${joinedMissing}。イベント設定から設定してください）`
+          : locale === 'en'
+            ? ` (Per-day passphrases for ${joinedMissing} were cleared on reload; please set them in event settings.)`
+            : `（页面重载后以下按日暗号尚未写入：${joinedMissing}，请在活动设置中补充设定）`;
       }
       if (failedDays.length > 0) {
         const joinedDays = failedDays.join(', ');
