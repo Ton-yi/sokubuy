@@ -1,0 +1,240 @@
+/* Client Summary Studio (.rss-*): the topbar sub-view switcher and the full-page summary image workspace. */
+
+.rss-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ==================== Topbar switcher ==================== */
+.rss-nav-wrap { position: relative; display: inline-flex; min-width: 0; }
+.rss-nav-wrap[data-mobile] { flex: 1; }
+.rss-nav-wrap button { font-family: inherit; }
+/* Same measurements as a small segmented-control item. */
+.rss-nav-trigger {
+  display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 28px; padding: 0 10px;
+  border: 0; border-radius: var(--ui-seg-item-radius); background: transparent; color: var(--ui-ink-secondary);
+  font-size: 12px; font-weight: 500; line-height: 16px; white-space: nowrap; cursor: pointer; user-select: none; touch-action: manipulation;
+  transition: background-color var(--ui-dur-fast), color var(--ui-dur-fast), box-shadow var(--ui-dur-fast), transform var(--ui-dur-fast);
+}
+.rss-nav-trigger:hover { color: var(--ui-ink); }
+.rss-nav-trigger:active { transform: scale(var(--ui-press-scale, 0.98)); }
+.rss-nav-trigger[aria-pressed='true'] { background: var(--ui-seg-active-bg); box-shadow: var(--ui-seg-active-shadow); color: var(--ui-seg-active-fg); font-weight: 600; }
+.rss-nav-trigger:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.rss-nav-mark {
+  position: relative; display: inline-grid; flex: none; place-items: center; width: 20px; height: 18px; border-radius: 6px;
+  background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg);
+}
+.rss-nav-chevron { flex: none; opacity: 0.6; transition: transform var(--ui-dur-base) var(--ui-ease-spring); }
+.rss-nav-wrap[data-open] .rss-nav-chevron { transform: rotate(180deg); }
+
+.rss-nav-popover {
+  position: absolute; top: calc(100% + 8px); left: 50%; z-index: 40; display: grid; gap: 2px; width: max-content; min-width: 208px;
+  max-width: min(280px, calc(100vw - 32px)); padding: 5px; border: 1px solid var(--ui-border-subtle); border-radius: 14px;
+  background: var(--ui-surface-lowest); box-shadow: 0 14px 32px -10px var(--ui-shadow-color-deep), 0 2px 6px var(--ui-shadow-color);
+  opacity: 0; visibility: hidden; transform: translate(-50%, -6px); transform-origin: top;
+  transition: opacity var(--ui-dur-fast), transform var(--ui-dur-fast) var(--ui-ease-snappy), visibility 0s linear var(--ui-dur-fast);
+}
+.rss-nav-wrap[data-open] > .rss-nav-popover { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition-delay: 0s; }
+/* Covers the gap under the button, so the pointer never leaves the wrapper on its way down. */
+.rss-nav-popover::before { content: ''; position: absolute; inset: -10px 0 100%; }
+.rss-nav-item {
+  position: relative; display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 38px; padding: 6px 10px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--ui-ink); font-size: 13.5px; font-weight: 560; line-height: 1.35; text-align: left; cursor: pointer;
+  transition: background-color var(--ui-dur-fast), color var(--ui-dur-fast);
+}
+.rss-nav-item > svg { flex: none; color: var(--ui-ink-muted); }
+.rss-nav-item > span { flex: 1; min-width: 0; }
+.rss-nav-item > small { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--ui-surface-high); color: var(--ui-ink-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rss-nav-item:is(:hover, :focus-visible) { background: var(--ui-surface-base); }
+.rss-nav-item:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+.rss-nav-item[aria-checked='true'] { background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); font-weight: 680; }
+.rss-nav-item[aria-checked='true'] > svg { color: inherit; }
+.rss-nav-item[aria-checked='false'] > .rss-nav-check { visibility: hidden; }
+
+/* ==================== Client tones (same values as the fan deck) ==================== */
+.rss-client, .rss-focus { --rss-tone: var(--ui-accent); }
+:is(.rss-client, .rss-focus)[data-tone='pine'] { --rss-tone: oklch(0.42 0.075 168); }
+:is(.rss-client, .rss-focus)[data-tone='sky'] { --rss-tone: oklch(0.5 0.125 238); }
+:is(.rss-client, .rss-focus)[data-tone='terracotta'] { --rss-tone: oklch(0.51 0.13 38); }
+:is(.rss-client, .rss-focus)[data-tone='indigo'] { --rss-tone: oklch(0.45 0.14 272); }
+:is(.rss-client, .rss-focus)[data-tone='plum'] { --rss-tone: oklch(0.46 0.125 334); }
+:is(.rss-client, .rss-focus)[data-tone='amber'] { --rss-tone: oklch(0.51 0.105 74); }
+[data-ui-resolved-mode='dark'] :is(.rss-client, .rss-focus)[data-tone='pine'] { --rss-tone: oklch(0.76 0.09 168); }
+[data-ui-resolved-mode='dark'] :is(.rss-client, .rss-focus)[data-tone='sky'] { --rss-tone: oklch(0.77 0.1 238); }
+[data-ui-resolved-mode='dark'] :is(.rss-client, .rss-focus)[data-tone='terracotta'] { --rss-tone: oklch(0.75 0.115 38); }
+[data-ui-resolved-mode='dark'] :is(.rss-client, .rss-focus)[data-tone='indigo'] { --rss-tone: oklch(0.75 0.105 272); }
+[data-ui-resolved-mode='dark'] :is(.rss-client, .rss-focus)[data-tone='plum'] { --rss-tone: oklch(0.76 0.11 334); }
+[data-ui-resolved-mode='dark'] :is(.rss-client, .rss-focus)[data-tone='amber'] { --rss-tone: oklch(0.81 0.11 78); }
+
+/* ==================== Studio frame ==================== */
+/* The layout follows the studio's own width, so a page side panel never squeezes three columns. */
+.rss-studio { container: rss / inline-size; min-width: 0; color: var(--ui-ink); }
+.rss-studio, .rss-studio * { box-sizing: border-box; }
+.rss-studio :is(h2, h3, p) { margin: 0; }
+.rss-studio button { font-family: inherit; }
+.rss-studio button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.rss-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-width: 0; margin-bottom: 14px; }
+.rss-head-text { flex: 1 1 260px; min-width: 0; }
+.rss-head-text > h2 { font-size: 19px; font-weight: 740; line-height: 1.35; }
+.rss-head-text > p { margin-top: 2px; color: var(--ui-ink-secondary); font-size: 13px; line-height: 1.5; }
+.rss-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+
+/* Stacked by default. A flex column, so the export bar can stick across the whole workspace. */
+.rss-work { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.rss-work > * { min-width: 0; }
+
+/* ==================== Client rail ==================== */
+.rss-rail { display: flex; flex-direction: column; gap: 10px; }
+.rss-search {
+  display: flex; flex: none; align-items: center; gap: 8px; min-height: 40px; padding-left: 12px; border: 1px solid var(--ui-border-subtle);
+  border-radius: 12px; background: var(--ui-surface-lowest); color: var(--ui-ink-muted); transition: border-color var(--ui-dur-fast), box-shadow var(--ui-dur-fast);
+}
+.rss-search:focus-within { border-color: var(--ui-accent); box-shadow: 0 0 0 2px var(--ui-accent-ring); }
+.rss-search > svg { flex: none; }
+.rss-search > input {
+  flex: 1; min-width: 0; height: 38px; padding: 0 12px 0 0; border: 0; outline: 0; appearance: none; background: transparent;
+  color: var(--ui-ink); font: inherit; font-size: 14px;
+}
+.rss-search > input::placeholder { color: var(--ui-ink-muted); opacity: 1; }
+.rss-search > input::-webkit-search-cancel-button { display: none; }
+.rss-search > button { display: grid; flex: none; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 11px; background: transparent; color: inherit; cursor: pointer; }
+.rss-search > button:hover { color: var(--ui-ink); }
+.rss-filters { display: flex; flex: none; flex-wrap: wrap; gap: 5px; }
+.rss-filters > button {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 9px; border: 1px solid var(--ui-border-subtle); border-radius: 999px;
+  background: var(--ui-surface-lowest); color: var(--ui-ink-secondary); font-size: 12.5px; font-weight: 600; line-height: 1.2; white-space: nowrap; cursor: pointer;
+  transition: background-color var(--ui-dur-fast), border-color var(--ui-dur-fast), color var(--ui-dur-fast);
+}
+.rss-filters > button:hover { border-color: var(--ui-border-strong); color: var(--ui-ink); }
+.rss-filters > button[aria-pressed='true'] { border-color: var(--ui-accent-soft-border); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+.rss-filters small { font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* A swipeable strip here, a vertical list once the rail has its own column. The padding keeps rings unclipped. */
+.rss-list {
+  display: flex; gap: 8px; min-width: 0; margin-top: -4px; padding: 4px 3px 8px; overflow-x: auto; overscroll-behavior-x: contain;
+  scroll-padding: 4px; scrollbar-width: thin;
+}
+.rss-client {
+  position: relative; display: flex; flex: 0 0 min(216px, 70cqw); flex-direction: column; gap: 6px; min-width: 0; padding: 11px 12px;
+  border: 1px solid var(--ui-border-subtle); border-radius: 14px; background: var(--ui-surface-lowest); color: var(--ui-ink); text-align: left; cursor: pointer;
+  transition: background-color var(--ui-dur-fast), border-color var(--ui-dur-fast), box-shadow var(--ui-dur-base);
+}
+.rss-client:hover { border-color: color-mix(in oklch, var(--rss-tone) 45%, var(--ui-border-subtle)); background: color-mix(in oklch, var(--rss-tone) 4%, var(--ui-surface-lowest)); }
+.rss-client[aria-pressed='true'] {
+  border-color: var(--rss-tone); background: color-mix(in oklch, var(--rss-tone) 9%, var(--ui-surface-lowest));
+  box-shadow: 0 0 0 1px var(--rss-tone), 0 8px 18px -12px var(--ui-shadow-color-deep);
+}
+.rss-client small { color: var(--ui-ink-secondary); font-size: 12.5px; font-variant-numeric: tabular-nums; line-height: 1.45; }
+.rss-client-who { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 28px; font-size: 14px; }
+.rss-client-who > svg { flex: none; color: var(--ui-accent); }
+.rss-client-who > b { min-width: 0; overflow: hidden; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.rss-client-sum { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; min-width: 0; }
+.rss-client-sum > strong { font-size: 18px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.3; overflow-wrap: anywhere; }
+.rss-client-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; margin-top: auto; }
+.rss-client-foot > .rv2-stamp { margin-left: auto; }
+.rss-none { flex: 1 1 200px; padding: 16px 12px; border: 1px dashed var(--ui-border-subtle); border-radius: 14px; color: var(--ui-ink-secondary); font-size: 13px; line-height: 1.55; text-align: center; }
+.rss-ghost { flex: 0 0 min(216px, 70cqw); min-height: 86px; border-radius: 14px; background: var(--ui-surface-high); animation: rss-pulse 1.3s ease-in-out infinite alternate; }
+
+/* ==================== Focused client ==================== */
+.rss-focus {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 14px; border-radius: 16px;
+  border: 1px solid color-mix(in oklch, var(--rss-tone) 26%, var(--ui-surface-lowest)); background: color-mix(in oklch, var(--rss-tone) 5%, var(--ui-surface-lowest));
+}
+.rss-focus-who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; min-width: 0; font-size: 15px; line-height: 1.4; }
+.rss-focus-who > b { min-width: 0; font-weight: 740; overflow-wrap: anywhere; }
+.rss-focus-who > strong { font-size: 17px; font-weight: 750; font-variant-numeric: tabular-nums; }
+.rss-focus > .rv2-portal { background: var(--ui-surface-lowest); }
+.rss-focus > .rv2-portal[data-missing] { background: transparent; }
+/* One line on screen. Selecting it for a manual copy still takes the whole link. */
+.rss-focus > .rv2-portal > code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ==================== Customizer ==================== */
+.rss-tune { border: 1px solid var(--ui-border-hairline); border-radius: 16px; background: var(--ui-surface-lowest); }
+.rss-tune-bar {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 46px; padding: 0 14px; border: 0; border-radius: 15px;
+  background: transparent; color: var(--ui-ink); font-size: 13.5px; text-align: left; cursor: pointer;
+}
+.rss-tune-bar > svg { flex: none; color: var(--ui-ink-muted); transition: transform var(--ui-dur-base) var(--ui-ease-spring); }
+.rss-tune-bar > b { flex: none; font-weight: 680; }
+.rss-tune-bar > span { flex: 1; min-width: 0; overflow: hidden; color: var(--ui-ink-secondary); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.rss-tune-bar > small { flex: none; color: var(--ui-ink-secondary); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.rss-tune-bar[aria-expanded='true'] > svg:last-child { transform: rotate(180deg); }
+.rss-tune-body { display: none; padding: 14px; border-top: 1px solid var(--ui-border-hairline); }
+.rss-tune[data-open] > .rss-tune-body { display: block; animation: rss-drop var(--ui-dur-base) var(--ui-ease-snappy); }
+
+/* ==================== Live preview ==================== */
+.rss-canvas { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--ui-border-hairline); border-radius: 16px; background: var(--ui-surface-base); }
+.rss-canvas-head {
+  display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; padding: 9px 14px;
+  border-bottom: 1px solid var(--ui-border-hairline); background: var(--ui-surface-lowest);
+}
+.rss-canvas-head > h3 { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; line-height: 1.5; }
+.rss-canvas-head > span { color: var(--ui-ink-muted); font-size: 12.5px; line-height: 1.5; }
+.rss-stage { position: relative; flex: 1 1 auto; min-width: 0; min-height: 260px; padding: 16px 12px; overflow: auto; }
+.rss-paper {
+  display: grid; gap: 12px; width: min(440px, 100%); margin: 0 auto; padding: 8px; border: 0; border-radius: 12px; cursor: zoom-in;
+  background: oklch(0.98 0.009 85); box-shadow: 0 10px 28px -14px var(--ui-shadow-color-deep), 0 2px 8px var(--ui-shadow-color); transition: opacity 160ms ease-out;
+}
+.rss-paper[data-zoom='2'] { width: 880px; cursor: zoom-out; }
+.rss-paper > img { display: block; width: 100%; max-width: none; height: auto; border-radius: 8px; user-select: none; -webkit-user-drag: none; }
+/* The delays keep quick updates from flashing. */
+.rss-stage[data-updating] > .rss-paper { opacity: 0.6; transition-delay: 120ms; }
+.rss-updating { position: sticky; top: 0; left: 0; z-index: 1; display: flex; justify-content: center; height: 0; pointer-events: none; animation: rss-fade 160ms 180ms ease-out both; }
+.rss-updating > span {
+  flex: none; height: 30px; padding: 0 13px; border: 1px solid var(--ui-border-subtle); border-radius: 999px; background: var(--ui-surface-lowest);
+  box-shadow: 0 6px 14px -6px var(--ui-shadow-color-deep); color: var(--ui-ink-secondary); font-size: 12.5px; font-weight: 600; line-height: 28px;
+}
+.rss-state, .rss-stage > .rss-compact { max-width: 440px; margin: 0 auto 12px; padding: 10px 14px; border-radius: 12px; font-size: 13px; line-height: 1.55; text-align: center; }
+.rss-state { display: grid; justify-items: center; gap: 12px; max-width: 340px; margin-top: 40px; padding: 22px 20px; border: 1px dashed var(--ui-border-subtle); background: var(--ui-surface-lowest); color: var(--ui-ink-secondary); }
+.rss-state[data-kind='loading'] { animation: rss-pulse 1.3s ease-in-out infinite alternate; }
+.rss-state[data-kind='error'] { border: 1px solid var(--ui-danger-border); background: var(--ui-danger-bg); color: var(--ui-danger-fg); }
+.rss-compact { border: 1px solid var(--ui-warn-border); background: var(--ui-warn-bg); color: var(--ui-warn-fg); }
+
+/* ==================== Export bar ==================== */
+/* Pages with a fixed bottom bar can raise the export bar through --rss-bottom-inset. */
+.rss-foot {
+  position: sticky; bottom: calc(var(--rss-bottom-inset, 0px) + env(safe-area-inset-bottom, 0px) + 8px); z-index: 5;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--ui-border-subtle); border-radius: 16px;
+  background: var(--ui-surface-lowest); box-shadow: 0 10px 26px -12px var(--ui-shadow-color-deep);
+}
+.rss-foot > .rv2-btn { flex: 1 1 auto; min-height: 44px; }
+.rss-meta { flex: 1 0 100%; min-width: 0; color: var(--ui-ink-secondary); font-size: 12.5px; font-variant-numeric: tabular-nums; line-height: 1.4; }
+.rss-notice { flex: 1 0 100%; min-width: 0; color: var(--ui-ink); font-size: 13px; font-weight: 560; line-height: 1.45; }
+
+/* ==================== Wider studios ==================== */
+@container rss (min-width: 640px) {
+  .rss-foot > .rv2-btn { flex: none; min-height: 40px; }
+  .rss-meta { flex: 1 1 150px; }
+  .rss-notice { order: 1; }
+  .rss-stage { padding: 20px; }
+}
+/* Three zones with their own scrolling, so the export bar and options stay in view beside a long image.
+   --rss-chrome is the page height taken up above and below the workspace. */
+@container rss (min-width: 1040px) {
+  .rss-work {
+    display: grid; grid-template: 'rail focus tune' auto 'rail canvas tune' minmax(0, 1fr) 'rail foot tune' auto / 288px minmax(0, 1fr) 304px;
+    gap: 0 16px; height: clamp(600px, calc(100dvh - var(--rss-chrome, 232px)), 1120px);
+  }
+  .rss-rail { grid-area: rail; min-height: 0; }
+  .rss-list { flex: 1; flex-direction: column; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scroll-padding-top: 92px; }
+  .rss-client, .rss-ghost, .rss-none { flex: none; }
+  .rss-client--all { position: sticky; top: 0; z-index: 2; }
+  .rss-focus { grid-area: focus; margin-bottom: 12px; }
+  .rss-tune { grid-area: tune; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+  .rss-tune-bar { display: none; }
+  .rss-tune > .rss-tune-body, .rss-tune[data-open] > .rss-tune-body { display: block; border-top: 0; animation: none; }
+  .rss-canvas { grid-area: canvas; min-height: 0; border-bottom: 0; border-radius: 16px 16px 0 0; }
+  .rss-stage { min-height: 0; overscroll-behavior: contain; }
+  .rss-foot { grid-area: foot; position: static; border-color: var(--ui-border-hairline); border-radius: 0 0 16px 16px; box-shadow: none; }
+}
+
+/* ==================== Touch and motion ==================== */
+.rss-studio[data-mobile] .rss-search > input { font-size: 16px; } /* avoids iOS focus zoom */
+@media (hover: none) {
+  .rss-nav-chevron { display: none; }
+  .rss-filters > button { min-height: 38px; padding: 0 11px; }
+}
+@keyframes rss-pulse { from { opacity: 1; } to { opacity: 0.55; } }
+@keyframes rss-fade { from { opacity: 0; } }
+@keyframes rss-drop { from { opacity: 0; transform: translateY(-5px); } }
+@media (prefers-reduced-motion: reduce) {
+  .rss-nav-trigger, .rss-nav-chevron, .rss-nav-popover, .rss-nav-item, .rss-search, .rss-filters > button, .rss-client, .rss-tune-bar > svg, .rss-paper { transition: none; }
+  .rss-ghost, .rss-state[data-kind='loading'], .rss-updating, .rss-tune[data-open] > .rss-tune-body { animation: none; }
+}

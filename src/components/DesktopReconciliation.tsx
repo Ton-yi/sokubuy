@@ -7,7 +7,7 @@ import {
   type DesktopPurchaseStatusFilter, type DesktopQueueKind,
 } from '../lib/desktop-reconciliation.ts';
 import {
-  DEFAULT_COMPARISON_FILTERS, comparisonCustomerKey, isComparisonFiltersClean, normalizeComparisonKeys,
+  DEFAULT_COMPARISON_FILTERS, comparisonCustomerKey, comparisonScopeLabels, isComparisonFiltersClean, normalizeComparisonKeys,
   type ComparisonFilters,
 } from '../lib/comparison-filters.ts';
 import type { ReconciliationGroupBy } from '../lib/reconciliation-grouped-view.ts';
@@ -23,7 +23,8 @@ import FilterPopoverSelect from './FilterPopoverSelect.tsx';
 import { useDesktopLedgerSelection, useDesktopReconciliation } from './useDesktopReconciliation.ts';
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
 import { ShortageAllocationCard } from './reconciliation/ShortageAllocationCard.tsx';
-import { ClientSummaryFanDeck } from './reconciliation/ClientSummaryFanDeck.tsx';
+import { ClientSummaryStudioPage } from './reconciliation/ClientSummaryStudioPage.tsx';
+import type { ReconciliationViewTab } from './reconciliation/ReconciliationNavMenu.tsx';
 import { ReconciliationLedgerList } from './reconciliation/ReconciliationLedgerList.tsx';
 import { ReconciliationDialogs, type ReconciliationShareTarget } from './reconciliation/ReconciliationDialogs.tsx';
 import { ReconciliationQueueSidebar, ReconciliationTopbar } from './reconciliation/ReconciliationChrome.tsx';
@@ -52,6 +53,9 @@ type Props = {
   isMobile?: boolean;
   /** Bumped by the host when it asks to show one task (「在对照中查看」); the phone layout then opens its detail sheet. */
   focusRequestKey?: number;
+  subTab?: ReconciliationViewTab;
+  onSubTabChange?: (tab: ReconciliationViewTab) => void;
+  onClientCountChange?: (count: number) => void;
   onOpenPortalLinks?: () => void;
 };
 
@@ -74,7 +78,7 @@ function useMobileLayout(forced: boolean | undefined) {
 }
 
 export default function DesktopReconciliation({ scope, days, tasks, assignmentEnabled = true, memberNames = noMembers, day, halls, selectedTaskId, onDayChange, onHallsChange,
-  onSelectTask, onOpenTask, revision, onRevision, active = true, refreshKey, isMobile, focusRequestKey, onOpenPortalLinks }: Props) {
+  onSelectTask, onOpenTask, revision, onRevision, active = true, refreshKey, isMobile, focusRequestKey, subTab = 'ledger', onSubTabChange, onClientCountChange, onOpenPortalLinks }: Props) {
   const { locale, t } = useTasksMessages();
   const { client, teamId, eventId, userId } = scope;
   const mobile = useMobileLayout(isMobile);
@@ -93,7 +97,6 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
   useEffect(() => { setAssignees([]); }, [eventId, assignmentEnabled]);
   const [groupBy, setGroupBy] = useState<ReconciliationGroupBy>('booth');
   const [shareTarget, setShareTarget] = useState<ReconciliationShareTarget | null>(null);
-  const [deckSelectedKey, setDeckSelectedKey] = useState<string | null>(null);
   const { theme } = useAppearance();
   const detailRef = useRef<HTMLElement>(null);
   const priorActive = useRef(false);
@@ -129,6 +132,7 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
     onAllocationSaved: () => { reload(); return onRevision?.(); },
   });
   const clientCardByKey = useMemo(() => new Map(v2.clientDeck.map(card => [card.customerKey, card])), [v2.clientDeck]);
+  useEffect(() => { onClientCountChange?.(report ? v2.clientDeck.length : 0); }, [onClientCountChange, report, v2.clientDeck.length]);
 
   const { current, previous, next, position, chooseLine, stepPrevious, stepNext, resetIndex } =
     useDesktopLedgerSelection({ rows: orderedRows, selectedTaskId, onSelectTask });
@@ -159,7 +163,6 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
     : undefined;
   const settlementBadgeFrozen = Boolean(selectedDayInfo?.latestVersion || report?.legacyFinalized || (report && report.days.length > 0 && settledDayCount === report.days.length));
   const filtersDirty = !isComparisonFiltersClean(filters) || selectedHalls.length > 0 || (assignmentEnabled && assignees.length > 0);
-  const filteredCustomerKey = selectedCustomers.length === 1 ? selectedCustomers[0] : null;
 
   useEffect(() => {
     if (active && !priorActive.current) pendingJump.current = selectedTaskId;
@@ -188,13 +191,6 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
   function choosePurchaseStatus(value: DesktopPurchaseStatusFilter) { resetIndex(); setPurchaseStatus(value); }
   function chooseGroupBy(value: ReconciliationGroupBy) { resetIndex(); setGroupBy(value); }
   function resetFilters() { resetIndex(); setFilters(DEFAULT_COMPARISON_FILTERS); setAssignees([]); if (selectedHalls.length > 0) onHallsChange([]); }
-  function toggleFilterCustomer(customerKey: string) {
-    resetIndex();
-    setFilters(prev => {
-      const keys = normalizeComparisonKeys(prev.customer);
-      return { ...prev, customer: keys.length === 1 && keys[0] === customerKey ? [] : [customerKey] };
-    });
-  }
 
   const rowFeedback = feedback?.taskId && feedback.taskId === current?.taskId ? (feedback.error ? { error: feedback.text } : { notice: feedback.text }) : undefined;
   const settlementFeedback = settlementOpen && selectedDay !== undefined && settleScope && !feedback?.taskId ? feedback : undefined;
@@ -229,12 +225,6 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
       errorByReceiptId={v2.allocErrors} disabled={busy || loading} onStep={v2.onAllocationStep}
       onSaveReceipt={receipt => void v2.onSaveReceipt(receipt)} onOpenModal={() => setAllocationOpen(true)} />
   ) : null;
-  const clientDeckNode = Boolean(report) && v2.clientDeck.length > 0 ? (
-    <ClientSummaryFanDeck cards={v2.clientDeck} selectedKey={deckSelectedKey} filteredCustomerKey={filteredCustomerKey}
-      disabled={loading} onSelectKey={setDeckSelectedKey}
-      onOpenShareCustomizer={customerKey => setShareTarget({ kind: 'customer', key: customerKey, source: 'deck' })}
-      onToggleFilterCustomer={toggleFilterCustomer} onOpenPortalLinks={onOpenPortalLinks} />
-  ) : null;
 
   const lineDetail = (line: ReconciliationLine, onLeave?: () => void) => <DesktopLedgerLineDetail
     key={`${line.requestId}:${currentFormal?.version?.id ?? 'draft'}`}
@@ -264,6 +254,37 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
     kind={isDeckShare ? 'all' : kind} categoryLabel={categoryLabel}
     assignmentEnabled={assignmentEnabled} assignees={isDeckShare ? [] : assignees} memberOptions={memberOptions} />;
 
+  const summaryView = subTab === 'summary' ? (() => {
+    const studioScopeControls = (showDayFilter || showHallFilter) ? <>
+      {showDayFilter && <FilterPopoverSelect variant="chip" icon="calendar" scene={mobile ? 'expressive' : 'crisp'}
+        searchable={calendar.length >= 6} allValue={all} allLabel={t('recAllEventDays')}
+        ariaLabelPrefix={t('recDayFilterAria')} searchPlaceholder={t('recDaySearchPlaceholder')} searchAriaLabel={t('recDaySearchLabel')}
+        listboxLabel={t('recDayListLabel')} emptySearchText={t('recDayEmpty')}
+        value={selectedDay === undefined ? all : selectedDay ?? undated} options={dayOptions}
+        onChange={value => openDay(value === all ? undefined : value === undated ? null : value)} />}
+      {showHallFilter && <FilterPopoverSelect multiple variant="chip" icon="building" scene={mobile ? 'expressive' : 'crisp'}
+        ariaLabelPrefix={t('tmFiltHallAria')} searchPlaceholder={t('tmFiltHallSearchPlaceholder')} searchAriaLabel={t('tmFiltHallSearchLabel')}
+        listboxLabel={t('tmFiltHallListLabel')} emptySearchText={t('tmFiltHallEmpty')} allLabel={t('tmFiltAllHalls')}
+        values={selectedHalls} groups={hallFilterGroups} totalCount={dayScopedLines.length}
+        onChange={nextHalls => { resetIndex(); onHallsChange(nextHalls); }} />}
+    </> : undefined;
+    return <section className={mobile ? 'mobile-recon-page' : 'desktop-ledger'} aria-label={t('tmHeadingReconcile')}>
+      {error && <div className="task-management-inline-error desktop-ledger-feedback" role="alert">
+        <span>{error}</span>
+        <Button variant="ghost" size="sm" scene={mobile ? 'expressive' : 'crisp'} onClick={() => void reload()}>{t('commonRetry')}</Button>
+      </div>}
+      <ClientSummaryStudioPage scope={scope} eventName={report?.eventName ?? t('recPurchaseReconcileTitle')}
+        dayLabel={selectedDay === undefined ? t('recAllEventDays') : dayLabelFor(selectedDay)} theme={theme}
+        loaded={Boolean(report)} loading={loading} isMobile={mobile} cards={v2.clientDeck}
+        baseScopedLines={baseScoped} tasks={tasks} lineKind={lineKind}
+        baseScopeChips={comparisonScopeLabels({ customer: 'all', hall: selectedHalls, diff: 'all' })}
+        scopeControls={studioScopeControls} onBackToLedger={() => onSubTabChange?.('ledger')}
+        onOpenPortalLinks={onOpenPortalLinks} />
+    </section>;
+  })() : null;
+
+  if (mobile && summaryView) return summaryView;
+
   if (mobile) {
     const confirmError = confirmFailed && feedback?.error && feedback.taskId === confirmFailed.taskId
       ? { requestId: confirmFailed.requestId, text: feedback.text } : undefined;
@@ -289,9 +310,9 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
         countLabel={countLabel} metrics={{ unrecorded: overviewStats.unrecordedCount, pendingPrice: overviewStats.pendingPriceCount, diff: overviewStats.diffCount }}
         settlementBadge={settlementBadge} settlementBadgeFrozen={settlementBadgeFrozen} onOpenSettlement={() => setSettlementOpen(true)}
         canShare={Boolean(report) && orderedRows.length > 0} onShareVisible={() => setShareTarget({ kind: 'visible' })}
-        onOpenPortalLinks={onOpenPortalLinks} pendingAllocationCount={pendingAllocationCount}
+        pendingAllocationCount={pendingAllocationCount}
         onOpenAllocation={allocationAvailable ? () => setAllocationOpen(true) : undefined}
-        pinnedAllocation={pinnedAllocation} clientDeck={clientDeckNode} clientCardByKey={clientCardByKey}
+        pinnedAllocation={pinnedAllocation} clientCardByKey={clientCardByKey}
         query={query} onQueryChange={value => { resetIndex(); setQuery(value); }}
         commentSearchLoading={commentSearch.loading} commentSearchError={Boolean(commentSearch.error)} onRetryCommentSearch={commentSearch.retry}
         kind={kind} queueCounts={queueCounts} onQueue={chooseQueue} groupBy={groupBy} onGroupBy={chooseGroupBy}
@@ -319,9 +340,14 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
     </section>;
   }
 
-  return <section className="desktop-ledger" aria-label={t('recDesktopRegionAria')}>
-    <ReconciliationTopbar loaded={Boolean(report)} kpiSlots={v2.kpiSlots} kpiOptions={v2.kpiOptions}
-      isKpiCustomized={v2.isKpiCustomized} onSelectKpiSlot={v2.onSelectKpiSlot} onResetKpiSlots={v2.onResetKpiSlots}
+  return <>
+    {summaryView}
+    <div hidden={Boolean(summaryView)} inert={Boolean(summaryView)}>
+      <section className="desktop-ledger" aria-label={t('recDesktopRegionAria')}>
+    <ReconciliationTopbar loaded={Boolean(report)} kpiSlots={v2.kpiSlots} kpiCollapsed={v2.kpiCollapsed} kpiOptions={v2.kpiOptions}
+      isKpiCustomized={v2.isKpiCustomized} onSelectKpiSlot={v2.onSelectKpiSlot} onReorderKpiSlots={v2.onReorderKpiSlots}
+      onRemoveKpiSlot={v2.onRemoveKpiSlot} onAddKpiSlot={v2.onAddKpiSlot} onCollapsedKpiChange={v2.onCollapsedKpiChange}
+      onResetKpiSlots={v2.onResetKpiSlots}
       showDayFilter={showDayFilter} dayValue={selectedDay === undefined ? all : selectedDay ?? undated} dayOptions={dayOptions}
       daySearchable={calendar.length >= 6} onDayChange={value => openDay(value === all ? undefined : value === undated ? null : value)}
       showHallFilter={showHallFilter} selectedHalls={selectedHalls} dayScopedCount={dayScopedLines.length}
@@ -341,7 +367,6 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
       role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
 
     {pinnedAllocation}
-    {clientDeckNode}
     {dialogs}
 
     <div className="desktop-ledger-grid">
@@ -361,5 +386,7 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
           : <div className="desktop-ledger-detail-empty"><h2>{t('recDetailHeading')}</h2><p className="desktop-ledger-empty">{t('recDetailEmptyPrompt')}</p></div>}
       </aside>
     </div>
-  </section>;
+  </section>
+    </div>
+  </>;
 }

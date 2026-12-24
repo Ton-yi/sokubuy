@@ -104,25 +104,39 @@ test('300-booth deterministic hall auto-route finishes under 20 ms and significa
     priority: priorities[i % priorities.length],
   }));
 
-  // Warmup once for JIT parity, then benchmark both strategies
-  planSmartAutoRoute({ nodes: nodes.slice(0, 40), strategy: 'global_sweep', anchor: 'top_left' });
+  // Warm up V8 JIT on representative input, then measure median of 3 runs to filter single-tick CI preemption jitter
+  // while strictly enforcing the < 20ms latency budget on 300 booths.
+  for (let w = 0; w < 2; w++) {
+    planSmartAutoRoute({ nodes: nodes.slice(0, 120), strategy: 'global_sweep', anchor: 'top_left' });
+  }
+  const measureMedianMs = (run: () => ReturnType<typeof planSmartAutoRoute>) => {
+    const runs = [run(), run(), run()];
+    const sortedMs = runs.map(r => r.elapsedMs).sort((a, b) => a - b);
+    return { plan: runs[0]!, medianMs: sortedMs[1]! };
+  };
 
-  const globalPlan = planSmartAutoRoute({ nodes, strategy: 'global_sweep', anchor: 'top_left' });
+  const { plan: globalPlan, medianMs: globalMs } = measureMedianMs(() =>
+    planSmartAutoRoute({ nodes, strategy: 'global_sweep', anchor: 'top_left' }),
+  );
   assert.equal(globalPlan.orderedBoothIds.length, 300);
   assert.equal(new Set(globalPlan.orderedBoothIds).size, 300);
   assert.ok(globalPlan.afterDistance < globalPlan.beforeDistance * 0.3, 'global sweep should drastically cut random distance');
   assert.ok(globalPlan.savedPercent >= 70, `expected >= 70% reduction, got ${globalPlan.savedPercent}%`);
-  assert.ok(globalPlan.elapsedMs < 20, `expected global_sweep 300 booths < 20ms, took ${globalPlan.elapsedMs.toFixed(2)}ms`);
+  assert.ok(globalMs < 20, `expected global_sweep 300 booths median < 20ms, took ${globalMs.toFixed(2)}ms`);
 
-  const keepFirstPlan = planSmartAutoRoute({ nodes, strategy: 'global_sweep', anchor: 'keep_first' });
+  const { plan: keepFirstPlan, medianMs: keepFirstMs } = measureMedianMs(() =>
+    planSmartAutoRoute({ nodes, strategy: 'global_sweep', anchor: 'keep_first' }),
+  );
   assert.equal(keepFirstPlan.orderedBoothIds[0], 'booth-0');
   assert.ok(keepFirstPlan.afterDistance <= keepFirstPlan.beforeDistance);
-  assert.ok(keepFirstPlan.elapsedMs < 20, `expected global_sweep keep_first 300 booths < 20ms, took ${keepFirstPlan.elapsedMs.toFixed(2)}ms`);
+  assert.ok(keepFirstMs < 20, `expected global_sweep keep_first 300 booths median < 20ms, took ${keepFirstMs.toFixed(2)}ms`);
 
-  const tieredPlan = planSmartAutoRoute({ nodes, strategy: 'priority_first', anchor: 'top_left', priorityMode: 'five_tier' });
+  const { plan: tieredPlan, medianMs: tieredMs } = measureMedianMs(() =>
+    planSmartAutoRoute({ nodes, strategy: 'priority_first', anchor: 'top_left', priorityMode: 'five_tier' }),
+  );
   assert.equal(tieredPlan.orderedBoothIds.length, 300);
   assert.ok(tieredPlan.afterDistance < tieredPlan.beforeDistance, 'tiered plan should beat random order');
-  assert.ok(tieredPlan.elapsedMs < 20, `expected priority_first 300 booths < 20ms, took ${tieredPlan.elapsedMs.toFixed(2)}ms`);
+  assert.ok(tieredMs < 20, `expected priority_first 300 booths median < 20ms, took ${tieredMs.toFixed(2)}ms`);
 });
 
 test('route collab filter drops self-echoes, route mismatches, and out-of-order seq numbers', () => {

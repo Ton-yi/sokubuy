@@ -45,6 +45,12 @@ export interface EventCommandOverviewProps {
   onOpenField: (opts?: { mapId?: string | null; taskId?: string | null }) => void;
 }
 
+/**
+ * The War Room is hidden until its detailed design is settled, so everyone gets the daily overview.
+ * `WarRoomPanel` stays wired below, and a saved view choice is left as is. Set to `true` to bring the switcher back.
+ */
+const SHOW_WAR_ROOM_ENTRY = false;
+
 const CLOCK_TICK_MS = 5_000;
 
 /** Venue time (JST), wherever the viewer is. */
@@ -97,7 +103,8 @@ function CommandOverview({
   const [savedMode, setSavedMode] = useState<CommandTowerViewMode>(() => readCommandTowerViewMode(userId, eventId, true));
   const [acknowledgedIds, setAcknowledgedIds] = useState<ReadonlySet<string>>(() => readAcknowledgedAlertIds(userId, eventId));
 
-  const mode: CommandTowerViewMode = canManageEvent ? savedMode : 'overview';
+  const canSwitchView = SHOW_WAR_ROOM_ENTRY && canManageEvent;
+  const mode: CommandTowerViewMode = canSwitchView ? savedMode : 'overview';
   const busy = data.loading || data.refreshing;
   const mapsCount = selectedDay === null ? maps.length : maps.filter(map => (map.event_day ?? null) === selectedDay).length;
 
@@ -116,20 +123,24 @@ function CommandOverview({
   return (
     <section className="ct-root" aria-label={t('regionLabel')}>
       <div className="ct-bar">
-        {canManageEvent ? (
+        {canSwitchView ? (
           <div className="ct-seg" role="group" aria-label={t('viewLabel')}>
             <button type="button" aria-pressed={mode === 'overview'} onClick={() => switchMode('overview')}>{t('modeOverview')}</button>
             <button type="button" aria-pressed={mode === 'tower'} onClick={() => switchMode('tower')}>{t('modeTower')}</button>
           </div>
         ) : null}
         <div className="ct-status">
-          <i className="ct-dot" data-live={view.error ? undefined : ''} aria-hidden="true" />
-          <LiveClock />
-          {mode === 'tower' && selectedDay && dayNumber > 0 ? <span className="ct-mono">{t('dayN', { n: dayNumber })}</span> : null}
-          {view.clock ? <span className="ct-mono">{t('updatedAt', { clock: view.clock })}</span> : null}
-          <button type="button" className="ct-btn ct-btn--sm ct-btn--ghost ct-refresh" aria-busy={busy} title={busy ? t('refreshing') : undefined} onClick={refresh}>
-            <RefreshCw size={15} aria-hidden="true" />{t('refresh')}
-          </button>
+          <span className="ct-live">
+            <i className="ct-dot" data-live={view.error ? undefined : ''} aria-hidden="true" />
+            <LiveClock />
+            {mode === 'tower' && selectedDay && dayNumber > 0 ? <span className="ct-mono">{t('dayN', { n: dayNumber })}</span> : null}
+          </span>
+          <span className="ct-sync">
+            {view.clock ? <span className="ct-mono">{t('updatedAt', { clock: view.clock })}</span> : null}
+            <button type="button" className="ct-btn ct-btn--sm ct-btn--ghost ct-refresh" aria-busy={busy} title={busy ? t('refreshing') : undefined} onClick={refresh}>
+              <RefreshCw size={15} aria-hidden="true" />{t('refresh')}
+            </button>
+          </span>
         </div>
       </div>
 

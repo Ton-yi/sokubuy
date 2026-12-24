@@ -204,6 +204,157 @@ export function cycleCustomKpiSlot<S extends CustomKpiSurface>(
   return normalized as S extends 'reconciliation' ? ReconciliationV2KpiKey[] : TasksV2KpiKey[];
 }
 
+export type KpiKeyForSurface<S extends CustomKpiSurface> =
+  S extends 'reconciliation' ? ReconciliationV2KpiKey : TasksV2KpiKey;
+
+export interface KpiPanelPrefs<S extends CustomKpiSurface = CustomKpiSurface> {
+  /** Active visible KPI keys in display order (0..4 unique valid keys). */
+  slots: KpiKeyForSurface<S>[];
+  /** True when the user quietly collapsed the entire KPI strip. */
+  collapsed: boolean;
+}
+
+export function kpiPanelPrefsStorageKey(userId: string, surface: CustomKpiSurface): string {
+  const safeUser = userId.trim() || 'anon';
+  return `sokubuy.kpi-panel.v2:${safeUser}:${surface}`;
+}
+
+export function defaultKpiPanelPrefs<S extends CustomKpiSurface>(surface: S): KpiPanelPrefs<S> {
+  return {
+    slots: [...defaultSlotsFor(surface)] as KpiKeyForSurface<S>[],
+    collapsed: false,
+  };
+}
+
+export function normalizeKpiPanelPrefs<S extends CustomKpiSurface>(
+  candidate: unknown,
+  surface: S,
+): KpiPanelPrefs<S> {
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+    return defaultKpiPanelPrefs(surface);
+  }
+  const obj = candidate as { slots?: unknown; collapsed?: unknown };
+  const allowed = new Set(allowedKeysFor(surface));
+  const rawSlots = Array.isArray(obj.slots) ? obj.slots : null;
+  if (!rawSlots) {
+    return {
+      slots: [...defaultSlotsFor(surface)] as KpiKeyForSurface<S>[],
+      collapsed: obj.collapsed === true,
+    };
+  }
+  const slots: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawSlots) {
+    if (typeof item === 'string' && allowed.has(item) && !seen.has(item)) {
+      slots.push(item);
+      seen.add(item);
+      if (slots.length >= 4) break;
+    }
+  }
+  return {
+    slots: slots as KpiKeyForSurface<S>[],
+    collapsed: obj.collapsed === true,
+  };
+}
+
+export function readKpiPanelPrefs<S extends CustomKpiSurface>(
+  storage: StorageLike | null | undefined,
+  userId: string,
+  surface: S,
+): KpiPanelPrefs<S> {
+  if (!storage) return defaultKpiPanelPrefs(surface);
+  try {
+    const rawV2 = storage.getItem(kpiPanelPrefsStorageKey(userId, surface));
+    if (rawV2) return normalizeKpiPanelPrefs(JSON.parse(rawV2), surface);
+    // Seamlessly inherit legacy 4-slot preferences if present.
+    const rawV1 = storage.getItem(kpiSlotsStorageKey(userId, surface));
+    if (rawV1) {
+      return {
+        slots: normalizeCustomKpiSlots(JSON.parse(rawV1), surface) as KpiKeyForSurface<S>[],
+        collapsed: false,
+      };
+    }
+  } catch {
+    // Corrupt JSON falls back cleanly.
+  }
+  return defaultKpiPanelPrefs(surface);
+}
+
+export function writeKpiPanelPrefs<S extends CustomKpiSurface>(
+  storage: StorageLike | null | undefined,
+  userId: string,
+  surface: S,
+  prefs: KpiPanelPrefs<S>,
+): boolean {
+  if (!storage) return false;
+  try {
+    const normalized = normalizeKpiPanelPrefs(prefs, surface);
+    storage.setItem(kpiPanelPrefsStorageKey(userId, surface), JSON.stringify(normalized));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function replaceKpiSlotInList<S extends CustomKpiSurface>(
+  current: readonly string[],
+  slotIndex: number,
+  nextKey: string,
+  surface: S,
+): KpiKeyForSurface<S>[] {
+  const allowed = new Set(allowedKeysFor(surface));
+  const clean = current.filter((key, idx) => allowed.has(key) && current.indexOf(key) === idx).slice(0, 4);
+  if (slotIndex < 0 || slotIndex >= clean.length || !allowed.has(nextKey)) {
+    return clean as KpiKeyForSurface<S>[];
+  }
+  const existingIdx = clean.indexOf(nextKey);
+  if (existingIdx === slotIndex) return clean as KpiKeyForSurface<S>[];
+  const next = [...clean];
+  if (existingIdx >= 0) {
+    next[existingIdx] = next[slotIndex]!;
+  }
+  next[slotIndex] = nextKey;
+  return next as KpiKeyForSurface<S>[];
+}
+
+export function reorderKpiSlots<T extends string>(slots: readonly T[], fromIndex: number, toIndex: number): T[] {
+  if (fromIndex < 0 || toIndex < 0 || fromIndex >= slots.length || toIndex >= slots.length || fromIndex === toIndex) {
+    return [...slots];
+  }
+  const next = [...slots];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved!);
+  return next;
+}
+
+export function removeKpiSlot<T extends string>(slots: readonly T[], key: string): T[] {
+  return slots.filter(item => item !== key);
+}
+
+export function addKpiSlot<S extends CustomKpiSurface>(
+  slots: readonly string[],
+  key: string,
+  surface: S,
+  maxSlots = 4,
+): KpiKeyForSurface<S>[] {
+  const allowed = new Set(allowedKeysFor(surface));
+  const clean = slots.filter((item, idx) => allowed.has(item) && slots.indexOf(item) === idx).slice(0, maxSlots);
+  if (!allowed.has(key) || clean.includes(key) || clean.length >= maxSlots) {
+    return clean as KpiKeyForSurface<S>[];
+  }
+  return [...clean, key] as KpiKeyForSurface<S>[];
+}
+
+export function isKpiPanelPrefsCustomized<S extends CustomKpiSurface>(
+  prefs: KpiPanelPrefs<S>,
+  surface: S,
+): boolean {
+  if (prefs.collapsed) return true;
+  const defaults = defaultSlotsFor(surface);
+  if (prefs.slots.length !== defaults.length) return true;
+  return prefs.slots.some((key, idx) => key !== defaults[idx]);
+}
+
 /* ==================== 2. Shortage Allocation Stepper Bounds ==================== */
 
 export interface AllocationRequestInput {

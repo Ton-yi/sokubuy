@@ -18,11 +18,15 @@ import { ledgerMoney } from '../../lib/field-reconciliation.ts';
 import { resolveTaskManagementViewport, type ReviewFilter } from '../../lib/task-management-adaptive.ts';
 import { TaskManagementMobileSummary } from '../TaskManagementMobileShell.tsx';
 import {
-  DEFAULT_TASKS_V2_KPI_SLOTS,
-  readCustomKpiSlots,
-  setCustomKpiSlot,
-  writeCustomKpiSlots,
-  type TasksV2KpiKey,
+  addKpiSlot,
+  defaultKpiPanelPrefs,
+  isKpiPanelPrefsCustomized,
+  readKpiPanelPrefs,
+  removeKpiSlot,
+  reorderKpiSlots,
+  replaceKpiSlotInList,
+  writeKpiPanelPrefs,
+  type KpiPanelPrefs,
 } from '../../lib/reconciliation-workbench-v2.ts';
 import { ReconciliationKpiStrip, type CustomKpiOption } from '../reconciliation/ReconciliationKpiStrip.tsx';
 import { useReconciliationV2Copy } from '../reconciliation/reconciliation-v2-i18n.ts';
@@ -261,12 +265,20 @@ export function TaskReviewSummary({
   const { t } = useTasksMessages();
   const { r } = useReconciliationV2Copy();
   const accountKey = userId ?? 'anon';
-  const [kpiSlots, setKpiSlots] = useState<TasksV2KpiKey[]>(() =>
-    readCustomKpiSlots(getLocalStorage(), accountKey, 'tasks'),
+  const [kpiPrefs, setKpiPrefs] = useState<KpiPanelPrefs<'tasks'>>(() =>
+    readKpiPanelPrefs(getLocalStorage(), accountKey, 'tasks'),
   );
   useEffect(() => {
-    setKpiSlots(readCustomKpiSlots(getLocalStorage(), accountKey, 'tasks'));
+    setKpiPrefs(readKpiPanelPrefs(getLocalStorage(), accountKey, 'tasks'));
   }, [accountKey]);
+
+  const updateKpiPrefs = (updater: (prev: KpiPanelPrefs<'tasks'>) => KpiPanelPrefs<'tasks'>) => {
+    setKpiPrefs(prev => {
+      const next = updater(prev);
+      writeKpiPanelPrefs(getLocalStorage(), accountKey, 'tasks', next);
+      return next;
+    });
+  };
 
   const includeAssignOrReview = Boolean(review || assignmentEnabled);
   const kpiOptions: CustomKpiOption[] = [
@@ -338,22 +350,41 @@ export function TaskReviewSummary({
     },
   ];
   const substitute = (['unrecorded_count', 'customer_count', 'shortage_count', 'total_copies'] as const)
-    .find(key => !kpiSlots.includes(key)) ?? 'unrecorded_count';
+    .find(key => !kpiPrefs.slots.includes(key)) ?? 'unrecorded_count';
   const effectiveSlots = includeAssignOrReview
-    ? kpiSlots
-    : kpiSlots.map(key => (key === 'assign_or_review' ? substitute : key));
-  const isKpiCustomized = kpiSlots.some((key, index) => key !== DEFAULT_TASKS_V2_KPI_SLOTS[index]);
+    ? kpiPrefs.slots
+    : kpiPrefs.slots.map(key => (key === 'assign_or_review' ? substitute : key));
+  const isKpiCustomized = isKpiPanelPrefsCustomized(kpiPrefs, 'tasks');
   const handleSelectKpi = (slotIndex: number, metricKey: string) => {
-    setKpiSlots(prev => {
-      const next = setCustomKpiSlot(prev, slotIndex, metricKey, 'tasks');
-      writeCustomKpiSlots(getLocalStorage(), accountKey, 'tasks', next);
-      return next;
-    });
+    updateKpiPrefs(prev => ({
+      ...prev,
+      slots: replaceKpiSlotInList(includeAssignOrReview ? prev.slots : effectiveSlots, slotIndex, metricKey, 'tasks'),
+    }));
+  };
+  const handleReorderKpi = (fromIndex: number, toIndex: number) => {
+    updateKpiPrefs(prev => ({
+      ...prev,
+      slots: reorderKpiSlots(includeAssignOrReview ? prev.slots : effectiveSlots, fromIndex, toIndex),
+    }));
+  };
+  const handleRemoveKpi = (metricKey: string) => {
+    updateKpiPrefs(prev => ({
+      ...prev,
+      slots: removeKpiSlot(includeAssignOrReview ? prev.slots : effectiveSlots, metricKey),
+    }));
+  };
+  const handleAddKpi = (metricKey: string) => {
+    updateKpiPrefs(prev => ({
+      ...prev,
+      collapsed: false,
+      slots: addKpiSlot(includeAssignOrReview ? prev.slots : effectiveSlots, metricKey, 'tasks'),
+    }));
+  };
+  const handleCollapsedKpi = (collapsed: boolean) => {
+    updateKpiPrefs(prev => ({ ...prev, collapsed }));
   };
   const handleResetKpi = () => {
-    const defaults = [...DEFAULT_TASKS_V2_KPI_SLOTS];
-    setKpiSlots(defaults);
-    writeCustomKpiSlots(getLocalStorage(), accountKey, 'tasks', defaults);
+    updateKpiPrefs(() => defaultKpiPanelPrefs('tasks'));
   };
 
   return <>
@@ -364,7 +395,12 @@ export function TaskReviewSummary({
         activeKeys={effectiveSlots}
         options={kpiOptions}
         isCustomized={isKpiCustomized}
+        collapsed={kpiPrefs.collapsed}
         onSelectMetric={handleSelectKpi}
+        onReorderMetrics={handleReorderKpi}
+        onRemoveMetric={handleRemoveKpi}
+        onAddMetric={handleAddKpi}
+        onCollapsedChange={handleCollapsedKpi}
         onReset={handleResetKpi}
       />}
 

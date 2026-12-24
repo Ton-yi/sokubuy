@@ -67,6 +67,7 @@ import TaskGalleryView from './task-management/TaskGalleryView.tsx';
 import TaskBatchBar from './task-management/TaskBatchBar.tsx';
 import { useTaskInspectorPane } from './task-management/useTaskInspectorPane.ts';
 import { TASK_INSPECTOR_ID, TaskInspectorResizeHandle, TaskInspectorToggleButton, TaskInspectorTopBar } from './task-management/TaskInspectorChrome.tsx';
+import { ReconciliationNavMenu, type ReconciliationViewTab } from './reconciliation/ReconciliationNavMenu.tsx';
 import './field-page.css';
 import './task-management.css';
 import './task-management-mobile.css';
@@ -144,6 +145,8 @@ function ManagementWorkspace({
   const page = internalPage;
   const [reconciliationOpened, setReconciliationOpened] = useState(() => (controlledPage ?? 'tasks') === 'reconciliation');
   const [reconciliationFocusKey, setReconciliationFocusKey] = useState(0);
+  const [reconciliationTab, setReconciliationTab] = useState<ReconciliationViewTab>('ledger');
+  const [reconciliationClientCount, setReconciliationClientCount] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [listViewMode, setListViewMode] = useState<TaskManagementListViewMode>(() => readTaskListViewMode(getLocalStorage()));
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
@@ -608,8 +611,13 @@ function ManagementWorkspace({
     });
   }
 
+  function requestReconciliationTab(next: ReconciliationViewTab) {
+    if (page === 'reconciliation') { setReconciliationTab(next); return; }
+    guardSwitch(getSubPageLabel('reconciliation', locale), false, () => { setReconciliationTab(next); openReconciliation(); });
+  }
+
   function requestReconciliation(taskId: string) {
-    guardSwitch(getSubPageLabel('reconciliation', locale), false, () => openReconciliation(taskId));
+    guardSwitch(getSubPageLabel('reconciliation', locale), false, () => { setReconciliationTab('ledger'); openReconciliation(taskId); });
   }
 
   function requestOpenPortalLinks() {
@@ -872,7 +880,7 @@ function ManagementWorkspace({
             scene={viewport.scene}
           >
             <SegmentedControlItem value="tasks">{t('tmTabManage')}</SegmentedControlItem>
-            {authorized && <SegmentedControlItem value="reconciliation">{t('tmTabReconcile')}</SegmentedControlItem>}
+            {authorized && <ReconciliationNavMenu active={page === 'reconciliation'} subTab={reconciliationTab} clientCount={reconciliationClientCount} isMobile={isMobile} onSelect={requestReconciliationTab} />}
             <SegmentedControlItem value="log">{t('tmTabActivity')}</SegmentedControlItem>
           </SegmentedControl>
           <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-refresh"
@@ -916,7 +924,7 @@ function ManagementWorkspace({
             <Plus size={15} aria-hidden="true" />{t('tmAddTask')}
           </Button>}
         </div>}
-        {((page === 'reconciliation' && !isMobile) || (isMobile && page === 'log')) && authorized && onOpenPortalLinks && <div className="task-management-heading-actions">
+        {isMobile && page === 'log' && authorized && onOpenPortalLinks && <div className="task-management-heading-actions">
           <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-portal-btn" aria-label={t('tmCustomerShare')} title={t('tmCustomerShare')} onClick={requestOpenPortalLinks}>
             <Link2 size={15} aria-hidden="true" /><span>{t('tmCustomerShare')}</span>
           </Button>
@@ -938,6 +946,7 @@ function ManagementWorkspace({
             selectedTaskId={activeId ?? null} onSelectTask={id => setActiveId(id ?? undefined)}
             onOpenTask={openTaskFromReconciliation} revision={data.snapshot.revision} onRevision={coordinator.refreshTasks}
             isMobile={isMobile} focusRequestKey={reconciliationFocusKey}
+            subTab={reconciliationTab} onSubTabChange={setReconciliationTab} onClientCountChange={setReconciliationClientCount}
             onOpenPortalLinks={onOpenPortalLinks ? requestOpenPortalLinks : undefined} />
         </Suspense>
       </RouteErrorBoundary>

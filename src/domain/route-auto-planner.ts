@@ -171,25 +171,61 @@ export function improveOpenPathTwoOpt(
   ys: Float64Array,
   maxPasses = MAX_TWO_OPT_PASSES,
 ): number[] {
-  const path = [...initialPath];
-  const n = path.length;
-  if (n <= 2) return path;
+  const n = initialPath.length;
+  if (n <= 2) return [...initialPath];
+
+  const path = new Int32Array(n);
+  for (let i = 0; i < n; i++) path[i] = initialPath[i]!;
+
+  // Cache consecutive segment lengths so the O(n^2) inner scan avoids redundant Math.sqrt calls.
+  const edgeLen = new Float64Array(n);
+  for (let i = 0; i < n - 1; i++) {
+    const a = path[i]!;
+    const b = path[i + 1]!;
+    const dx = xs[b]! - xs[a]!;
+    const dy = ys[b]! - ys[a]!;
+    edgeLen[i] = Math.sqrt(dx * dx + dy * dy);
+  }
 
   for (let pass = 0; pass < maxPasses; pass++) {
     let improved = false;
     // Keep index 0 fixed (anchor / tier entry point).
     for (let i = 1; i < n - 1; i++) {
       const prev = path[i - 1]!;
+      const px = xs[prev]!;
+      const py = ys[prev]!;
       let curI = path[i]!;
-      let distPrevI = dist(prev, curI, xs, ys);
+      let ix = xs[curI]!;
+      let iy = ys[curI]!;
+      let distPrevI = edgeLen[i - 1]!;
+
       for (let k = i + 1; k < n; k++) {
-        const curK = path[k]!;
         const hasNext = k + 1 < n;
-        const next = hasNext ? path[k + 1]! : -1;
-        const removed = distPrevI + (hasNext ? dist(curK, next, xs, ys) : 0);
-        const added = dist(prev, curK, xs, ys) + (hasNext ? dist(curI, next, xs, ys) : 0);
-        if (added + EPSILON < removed) {
-          // Reverse path[i..k] in place.
+        const removed = distPrevI + (hasNext ? edgeLen[k]! : 0);
+        const curK = path[k]!;
+        const dx1 = xs[curK]! - px;
+        if (dx1 >= removed || dx1 <= -removed) continue;
+        const dy1 = ys[curK]! - py;
+        if (dy1 >= removed || dy1 <= -removed) continue;
+        const d1sq = dx1 * dx1 + dy1 * dy1;
+        if (d1sq >= removed * removed) continue;
+
+        const d1 = Math.sqrt(d1sq);
+        let d2 = 0;
+        if (hasNext) {
+          const next = path[k + 1]!;
+          const rem2 = removed - d1;
+          const dx2 = xs[next]! - ix;
+          if (dx2 >= rem2 || dx2 <= -rem2) continue;
+          const dy2 = ys[next]! - iy;
+          if (dy2 >= rem2 || dy2 <= -rem2) continue;
+          const d2sq = dx2 * dx2 + dy2 * dy2;
+          if (d2sq >= rem2 * rem2) continue;
+          d2 = Math.sqrt(d2sq);
+        }
+
+        if (d1 + d2 + EPSILON < removed) {
+          // Reverse path[i..k] and internal edge lengths edgeLen[i..k-1] in place.
           let lo = i;
           let hi = k;
           while (lo < hi) {
@@ -199,15 +235,28 @@ export function improveOpenPathTwoOpt(
             lo++;
             hi--;
           }
+          let eLo = i;
+          let eHi = k - 1;
+          while (eLo < eHi) {
+            const tmp = edgeLen[eLo]!;
+            edgeLen[eLo] = edgeLen[eHi]!;
+            edgeLen[eHi] = tmp;
+            eLo++;
+            eHi--;
+          }
+          edgeLen[i - 1] = d1;
+          if (hasNext) edgeLen[k] = d2;
           curI = path[i]!;
-          distPrevI = dist(prev, curI, xs, ys);
+          ix = xs[curI]!;
+          iy = ys[curI]!;
+          distPrevI = d1;
           improved = true;
         }
       }
     }
     if (!improved) break;
   }
-  return path;
+  return Array.from(path);
 }
 
 /** Optimize a single group starting at `startPos`, guaranteeing result is never worse than input order when `compareAgainstInputOrder` is true. */

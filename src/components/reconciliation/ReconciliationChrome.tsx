@@ -16,9 +16,14 @@ const diffFilters: readonly ComparisonDiffFilter[] = ['all', 'diff-only', 'ident
 export type ReconciliationTopbarProps = {
   loaded: boolean;
   kpiSlots: readonly string[];
+  kpiCollapsed: boolean;
   kpiOptions: readonly CustomKpiOption[];
   isKpiCustomized: boolean;
   onSelectKpiSlot: (slotIndex: number, metricKey: string) => void;
+  onReorderKpiSlots: (fromIndex: number, toIndex: number) => void;
+  onRemoveKpiSlot: (metricKey: string) => void;
+  onAddKpiSlot: (metricKey: string) => void;
+  onCollapsedKpiChange: (collapsed: boolean) => void;
   onResetKpiSlots: () => void;
   showDayFilter: boolean;
   dayValue: string;
@@ -50,7 +55,8 @@ export type ReconciliationTopbarProps = {
 };
 
 export function ReconciliationTopbar({
-  loaded, kpiSlots, kpiOptions, isKpiCustomized, onSelectKpiSlot, onResetKpiSlots,
+  loaded, kpiSlots, kpiCollapsed, kpiOptions, isKpiCustomized, onSelectKpiSlot, onReorderKpiSlots,
+  onRemoveKpiSlot, onAddKpiSlot, onCollapsedKpiChange, onResetKpiSlots,
   showDayFilter, dayValue, dayOptions, daySearchable, onDayChange,
   showHallFilter, selectedHalls, dayScopedCount, hallFilterGroups, onHallsChange,
   memberFilter, selectedCustomers, customerOptions, baseScopedCount, onCustomersChange,
@@ -73,7 +79,12 @@ export function ReconciliationTopbar({
         activeKeys={kpiSlots}
         options={kpiOptions}
         isCustomized={isKpiCustomized}
+        collapsed={kpiCollapsed}
         onSelectMetric={onSelectKpiSlot}
+        onReorderMetrics={onReorderKpiSlots}
+        onRemoveMetric={onRemoveKpiSlot}
+        onAddMetric={onAddKpiSlot}
+        onCollapsedChange={onCollapsedKpiChange}
         onReset={onResetKpiSlots}
       />
       <div className="desktop-ledger-toolbar" role="group" aria-label={t('recToolbarAria')}>
