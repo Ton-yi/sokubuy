@@ -243,3 +243,66 @@ test('v0.7.0 release manifest, lockfile, and docs are frozen in sync', () => {
     assert.match(doc, /v0\.7\.0/);
   }
 });
+
+test('default task thumbnail is catalog and every rehearsal booth ships multi-image catalog, product, and booth artwork', async () => {
+  const { defaultFieldPreferences } = await import('../src/lib/field-preferences.ts');
+  const { createRehearsalSupabaseClient } = await import('../src/lib/rehearsal-field-client.ts');
+  const { loadCloudDemandTasks } = await import('../src/lib/cloud-demand.ts');
+
+  const prefs = defaultFieldPreferences();
+  assert.equal(prefs.normal.thumbnail, 'catalog');
+  assert.equal(prefs.deferred.thumbnail, 'catalog');
+
+  const store = new Map<string, string>();
+  const storage: Storage = {
+    get length() { return store.size; },
+    clear() { store.clear(); },
+    getItem: key => store.get(key) ?? null,
+    key: idx => [...store.keys()][idx] ?? null,
+    removeItem: key => { store.delete(key); },
+    setItem: (key, value) => { store.set(String(key), String(value)); },
+  };
+  const sandbox = createRehearsalSupabaseClient({ storage, reset: true });
+  const tasks = await loadCloudDemandTasks(
+    sandbox.client,
+    sandbox.teamId,
+    sandbox.eventId,
+    new AbortController().signal,
+    sandbox.userId,
+  );
+  assert.ok(tasks.length >= 17, `Expected >= 17 seeded rehearsal tasks, got ${tasks.length}`);
+
+  const boothCatalogFirst = new Map<string, string>();
+  const boothPhotoByBooth = new Map<string, string>();
+  for (const task of tasks) {
+    const catalog = task.catalogImages ?? [];
+    assert.ok(catalog.length >= 2, `${task.boothCode} (${task.boothName}) must have >= 2 catalogImages, got ${catalog.length}`);
+    const catalogUrls = new Set(catalog.map(img => img.url));
+    assert.equal(catalogUrls.size, catalog.length, `${task.boothCode} catalogImages must have distinct URLs`);
+
+    assert.ok(task.boothPhoto?.url, `${task.boothCode} (${task.boothName}) must include a boothPhoto`);
+
+    if (task.itemName.trim().length > 0) {
+      const products = task.productImages ?? [];
+      assert.ok(products.length >= 2, `${task.boothCode} (${task.itemName}) must have >= 2 productImages, got ${products.length}`);
+      const productUrls = new Set(products.map(img => img.url));
+      assert.equal(productUrls.size, products.length, `${task.boothCode} productImages must have distinct URLs`);
+      for (const url of productUrls) {
+        assert.equal(catalogUrls.has(url), false, `${task.boothCode} productImages must be distinct from catalogImages`);
+      }
+    } else {
+      assert.equal((task.productImages ?? []).length, 0, `${task.boothCode} productless task should keep empty productImages`);
+    }
+
+    const prevCatalog = boothCatalogFirst.get(task.eventBoothId);
+    if (prevCatalog) assert.equal(prevCatalog, catalog[0]!.url);
+    else boothCatalogFirst.set(task.eventBoothId, catalog[0]!.url);
+
+    const prevBoothPhoto = boothPhotoByBooth.get(task.eventBoothId);
+    if (prevBoothPhoto) assert.equal(prevBoothPhoto, task.boothPhoto.url);
+    else boothPhotoByBooth.set(task.eventBoothId, task.boothPhoto.url);
+  }
+
+  assert.equal(new Set(boothCatalogFirst.values()).size, boothCatalogFirst.size, 'Distinct rehearsal booths must not borrow another booth catalog image');
+  assert.equal(new Set(boothPhotoByBooth.values()).size, boothPhotoByBooth.size, 'Distinct rehearsal booths must have unique boothPhoto artwork');
+});

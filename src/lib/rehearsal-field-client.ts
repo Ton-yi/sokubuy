@@ -704,10 +704,20 @@ export function createRehearsalSupabaseClient(options?: {
   }
 
   function syncTaskSummaryFields(task: CloudDemandTask, taskState: FieldTaskState | undefined): CloudDemandTask {
-    if (!taskState) return clone(task);
+    const boothPhoto = task.boothPhoto ? catalogImageRefs([task.boothPhoto])?.[0] ?? task.boothPhoto : task.boothPhoto;
+    if (!taskState) {
+      return clone({
+        ...task,
+        catalogImages: catalogImageRefs(task.catalogImages),
+        productImages: catalogImageRefs(task.productImages),
+        boothPhoto,
+      });
+    }
     return clone({
       ...task,
       catalogImages: catalogImageRefs(task.catalogImages),
+      productImages: catalogImageRefs(task.productImages),
+      boothPhoto,
       taskVersion: taskState.version,
       executionStatus: taskState.executionStatus,
       resultStatus: taskState.resultStatus,
