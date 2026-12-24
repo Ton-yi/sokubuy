@@ -89,7 +89,7 @@ const COPY = {
   deckBoughtRatio: ['买到 {got}/{want} 份', '{got}/{want} 点確保', '{got}/{want} bought'],
   deckMoreItems: ['还有 {n} 项', 'ほか {n} 種', '+{n} more'],
   deckCardAria: ['聚焦客户 {name}，合计 {total}', '{name} を選択、合計 {total}', 'Focus {name}, total {total}'],
-  deckOpenCustomizer: ['生成 / 自定义总结长图', 'まとめ画像を作成', 'Customize summary image'],
+  deckOpenCustomizer: ['生成 / 自定义总结长图', 'まとめ画像を作成', 'Summary image'],
   deckFilterClient: ['只看该客户明细', 'この依頼主で絞込', 'Filter ledger'],
   deckClearFilter: ['取消客户筛选', '絞込を解除', 'Clear filter'],
   deckPortalLabel: ['专属免登录链接', '専用リンク', 'Client portal link'],

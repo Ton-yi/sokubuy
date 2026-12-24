@@ -151,7 +151,7 @@ export function resolveVisibleFieldTab(nav: readonly FieldNavEntry[], preferred:
 
 function defaultTaskPreferences(): FieldTaskPreferences {
   return {
-    controls: 'both', density: 'standard', showMoreActions: false, thumbnail: 'map', imageSide: 'right', checkSide: 'left',
+    controls: 'both', density: 'standard', showMoreActions: false, thumbnail: 'catalog', imageSide: 'right', checkSide: 'left',
     image: { single: 'view', double: 'switch', hold: 'select' },
     checkbox: { single: 'complete-full', double: 'complete-unavailable', hold: 'edit-partial' },
     body: { single: 'detail', double: 'locate', hold: 'share' },

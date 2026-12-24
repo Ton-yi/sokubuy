@@ -436,8 +436,19 @@ type BrowserCaptureTarget = {
   sessionStorage: StorageReader & StorageWriter;
 };
 
-function isIsolatedLegacyHash(hash: string): boolean {
-  return hash.startsWith('#portal=') || hash.startsWith('#intake=') || hash === '#ux-lab' || hash.startsWith('#ux-lab?') || hash.startsWith('#ux-lab/') || hash === '#glossary' || hash.startsWith('#glossary?');
+export function isStandaloneHashRoute(hash: string): boolean {
+  return (
+    hash.startsWith('#portal=')
+    || hash.startsWith('#intake=')
+    || hash === '#ux-lab'
+    || hash.startsWith('#ux-lab?')
+    || hash.startsWith('#ux-lab/')
+    || hash === '#glossary'
+    || hash.startsWith('#glossary?')
+    || hash === '#promo'
+    || hash.startsWith('#promo?')
+    || hash.startsWith('#promo/')
+  );
 }
 
 function isRestorableRootHash(hash: string): boolean {
@@ -453,7 +464,7 @@ function sameJoinTarget(a: Extract<CleanRoute, { kind: 'join' }>, b: Extract<Cle
 
 /**
  * Captures an incoming clean route before Supabase auth initializes:
- * - Never hijacks legacy `#portal=`, `#intake=`, `#ux-lab`, or explicit workspace/field hashes (`#field`, `#team/...`, `#event/...`).
+ * - Never hijacks standalone hash routes (`#portal=`, `#intake=`, `#ux-lab`, `#glossary`, `#promo`) or explicit workspace/field hashes (`#field`, `#team/...`, `#event/...`).
  * - For `/join/...`, restores an unexpired pending code when reloading a scrubbed URL (or under React StrictMode),
  *   saves the sanitized route to `sessionStorage`, and scrubs `#code=` / `?code=` / `?role=` from the address bar
  *   so Supabase PKCE `detectSessionInUrl` never treats a passphrase as an OAuth code.
@@ -462,7 +473,7 @@ function sameJoinTarget(a: Extract<CleanRoute, { kind: 'join' }>, b: Extract<Cle
 export function captureInitialCleanRoute(target?: BrowserCaptureTarget): CleanRoute | null {
   const win = target ?? (typeof window !== 'undefined' ? window : null);
   if (!win) return null;
-  if (isIsolatedLegacyHash(win.location.hash)) return null;
+  if (isStandaloneHashRoute(win.location.hash)) return null;
 
   let parsed = parseCleanRoute(win.location.pathname, win.location.search, win.location.hash);
   if (parsed) {

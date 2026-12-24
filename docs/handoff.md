@@ -1,22 +1,28 @@
 # 开发接续
 
-更新于 2026-12-23（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
+更新于 2026-12-24（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
 
 ## 源码与线上基线
 
 | 项目 | 值 |
 | --- | --- |
-| 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`（当前 `0.6.0`）。 |
+| 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`（当前 `0.7.0`）。 |
 | 迁出前基线 | `sites-baseline-v0.1.106` 指向 `b7a4c23be6d55445beb542f2ed57f0f3d93aa13f`，v0.1.106，Sites 发布 112。 |
-| 正式入口 | [即売会オーダーメイド](https://skby.app/)（2026-12-24 正式切域上线，旧入口 [s.bbeday.cc](https://s.bbeday.cc/) 过渡期双域并行；共享预览 [preview.skby.app](https://preview.skby.app/)），由 `sokubuy` 承载。v0.6.0 功能基线覆盖 PR #115–#151（`45f62e3`）及发版 PR，v0.7.0 正在推进 Wave A–C。 |
-| 数据库与函数 | 沿用东京 `stallrun-staging`（`muatxhjhpynhkpogkbog`）。v0.5.0 后新增 18 份兼容增量迁移，最新为 `20261222150000_v060_team_customer_presets_and_isolation.sql`（本次封板 PR 无新增 SQL 迁移）。 |
+| 正式入口 | [即売会オーダーメイド](https://skby.app/)（2026-12-24 正式切域上线，旧入口 [s.bbeday.cc](https://s.bbeday.cc/) 过渡期双域并行；共享预览 [preview.skby.app](https://preview.skby.app/)），由 `sokubuy` 承载。v0.7.0 功能基线覆盖 PR #153–#162（`941bfc1`）及本封板 PR（`release/v070-promo-hub-c109-maps-and-freeze`）。 |
+| 数据库与函数 | 沿用东京 `stallrun-staging`（`muatxhjhpynhkpogkbog`）。v0.7.0 全程纯前端演进（零新增 SQL 迁移），托管库最新迁移仍为 `20261222150000_v060_team_customer_presets_and_isolation.sql`（v0.5.0 后累计 18 份兼容增量迁移）。 |
 | 验证记录 | 功能与历史验收见[交付状态](implementation-status.md)。 |
 
 新会话先核对 GitHub 分支和当前部署提交，再检查数据库迁移与本地未提交改动。新检出使用 Node 24 和 `npm run dev:setup`。开发服务与构建默认连接现有共享数据库。只用本机数据时运行 `npm run dev:rehearsal`，打开 `/#field`。
 
 ## 当前工作
 
-v0.6.0 功能范围覆盖 PR #115–#151 及本次封板分支 `release/v060-trilingual-roadmap-and-freeze`。在 v0.5.0 三万摊位动静分离底座之上，全面落地 C109 33,000+ 摊位无 TOAST 超时读库与 2-gram 亚毫秒检索、跨日摊位共用与地图模板 CoW、低缩放防遮挡 LOD 与路线进入段高亮／抽屉避让、一般／签名双滞后互斥体系、方案 C 实时队友位置气息圈、展厅×活动日聊天室及自动切房、团队／个人 9×9 多归属活动文件夹与个人活动笔记、团队品牌门面与双比例横幅、单日／分角色合言葉与干净语义 Slug 路由、四工作表 9 切分双语 `.xlsx` 汇出入、`+` 复数客户聚焦录单与按商品汇总视角、团队常用客户资产、自定义优先级展示样式、图片查看器 v2 浮岛控件、操作日志唯读检查点快照，以及全站 8 大业务域简体中文／日本語／English 三语与 `#glossary` 术语对照页。
+v0.7.0 功能范围覆盖 PR #153–#162（Wave A/B、Wave C1–C6）及本次封板分支 `release/v070-promo-hub-c109-maps-and-freeze`：
+- 正式切入主域名 `https://skby.app/`，将次世代 UX 实验室 01–06 全面落地至正式工作区与现场：活动工坊 02、清爽每日总览（PR #162 隐藏冗余战情室）、跨日展厅配图矩阵 03、任务管理 Lab 视觉层级／品书大图一览（Gallery View）与可收起磁吸检视器、2-Opt 确定性智慧自动排线（缓存边长与 L-∞ 剪枝）与跨端 Realtime Broadcast 路线协同、手机现场立体印章「全 / 少 / 无」与纯绝对时刻滚轮滞后、对照与结算 v2（4 格可自定义水波 KPI 带、置顶少货直觉步进卡及独立「客户总结长图工作台」专页：经典明细单 ⇄ 品书图文版、汇率手续费与 6 项核验印章开关）。
+- 上线免登录公开 `#promo` 品牌宣传与资源中心（严格懒加载，零首屏主包膨胀，`RESERVED_ROUTE_SLUGS` 保持与 SQL 一致），内含三语 60fps 宣传影片与章节点跳、三项零注册微交互手感体验，以及 Comiket 109（东京国际展示场）全 8 厅免费地图包（`public/downloads/maps/c109/` 双格式 JSON + 全馆 `.zip`）与免登录在线缩放预览器。所有静态资源均经测试强断 `< 24 MiB`，确保 Cloudflare Workers 单档 `< 25 MiB` 部署安全。
+
+### 历史基线：v0.6.0（PR #115–#152）
+
+v0.6.0 功能范围覆盖 PR #115–#151 及封板分支 `release/v060-trilingual-roadmap-and-freeze`。在 v0.5.0 三万摊位动静分离底座之上，全面落地 C109 33,000+ 摊位无 TOAST 超时读库与 2-gram 亚毫秒检索、跨日摊位共用与地图模板 CoW、低缩放防遮挡 LOD 与路线进入段高亮／抽屉避让、一般／签名双滞后互斥体系、方案 C 实时队友位置气息圈、展厅×活动日聊天室及自动切房、团队／个人 9×9 多归属活动文件夹与个人活动笔记、团队品牌门面与双比例横幅、单日／分角色合言葉与干净语义 Slug 路由、四工作表 9 切分双语 `.xlsx` 汇出入、`+` 复数客户聚焦录单与按商品汇总视角、团队常用客户资产、自定义优先级展示样式、图片查看器 v2 浮岛控件、操作日志唯读检查点快照，以及全站 8 大业务域简体中文／日本語／English 三语与 `#glossary` 术语对照页。
 
 本次封板同步完成首屏主包减法巡检：解除 `RouteErrorBoundary` 与 `FieldThumbnailHoverPreview` 对整包 `workspace` / `field-deep` 词库的静态依赖，首屏同步入口包由 `790.83 kB` 降至 `205.25 kB`（gzip `66.31 kB`，减少 74%），并消除 `MapManagement` 的无效动态导入告警；重型模块（`ExcelIoModals`、`UxLabPage`、`DesktopReconciliation`、`TeamVenueWorkspace`、`PublicShowcasePages`、`TranslationGlossaryPage`）均严格保持按需懒加载。后续发版合入 `main` 后由 Cloudflare Worker 自动部署，共享数据库与正式域名沿用现有配置。
 

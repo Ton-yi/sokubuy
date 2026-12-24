@@ -1,5 +1,5 @@
 export type ShowcaseSection = 'overview' | 'model' | 'roadmap';
-export type ShowcaseTarget = 'overview' | 'model' | 'roadmap' | 'environment' | 'field' | 'import' | 'lab' | 'maps';
+export type ShowcaseTarget = 'promo' | 'overview' | 'model' | 'roadmap' | 'environment' | 'field' | 'import' | 'lab' | 'maps';
 
 export type ShowcaseIconKey =
   | 'map'
@@ -58,6 +58,14 @@ export type ShowcasePlanTrack = {
 };
 
 export type ShowcaseCopy = {
+  readonly topNav: {
+    readonly ariaLabel: string;
+    readonly promo: string;
+    readonly promoBadge: string;
+    readonly overview: string;
+    readonly model: string;
+    readonly roadmap: string;
+  };
   readonly floorplan: {
     readonly figureAria: string;
     readonly hallSnapshot: string;

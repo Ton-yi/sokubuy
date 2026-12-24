@@ -247,7 +247,7 @@ test('parseFieldTaskPresetSlots upgrades legacy tasks without density or with th
   const [slot] = parseFieldTaskPresetSlots({ version: 1, slots: [{ id: 'standard', label: '旧方案', task: legacy }] });
   assert.equal(slot.task.density, 'standard');
   assert.equal(slot.task.controls, 'checkbox');
-  assert.equal(slot.task.thumbnail, 'map');
+  assert.equal(slot.task.thumbnail, 'catalog');
   assert.equal(slot.label, '旧方案');
   assert.equal(slot.customized, true);
 

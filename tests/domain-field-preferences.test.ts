@@ -147,9 +147,11 @@ test('task multi-select gestures survive reloading saved preferences', () => {
 test('existing task controls retain their saved behavior and defaults', () => {
   const defaults = defaultFieldPreferences();
   assert.deepEqual(parseFieldPreferences(null), defaults);
-  // Global defaults ship with the image on the right and the "⋯" button hidden.
+  // Global defaults ship with the catalog thumbnail on the right and the "⋯" button hidden.
+  assert.equal(defaults.normal.thumbnail, 'catalog');
   assert.equal(defaults.normal.imageSide, 'right');
   assert.equal(defaults.normal.showMoreActions, false);
+  assert.equal(defaults.deferred.thumbnail, 'catalog');
   assert.equal(defaults.deferred.imageSide, 'right');
   assert.equal(defaults.deferred.showMoreActions, false);
   const value = parseFieldPreferences({
@@ -161,11 +163,13 @@ test('existing task controls retain their saved behavior and defaults', () => {
   // Explicit overrides survive the default change — a user who flipped these
   // before the update keeps their customization through reload.
   const customized = parseFieldPreferences({
-    normal: { imageSide: 'left', showMoreActions: true },
-    deferred: { imageSide: 'left', showMoreActions: true },
+    normal: { thumbnail: 'map', imageSide: 'left', showMoreActions: true },
+    deferred: { thumbnail: 'booth', imageSide: 'left', showMoreActions: true },
   });
+  assert.equal(customized.normal.thumbnail, 'map');
   assert.equal(customized.normal.imageSide, 'left');
   assert.equal(customized.normal.showMoreActions, true);
+  assert.equal(customized.deferred.thumbnail, 'booth');
   assert.equal(customized.deferred.imageSide, 'left');
   assert.equal(customized.deferred.showMoreActions, true);
   assert.deepEqual(parseFieldPreferences(JSON.parse(JSON.stringify(customized))), customized);
@@ -217,6 +221,7 @@ test('v2 hidden thumbnails and old body defaults migrate without changing stored
     deferred: { thumbnail: 'booth', body: { double: 'booth-photo', hold: 'select' } },
   }, 2);
   assert.equal(value.normal.controls, 'checkbox');
+  assert.equal(value.normal.thumbnail, 'catalog');
   assert.equal(value.normal.showMoreActions, false);
   assert.equal(value.normal.checkbox.double, 'complete-cancelled');
   assert.deepEqual(value.normal.body, { single: 'detail', double: 'locate', hold: 'share' });
