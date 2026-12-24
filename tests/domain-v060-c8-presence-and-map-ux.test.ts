@@ -328,7 +328,12 @@ test('MapManagement keeps existing library markup and exposes a reserved Wave 6 
 });
 
 test('ActivityCreatePanel & ActivityLocationFields enforce mobile title-row badges, icon-only unselect, and no draft hall checkbox', async () => {
-  const panelSrc = readSource('src/components/ActivityCreatePanel.tsx');
+  const panelSrc = [
+    'src/components/ActivityCreatePanel.tsx',
+    'src/components/activity-studio/useActivityCreateWizard.ts',
+    'src/components/activity-studio/ActivityCreateFormSteps.tsx',
+    'src/components/activity-studio/ActivityCreateHelpers.tsx',
+  ].map(readSource).join('\n');
   for (const wiring of ['onDatesChange', 'onHoursChange', 'onLocationsChange', 'onSubmit', 'onCancel', 'evaluateActivityCreateWizard']) {
     assert.match(panelSrc, new RegExp(wiring), `${wiring} wiring must remain`);
   }

@@ -2,12 +2,20 @@ import { useEffect, useMemo, useRef, useState, useId, type ReactNode } from 'rea
 import { createPortal } from 'react-dom';
 import { Hand, ListTree, MapPlus, MousePointer2, Scan, Settings2 } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { generateBoothUnits } from '../domain/booths.ts';
 import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
+import { loadCloudDemandTasks } from '../lib/cloud-demand.ts';
 import {
-  eventFieldHash, MapReplacementSourceMissingError, previewEventMapReplacement,
+  eventFieldHash, loadEventFieldMap, MapReplacementSourceMissingError, previewEventMapReplacement,
   previewEventMapReplacementWithPreferences, replaceEventMap,
   type EventMapRow, type HallRow, type MapReplacementPreview,
 } from '../lib/event-maps.ts';
+import {
+  computeMovedBoothPreview,
+  summarizeParsedTemplatePackage,
+  type MovedBoothReplacementDiff,
+  type ParsedTemplatePackageSummary,
+} from '../lib/event-studio-preview.ts';
 import type { Venue } from '../lib/venues.ts';
 import {
   addEventMapTemplate, applyMapTemplateRevision, applySavedActivityMap, loadEventMapConfigurationSummaries,
@@ -121,6 +129,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const imageInput = useRef<HTMLInputElement>(null);
   const includeImage = useRef(false);
   const [pendingImport, setPendingImport] = useState<{ inspected: InspectedTemplateImport; defaultLocation: TemplateLocation | null } | null>(null);
+  const [lastParsedImport, setLastParsedImport] = useState<ParsedTemplatePackageSummary | null>(null);
   const pendingImportLocationRef = useRef<TemplateLocation | null>(null);
   const operations = useMapOperations({
     scope, eventId, userId, teamId, client, entryDisabled
@@ -155,7 +164,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   } = directory;
   useEffect(() => {
     setMode('template'); setEdit(null); setLocation(null); setCreateLocation(null);
-    setDialog(null); setExitConfirm(null); setEditorSaveToLibrarySource(null); setEditingCell(false); resetHistory(); setPendingImport(null);
+    setDialog(null); setExitConfirm(null); setEditorSaveToLibrarySource(null); setEditingCell(false); resetHistory(); setPendingImport(null); setLastParsedImport(null);
   }, [templateScope, activityScope]);
 
   const activeDirectory = catalogLoading ? undefined : catalog;
@@ -300,12 +309,20 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     setCreateSplitNumbering, dialog, entryDisabled, mode, setNotice, includeImage, autosaveBlockedFor, edit,
     createLocation, createName, createSplitNumbering, eventId, mapBoothHyphenated,
     resetImportedActivityEditor: () => { resetHistory(); setEditorResetKey(key => key + 1); },
-    onImportInspected: inspected => setPendingImport({ inspected, defaultLocation: pendingImportLocationRef.current }),
+    onImportInspected: inspected => {
+      setLastParsedImport(summarizeParsedTemplatePackage([{
+        name: inspected.template.name,
+        hallName: pendingImportLocationRef.current?.hallName ?? inspected.template.name,
+        cells: inspected.template.cells,
+      }], inspected.fileName));
+      setPendingImport({ inspected, defaultLocation: pendingImportLocationRef.current });
+    },
   });
 
   /** Picker and drop imports use the same pre-assignment and image defaults. */
   function prepareSmartImport(selectedHall?: HallRow) {
     if (!canImport || locked || (!workspaceOpen && entryDisabled)) return false;
+    setLastParsedImport(null);
     // Guard against callers wiring this straight to onClick (a MouseEvent is not a hall).
     const hall = selectedHall && typeof selectedHall === 'object' && 'venue_id' in selectedHall ? selectedHall : undefined;
     pendingImportLocationRef.current = hall
@@ -393,6 +410,50 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     return managementMutation(signal => options?.boothHyphenated !== undefined
       ? previewEventMapReplacementWithPreferences(client, { ...target, boothHyphenated: options.boothHyphenated }, signal)
       : previewEventMapReplacement(client, target, signal));
+  }
+  async function loadReplacementDiff(
+    template: CloudMapDraft,
+    map: EventMapRow,
+    options?: { boothHyphenated?: boolean },
+    signal?: AbortSignal,
+  ): Promise<MovedBoothReplacementDiff[]> {
+    if (!eventId) return [];
+    const abortSignal = signal ?? new AbortController().signal;
+    const full = template.file.cells.length > 0 ? template : await ensureFullCloudDraft(template, abortSignal);
+    if (abortSignal.aborted || full.file.cells.length === 0) return [];
+    const live = await loadEventFieldMap(client, { teamId, eventId, mapId: map.id }, abortSignal, false, userId, {
+      expectedTemplateVersionId: map.template_version_id,
+    });
+    if (abortSignal.aborted) return [];
+    const stableKeys = (units: readonly { cellId: string; suffix: string; code: string; id?: string }[]) => {
+      const seen = new Map<string, number>();
+      return units.map(unit => {
+        const count = (seen.get(unit.cellId) ?? 0) + 1;
+        seen.set(unit.cellId, count);
+        return { id: `${unit.cellId}:${unit.suffix || count}`, code: unit.code, boothId: unit.id };
+      });
+    };
+    const oldEntries = stableKeys(live.map.units);
+    const hyphenated = options?.boothHyphenated ?? (full.file.numbering.format === 'hyphenated');
+    const newUnits = generateBoothUnits(full.file.cells, {
+      ...full.file.numbering,
+      format: hyphenated ? 'hyphenated' : 'compact',
+    });
+    const newEntries = stableKeys(newUnits);
+    const taskCountsByStableId = new Map<string, number>();
+    try {
+      const tasks = await loadCloudDemandTasks(client, teamId, eventId, abortSignal);
+      const stableByBoothId = new Map(oldEntries.filter(entry => entry.boothId).map(entry => [entry.boothId!, entry.id]));
+      const stableByCode = new Map(oldEntries.map(entry => [entry.code, entry.id]));
+      for (const task of tasks) {
+        if ((task.eventDay ?? null) !== (map.event_day ?? null)) continue;
+        const stableId = (task.eventBoothId && stableByBoothId.get(task.eventBoothId)) || stableByCode.get(task.boothCode);
+        if (stableId) taskCountsByStableId.set(stableId, (taskCountsByStableId.get(stableId) ?? 0) + 1);
+      }
+    } catch {
+      /* Task counts are advisory; fall back to 0 when unavailable. */
+    }
+    return computeMovedBoothPreview(oldEntries, newEntries, taskCountsByStableId);
   }
   async function pinTemplateForLegacyReplacement(template: CloudMapDraft) {
     if (!activityCloudScope || !canApplyActivity || dirty || template.eventId) {
@@ -652,7 +713,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     canSaveDirect={Boolean(capabilities?.canEditTemplates)} error={error}
     onSaveDirect={saveImportDirect}
     onOpenEditor={(imported, target) => { setPendingImport(null); setError(''); openImportedInEditor(imported, target); }}
-    onClose={() => { setPendingImport(null); setError(''); }} />;
+    onClose={() => { setPendingImport(null); setLastParsedImport(null); setError(''); }} />;
   const switchableTemplates = drafts && (eventId && capabilities?.canEditActivity ? ['template', 'activity'] as const : ['template'] as const).flatMap(target => (target === 'activity' ? activeDrafts ?? [] : drafts.template).map(draft => ({
     id: draft.id, name: draft.file.name, target, draft,
     detail: [target === 'activity' ? t('mgmtDayShort', { dayNumber: activityDayContext?.number ?? 1 }) : t('wbSwitchTypeTemplate'), draftLocation(draft), draft.localOnly ? t('wbPendingSync') : undefined].filter(Boolean).join(' · '),
@@ -967,6 +1028,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onUnapplyActivityMap={capabilities?.canEditActivity ? lifecycle.unapplyManagedActivityMap : undefined}
         onReorderActivityLocations={capabilities?.canEditActivity ? lifecycle.reorderManagedActivityLocations : undefined}
         onPreviewReplacement={canApplyActivity ? previewActivityMapReplacement : undefined}
+        onLoadReplacementDiff={canApplyActivity ? loadReplacementDiff : undefined}
+        lastParsedImport={lastParsedImport}
         onPinLegacyReplacement={canApplyActivity ? pinTemplateForLegacyReplacement : undefined}
         onViewActivityMap={map => { window.location.hash = eventFieldHash({ teamId, eventId: eventId!, mapId: map.id }); }}
         onEditActivityMap={capabilities?.canEditActivity ? editActivityMap : undefined}

@@ -12,6 +12,7 @@ import { getLocale } from '../i18n/index.ts';
 import { getWorkspaceTranslator, useWorkspaceMessages } from '../i18n/workspace.ts';
 import { Button } from '../ui/index.ts';
 import { ClearInputButton, currentSiteUrl, InputShell, useCopyFeedback } from './access-passphrase-controls.tsx';
+import { SlugLivePreviewBar } from './activity-studio/EventStudioPreviewWidgets.tsx';
 
 export interface EventSlugFieldProps {
   client: SupabaseClient;
@@ -157,6 +158,14 @@ export function EventSlugField({
         style={hintTone === 'danger' ? { color: 'var(--ui-danger-fg)' } : hintTone === 'ok' ? { color: 'var(--ui-ok-fg)' } : undefined}>
         {hintText}
       </small>
+      {previewUrl && (
+        <SlugLivePreviewBar
+          fullUrl={previewUrl}
+          slug={inspected.normalized}
+          copied={copiedKey === 'event-slug-bar'}
+          onCopy={() => { void copy('event-slug-bar', previewUrl); }}
+        />
+      )}
       <div className="access-code-actions">
         <Button type="button" variant="secondary" size="sm" scene="crisp" loading={saving} disabled={locked || !dirty || invalid}
           onClick={() => { void save(); }}>

@@ -20,6 +20,7 @@ import {
 } from '../i18n/workspace.ts';
 import { Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
 import { ClearInputButton, currentSiteUrl, InputShell, PassphraseMeter, useCopyFeedback } from './access-passphrase-controls.tsx';
+import { PassphraseMatrixFlashBadge } from './activity-studio/EventStudioPreviewWidgets.tsx';
 import {
   loadEventDayAccessSettings, loadEventDayReminders, loadEventDayRoster, loadMyEventDayScope,
   updateEventDayInvite, updateEventDayMembership, updateEventDayVisibility,
@@ -166,7 +167,7 @@ function MemberGrantEditor({ member, days, busy, onVisibility, onMembership }: {
 type DaySlotsByRole = Partial<Record<DayJoinRole, AccessPassphraseSlot>>;
 
 function DayInviteRow({
-  days, day, teamId, eventId, slots, legacyCode, busy, eventName, copiedKey, onCopy, onSaveSlot, onDisableLegacy,
+  days, day, teamId, eventId, slots, legacyCode, busy, eventName, copiedKey, rolledDraft, onCopy, onSaveSlot, onDisableLegacy,
 }: {
   days: readonly string[];
   day: string;
@@ -177,6 +178,7 @@ function DayInviteRow({
   busy: boolean;
   eventName?: string;
   copiedKey: string | null;
+  rolledDraft?: { role: DayJoinRole; code: string; seq: number };
   onCopy: (key: string, text: string) => void;
   onSaveSlot: (role: DayJoinRole, slot: AccessPassphraseSlot, enabled: boolean, passphrase: string | null) => Promise<boolean>;
   onDisableLegacy: () => void;
@@ -185,6 +187,14 @@ function DayInviteRow({
   const [activeRole, setActiveRole] = useState<DayJoinRole>('member');
   const [inputs, setInputs] = useState<Record<DayJoinRole, string>>({ member: '', guest: '' });
   const [localError, setLocalError] = useState('');
+  const lastRolledSeq = useRef(0);
+  useEffect(() => {
+    if (!rolledDraft || rolledDraft.seq === lastRolledSeq.current) return;
+    lastRolledSeq.current = rolledDraft.seq;
+    setActiveRole(rolledDraft.role);
+    setInputs(current => ({ ...current, [rolledDraft.role]: rolledDraft.code }));
+    setLocalError('');
+  }, [rolledDraft]);
   const inputId = useId(), meterId = useId(), roleLabelId = useId();
   const label = dayLabel(days, day, t);
   const dayIndex = days.indexOf(day) + 1;
@@ -348,7 +358,7 @@ function DayInviteRow({
 }
 
 export function EventDayAccessManager({ client, userId, teamId, eventId, days, onAccessChange, eventName }: Dates & { onAccessChange?: () => void; eventName?: string }) {
-  const { t } = useWorkspaceMessages();
+  const { t, locale } = useWorkspaceMessages();
   const [settings, setSettings] = useState<EventDayAccessSettings>();
   const [slotsByDay, setSlotsByDay] = useState<Record<string, DaySlotsByRole>>({});
   const [slotError, setSlotError] = useState('');
@@ -356,6 +366,9 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
+  const [flashKeys, setFlashKeys] = useState<Record<string, number>>({});
+  const [rolledByDay, setRolledByDay] = useState<Record<string, { role: DayJoinRole; code: string; seq: number }>>({});
+  const rollSeq = useRef(0);
   const request = useRef<AbortController | null>(null);
   const slotAttempts = useRef<Record<string, { key: string; id: string } | undefined>>({});
   const context = { client, userId, teamId, eventId };
@@ -503,6 +516,35 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
     {!settings && busy && <p role="status" className="day-access-muted">{t('dayAccessLoading')}</p>}
     {settings && <>
       {days.length === 0 && <p className="day-access-muted">{t('dayAccessNeedEventDays')}</p>}
+      {days.length > 0 && Object.keys(slotsByDay).length > 0 && (
+        <div className="esu-pass-matrix" role="group" aria-label={t('dayAccessManagerHeading')}>
+          {days.flatMap(day => DAY_ROLES.map(role => {
+            const cellKey = `${day}:${role}`;
+            const slot = slotsByDay[day]?.[role];
+            const liveCode = slot?.enabled ? slot.passphrase ?? '' : '';
+            const staged = rolledByDay[day]?.role === role ? rolledByDay[day].code : '';
+            const displayCode = staged || liveCode;
+            return (
+              <PassphraseMatrixFlashBadge
+                key={cellKey}
+                code={displayCode}
+                flashKey={flashKeys[cellKey] ?? 0}
+                dayLabel={dayLabel(days, day, t)}
+                roleLabel={workspacePassphraseRoleLabel(role, locale)}
+                copied={copiedKey === `matrix:${cellKey}`}
+                disabled={busy || !slot}
+                onRoll={slot ? () => {
+                  const nextCode = generateReadablePassphrase();
+                  const seq = ++rollSeq.current;
+                  setRolledByDay(current => ({ ...current, [day]: { role, code: nextCode, seq } }));
+                  setFlashKeys(current => ({ ...current, [cellKey]: (current[cellKey] ?? 0) + 1 }));
+                } : undefined}
+                onCopy={liveCode && !staged ? () => { void copy(`matrix:${cellKey}`, liveCode); } : undefined}
+              />
+            );
+          }))}
+        </div>
+      )}
       <ul className="day-invite-list">
         {days.map(day => <DayInviteRow
           key={day}
@@ -515,8 +557,20 @@ export function EventDayAccessManager({ client, userId, teamId, eventId, days, o
           busy={busy}
           eventName={eventName}
           copiedKey={copiedKey}
+          rolledDraft={rolledByDay[day]}
           onCopy={(key, text) => void copy(key, text)}
-          onSaveSlot={(role, slot, enabled, passphrase) => saveDaySlot(day, role, slot, enabled, passphrase)}
+          onSaveSlot={async (role, slot, enabled, passphrase) => {
+            const ok = await saveDaySlot(day, role, slot, enabled, passphrase);
+            if (ok) {
+              setRolledByDay(current => {
+                if (current[day]?.role !== role) return current;
+                const next = { ...current };
+                delete next[day];
+                return next;
+              });
+            }
+            return ok;
+          }}
           onDisableLegacy={() => void mutate(signal => updateEventDayInvite(context, day, false, signal), t('dayAccessLegacyDisabledNotice'))}
         />)}
       </ul>

@@ -27,6 +27,7 @@ import { isCreateProfileDraftValid, isTeamSlugDraftValid, readPendingTeamAttempt
 import { useObjectUrl } from './useObjectUrls.ts';
 import { useTeamBannerIntake } from './useTeamBannerIntake.ts';
 import '../access-passphrases.css';
+import '../activity-studio/event-studio-upgrade.css';
 import './team-editor.css';
 
 const DualAspectBannerCropDialog = lazy(() => import('../directory/DualAspectBannerCropDialog.tsx'));

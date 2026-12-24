@@ -8,6 +8,8 @@ import {
 } from '../../lib/team-profile.ts';
 import { useWorkspaceMessages, workspaceTeamMotifLabel, workspaceTeamPaletteLabel } from '../../i18n/workspace.ts';
 import ImageUpload from '../ImageUpload.tsx';
+import { useCopyFeedback } from '../access-passphrase-controls.tsx';
+import { SlugLivePreviewBar } from '../activity-studio/EventStudioPreviewWidgets.tsx';
 import { TeamArtwork, TeamAvatar, TeamCodeTag } from './TeamBrandVisuals.tsx';
 import { CreateBannerSection } from './TeamCreateBannerSection.tsx';
 import { useAvatarCropIntake } from './useTeamAvatarCrop.ts';
@@ -135,6 +137,7 @@ export default function TeamBasicTab({
   onPickBanner, onRecropBanner, bannerDecoding = false, bannerError, registerPasteHandler,
 }: TeamBasicTabProps) {
   const { t, locale } = useWorkspaceMessages();
+  const { copiedKey, copy } = useCopyFeedback();
   const ids = { name: useId(), display: useId(), slug: useId(), slugHint: useId(), code: useId(), initial: useId(), summary: useId() };
   const previewName = draft.name.trim() || t('teamNewFallbackName');
   const slugInspection = inspectSlugInput(draft.slug);
@@ -174,6 +177,14 @@ export default function TeamBasicTab({
                   ? t('teamSlugFormatErr')
                   : t('teamSlugHint')}
           </p>
+          {slugPreviewUrl && (
+            <SlugLivePreviewBar
+              fullUrl={slugPreviewUrl}
+              slug={slugInspection.normalized}
+              copied={copiedKey === 'team-slug-bar'}
+              onCopy={() => { void copy('team-slug-bar', slugPreviewUrl); }}
+            />
+          )}
         </div>
         <div className="team-field-row">
           <div className="team-field">
