@@ -36,6 +36,11 @@ export const fieldCoreEn: Record<keyof FieldCoreMessages, string> = {
   offlineStatusNotice: 'You’re offline. You can still mark loaded tasks done, undo them, or record purchases. Changes sync when you’re back online.',
   settingsTriggerLabel: 'Field settings',
   settingsTriggerOfflineLabel: 'Field settings (offline)',
+  settingsTriggerPendingLabel: 'Field settings ({count} unsynced)',
+  settingsTriggerOfflinePendingLabel: 'Field settings (offline · {count} unsynced)',
+  offlineCacheBadgeOffline: 'Offline cache · Waiting to sync',
+  offlineCacheBadgeSyncing: 'Local cache · Syncing…',
+  syncExportBackupBtn: 'Export local purchase queue backup (.json)',
   /* ------------------------------------------------------------ sheet chrome */
   sheetLabelOps: 'Field actions',
   sheetLabelBoothDetail: 'Booth details',

@@ -11,6 +11,8 @@ import { DEFAULT_COMPARISON_FILTERS, type ComparisonFilters } from '../../lib/co
 import { useAppearance } from '../../lib/use-appearance.ts';
 import { type FieldChromeScroll } from '../../lib/field-chrome.ts';
 import { resolveVisibleFieldTab, useFieldPreferences, type FieldSide, type FieldTab } from '../../lib/field-preferences.ts';
+import { useFieldScreenWakeLock } from '../../lib/field-wake-lock.ts';
+import { cloudConfig } from '../../lib/supabase.ts';
 import { type FieldChatBooth } from '../../lib/field-chat-booths.ts';
 import { type FieldTodoPrioritySort, type FieldTodoRouteSortState } from '../../lib/field-todo-sort.ts';
 import { useFieldRouteArrowStyle } from '../../lib/field-route-arrow-style.ts';
@@ -48,8 +50,10 @@ export function useFieldSessionState(
   const { teamId, eventId, mapId } = location;
   const [preferences, setPreferences] = useFieldPreferences('stallrun:' + userId);
   const [data, setData] = useState<Data>();
+  const [hydratedFromCache, setHydratedFromCache] = useState(false);
   const [readError, setReadError] = useState('');
   const [accessLost, setAccessLost] = useState(false);
+  useFieldScreenWakeLock(preferences.keepScreenAwake && !accessLost);
   const [writeError, setWriteError] = useState('');
   const [photoRevision, setPhotoRevision] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -130,15 +134,16 @@ export function useFieldSessionState(
     showCombinedDemand, navigation, settingsOpen, guardSettingsExit, setQuery, settingsExitGuardRef,
     settleBusy, setPreferences, markCommands, settingsSubpage, photoRevision, preparingMark, setNavDialogs,
     navDialogs, setComparisonShareTarget, setPurchaseFilter, setAssignedToMe, setTodoIncompleteFirst,
-    comparisonShareTarget, appearanceTheme, offlineUi, dismissOfflineToast, locale,
+    comparisonShareTarget, appearanceTheme, offlineUi, dismissOfflineToast, hydratedFromCache, setHydratedFromCache, locale,
   };
 }
 
 export function useFieldMapChatState(
   model: Pick<FieldPageModels, 'props' | 'session'>,
 ) {
-  const { userId, client } = model.props;
+  const { userId, client, maps, activity } = model.props;
   const { teamId, eventId, accessLost } = model.session;
+  const projectRef = cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local';
 
   const [mapSearch, setMapSearch] = useState(false);
   const [mapQuery, setMapQuery] = useState('');
@@ -191,7 +196,7 @@ export function useFieldMapChatState(
   const [discoveredChatBooths, setDiscoveredChatBooths] = useState<{ key: string; entries: readonly FieldChatBoothCatalogEntry[] }>();
   const chatBoothSearchCache = useRef(new Map<string, readonly FieldChatBoothCatalogEntry[]>());
   const root = useRef<HTMLDivElement>(null);
-  const imagePreload = useFieldImagePreload({ client, teamId, eventId, userId }, !accessLost);
+  const imagePreload = useFieldImagePreload({ client, projectRef, teamId, eventId, userId, maps, eventDay: activity?.eventDay }, !accessLost);
   const viewportBounds = useFieldViewport(!accessLost, root);
   const commentImages = useFieldCommentImages(client, { teamId, eventId, userId }, !accessLost);
   const commentImageFailure = commentImages.find(item => item.failure);

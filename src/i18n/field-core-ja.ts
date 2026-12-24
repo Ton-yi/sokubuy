@@ -36,6 +36,11 @@ export const fieldCoreJa: Record<keyof FieldCoreMessages, string> = {
   offlineStatusNotice: 'オフラインです。読み込み済みのタスクは、完了・完了の取り消し・購入結果の記録ができます。オンライン復帰後に同期します。',
   settingsTriggerLabel: '現場設定',
   settingsTriggerOfflineLabel: '現場設定（オフライン）',
+  settingsTriggerPendingLabel: '現場設定（未同期 {count}件）',
+  settingsTriggerOfflinePendingLabel: '現場設定（オフライン・未同期 {count}件）',
+  offlineCacheBadgeOffline: 'オフラインキャッシュ・接続待機中',
+  offlineCacheBadgeSyncing: '端末キャッシュ・同期中…',
+  syncExportBackupBtn: '未同期キューの緊急バックアップを書き出す (.json)',
   /* ------------------------------------------------------------ sheet chrome */
   sheetLabelOps: '現場操作',
   sheetLabelBoothDetail: 'スペース詳細',

@@ -21,7 +21,24 @@ import type { FieldSettingsSubpage } from '../lib/field-settings-presets.ts';
 import type { FieldRouteArrowStyle } from '../lib/field-route-arrow-style.ts';
 import type { useFieldImagePreload } from './FieldImagePreload.tsx';
 import type { FieldMarkCommandController } from './useFieldMarkCommands.ts';
+import type { EmergencyBackupExportResult, FieldOutboxStatusSummary } from '../lib/field-outbox-backup.ts';
 import { useFieldDeepMessages } from '../i18n/field-deep.ts';
+
+export type FieldSettingsOutboxItem = {
+  id: string;
+  kind: 'purchase' | 'completion' | 'edit';
+  boothCode: string;
+  detail?: string;
+  rejected?: boolean;
+};
+
+export type FieldSettingsOutboxProps = {
+  summary: FieldOutboxStatusSummary;
+  recordedCount: number;
+  items: readonly FieldSettingsOutboxItem[];
+  onRetryAll: () => void;
+  onExportBackup: () => Promise<EmergencyBackupExportResult>;
+};
 
 export type SettingsExitKind = 'back' | 'close' | 'navigate';
 export type SettingsExitGuard = (continueExit: () => void, kind: SettingsExitKind) => boolean;
@@ -43,6 +60,7 @@ export type FieldSettingsProps = {
   markExitGuardRef: MutableRefObject<SettingsExitGuard | null>;
   navigation?: RefObject<HTMLElement | null>;
   online?: boolean;
+  outbox?: FieldSettingsOutboxProps;
 };
 
 export const sideLabels: Record<FieldSide, string> = { left: '左侧', right: '右侧' };

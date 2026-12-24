@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import type { FormalCommand, FormalReport } from '../../lib/field-formal-settlement.ts';
 import type { ReconciliationLine, ReconciliationReport } from '../../lib/field-reconciliation.ts';
 import {
@@ -16,7 +17,8 @@ import { taskBoothPhoto, taskCatalogImages } from '../../lib/field-task-images.t
 import type { ManagedTask, TaskManagementScope } from '../../lib/task-management.ts';
 import { useTasksMessages, tasksPurchaseStatusLabel } from '../../i18n/tasks.ts';
 import { DesktopAllocationModal, DesktopSettlementModal } from '../DesktopReconciliationModals.tsx';
-import ReconciliationShareSheet from '../ReconciliationShareSheet.tsx';
+
+const ReconciliationShareSheet = lazy(() => import('../ReconciliationShareSheet.tsx'));
 
 export type ReconciliationShareTarget =
   | { kind: 'visible' }
@@ -146,34 +148,36 @@ export function ReconciliationDialogs({
           };
         });
         return (
-          <ReconciliationShareSheet
-            open
-            variant={mobile ? 'mobile' : 'desktop'}
-            onClose={onCloseShare}
-            title={shareGroupTitle ? t('recShareGroupTitle', { title: shareGroupTitle }) : undefined}
-            mediaScope={scope}
-            locale={locale}
-            input={{
-              eventName: report?.eventName ?? t('recPurchaseReconcileTitle'),
-              dayLabel: selectedDay === undefined ? t('recAllEventDays') : selectedDay ?? t('recUndatedEventDay'),
-              theme,
-              locale,
-              scopeChips: [
-                ...comparisonScopeLabels({ ...filters, customer: shareHasCustomerGroup ? 'all' : filters.customer, hall: selectedHalls }, {
-                  search: terms.join(' '),
-                  purchase: purchaseStatus === 'all' ? undefined : t('recFilterPrefixStatus') + (locale === 'zh-CN' ? desktopPurchaseStatusLabel(purchaseStatus) : tasksPurchaseStatusLabel(purchaseStatus, locale)),
-                }),
-                ...(kind === 'all' ? [] : [{ key: 'queue', label: t('recFilterPrefixQueue') + categoryLabel }]),
-                ...(assignmentEnabled && assignees.length ? [{
-                  key: 'assignee',
-                  label: t('recFilterPrefixAssignee') + memberOptions.filter(member => assignees.includes(member.value)).map(member => member.label).join('、'),
-                }] : []),
-                ...(shareGroupTitle ? [{ key: 'customer', label: t('recFilterPrefixCustomer') + shareGroupTitle, tone: 'accent' as const }] : []),
-              ],
-              rows: rowsWithMeta,
-              fileKey: eventId,
-            }}
-          />
+          <Suspense fallback={null}>
+            <ReconciliationShareSheet
+              open
+              variant={mobile ? 'mobile' : 'desktop'}
+              onClose={onCloseShare}
+              title={shareGroupTitle ? t('recShareGroupTitle', { title: shareGroupTitle }) : undefined}
+              mediaScope={scope}
+              locale={locale}
+              input={{
+                eventName: report?.eventName ?? t('recPurchaseReconcileTitle'),
+                dayLabel: selectedDay === undefined ? t('recAllEventDays') : selectedDay ?? t('recUndatedEventDay'),
+                theme,
+                locale,
+                scopeChips: [
+                  ...comparisonScopeLabels({ ...filters, customer: shareHasCustomerGroup ? 'all' : filters.customer, hall: selectedHalls }, {
+                    search: terms.join(' '),
+                    purchase: purchaseStatus === 'all' ? undefined : t('recFilterPrefixStatus') + (locale === 'zh-CN' ? desktopPurchaseStatusLabel(purchaseStatus) : tasksPurchaseStatusLabel(purchaseStatus, locale)),
+                  }),
+                  ...(kind === 'all' ? [] : [{ key: 'queue', label: t('recFilterPrefixQueue') + categoryLabel }]),
+                  ...(assignmentEnabled && assignees.length ? [{
+                    key: 'assignee',
+                    label: t('recFilterPrefixAssignee') + memberOptions.filter(member => assignees.includes(member.value)).map(member => member.label).join('、'),
+                  }] : []),
+                  ...(shareGroupTitle ? [{ key: 'customer', label: t('recFilterPrefixCustomer') + shareGroupTitle, tone: 'accent' as const }] : []),
+                ],
+                rows: rowsWithMeta,
+                fileKey: eventId,
+              }}
+            />
+          </Suspense>
         );
       })()}
     </>

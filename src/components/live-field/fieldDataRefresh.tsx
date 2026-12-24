@@ -12,6 +12,14 @@ import {
   type FieldDeferralKind,
 } from '../../lib/field-deferrals.ts';
 import { loadEventDayRoster } from '../../lib/event-day-access.ts';
+import {
+  isConsistentFieldDataPair,
+  mergeFieldDataMonotonic,
+  purgeEventFieldOfflineCaches,
+  readFieldOfflineReadCache,
+  writeFieldOfflineReadCachePatch,
+} from '../../lib/field-offline-read-cache.ts';
+import { scheduleFieldLazyChunkWarmup } from '../../lib/field-chunk-warmup.ts';
 import { cloudConfig } from '../../lib/supabase.ts';
 import { useBoothProductEdits } from '../useBoothProductEdits.ts';
 import { useFieldPurchaseQueue } from '../useFieldPurchaseQueue.ts';
@@ -35,8 +43,16 @@ export function useFieldDataRefresh(
   const { userId, location, client } = model.props;
   const {
     deferred, preferences, tab, data, teamId, eventId, setData, setReadError, setAccessLost, setBatchBusy,
-    visibleSheet, setWriteError, accessLost, setOnline, locale,
+    visibleSheet, setWriteError, accessLost, setOnline, setHydratedFromCache, locale,
   } = model.session;
+  const projectRef = cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local';
+  const offlineReadScope = useMemo(
+    () => ({ projectRef, userId, teamId, eventId }),
+    [projectRef, userId, teamId, eventId],
+  );
+  const hasDataRef = useRef(Boolean(data));
+  hasDataRef.current = Boolean(data);
+  const liveSyncedRef = useRef(false);
   const t = getFieldTranslator(locale);
   const tRef = useRef(t);
   tRef.current = t;
@@ -89,43 +105,87 @@ export function useFieldDataRefresh(
   const focusedReminder = reminderTask?.id ?? (location.view === 'deferred' ? location.taskId : undefined);
   const taskPreferences = inDeferred ? preferences.deferred : preferences.normal;
 
-  const reads = useMemo(() => createFieldRefresh(async signal => {
-    try {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const [demandResult, fieldResult] = await withFieldRequestDeadline(signal, deadline => Promise.allSettled([
-          loadCloudDemandTasks(client, teamId, eventId, deadline),
-          loadFieldOperations(client, teamId, eventId, deadline, userId),
-        ]));
+  // Hydrate cached field snapshot in 0ms on cold start (Stale-While-Revalidate).
+  useEffect(() => {
+    liveSyncedRef.current = false;
+    setHydratedFromCache(false);
+    if (accessLost) return;
+    let cancelled = false;
+    void readFieldOfflineReadCache(offlineReadScope).then(cached => {
+      if (cancelled || liveSyncedRef.current || !cached?.fieldData) return;
+      hasDataRef.current = true;
+      setData(previous => mergeFieldDataMonotonic(previous, cached.fieldData!));
+      setHydratedFromCache(true);
+      setReadError('');
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [offlineReadScope, accessLost]);
+
+  // Idle background warmup for #field lazy sub-chunks after initial render settles.
+  useEffect(() => {
+    if (accessLost) return;
+    return scheduleFieldLazyChunkWarmup({ delayMs: 1500 });
+  }, [accessLost]);
+
+  const reads = useMemo(() => {
+    const readScope = { projectRef, userId, teamId, eventId };
+    return createFieldRefresh(async signal => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (hasDataRef.current) {
+          setReadError('');
+          return;
+        }
+        const cached = await readFieldOfflineReadCache(readScope).catch(() => undefined);
         if (signal.aborted) return;
-        if (fieldResult.status === 'rejected') throw fieldResult.reason;
-        if (demandResult.status === 'rejected') throw demandResult.reason;
-        const currentRows = demandResult.value;
-        const snapshot = fieldResult.value;
-        const currentStates = new Map(snapshot.tasks.map(state => [state.taskId, state]));
-        // Import and purchase can commit between these reads. Only present a pair
-        // after the demand rows and the snapshot agree on the visible task state.
-        if (currentRows.length !== currentStates.size || !currentRows.every(row => {
-          const state = currentStates.get(row.taskId);
-          return state && (!row.taskVersion || row.taskVersion === state.version)
-            && row.executionStatus === state.executionStatus && row.resultStatus === state.resultStatus;
-        })) continue;
-        setData(previous => previous && BigInt(previous.snapshot.revision) > BigInt(snapshot.revision) ? previous : { rows: currentRows, snapshot });
-        setReadError('');
-        setAccessLost(false);
+        if (cached?.fieldData) {
+          hasDataRef.current = true;
+          setData(previous => mergeFieldDataMonotonic(previous, cached.fieldData!));
+          setHydratedFromCache(true);
+          setReadError('');
+          return;
+        }
+        setReadError(tRef.current('errRefreshFailed'));
         return;
       }
-      pollerRef.current?.invalidate();
-      setReadError(tRef.current('errRefreshUpdating'));
-    } catch (cause) {
-      if (signal.aborted) return;
-      if (cause instanceof FieldReadAccessError || isAccessLostError(cause)) {
-        handleAccessLost();
-      } else {
+      try {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const [demandResult, fieldResult] = await withFieldRequestDeadline(signal, deadline => Promise.allSettled([
+            loadCloudDemandTasks(client, teamId, eventId, deadline),
+            loadFieldOperations(client, teamId, eventId, deadline, userId),
+          ]));
+          if (signal.aborted) return;
+          if (fieldResult.status === 'rejected') throw fieldResult.reason;
+          if (demandResult.status === 'rejected') throw demandResult.reason;
+          const currentRows = demandResult.value;
+          const snapshot = fieldResult.value;
+          // Import and purchase can commit between these reads. Only present a pair
+          // after the demand rows and the snapshot agree on the visible task state.
+          if (!isConsistentFieldDataPair(currentRows, snapshot)) continue;
+          liveSyncedRef.current = true;
+          hasDataRef.current = true;
+          setData(previous => mergeFieldDataMonotonic(previous, { rows: currentRows, snapshot }));
+          setHydratedFromCache(false);
+          setReadError('');
+          setAccessLost(false);
+          void writeFieldOfflineReadCachePatch(readScope, { fieldData: { rows: currentRows, snapshot } });
+          return;
+        }
         pollerRef.current?.invalidate();
+        setReadError(tRef.current('errRefreshUpdating'));
+      } catch (cause) {
+        if (signal.aborted) return;
+        if (cause instanceof FieldReadAccessError || isAccessLostError(cause)) {
+          void purgeEventFieldOfflineCaches(readScope);
+          handleAccessLost();
+        } else {
+          pollerRef.current?.invalidate();
+        }
+        if (!hasDataRef.current || navigator.onLine !== false) {
+          setReadError(cause instanceof Error ? cause.message : tRef.current('errRefreshFailed'));
+        }
       }
-      setReadError(cause instanceof Error ? cause.message : tRef.current('errRefreshFailed'));
-    }
-  }), [client, teamId, eventId, userId, handleAccessLost]);
+    });
+  }, [client, teamId, eventId, userId, handleAccessLost]);
   const { refresh } = reads;
   readsStopRef.current = reads.stop;
   const refreshAfterMutation = useCallback(() => {

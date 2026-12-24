@@ -31,6 +31,7 @@ import {
 import { fieldDeepRouteColorLabel } from '../i18n/field-deep-helpers.ts';
 import FieldPushSettings, { useFieldPushSettings, type FieldPushController } from './FieldPushSettings.tsx';
 import { FieldImagePreload } from './FieldImagePreload.tsx';
+import { FieldSettingsOutboxCard } from './FieldSettingsOutboxCard.tsx';
 import { FieldSheet } from './live-field/FieldSheet.tsx';
 import {
   DrillRow,
@@ -110,7 +111,7 @@ export default function FieldSettingsPanel(props: FieldSettingsProps) {
   );
 }
 
-function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId, markCommands, imagePreload, online, pushController, onOpenSubpage }: FieldSettingsProps & {
+function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId, markCommands, imagePreload, online, outbox, pushController, onOpenSubpage }: FieldSettingsProps & {
   pushController: FieldPushController;
   onOpenSubpage: (next: FieldSettingsSubpage, opener: HTMLButtonElement) => void;
 }) {
@@ -159,11 +160,14 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
         </div>
       </section>
     )}
+    {outbox && outbox.summary.totalAttentionCount > 0 && (
+      <FieldSettingsOutboxCard {...outbox} online={online} />
+    )}
     <FieldSettingsPersonaBar preferences={preferences} onChange={onChange} matches={matches} onSearch={setMatches} />
     {shown('nav-device', 'quick-adjust') && <SectionCard title={t('settingsSectionGeneral')}
       icon={<SlidersHorizontal size={CARD_ICON} />} badge={sectionBadge('general')}>
       {shown('nav-device') && <DrillRow id="nav-device" title={t('settingsSubpageNavDevice')} summary={navSummary}
-        icon={dotted(<PanelBottom size={ROW_ICON} />, changed('nav', 'rotate', 'shake'))}
+        icon={dotted(<PanelBottom size={ROW_ICON} />, changed('nav', 'rotate', 'shake', 'keepScreenAwake'))}
         onClick={opener => onOpenSubpage('nav-device', opener)} />}
       {shown('quick-adjust') && <QuickAdjustBento preferences={preferences} onChange={onChange}
         customized={changed('sheetDragMode', 'taskDensity')} />}
@@ -240,9 +244,14 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
         />
       </div>
       <div className="field-settings-embedded">
-        <strong className="field-settings-embedded-title"><Images size={16} aria-hidden="true" />{t('settingsImagePreloadTitle')}</strong>
+        <strong className="field-settings-embedded-title"><Images size={16} aria-hidden="true" />{t('settingsOfflinePrepTitle')}</strong>
         <FieldImagePreload {...imagePreload} />
       </div>
+      {outbox && outbox.summary.totalAttentionCount === 0 && (
+        <div className="field-settings-embedded">
+          <FieldSettingsOutboxCard {...outbox} online={online} compact />
+        </div>
+      )}
     </SectionCard>}
     {shown('language') && <section className="field-settings-card field-settings-footer-language" aria-label={t('settingsLanguageLabel')}>
       <div className="field-settings-card-body">

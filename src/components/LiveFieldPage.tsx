@@ -22,11 +22,10 @@ import { buildFieldImageGallery } from '../lib/field-image-gallery.ts';
 import { operationId } from '../lib/id.ts';
 import { cloudConfig } from '../lib/supabase.ts';
 import { getFieldTranslator } from '../i18n/field.ts';
+import { purgeEventFieldOfflineCaches } from '../lib/field-offline-read-cache.ts';
 import FieldMapViewport from './FieldMapViewport.tsx';
 import { FieldSheet } from './live-field/FieldSheet.tsx';
-import FieldSettingsPanel from './FieldSettingsPanel.tsx';
 import FieldPurchaseEditor, { FieldTaskAssignment, fieldMoney, type PurchaseEditorRecovery } from './FieldPurchaseEditor.tsx';
-import FieldTemporaryOrder from './FieldTemporaryOrder.tsx';
 import { guardSheetHeaderControls } from './MobileBottomSheet.tsx';
 import { TweetAiHeaderTrigger } from './TweetAiAutofillPanel.tsx';
 import { FieldSettingsAppearanceTrigger } from './FieldSettingsAppearance.tsx';
@@ -37,6 +36,11 @@ import FieldDetailSections from './FieldDetailSections.tsx';
 import type { FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
 import { useBoothPurchaseQueue } from './useBoothPurchaseQueue.ts';
 import { displayBoothCompletions, inspectFieldBoothQuickRemove } from '../lib/field-booth-actions.ts';
+import { buildFieldSettingsOutboxModel } from './live-field/fieldOutboxModel.ts';
+import { createRetryableLazy } from './FieldLazySheetBoundary.tsx';
+
+const FieldSettingsPanel = createRetryableLazy(() => import('./FieldSettingsPanel.tsx'));
+const FieldTemporaryOrder = createRetryableLazy(() => import('./FieldTemporaryOrder.tsx'));
 import FieldSettlementReview, { FieldAllocationDrawer, FieldSingleReconciliationDrawer } from './FieldSettlementReview.tsx';
 import FieldDeferralDisclosure from './FieldDeferralDisclosure.tsx';
 import FieldTaskComments from './FieldTaskComments.tsx';
@@ -123,10 +127,23 @@ function useFieldTaskUpdates(
     refreshTaskNotifications: () => undefined,
     refreshFieldMarks: () => undefined,
   });
+  const accessScopeRef = useRef({
+    projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local',
+    userId,
+    teamId,
+    eventId,
+  });
+  accessScopeRef.current = {
+    projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local',
+    userId,
+    teamId,
+    eventId,
+  };
   const handleAccessLost = useCallback(() => {
     pollerRef.current?.stop();
     readsStopRef.current();
     write.current?.abort();
+    void purgeEventFieldOfflineCaches(accessScopeRef.current);
     setData(undefined);
     setSheetStack([]);
     setWriteError('');
@@ -283,6 +300,7 @@ function useFieldRealtimeSync(
     });
     function wake() {
       if (navigator.onLine && !document.hidden) {
+        poller.resetBackoff();
         poller.invalidate();
         void refresh();
       }
@@ -511,6 +529,25 @@ function createFieldSheetRenderer(
   const { deferralPanel } = model.deferralPanelView;
   const { groupAction, setBoothCompletion, stepInlineQuantity, storeBoothPurchase } = model.boothActions;
   const { pageFeedback, singleSettleCatalogImages } = model.menus;
+  const buildSettingsOutbox = () => buildFieldSettingsOutboxModel({
+    teamId,
+    eventId,
+    eventName: activity?.eventName,
+    eventDay: selectedDay,
+    rows,
+    states,
+    boothsById,
+    boothPurchases: boothEntries,
+    boothCompletions: completionEntries,
+    legacyPurchases: recoveryRows.flatMap(([, item]) => [item.pending, item.rejected].filter((x): x is NonNullable<typeof x> => Boolean(x))),
+    productEdits: productEdits.entries,
+    onRetryAll: () => {
+      pollerRef.current?.resetBackoff();
+      purchaseQueue.retry();
+      boothQueue.retry();
+      productEdits.retryAll();
+    },
+  });
 
   function renderSheetAt(index: number): ReactNode {
     const entry = sheetStack[index];
@@ -772,7 +809,8 @@ function createFieldSheetRenderer(
             {draft?.note && <p>{draft.note}</p>}
           </li>;
         })}</ul> : !allBoothEntries.length && <p className="field-shared-empty" role="status">{t('syncEmpty')}</p>}
-        {pendingCount > 0 && <button type="button" className="secondary" disabled={!online} onClick={() => { purchaseQueue.retry(); boothQueue.retry(); }}>{t('syncNow')}</button>}
+        {pendingCount > 0 && <button type="button" className="secondary" disabled={!online} onClick={() => { pollerRef.current?.resetBackoff(); purchaseQueue.retry(); boothQueue.retry(); productEdits.retryAll(); }}>{t('syncNow')}</button>}
+        <button type="button" className="secondary" onClick={() => void buildSettingsOutbox().onExportBackup()}>{t('syncExportBackupBtn')}</button>
       </section>}
       {sheet.kind === 'settings' && <FieldSettingsPanel
         key={JSON.stringify([userId, teamId, eventId])}
@@ -781,6 +819,7 @@ function createFieldSheetRenderer(
         routeArrowStyle={routeArrowStyle} onRouteArrowStyleChange={setRouteArrowStyle}
         client={client} userId={userId}
         online={online}
+        outbox={buildSettingsOutbox()}
         markCommands={markCommands} imagePreload={imagePreload}
         subpage={settingsSubpage} onSubpageChange={setSettingsSubpage}
         navigation={navigation}

@@ -4,6 +4,7 @@ import App from './App.tsx';
 import { getSupabaseClient } from './lib/supabase.ts';
 import { discardOtherFieldMediaActors } from './lib/field-media-cache.ts';
 import { syncFieldImageByteActor } from './lib/field-image-bytes.ts';
+import { clearFieldOfflineReadCache } from './lib/field-offline-read-cache.ts';
 import { syncFieldPushActor } from './lib/field-notifications.ts';
 import { initAppearance } from './lib/appearance.ts';
 import { captureInitialCleanRoute } from './lib/clean-routes.ts';
@@ -45,6 +46,14 @@ function startStaffSessionSync() {
     if (event === 'INITIAL_SESSION' || event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
       discardOtherFieldMediaActors(client, session?.user.id ?? null);
       void syncFieldImageByteActor(client, session?.user.id ?? null);
+      // Only wipe all offline read snapshots on explicit SIGNED_OUT; an offline cold start
+      // with an expired access token emits INITIAL_SESSION with a null session and still needs
+      // the persisted cache until online re-verification runs.
+      if (event === 'SIGNED_OUT') {
+        void clearFieldOfflineReadCache();
+      } else if (session?.user.id) {
+        void clearFieldOfflineReadCache({ keepUserId: session.user.id });
+      }
       void syncFieldPushActor(session?.user.id ?? null).catch(() => {});
     }
   });

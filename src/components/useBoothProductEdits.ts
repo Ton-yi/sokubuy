@@ -223,6 +223,8 @@ export function createBoothProductEditSession(key: string, client: SupabaseClien
   return {
     key, save, retry, forGroup,
     hasPendingEdit: (operationId: string) => pending.has(operationId),
+    getEntries: (): readonly ProductEditEntry[] => orderedProductEdits([...pending.values()]),
+    retryAll() { void wake(); },
     get ready() { return loaded; },
     flush: (group:FieldBoothTodo) => flush(group.id),
     status(group: FieldBoothTodo) {
@@ -244,7 +246,7 @@ export function useBoothProductEdits(client: SupabaseClient, scope: Scope, enabl
   const active = useRef<ReturnType<typeof createBoothProductEditSession> | undefined>(undefined);
   const callbacks = useRef(onRefresh);
   callbacks.current = onRefresh;
-  const [,setUpdate] = useState(0);
+  const [updateTick, setUpdate] = useState(0);
   useEffect(() => {
     if (!enabled) return;
     const session = createBoothProductEditSession(key,client,{ projectRef,teamId,eventId,userId },
@@ -253,10 +255,20 @@ export function useBoothProductEdits(client: SupabaseClient, scope: Scope, enabl
     return () => { session.close(); if (active.current === session) active.current = undefined; };
   },[enabled,key,client,projectRef,teamId,eventId,userId]);
 
+  const entries = useMemo<readonly ProductEditEntry[]>(() => {
+    if (!enabled || active.current?.key !== key) return [];
+    return active.current.getEntries();
+  }, [enabled, key, updateTick]);
+  const pendingCount = useMemo(() => entries.filter(entry => !entry.rejected).length, [entries]);
+  const rejectedCount = useMemo(() => entries.filter(entry => Boolean(entry.rejected)).length, [entries]);
+
   return useMemo(() => {
     const current = () => enabled && active.current?.key === key ? active.current : undefined;
     return {
       get ready() { return current()?.ready ?? false; },
+      entries,
+      pendingCount,
+      rejectedCount,
       hasPendingEdit: (operationId: string) => current()?.hasPendingEdit(operationId) ?? false,
       forGroup: (group:FieldBoothTodo,states:ReadonlyMap<string,FieldTaskState>) =>
         current()?.forGroup(group,states) ?? projectedBoothProductEdits(group, states, []),
@@ -272,6 +284,7 @@ export function useBoothProductEdits(client: SupabaseClient, scope: Scope, enabl
       },
       status: (group:FieldBoothTodo) => current()?.status(group),
       retry: (group:FieldBoothTodo) => { void current()?.retry(group); },
+      retryAll: () => { current()?.retryAll(); },
     };
-  },[enabled,key]);
+  },[enabled, key, entries, pendingCount, rejectedCount]);
 }

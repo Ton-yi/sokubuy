@@ -29,18 +29,44 @@ import type { FieldReminderLocation } from '../lib/field-reminder-location.ts';
 import LiveFieldPage from './LiveFieldPage.tsx';
 import type { LiveFieldPageProps } from './live-field/fieldPageShared.tsx';
 import { createFieldAccountGuard } from '../lib/field-account-guard.ts';
+import {
+  clearFieldOfflineReadCache,
+  purgeEventFieldOfflineCaches,
+  readFieldOfflineReadCache,
+  resolveOfflineColdStartIdentity,
+  writeFieldOfflineReadCachePatch,
+} from '../lib/field-offline-read-cache.ts';
 import { loadEventDays, type EventDays } from '../lib/map-management.ts';
 import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 type LoadError = { error: string; retryable: boolean };
-type Account = { userId: string } | LoadError;
-type Directory = { userId: string } & ({ maps: EventMapRow[] } | LoadError);
-type MapLoad = { userId: string; mapId: string } & ({ activity: FieldActivity; backgroundRef?: EventMapBackgroundDownloadRef } | LoadError);
+type Account = { userId: string; unverifiedOffline?: boolean } | LoadError;
+type Directory = { userId: string; teamId: string; eventId: string } & ({ maps: EventMapRow[] } | LoadError);
+type MapLoad = { userId: string; teamId: string; eventId: string; mapId: string } & ({ activity: FieldActivity; backgroundRef?: EventMapBackgroundDownloadRef } | LoadError);
 type BackgroundLoad = { key: string; url?: string; loading?: boolean; error?: string };
 type AccessLostState = { userId: string; teamId: string; eventId: string; mapId?: string; message: string };
 
 function isTemporaryAuthError(error: AuthError) {
   return isAuthRetryableFetchError(error) || error.status === 429 || (error.status ?? 0) >= 500;
+}
+
+const AUTH_VERIFY_TIMEOUT_MS = 8_000;
+
+async function getUserWithDeadline(client: SupabaseClient) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      client.auth.getUser(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('AUTH_VERIFY_TIMEOUT')), AUTH_VERIFY_TIMEOUT_MS);
+        if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof timer.unref === 'function') {
+          timer.unref();
+        }
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 function FieldPriorityDisplayShell({
@@ -100,6 +126,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
   const mapIdRef = useRef(mapId);
   mapIdRef.current = mapId;
   const previousUserIdRef = useRef<string | undefined>(undefined);
+  const projectRef = cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local';
   const userId = account && 'userId' in account ? account.userId : undefined;
   const mapVersions = useMemo(() => new Map<string, string | undefined>(), [client, userId, teamId, eventId]);
   const mapVersionConfirmedAt = useMemo(() => new Map<string, number>(), [client, userId, teamId, eventId]);
@@ -115,11 +142,13 @@ export default function EventFieldPage({ client: providedClient, location, prior
     if (userId) {
       if (previous !== userId) {
         void clearEventMapGeometryCache({ keepUserId: userId });
+        void clearFieldOfflineReadCache({ keepUserId: userId });
       }
       previousUserIdRef.current = userId;
     } else if (previous) {
       previousUserIdRef.current = undefined;
       void clearEventMapGeometryCache();
+      void clearFieldOfflineReadCache();
     }
   }, [userId]);
 
@@ -129,10 +158,13 @@ export default function EventFieldPage({ client: providedClient, location, prior
     let verifying = false;
     let retryable = true;
     let recheck = false;
+    let offlineEnteredUserId: string | undefined;
     const identity = createFieldAccountGuard();
     function accountChanged() {
       active = false;
+      offlineEnteredUserId = undefined;
       void clearEventMapGeometryCache();
+      void clearFieldOfflineReadCache();
       setAccount({ error: tRef.current('eventFieldAccountChangedErr'), retryable: false });
       setDirectory(undefined);
       setCalendar(undefined);
@@ -142,35 +174,77 @@ export default function EventFieldPage({ client: providedClient, location, prior
     }
     const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
       // The SDK can report an empty initial session after a failed token refresh.
-      // Only the authenticated getUser response can open the field page.
+      // Only the authenticated getUser response (or validated cold-start offline cache) can open the field page.
       if (event === 'INITIAL_SESSION' && !session) return;
-      if (event === 'SIGNED_OUT') void clearEventMapGeometryCache();
+      if (event === 'SIGNED_OUT') {
+        void clearEventMapGeometryCache();
+        void clearFieldOfflineReadCache();
+      }
       if (active && !identity.observe(event === 'SIGNED_OUT' ? null : session?.user.id ?? null)) accountChanged();
     });
+
+    async function tryOfflineColdStart(): Promise<boolean> {
+      if (offlineEnteredUserId) return true;
+      const fallback = await resolveOfflineColdStartIdentity({
+        client: client!,
+        projectRef,
+        teamId,
+        eventId,
+        mapId: mapIdRef.current,
+      });
+      if (!active || !fallback.allowed) return false;
+      if (!identity.observe(fallback.userId)) {
+        accountChanged();
+        return true;
+      }
+      offlineEnteredUserId = fallback.userId;
+      // Keep retryable=true so reconnect automatically performs real online getUser() verification.
+      setAccount({ userId: fallback.userId, unverifiedOffline: true });
+      return true;
+    }
 
     const verify = async () => {
       if (!active || verifying || !retryable) return;
       if (!navigator.onLine) {
-        setAccount({ error: tRef.current('eventFieldAuthUnavailErr'), retryable: true });
+        if (!await tryOfflineColdStart() && active) {
+          setAccount({ error: tRef.current('eventFieldAuthUnavailErr'), retryable: true });
+        }
         return;
       }
       verifying = true;
-      setAccount(undefined);
+      if (!offlineEnteredUserId) setAccount(undefined);
       try {
-        const { data, error } = await client.auth.getUser();
+        const { data, error } = await getUserWithDeadline(client);
         if (!active) return;
         if (error || !data.user || data.user.is_anonymous) {
           retryable = Boolean(error && isTemporaryAuthError(error));
-          if (!retryable) void clearEventMapGeometryCache();
-          setAccount({ error: retryable ? tRef.current('eventFieldAuthUnavailErr') : tRef.current('eventFieldSignInErr'), retryable });
+          if (!retryable) {
+            offlineEnteredUserId = undefined;
+            void clearEventMapGeometryCache();
+            void clearFieldOfflineReadCache();
+            setDirectory(undefined);
+            setCalendar(undefined);
+            setMapLoad(undefined);
+            setBackgroundLoad(undefined);
+            setAccount({ error: tRef.current('eventFieldSignInErr'), retryable: false });
+            return;
+          }
+          if (!await tryOfflineColdStart() && active) {
+            setAccount({ error: tRef.current('eventFieldAuthUnavailErr'), retryable: true });
+          }
           return;
         }
         if (!identity.verify(data.user.id)) { accountChanged(); return; }
         void clearEventMapGeometryCache({ keepUserId: data.user.id });
+        void clearFieldOfflineReadCache({ keepUserId: data.user.id });
+        offlineEnteredUserId = undefined;
         retryable = false;
         setAccount({ userId: data.user.id });
       } catch {
-        if (active) setAccount({ error: tRef.current('eventFieldAuthUnavailErr'), retryable: true });
+        if (!active) return;
+        if (!await tryOfflineColdStart() && active) {
+          setAccount({ error: tRef.current('eventFieldAuthUnavailErr'), retryable: true });
+        }
       } finally {
         verifying = false;
         if (recheck) {
@@ -219,45 +293,98 @@ export default function EventFieldPage({ client: providedClient, location, prior
       window.removeEventListener('online', refreshCalendar);
       document.removeEventListener('visibilitychange', refreshCalendar);
     };
+    const readCacheScope = { projectRef, userId, teamId, eventId };
+    let liveDirectoryArrived = false;
+    let liveCalendarArrived = false;
     let calendarPending = false;
+    let directoryPending = false;
+    const fetchDirectory = async () => {
+      if (stopped || directoryPending || request.signal.aborted || !navigator.onLine) return;
+      directoryPending = true;
+      try {
+        const maps = await loadEventMaps(client, teamId, eventId, request.signal, true, { includeOrder: true });
+        if (stopped || request.signal.aborted) return;
+        liveDirectoryArrived = true;
+        directoryLoadedAt.current = Date.now();
+        setDirectory({ userId, teamId, eventId, maps });
+        void writeFieldOfflineReadCachePatch(readCacheScope, { maps });
+      } catch (cause) {
+        if (stopped || request.signal.aborted) return;
+        const accessDenied = isAccessLostError(cause);
+        if (accessDenied) {
+          stopCalendarPolling();
+          setDirectory({ userId, teamId, eventId, error: tRef.current('eventFieldDirDeniedErr'), retryable: false });
+          setCalendar(undefined);
+          setAccessLost({ userId, teamId, eventId, message: tRef.current('eventFieldDirDeniedErr') });
+          void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId: mapIdRef.current });
+          void purgeEventFieldOfflineCaches(readCacheScope);
+          return;
+        }
+        setDirectory(previous => previous?.userId === userId && previous.teamId === teamId && previous.eventId === eventId && 'maps' in previous
+          ? previous
+          : { userId, teamId, eventId, error: tRef.current('eventFieldDirLoadErr'), retryable: true });
+      } finally {
+        directoryPending = false;
+        if (directoryRequest.current === request) directoryRequest.current = undefined;
+      }
+    };
     const readCalendar = async () => {
-      if (stopped || calendarPending || request.signal.aborted) return;
+      if (stopped || calendarPending || request.signal.aborted || !navigator.onLine) return;
       calendarPending = true;
       try {
         const value = await loadEventDays(client, { teamId, eventId, userId, localScope: `field:${userId}:${eventId}` }, request.signal);
-        if (!stopped && !request.signal.aborted) setCalendar({ userId, eventId, value });
+        if (!stopped && !request.signal.aborted) {
+          liveCalendarArrived = true;
+          setCalendar({ userId, eventId, value });
+          void writeFieldOfflineReadCachePatch(readCacheScope, { calendar: value });
+        }
       } catch (cause) {
         if (!stopped && !request.signal.aborted && isAccessLostError(cause)) {
           stopCalendarPolling();
           setCalendar(undefined);
           setAccessLost({ userId, teamId, eventId, message: tRef.current('eventFieldMapUnavailErr') });
           void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId: mapIdRef.current });
+          void purgeEventFieldOfflineCaches(readCacheScope);
         }
         /* Retain the last calendar from this scope while a transient refresh is unavailable. */
       } finally {
         calendarPending = false;
       }
     };
-    const refreshCalendar = () => { if (!stopped && !document.hidden && navigator.onLine) void readCalendar(); };
-    void loadEventMaps(client, teamId, eventId, request.signal, true, { includeOrder: true }).then(maps => {
-      if (stopped || request.signal.aborted) return;
-      directoryLoadedAt.current = Date.now();
-      setDirectory({ userId, maps });
-    }).catch(cause => {
-      if (stopped || request.signal.aborted) return;
-      const accessDenied = isAccessLostError(cause);
-      if (accessDenied) {
-        stopCalendarPolling();
-        setDirectory({ userId, error: tRef.current('eventFieldDirDeniedErr'), retryable: false });
-        setCalendar(undefined);
-        setAccessLost({ userId, teamId, eventId, message: tRef.current('eventFieldDirDeniedErr') });
-        void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId: mapIdRef.current });
-        return;
+    const refreshCalendar = () => {
+      if (stopped || document.hidden || !navigator.onLine) return;
+      void readCalendar();
+      // If we entered offline from cached directory maps, revalidate the directory once online.
+      if (!liveDirectoryArrived) void fetchDirectory();
+    };
+    // Immediate 0ms local read-cache hydration (Stale-While-Revalidate) before/during network load.
+    const hydrateFromCache = readFieldOfflineReadCache(readCacheScope).then(cached => {
+      if (stopped || request.signal.aborted || !cached) return false;
+      if (!liveDirectoryArrived && cached.maps?.length) {
+        setDirectory(previous => previous?.userId === userId && previous.teamId === teamId && previous.eventId === eventId && 'maps' in previous
+          ? previous
+          : { userId, teamId, eventId, maps: cached.maps! });
       }
-      setDirectory({ userId, error: tRef.current('eventFieldDirLoadErr'), retryable: true });
-    }).finally(() => {
-      if (directoryRequest.current === request) directoryRequest.current = undefined;
-    });
+      if (!liveCalendarArrived && cached.calendar) {
+        setCalendar(previous => previous?.userId === userId && previous.eventId === eventId ? previous : { userId, eventId, value: cached.calendar! });
+      }
+      return Boolean(cached.maps?.length);
+    }).catch(() => false);
+
+    if (navigator.onLine) {
+      void fetchDirectory();
+    } else {
+      void hydrateFromCache.then(hadCachedMaps => {
+        if (stopped || request.signal.aborted) return;
+        if (!hadCachedMaps) {
+          setDirectory(previous => previous?.userId === userId && previous.teamId === teamId && previous.eventId === eventId && 'maps' in previous
+            ? previous
+            : { userId, teamId, eventId, error: tRef.current('eventFieldDirLoadErr'), retryable: true });
+        }
+      }).finally(() => {
+        if (directoryRequest.current === request) directoryRequest.current = undefined;
+      });
+    }
     void readCalendar();
     refreshTimer = window.setInterval(refreshCalendar, 45_000);
     window.addEventListener('online', refreshCalendar);
@@ -267,7 +394,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
     };
   }, [client, userId, teamId, eventId, directoryRetry, isAccessLost]);
 
-  const mapList = userId && directory?.userId === userId ? directory : undefined;
+  const mapList = userId && directory?.userId === userId && directory.teamId === teamId && directory.eventId === eventId ? directory : undefined;
   const maps = mapList && 'maps' in mapList ? mapList.maps : undefined;
   const knownTemplateVersionId = maps?.find(item => item.id === mapId)?.template_version_id;
 
@@ -294,6 +421,8 @@ export default function EventFieldPage({ client: providedClient, location, prior
       }
       setMapLoad({
         userId,
+        teamId,
+        eventId,
         mapId,
         backgroundRef,
         activity: {
@@ -306,14 +435,15 @@ export default function EventFieldPage({ client: providedClient, location, prior
       if (request.signal.aborted) return;
       const accessDenied = isAccessLostError(cause);
       if (accessDenied) {
-        setMapLoad({ userId, mapId, error: tRef.current('eventFieldMapUnavailErr'), retryable: false });
+        setMapLoad({ userId, teamId, eventId, mapId, error: tRef.current('eventFieldMapUnavailErr'), retryable: false });
         setAccessLost({ userId, teamId, eventId, mapId, message: tRef.current('eventFieldMapUnavailErr') });
         void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId });
+        void purgeEventFieldOfflineCaches({ projectRef, userId, teamId, eventId });
         return;
       }
-      setMapLoad(previous => previous?.userId === userId && previous.mapId === mapId && 'activity' in previous
+      setMapLoad(previous => previous?.userId === userId && previous.teamId === teamId && previous.eventId === eventId && previous.mapId === mapId && 'activity' in previous
         ? previous
-        : { userId, mapId, error: cause instanceof Error ? cause.message : tRef.current('eventFieldMapOpenErr'), retryable: true });
+        : { userId, teamId, eventId, mapId, error: cause instanceof Error ? cause.message : tRef.current('eventFieldMapOpenErr'), retryable: true });
     }).finally(() => {
       if (mapRequest.current === request) {
         mapRequest.current = undefined;
@@ -327,7 +457,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
     };
   }, [client, userId, teamId, eventId, mapId, mapRetry, isAccessLost]);
 
-  const currentLoaded = userId && mapLoad?.userId === userId && mapLoad.mapId === mapId && 'activity' in mapLoad ? mapLoad : undefined;
+  const currentLoaded = userId && mapLoad?.userId === userId && mapLoad.teamId === teamId && mapLoad.eventId === eventId && mapLoad.mapId === mapId && 'activity' in mapLoad ? mapLoad : undefined;
   const activeBackgroundRef = currentLoaded?.backgroundRef;
   const activeTemplateVersionId = currentLoaded?.activity.map.templateVersionId;
   const backgroundKey = userId && !isAccessLost && activeBackgroundRef && activeTemplateVersionId
@@ -357,10 +487,11 @@ export default function EventFieldPage({ client: providedClient, location, prior
     }).catch(cause => {
       if (request.signal.aborted) return;
       if (isAccessLostError(cause)) {
-        setMapLoad({ userId, mapId, error: tRef.current('eventFieldMapUnavailErr'), retryable: false });
+        setMapLoad({ userId, teamId, eventId, mapId, error: tRef.current('eventFieldMapUnavailErr'), retryable: false });
         setBackgroundLoad(undefined);
         setAccessLost({ userId, teamId, eventId, mapId, message: tRef.current('eventFieldMapUnavailErr') });
         void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId });
+        void purgeEventFieldOfflineCaches({ projectRef, userId, teamId, eventId });
         return;
       }
       if (cause instanceof FieldMapVersionChangedError) {
@@ -384,14 +515,14 @@ export default function EventFieldPage({ client: providedClient, location, prior
   }, [client, userId, teamId, eventId, mapId, activeBackgroundRef, activeTemplateVersionId, backgroundKey, backgroundRetry, isAccessLost]);
 
   const checkMapVersion = useEffectEvent(async (signal: AbortSignal) => {
-    const currentVersion = mapLoad?.userId === userId && mapLoad?.mapId === mapId && 'activity' in mapLoad
+    const currentVersion = mapLoad?.userId === userId && mapLoad?.teamId === teamId && mapLoad?.eventId === eventId && mapLoad?.mapId === mapId && 'activity' in mapLoad
       ? mapLoad.activity.map.templateVersionId : undefined;
     if (!client || !userId || isAccessLost || !currentVersion || mapRequest.current) return;
     const versionId = await loadEventMapVersionId(client, { teamId, eventId, mapId }, signal);
     if (signal.aborted || mapRequest.current) return;
     if (!versionId) {
       mapVersionConfirmedAt.delete(mapId);
-      setMapLoad({ userId, mapId, error: tRef.current('eventFieldMapUnavailErr'), retryable: false });
+      setMapLoad({ userId, teamId, eventId, mapId, error: tRef.current('eventFieldMapUnavailErr'), retryable: false });
       setDirectoryRetry(value => value + 1);
       void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId });
       return;
@@ -404,11 +535,11 @@ export default function EventFieldPage({ client: providedClient, location, prior
   });
   const retryFieldLoads = useEffectEvent(() => {
     if (document.hidden || !navigator.onLine || !userId || isAccessLost) return;
-    if (directory?.userId === userId && 'error' in directory && directory.retryable && !directoryRequest.current) {
+    if (directory?.userId === userId && directory.teamId === teamId && directory.eventId === eventId && 'error' in directory && directory.retryable && !directoryRequest.current) {
       setDirectory(undefined);
       setDirectoryRetry(value => value + 1);
     }
-    if (mapLoad?.userId === userId && mapLoad.mapId === mapId && 'error' in mapLoad && mapLoad.retryable && !mapRequest.current) {
+    if (mapLoad?.userId === userId && mapLoad.teamId === teamId && mapLoad.eventId === eventId && mapLoad.mapId === mapId && 'error' in mapLoad && mapLoad.retryable && !mapRequest.current) {
       setMapLoad(undefined);
       setMapRetry(value => value + 1);
     }
@@ -462,9 +593,10 @@ export default function EventFieldPage({ client: providedClient, location, prior
       } catch (cause) {
         if (!stopped && !request.signal.aborted && isAccessLostError(cause)) {
           stopProbe();
-          setMapLoad({ userId: userId!, mapId, error: tRef.current('eventFieldMapUnavailErr'), retryable: false });
+          setMapLoad({ userId: userId!, teamId, eventId, mapId, error: tRef.current('eventFieldMapUnavailErr'), retryable: false });
           setAccessLost({ userId: userId!, teamId, eventId, mapId, message: tRef.current('eventFieldMapUnavailErr') });
           void deleteEventMapGeometryCache({ userId: userId!, teamId, eventId, mapId });
+          void purgeEventFieldOfflineCaches({ projectRef, userId: userId!, teamId, eventId });
         }
       } finally {
         checking = false;
@@ -517,7 +649,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
     };
   }, [client, userId, teamId, eventId, mapId, isAccessLost]);
 
-  const current = userId && mapLoad?.userId === userId && mapLoad.mapId === mapId ? mapLoad : undefined;
+  const current = userId && mapLoad?.userId === userId && mapLoad.teamId === teamId && mapLoad.eventId === eventId && mapLoad.mapId === mapId ? mapLoad : undefined;
   const activeBackground = backgroundKey && backgroundLoad?.key === backgroundKey ? backgroundLoad : undefined;
   const currentActivity: FieldActivity | undefined = current && 'activity' in current
     ? {

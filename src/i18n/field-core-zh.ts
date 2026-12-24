@@ -34,6 +34,11 @@ export const fieldCoreZh = {
   offlineStatusNotice: '网络已断开。已读取的任务仍可勾选完成、取消完成或记录购买结果，联网后会同步。',
   settingsTriggerLabel: '现场设置',
   settingsTriggerOfflineLabel: '现场设置（网络已断开）',
+  settingsTriggerPendingLabel: '现场设置（{count} 条待同步）',
+  settingsTriggerOfflinePendingLabel: '现场设置（网络已断开 · {count} 条待同步）',
+  offlineCacheBadgeOffline: '离线缓存 · 等待联网同步',
+  offlineCacheBadgeSyncing: '本机缓存 · 后台同步中…',
+  syncExportBackupBtn: '导出本机购买队列紧急备份 (.json)',
   /* ------------------------------------------------------------ sheet chrome */
   sheetLabelOps: '现场操作',
   sheetLabelBoothDetail: '摊位详情',
