@@ -297,6 +297,37 @@ export default function EventFieldPage({ client: providedClient, location, prior
     let liveDirectoryArrived = false;
     let liveCalendarArrived = false;
     let calendarPending = false;
+    let directoryPending = false;
+    const fetchDirectory = async () => {
+      if (stopped || directoryPending || request.signal.aborted || !navigator.onLine) return;
+      directoryPending = true;
+      try {
+        const maps = await loadEventMaps(client, teamId, eventId, request.signal, true, { includeOrder: true });
+        if (stopped || request.signal.aborted) return;
+        liveDirectoryArrived = true;
+        directoryLoadedAt.current = Date.now();
+        setDirectory({ userId, teamId, eventId, maps });
+        void writeFieldOfflineReadCachePatch(readCacheScope, { maps });
+      } catch (cause) {
+        if (stopped || request.signal.aborted) return;
+        const accessDenied = isAccessLostError(cause);
+        if (accessDenied) {
+          stopCalendarPolling();
+          setDirectory({ userId, teamId, eventId, error: tRef.current('eventFieldDirDeniedErr'), retryable: false });
+          setCalendar(undefined);
+          setAccessLost({ userId, teamId, eventId, message: tRef.current('eventFieldDirDeniedErr') });
+          void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId: mapIdRef.current });
+          void purgeEventFieldOfflineCaches(readCacheScope);
+          return;
+        }
+        setDirectory(previous => previous?.userId === userId && previous.teamId === teamId && previous.eventId === eventId && 'maps' in previous
+          ? previous
+          : { userId, teamId, eventId, error: tRef.current('eventFieldDirLoadErr'), retryable: true });
+      } finally {
+        directoryPending = false;
+        if (directoryRequest.current === request) directoryRequest.current = undefined;
+      }
+    };
     const readCalendar = async () => {
       if (stopped || calendarPending || request.signal.aborted || !navigator.onLine) return;
       calendarPending = true;
@@ -320,7 +351,12 @@ export default function EventFieldPage({ client: providedClient, location, prior
         calendarPending = false;
       }
     };
-    const refreshCalendar = () => { if (!stopped && !document.hidden && navigator.onLine) void readCalendar(); };
+    const refreshCalendar = () => {
+      if (stopped || document.hidden || !navigator.onLine) return;
+      void readCalendar();
+      // If we entered offline from cached directory maps, revalidate the directory once online.
+      if (!liveDirectoryArrived) void fetchDirectory();
+    };
     // Immediate 0ms local read-cache hydration (Stale-While-Revalidate) before/during network load.
     const hydrateFromCache = readFieldOfflineReadCache(readCacheScope).then(cached => {
       if (stopped || request.signal.aborted || !cached) return false;
@@ -336,30 +372,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
     }).catch(() => false);
 
     if (navigator.onLine) {
-      void loadEventMaps(client, teamId, eventId, request.signal, true, { includeOrder: true }).then(maps => {
-        if (stopped || request.signal.aborted) return;
-        liveDirectoryArrived = true;
-        directoryLoadedAt.current = Date.now();
-        setDirectory({ userId, teamId, eventId, maps });
-        void writeFieldOfflineReadCachePatch(readCacheScope, { maps });
-      }).catch(cause => {
-        if (stopped || request.signal.aborted) return;
-        const accessDenied = isAccessLostError(cause);
-        if (accessDenied) {
-          stopCalendarPolling();
-          setDirectory({ userId, teamId, eventId, error: tRef.current('eventFieldDirDeniedErr'), retryable: false });
-          setCalendar(undefined);
-          setAccessLost({ userId, teamId, eventId, message: tRef.current('eventFieldDirDeniedErr') });
-          void deleteEventMapGeometryCache({ userId, teamId, eventId, mapId: mapIdRef.current });
-          void purgeEventFieldOfflineCaches(readCacheScope);
-          return;
-        }
-        setDirectory(previous => previous?.userId === userId && previous.teamId === teamId && previous.eventId === eventId && 'maps' in previous
-          ? previous
-          : { userId, teamId, eventId, error: tRef.current('eventFieldDirLoadErr'), retryable: true });
-      }).finally(() => {
-        if (directoryRequest.current === request) directoryRequest.current = undefined;
-      });
+      void fetchDirectory();
     } else {
       void hydrateFromCache.then(hadCachedMaps => {
         if (stopped || request.signal.aborted) return;

@@ -188,12 +188,16 @@ export function FieldImagePreload({ current, summary, readiness, start, stop, re
   const mapsComplete = mapsTotal > 0 && mapsReady >= mapsTotal && !mapsRunFailed;
 
   const snapshotReady = Boolean(p?.snapshotSaved || (readiness?.hasMapsSnapshot && readiness?.hasTaskSnapshot));
-  const shellReady = Boolean(p?.appShellReady || readiness?.appShell?.shellCached || readiness?.appShell?.swControlled);
+  const shellAssetsCached = Boolean(p?.appShellReady || readiness?.appShell?.shellCached);
+  const swReady = readiness?.appShell
+    ? (!readiness.appShell.swSupported || readiness.appShell.swControlled)
+    : Boolean(p?.appShellReady);
+  const shellReady = shellAssetsCached && swReady;
   const chunksReady = Boolean(p?.chunksWarmed || readiness?.appShell?.chunksWarmed);
   const reopenState: 'ready' | 'partial' | 'pending' =
-    snapshotReady && (shellReady || chunksReady || mapsComplete)
+    snapshotReady && shellReady && chunksReady && (mapsTotal === 0 || mapsComplete)
       ? 'ready'
-      : (snapshotReady || mapsReady > 0 || hasCachedBytes || shellReady || chunksReady)
+      : (snapshotReady || mapsReady > 0 || hasCachedBytes || shellAssetsCached || chunksReady)
         ? 'partial'
         : 'pending';
 

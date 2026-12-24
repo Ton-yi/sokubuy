@@ -1345,3 +1345,102 @@ test('8d. loadEventFieldMap rethrows 42501 and purges ALL cached halls for the e
   const newerSnap = makeSnapshot('22', [makeTaskState('t-1', { version: '2' })]);
   assert.equal(isConsistentFieldDataPair(mismatchedRows, newerSnap), false);
 });
+
+test('8e. Codex PR review guards: FieldImagePreload never reports reopen ready without cached App Shell, and first-session warmup persists loaded route chunks', async t => {
+  const server = await createServer({
+    configFile: false,
+    appType: 'custom',
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  t.after(() => server.close());
+
+  const { FieldImagePreload } = await server.ssrLoadModule('/src/components/FieldImagePreload.tsx') as
+    typeof import('../src/components/FieldImagePreload.tsx');
+  const { readFieldAppShellReadiness, warmFieldAppShellCache } = await server.ssrLoadModule('/src/lib/field-chunk-warmup.ts') as
+    typeof import('../src/lib/field-chunk-warmup.ts');
+
+  // Even when all maps + images + snapshots are cached and SW is controlled, shellCached=false MUST NOT render ready!
+  const htmlWithoutShell = renderToStaticMarkup(createElement(FieldImagePreload, {
+    current: undefined,
+    summary: { count: 4, preloadedCount: 4, bytes: 1024, updatedAt: Date.now(), manifestTotal: 4, manifestReadyCount: 4 },
+    readiness: {
+      images: { count: 4, preloadedCount: 4, bytes: 1024, updatedAt: Date.now(), manifestTotal: 4, manifestReadyCount: 4 },
+      mapsReady: 2,
+      mapsTotal: 2,
+      hasMapsSnapshot: true,
+      hasTaskSnapshot: true,
+      snapshotUpdatedAt: Date.now(),
+      appShell: { swSupported: true, swControlled: true, shellCached: false, chunksWarmed: true },
+    },
+    start() {},
+    stop() {},
+    refreshSummary() {},
+  }));
+  assert.doesNotMatch(htmlWithoutShell, /已就绪（无网秒开）/, 'Uncached App Shell must not report offline cold-start ready');
+
+  // Verify warmFieldAppShellCache persists dynamically imported route chunks seen in performance entries
+  const buckets = new Map<string, Map<string, Response>>();
+  const prevLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const prevCaches = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+  const prevFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+  const prevPerf = Object.getOwnPropertyDescriptor(globalThis, 'performance');
+  const prevNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('https://skby.app/#field') });
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true, serviceWorker: { controller: {} } } });
+    Object.defineProperty(globalThis, 'performance', {
+      configurable: true,
+      value: {
+        getEntriesByType: (kind: string) => kind === 'resource'
+          ? [{ name: 'https://skby.app/assets/EventFieldPage-abc.js' }, { name: 'https://skby.app/assets/LiveFieldPage-def.js' }]
+          : [],
+      },
+    });
+    Object.defineProperty(globalThis, 'caches', {
+      configurable: true,
+      value: {
+        async open(name: string) {
+          let map = buckets.get(name);
+          if (!map) { map = new Map(); buckets.set(name, map); }
+          return {
+            async match(key: string) { return map!.get(key)?.clone(); },
+            async put(key: string, res: Response) { map!.set(key, res.clone()); },
+          };
+        },
+      },
+    });
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      value: async (url: string) => {
+        if (url === 'https://skby.app/') {
+          return new Response('<script type="module" src="/assets/index-123.js"></script>', {
+            status: 200,
+            headers: { 'Content-Type': 'text/html' },
+          });
+        }
+        return new Response('export default 1;', { status: 200, headers: { 'Content-Type': 'application/javascript' } });
+      },
+    });
+
+    const ok = await warmFieldAppShellCache();
+    assert.equal(ok, true);
+    const staticCache = buckets.get('sokubuy-static-assets-v1');
+    assert.ok(staticCache?.has('https://skby.app/assets/index-123.js'));
+    assert.ok(staticCache?.has('https://skby.app/assets/EventFieldPage-abc.js'), 'Loaded EventFieldPage route chunk must be cached');
+    assert.ok(staticCache?.has('https://skby.app/assets/LiveFieldPage-def.js'), 'Loaded LiveFieldPage route chunk must be cached');
+    const readiness = await readFieldAppShellReadiness();
+    assert.equal(readiness.shellCached, true);
+  } finally {
+    for (const [key, desc] of [
+      ['location', prevLocation],
+      ['caches', prevCaches],
+      ['fetch', prevFetch],
+      ['performance', prevPerf],
+      ['navigator', prevNav],
+    ] as const) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

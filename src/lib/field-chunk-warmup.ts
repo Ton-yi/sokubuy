@@ -49,11 +49,10 @@ export function extractShellAssetPaths(html: string): string[] {
   return [...paths];
 }
 
-function collectLoadedDocumentAssetPaths(): string[] {
+function collectDomEntryAssetPaths(): string[] {
   if (typeof document === 'undefined' || typeof location === 'undefined') return [];
   const paths = new Set<string>();
-  const nodes = document.querySelectorAll('script[src], link[href]');
-  for (const node of nodes) {
+  for (const node of document.querySelectorAll('script[src], link[href]')) {
     const raw = node.getAttribute('src') ?? node.getAttribute('href');
     if (!raw) continue;
     try {
@@ -61,9 +60,42 @@ function collectLoadedDocumentAssetPaths(): string[] {
       if (parsed.origin === location.origin && !parsed.search && parsed.pathname.startsWith('/assets/')) {
         paths.add(parsed.pathname);
       }
-    } catch { /* ignore malformed attributes */ }
+    } catch { /* ignore malformed URLs */ }
   }
   return [...paths];
+}
+
+function collectLoadedRouteAssetPaths(): string[] {
+  if (typeof location === 'undefined') return [];
+  const paths = new Set<string>(collectDomEntryAssetPaths());
+  // Also capture dynamically imported route/module chunks (e.g. EventFieldPage, LiveFieldPage,
+  // and their CSS/module dependencies) that loaded before the service worker took control.
+  if (typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function') {
+    try {
+      for (const entry of performance.getEntriesByType('resource')) {
+        if (typeof entry?.name !== 'string') continue;
+        try {
+          const parsed = new URL(entry.name, location.origin);
+          if (
+            parsed.origin === location.origin
+            && !parsed.search
+            && parsed.pathname.startsWith('/assets/')
+            && /\.(?:mjs|js|css)$/i.test(parsed.pathname)
+          ) {
+            paths.add(parsed.pathname);
+          }
+        } catch { /* ignore malformed URLs */ }
+      }
+    } catch { /* ignore performance API restrictions */ }
+  }
+  return [...paths];
+}
+
+function shellMatchesCurrentBuild(htmlAssetPaths: readonly string[], domEntryPaths: readonly string[]): boolean {
+  if (domEntryPaths.length === 0) return true;
+  if (htmlAssetPaths.length === 0) return false;
+  const htmlSet = new Set(htmlAssetPaths);
+  return domEntryPaths.some(path => htmlSet.has(path));
 }
 
 async function ensureAssetsCached(assetCache: Cache, paths: readonly string[]): Promise<boolean> {
@@ -106,12 +138,17 @@ export async function readFieldAppShellReadiness(): Promise<FieldAppShellReadine
       const hit = await shellCache.match(new URL('/', location.origin).href);
       if (hit) {
         const html = await hit.clone().text();
-        const assetPaths = extractShellAssetPaths(html);
-        if (assetPaths.length === 0) {
+        const htmlAssetPaths = extractShellAssetPaths(html);
+        const domEntryPaths = collectDomEntryAssetPaths();
+        const routeAssetPaths = shellMatchesCurrentBuild(htmlAssetPaths, domEntryPaths)
+          ? collectLoadedRouteAssetPaths()
+          : [];
+        const requiredPaths = [...new Set([...htmlAssetPaths, ...routeAssetPaths])];
+        if (requiredPaths.length === 0) {
           shellCached = true;
         } else {
           const matches = await Promise.all(
-            assetPaths.map(path => assetCache.match(new URL(path, location.origin).href)),
+            requiredPaths.map(path => assetCache.match(new URL(path, location.origin).href)),
           );
           shellCached = matches.every(Boolean);
         }
@@ -139,12 +176,11 @@ export async function warmFieldAppShellCache(): Promise<boolean> {
       caches.open(FIELD_APP_SHELL_CACHE_NAME),
       caches.open(FIELD_STATIC_ASSET_CACHE_NAME),
     ]);
-    // Best-effort ensure the currently running document's entry assets exist in SW Cache Storage
-    // (covers the first session right after SW install before the SW intercepted initial page load).
-    const docPaths = collectLoadedDocumentAssetPaths();
-    if (docPaths.length > 0) {
-      await ensureAssetsCached(assetCache, docPaths).catch(() => false);
-    }
+    // Ensure all currently loaded entry & dynamically imported route chunks (e.g. EventFieldPage,
+    // LiveFieldPage, and lazy sheets) exist in SW Cache Storage, covering first-session SW install.
+    const domEntryPaths = collectDomEntryAssetPaths();
+    const loadedRoutePaths = collectLoadedRouteAssetPaths();
+    const loadedAssetsOk = loadedRoutePaths.length === 0 || await ensureAssetsCached(assetCache, loadedRoutePaths);
 
     const shellUrl = new URL('/', location.origin).href;
     const response = await fetch(shellUrl, { cache: 'no-cache' });
@@ -156,7 +192,7 @@ export async function warmFieldAppShellCache(): Promise<boolean> {
       const allAssetsCached = await ensureAssetsCached(assetCache, assetPaths);
       if (allAssetsCached) {
         await shellCache.put(shellUrl, response.clone());
-        return true;
+        return shellMatchesCurrentBuild(assetPaths, domEntryPaths) ? loadedAssetsOk : true;
       }
     }
   } catch { /* keep offline readiness truthful */ }
