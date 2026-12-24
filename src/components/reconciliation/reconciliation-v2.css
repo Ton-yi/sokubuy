@@ -247,13 +247,43 @@ button.rv2-kpi-row-body { cursor: pointer; }
   display: inline-grid; flex: none; place-items: center; margin: 4px; padding: 3px 9px; border: 2px solid var(--rv2-ink); border-radius: 7px;
   outline: 1px solid var(--rv2-ink); outline-offset: 2px; background: color-mix(in oklch, var(--rv2-ink) 9%, transparent); color: var(--rv2-ink);
   font-size: 13px; font-weight: 800; line-height: 1.25; white-space: nowrap; transform: rotate(-7deg);
-  animation: rv2-stamp-in 420ms var(--ui-ease-spring);
+  animation: rv2-stamp-in 460ms var(--ui-ease-spring), rv2-ink-bleed 620ms 230ms ease-out;
 }
 [data-ui-resolved-mode='dark'] .rv2-stamp { --rv2-ink: oklch(0.76 0.135 32); }
+:is(.rv2-card, .desktop-ledger-group-head)[data-ready] .rv2-stamp { box-shadow: 0 0 12px color-mix(in oklch, var(--rv2-ink) 34%, transparent); }
 .rv2-gap { display: inline-block; min-width: 0; padding: 3px 9px; border-radius: 9px; background: var(--ui-warn-bg); color: var(--ui-warn-fg); font-size: 12.5px; font-weight: 640; line-height: 1.4; }
 .rv2-gap[data-kind='short'] { background: var(--ui-danger-bg); color: var(--ui-danger-fg); }
 .rv2-badge { flex: none; padding: 2px 9px; border: 1px solid var(--ui-border-subtle); border-radius: 999px; color: var(--ui-ink-secondary); font-size: 12.5px; font-weight: 620; line-height: 1.45; }
 .rv2-badge[data-verified='true'] { border-color: var(--ui-ok-border); background: var(--ui-ok-bg); color: var(--ui-ok-fg); }
+
+/* ==================== Ready client: cue and summary button ==================== */
+.rv2-ready { flex: none; padding: 2px 7px; border-radius: 8px; background: var(--ui-ok-bg); color: var(--ui-ok-fg); font-size: 12px; font-weight: 660; line-height: 1.5; white-space: nowrap; }
+.rv2-btn--primary[data-ready]:not(:disabled) {
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ui-accent) 16%, transparent), 0 8px 20px -8px color-mix(in oklch, var(--ui-accent) 70%, transparent);
+}
+/* The long selectors outrank the quiet share button in desktop-reconciliation.css, whatever the load order. */
+.desktop-ledger-group .desktop-ledger-group-head .desktop-ledger-group-share[data-ready]:not(:disabled) {
+  padding: 0 11px; border: 1px solid var(--ui-accent-soft-border); background-color: var(--ui-accent-soft); color: var(--ui-accent-soft-fg);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ui-accent) 12%, transparent), 0 4px 14px -4px color-mix(in oklch, var(--ui-accent) 55%, transparent);
+}
+.desktop-ledger-group .desktop-ledger-group-head .desktop-ledger-group-share[data-ready]:hover:not(:disabled) {
+  border-color: var(--ui-accent); background-color: var(--ui-accent); color: var(--ui-accent-fg);
+}
+.desktop-ledger-group .desktop-ledger-group-head .desktop-ledger-group-share[data-ready]:focus-visible { outline-offset: 2px; }
+
+/* ==================== Ledger row thumbnail ==================== */
+.rv2-thumb {
+  position: absolute; inset-block: 0; left: 0; display: grid; place-items: center; box-sizing: border-box; width: 34px; height: 34px; margin-block: auto;
+  padding: 0; overflow: hidden; border: 1px solid var(--ui-border-subtle); border-radius: 8px; background: var(--ui-surface-base); color: var(--ui-ink-muted);
+  cursor: zoom-in; transition: border-color var(--ui-dur-fast), box-shadow var(--ui-dur-fast);
+}
+.rv2-thumb > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.rv2-thumb:hover { border-color: var(--ui-accent); box-shadow: 0 3px 8px -2px var(--ui-shadow-color-deep); }
+/* Rows without a picture keep the same indent as their neighbours, so the titles of a group stay in line. */
+.desktop-ledger-group-rows:has(.rv2-thumb) .desktop-ledger-row-main { position: relative; justify-content: center; min-height: 34px; padding-left: 44px; }
+
+/* The studio scrolls its preview into view: stay clear of the page bar and keep the preview heading visible. */
+.rss-stage { scroll-margin-top: calc(var(--ui-topbar-height, 0px) + 56px); }
 
 /* ==================== Fan deck ==================== */
 .rv2-deck { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
@@ -274,6 +304,7 @@ button.rv2-kpi-row-body { cursor: pointer; }
 .rv2-card:not(:disabled):is(:hover, :focus-visible) { z-index: 2; box-shadow: 0 12px 24px -10px var(--ui-shadow-color-deep); transform: translateY(-5px) rotate(var(--rv2-tilt)); }
 .rv2-card[aria-pressed='true'] { z-index: 3; border-color: var(--rv2-tone); box-shadow: 0 0 0 1px var(--rv2-tone), 0 14px 26px -12px var(--ui-shadow-color-deep); }
 .rv2-card[aria-pressed='true'], .rv2-card[aria-pressed='true']:not(:disabled):is(:hover, :focus-visible) { transform: translateY(-8px); }
+.rv2-card[data-ready]:not([aria-pressed='true']) { border-color: var(--ui-ok-border); }
 .rv2-card:disabled { opacity: 0.68; cursor: not-allowed; }
 .rv2-card-who { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; font-weight: 700; }
 .rv2-card-who > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -314,7 +345,16 @@ button.rv2-kpi-row-body { cursor: pointer; }
 @keyframes rv2-water-dissolve { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes rv2-water-settle { from { transform: translateY(10px); } }
 @keyframes rv2-water-recede { to { opacity: 0.35; transform: scale(0.985); } }
-@keyframes rv2-stamp-in { from { opacity: 0; transform: rotate(-15deg) scale(1.7); } 60% { opacity: 1; transform: rotate(-6deg) scale(0.95); } }
+/* The stamp lands at half time, presses in slightly and settles. The ink then spreads once from its edge. */
+@keyframes rv2-stamp-in {
+  from { opacity: 0; transform: rotate(-13deg) scale(1.45); }
+  50% { opacity: 1; transform: rotate(-6.4deg) scale(0.94); }
+  74% { transform: rotate(-7.3deg) scale(1.02); }
+}
+@keyframes rv2-ink-bleed {
+  from { box-shadow: 0 0 0 2px color-mix(in oklch, var(--rv2-ink) 42%, transparent); }
+  70% { box-shadow: 0 0 9px 8px color-mix(in oklch, var(--rv2-ink) 0%, transparent); }
+}
 
 /* ==================== Responsive ==================== */
 @media (min-width: 1080px) {
@@ -350,5 +390,5 @@ button.rv2-kpi-row-body { cursor: pointer; }
   .rv2-kpi-layer--next[data-water-enter], .rv2-kpi-layer--next[data-water-enter] > * { animation: none; }
   .rv2-kpi-layer--next[data-water-enter]::before, .rv2-kpi-layer--next[data-water-enter]::after { display: none; }
   .rv2-kpi-layer, .rv2-kpi[data-dragging] > .rv2-kpi-layer--next, .rv2-kpis-collapse, .rv2-kpis-collapsed, .rv2-kpi-grip, .rv2-kpi-hide, .rv2-kpi-add { transition: none; }
-  .rv2-btn, .rv2-kpi-trigger, .rv2-kpi-bar > span, .rv2-alloc, .rv2-alloc-receipt, .rv2-stepper > button, .rv2-card { transition: none; }
+  .rv2-btn, .rv2-kpi-trigger, .rv2-kpi-bar > span, .rv2-alloc, .rv2-alloc-receipt, .rv2-stepper > button, .rv2-card, .rv2-thumb { transition: none; }
 }

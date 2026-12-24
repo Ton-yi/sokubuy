@@ -6,7 +6,7 @@
      .esu-pass                 > .esu-pass-body(.esu-pass-label + .esu-pass-code[data-flash]) + .esu-pass-acts */
 
 /* ---------- Tokens: a deep bar and a bright spark that follow the active theme hue ---------- */
-.esu-runner, .esu-slug, .esu-prio, .esu-pass {
+.esu-runner, .esu-slug, .esu-prio, .esu-pass, .esu-daypass {
   --esu-deep: oklch(0.3 0.052 var(--ui-hue-accent));
   --esu-on-deep: oklch(0.86 0.024 var(--ui-hue-accent));
   --esu-spark: oklch(0.905 0.125 var(--ui-hue-spark));
@@ -18,7 +18,7 @@
   font-size: 13px;
   line-height: 1.5;
 }
-[data-ui-resolved-mode='dark'] :is(.esu-runner, .esu-slug, .esu-prio, .esu-pass) {
+[data-ui-resolved-mode='dark'] :is(.esu-runner, .esu-slug, .esu-prio, .esu-pass, .esu-daypass) {
   --esu-deep: oklch(0.262 0.036 var(--ui-hue-accent));
   --esu-spark: oklch(0.86 0.13 var(--ui-hue-spark));
   --esu-spark-hover: oklch(0.9 0.125 var(--ui-hue-spark));
@@ -246,6 +246,231 @@
 .esu-icon-btn > svg { transition: transform var(--ui-dur-slow) var(--esu-ease); }
 .esu-icon-btn[data-act='roll']:active:enabled > svg { transform: rotate(120deg); }
 
+/* ---------- Per-day passphrase strip ----------
+   .esu-day-grid is shared with the day chips: auto-fill (not auto-fit) keeps both rows on the same columns. */
+.esu-day-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 216px), 1fr));
+  align-items: start;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.esu-day-badge {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: 30px;
+  min-height: 24px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 12px;
+  font-weight: 740;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.esu-daypass { --esu-danger: oklch(0.5 0.16 24); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+[data-ui-resolved-mode='dark'] .esu-daypass { --esu-danger: oklch(0.78 0.125 24); }
+.esu-daypass-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.esu-daypass-head > svg { flex: none; color: var(--ui-ink-secondary); }
+.esu-daypass-heading { flex: 1 1 200px; min-width: 0; }
+.esu-daypass-heading > h4 { margin: 0; font-size: 13.5px; font-weight: 700; line-height: 1.4; }
+.esu-daypass-heading > p { margin: 0; color: var(--ui-ink-secondary); font-size: 12.5px; text-wrap: pretty; }
+.esu-daypass-cell { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+:is(.esu-daypass-field, .esu-daychip) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 1px 1px 1px 8px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-lowest);
+  transition: border-color var(--ui-dur-fast);
+}
+:is(.esu-daypass-field, .esu-daychip):focus-within { border-color: var(--ui-accent); outline: 1px solid var(--ui-accent); }
+.esu-daypass-cell[data-invalid] > .esu-daypass-field { border-color: var(--esu-danger); outline-color: var(--esu-danger); }
+:is(.esu-daypass-field, .esu-daychip) > input {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 2px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ui-ink);
+  font: 640 13px/1.4 var(--ui-font-mono);
+}
+.esu-daypass-field > input::placeholder { color: var(--ui-ink-muted); font-family: var(--ui-font-sans); font-weight: 500; opacity: 1; }
+:is(.esu-daypass-field, .esu-daychip) > input:disabled { cursor: not-allowed; }
+:is(.esu-daypass-field, .esu-daychip) > .esu-icon-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-sm);
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast), color var(--ui-dur-fast);
+}
+:is(.esu-daypass-field, .esu-daychip) > .esu-icon-btn:hover:enabled { background: var(--ui-surface-high); color: var(--ui-ink); }
+:is(.esu-daypass-field, .esu-daychip) > .esu-icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.esu-daypass-flash { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; animation: esu-ring 700ms var(--esu-ease); }
+.esu-daypass-problem { margin: 0; color: var(--esu-danger); font-size: 12.5px; text-wrap: pretty; }
+.esu-daypass-wide { min-width: 0; padding-top: 10px; border-top: 1px solid var(--ui-border-hairline); }
+/* iOS zooms the page when a focused input is under 16px */
+@media (pointer: coarse) {
+  :is(.esu-daypass-field, .esu-daychip) > input { font-size: 16px; }
+}
+
+/* ---------- Create workbench ----------
+     .esu-studio > .esu-studio-brand + .esu-studio-core + .esu-studio-more(details.esu-adv ...)
+   One column in DOM order; from 960px brand and optional settings share the left column.
+   Rules that restyle activity-management.css carry an extra class: the stylesheet order is not guaranteed. */
+.esu-studio-dialog { max-width: 1180px; }
+.esu-studio { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; min-width: 0; color: var(--ui-ink); }
+.esu-studio-brand {
+  align-content: start;
+  padding: 16px;
+  border-radius: var(--ui-r-lg);
+  background: color-mix(in oklch, var(--ui-accent-soft) 42%, var(--ui-surface-lowest));
+}
+/* A picked banner becomes the head of the card */
+.esu-studio-brand .activity-banner-staged { flex-wrap: wrap; order: -1; padding: 0; border: 0; background: transparent; }
+.esu-studio-brand .activity-banner-staged-thumb.event-banner-art { width: 100%; border-radius: var(--ui-r-md); }
+.esu-studio-hint[data-invalid] { color: var(--ui-danger-fg); }
+.esu-studio-link[data-live] .esu-slug-bar {
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--esu-spark) 55%, transparent), 0 4px 22px color-mix(in oklch, var(--esu-spark) 34%, transparent);
+}
+.esu-studio-link .esu-slug-bar { transition: box-shadow var(--ui-dur-slow) var(--ui-ease-snappy); }
+.esu-studio-core { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 26px; min-width: 0; }
+
+.esu-daychip > input { font-family: var(--ui-font-sans); font-variant-numeric: tabular-nums; }
+.esu-daychip[data-invalid] { border-color: var(--ui-danger-border); background: var(--ui-danger-bg); }
+.esu-dayadd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px dashed var(--ui-border-strong);
+  border-radius: var(--ui-r-sm);
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font: 640 13px/1.4 var(--ui-font-sans);
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast), color var(--ui-dur-fast);
+}
+.esu-dayadd:hover:enabled { background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+.esu-dayadd:disabled { opacity: 0.45; cursor: not-allowed; }
+:is(.esu-dayadd, .esu-adv-head, button.esu-ready):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+
+.esu-studio-more { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; min-width: 0; }
+.esu-studio-more > header { margin-bottom: 2px; }
+.esu-studio-more > header > h3 { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.4; }
+.esu-studio-more > header > p { margin: 0; color: var(--ui-ink-secondary); font-size: 12.5px; line-height: 1.5; }
+.esu-adv {
+  interpolate-size: allow-keywords;
+  min-width: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-lowest);
+}
+/* Browsers without ::details-content open the card at once */
+.esu-adv::details-content {
+  block-size: 0;
+  overflow: clip;
+  transition: block-size 280ms var(--ui-ease-snappy), content-visibility 280ms allow-discrete;
+}
+.esu-adv[open]::details-content { block-size: auto; }
+.esu-adv-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 8px 14px;
+  border-radius: calc(var(--ui-r-md) - 1px);
+  list-style: none;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast);
+}
+.esu-adv-head::-webkit-details-marker { display: none; }
+.esu-adv-head:hover { background: var(--ui-surface-low); }
+.esu-adv-head > svg { flex: none; color: var(--ui-ink-secondary); }
+.esu-adv-chevron { transition: transform var(--ui-dur-base) var(--ui-ease-snappy); }
+.esu-adv[open] .esu-adv-chevron { transform: rotate(180deg); }
+.esu-adv-text { display: grid; flex: 1 1 auto; min-width: 0; }
+.esu-adv-text > strong { font-size: 13.5px; font-weight: 680; line-height: 1.45; }
+.esu-adv-text > small { color: var(--ui-ink-secondary); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.esu-adv-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 8px 14px 16px; }
+.esu-adv .activity-create-status-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
+.esu-adv .activity-lifecycle-cells { grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); }
+.esu-adv .activity-member-toolbar > .activity-panel-label { margin-inline-end: auto; }
+
+.esu-hours { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.esu-hours-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.esu-hours-day { display: inline-flex; align-items: center; gap: 7px; min-width: 92px; font-size: 13px; }
+.esu-hours-range { display: flex; flex: 1 1 210px; align-items: center; gap: 6px; min-width: 0; }
+.esu-hours-range > input { flex: 1 1 0; }
+.esu-hours-range > input[aria-invalid='true'] { border-color: var(--ui-danger-border); }
+
+/* Locked summary of an unconfirmed attempt */
+.esu-lock { max-width: 760px; margin-inline: auto; }
+.esu-lock h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; font-size: 14px; font-weight: 700; }
+.esu-lock dl { margin: 0; }
+.esu-lock dl > div { display: grid; grid-template-columns: minmax(96px, 0.32fr) minmax(0, 1fr); gap: 4px 16px; padding: 9px 0; border-top: 1px solid var(--ui-border-hairline); }
+.esu-lock dt { color: var(--ui-ink-secondary); font-size: 12.5px; line-height: 1.6; }
+.esu-lock dd { margin: 0; font-size: 13.5px; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
+
+/* Footer readiness: names the next missing item and jumps to it */
+.esu-studio-status { flex: 1 1 260px; min-width: 0; font-size: 12.5px; }
+.esu-ready {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 13px;
+  border: 0;
+  border-radius: 18px;
+  font: 600 12.5px/1.45 var(--ui-font-sans);
+  text-align: start;
+}
+.esu-ready > :is(svg, b) { flex: none; }
+.esu-ready > span { min-width: 0; overflow-wrap: anywhere; }
+.esu-ready[data-state='ok'] { background: var(--ui-ok-bg); color: var(--ui-ok-fg); }
+.esu-ready[data-state='todo'] { background: var(--ui-warn-bg); color: var(--ui-warn-fg); cursor: pointer; }
+.esu-ready[data-state='todo']:disabled { cursor: default; }
+[data-studio-target] { scroll-margin-top: 14px; }
+
+@media (min-width: 640px) {
+  .esu-studio-dialog { height: min(880px, calc(100dvh - 48px)); }
+}
+@media (min-width: 960px) {
+  .esu-studio {
+    grid-template-areas: 'brand core' 'more core';
+    grid-template-rows: auto 1fr;
+    grid-template-columns: minmax(310px, 0.62fr) minmax(0, 1fr);
+    gap: 18px 26px;
+  }
+  .esu-studio-brand { grid-area: brand; }
+  .esu-studio-core { grid-area: core; padding-inline-start: 26px; border-inline-start: 1px solid var(--ui-border-hairline); }
+  .esu-studio-more { grid-area: more; }
+}
+
 /* ---------- Motion ---------- */
 .esu-enter { animation: esu-rise 320ms var(--esu-ease); }
 @keyframes esu-rise { from { opacity: 0; transform: translateY(6px); } }
@@ -258,6 +483,8 @@
   to { background: transparent; box-shadow: 0 0 0 4px transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .esu-enter, .esu-prio-booth, .esu-slug-copy[data-flash], .esu-pass-code[data-flash] { animation: none; }
-  .esu-day, .esu-slug-copy, .esu-icon-btn, .esu-icon-btn > svg { transition: none; }
+  .esu-enter, .esu-prio-booth, .esu-slug-copy[data-flash], .esu-pass-code[data-flash], .esu-daypass-flash { animation: none; }
+  .esu-day, .esu-slug-copy, .esu-icon-btn, .esu-icon-btn > svg, .esu-daypass-field, .esu-daychip, .esu-dayadd,
+  .esu-adv-head, .esu-adv-chevron, .esu-studio-link .esu-slug-bar { transition: none; }
+  .esu-adv::details-content { transition: none; }
 }

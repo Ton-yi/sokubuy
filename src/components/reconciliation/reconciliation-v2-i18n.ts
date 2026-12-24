@@ -83,6 +83,12 @@ const COPY = {
   gapFloorUnhandled: ['{n} 份现场未处理', '{n} 点現地未処理', '{n} unhandled'],
   gapSep: [' · ', '・', ' · '],
 
+  /* ---------- Ready Clients & Ledger Thumbnails ---------- */
+  readyCue: ['已就绪', '準備完了', 'Ready'],
+  readySummaryCta: ['✨ 已就绪 → 生成总结长图', '✨ 準備完了 → まとめ画像を作成', '✨ Ready → Create summary image'],
+  readySummaryAria: ['已就绪 → 生成总结长图：{name}', '準備完了 → まとめ画像を作成：{name}', 'Ready → Create summary image: {name}'],
+  ledgerThumbAria: ['查看「{item}」的图片', '「{item}」の画像を表示', 'View images for {item}'],
+
   /* ---------- Client Summary Fan Deck ---------- */
   deckTitle: ['客户总结长图快选', '依頼主まとめ画像', 'Client summary cards'],
   deckAria: ['选择客户总结长图牌组', '依頼主サマリーカード一覧', 'Client summary card deck'],

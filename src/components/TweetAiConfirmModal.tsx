@@ -1,7 +1,10 @@
 import { TweetAiCatalogImages } from './tweet-ai/TweetAiCatalogImages.tsx';
 import { CrossDayBoothSyncControls } from './CrossDayBoothSyncControls.tsx';
 import { useAiCrossDayBooth } from './tweet-ai/useAiCrossDayBooth.ts';
-import { TweetAiBoothNoteField } from './tweet-ai/TweetAiBoothNoteField.tsx';
+import {
+  TweetAiDualConfirmView,
+  type TweetAiDualProductActions,
+} from './tweet-ai/TweetAiDualConfirmView.tsx';
 import {
   useCallback,
   useEffect,
@@ -10,20 +13,9 @@ import {
   useState,
   type ReactElement,
 } from 'react';
-import {
-  AlertTriangle,
-  Check,
-  Crop,
-  Info,
-  Lock,
-  Plus,
-  Sparkles,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import type { AppearanceScene } from '../lib/appearance.ts';
-import type { SupportedLocale } from '../i18n/index.ts';
-import { getTasksTranslator, useTasksMessages } from '../i18n/tasks.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import { normalizeBoothInfoUrl } from '../lib/booth-info-url.ts';
 import {
   TWEET_AI_MODEL_LABELS,
@@ -31,7 +23,6 @@ import {
   formatTweetAiScrapeSourceLabel,
   type TweetAiBoothMatch,
   type TweetAiCropBox,
-  type TweetAiModelId,
 } from '../lib/tweet-ai-autofill.ts';
 import {
   cropImageFileByBox,
@@ -39,17 +30,24 @@ import {
 } from '../lib/tweet-ai-cropper.ts';
 import type { TweetAiConfirmSeed } from '../lib/task-ai-quick-bar.ts';
 import {
-  Button,
   Dialog,
-  DialogBody,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '../ui/index.ts';
-import { resolveInitialAiLocation, resolveConfirmedBoothNotice } from './tweet-ai/autofill-model.ts';
+import {
+  formatErrorMessage,
+  isAbortError,
+  parsePriceMinorInputStrict,
+  parseQuantityInputStrict,
+  resolveConfirmedBoothNotice,
+  resolveInitialAiLocation,
+} from './tweet-ai/autofill-model.ts';
 import type {
+  EditableProductRow,
+  ParseSuccessMeta,
+  SourceCatalogImage,
   TweetAiApplyPayload,
   TweetAiBoothContext,
   TweetAiConfirmedProduct,
@@ -78,94 +76,6 @@ export type TweetAiConfirmModalProps = {
   onConfirm: (payload: TweetAiApplyPayload) => void | boolean | Promise<void | boolean>;
   onDiscard: () => void;
 };
-
-type SourceCatalogImage = TweetAiSourceImage & {
-  origin: 'manual' | 'fetched';
-  removed: boolean;
-};
-
-type EditableProductRow = {
-  id: number;
-  selected: boolean;
-  name: string;
-  priceText: string;
-  quantityText: string;
-  purchaseLimitText: string;
-  cropBox: TweetAiCropBox | null;
-  originalAiCropBox: TweetAiCropBox | null;
-  croppedFile: File | null;
-  croppedPreviewUrl: string | null;
-  cropping: boolean;
-  cropGen: number;
-};
-
-type ParseSuccessMeta = {
-  cacheHit: boolean;
-  scrapeSourceTier: string;
-  modelId: TweetAiModelId;
-  includeVision: boolean;
-  hasPersonalPurchaseNote: boolean;
-  initialEventDay: string | null;
-  initialHallId: string | null;
-  initialBoothCode: string | null;
-  serverBoothMatch: TweetAiBoothMatch | null;
-};
-
-const MAX_CONFIRMED_PRICE_MINOR = 1_000_000_000;
-const MAX_CONFIRMED_QUANTITY = 1_000_000;
-
-function parsePriceMinorInputStrict(
-  raw: string,
-  locale: SupportedLocale = 'zh-CN',
-): { ok: true; value: number | null } | { ok: false; error: string } {
-  const t = getTasksTranslator(locale);
-  const trimmed = raw.normalize('NFKC').trim();
-  if (!trimmed) return { ok: true, value: null };
-  if (!/^\d+$/.test(trimmed)) return { ok: false, error: t('aiRefPriceNonNegInt') };
-  const value = Number(trimmed);
-  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_CONFIRMED_PRICE_MINOR) {
-    return { ok: false, error: t('aiRefPriceOutOfRange') };
-  }
-  return { ok: true, value };
-}
-
-function parseQuantityInputStrict(
-  raw: string,
-  locale: SupportedLocale = 'zh-CN',
-): { ok: true; value: number } | { ok: false; error: string } {
-  const t = getTasksTranslator(locale);
-  const trimmed = raw.normalize('NFKC').trim();
-  if (!trimmed || !/^\d+$/.test(trimmed)) return { ok: false, error: t('aiQtyPosInt') };
-  const value = Number(trimmed);
-  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_CONFIRMED_QUANTITY) {
-    return { ok: false, error: t('aiQtyRangeError', { max: MAX_CONFIRMED_QUANTITY }) };
-  }
-  return { ok: true, value };
-}
-
-function formatShortDay(
-  day: string | null,
-  index: number,
-  locale: SupportedLocale = 'zh-CN',
-): string {
-  const t = getTasksTranslator(locale);
-  if (!day) return t('commonUnspecifiedDay');
-  const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(day);
-  const short = match ? `${match[1]}/${match[2]}` : day;
-  return t('commonDayNumberedWithDate', { index: index + 1, date: short });
-}
-
-function isAbortError(error: unknown): boolean {
-  return (
-    (error instanceof DOMException && error.name === 'AbortError')
-    || (error instanceof Error && error.name === 'AbortError')
-  );
-}
-
-function formatErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message.trim()) return error.message;
-  return fallback;
-}
 
 export function TweetAiConfirmModal({
   open,
@@ -559,7 +469,6 @@ export function TweetAiConfirmModal({
     () => sourceImages.filter(img => !img.removed),
     [sourceImages],
   );
-  const removedCatalogCount = sourceImages.length - activeCatalogImages.length;
 
   const effectiveAllowCatalogUpload = Boolean(allowCatalogImageUpload ?? true);
 
@@ -802,13 +711,17 @@ export function TweetAiConfirmModal({
     }
   };
 
-  const resolvedConfirmLabel = confirmLabel
-    ?? t(mode === 'booth_metadata_only' ? 'aiApplyBoothOnlyBtn' : 'aiConfirmAndFillBtn');
-  const confirmButtonText = croppingCount > 0
-    ? t('aiCroppingProgress', { count: croppingCount })
-    : mode === 'full' && selectedProductRows.length > 0
-      ? t('aiConfirmWithCount', { label: resolvedConfirmLabel, count: selectedProductRows.length })
-      : resolvedConfirmLabel;
+  const productActions: TweetAiDualProductActions = {
+    onPatch: updateProductRow,
+    onOpenCropModal: setCropModalProductId,
+    onRemoveCrop: removeProductCrop,
+    onDelete: row => {
+      revokeTrackedUrl(row.croppedPreviewUrl);
+      setDraftProducts(prev => prev.filter(item => item.id !== row.id));
+    },
+    onAdd: handleAddManualProductRow,
+    onToggleAll: handleToggleAllProducts,
+  };
 
   return (
     <Dialog
@@ -819,10 +732,10 @@ export function TweetAiConfirmModal({
       }}
     >
       <DialogContent
-        size="lg"
+        size="xl"
         scene={scene}
         closeLabel={t('aiCloseConfirmAria')}
-        className="tweet-ai-confirm-dialog"
+        className={`tweet-ai-confirm-dialog${mode === 'booth_metadata_only' ? ' tweet-ai-confirm-dialog--booth-only' : ''}`}
       >
         <DialogHeader className="tweet-ai-confirm-dialog-header">
           <div className="tweet-ai-confirm-dialog-title-row">
@@ -862,428 +775,75 @@ export function TweetAiConfirmModal({
           </div>
         </DialogHeader>
 
-        <DialogBody className="tweet-ai-confirm-dialog-body">
-          {/* Booth & Circle Metadata */}
-          <div className="tweet-ai-confirm-section">
-            <div className="tweet-ai-section-head">
-              <h4>{t('aiBoothCircleSection')}</h4>
-              {!boothContext?.lockLocation && draftBoothCode.trim() && (
-                <span
-                  className={`tweet-ai-match-badge${resolvedBoothState.matched ? ' tweet-ai-match-badge--ok' : ''}`}
-                >
-                  {t(resolvedBoothState.matched ? 'aiMatchedExistingBooth' : 'aiUseCurrentLocation')}
-                </span>
-              )}
-            </div>
-
-            {boothContext?.lockLocation ? (
-              <div className="tweet-ai-locked-location">
-                <Lock size={13} aria-hidden="true" />
-                <span>{t('aiTargetBoothPrefix')}{boothContext.lockedLocationLabel || draftBoothCode || t('aiCurrentEditingBooth')}</span>
-              </div>
-            ) : (
-              <div className="tweet-ai-location-grid">
-                {availableDays.length > 1 && (
-                  <label className="tweet-ai-confirm-field">
-                    <span>{t('aiEventDayLabel')}</span>
-                    <select
-                      value={draftEventDay ?? '__none__'}
-                      disabled={disabled || applying}
-                      onChange={event => handleDraftDayChange(event.currentTarget.value)}
-                    >
-                      {!availableDays.includes(null) && draftEventDay === null && (
-                        <option value="__none__">{t('aiChooseDayOption')}</option>
-                      )}
-                      {availableDays.map((day, idx) => (
-                        <option key={day ?? '__none__'} value={day ?? '__none__'}>
-                          {formatShortDay(day, idx, locale)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-
-                {availableHalls.length > 1 && (
-                  <label className="tweet-ai-confirm-field">
-                    <span>{t('aiHallLabel')}</span>
-                    <select
-                      value={availableHalls.some(h => h.id === draftHallId) ? draftHallId : ''}
-                      disabled={disabled || applying || availableHalls.length === 0}
-                      onChange={event => handleDraftHallChange(event.currentTarget.value)}
-                    >
-                      <option value="">{t(availableHalls.length > 0 ? 'aiChooseHallOption' : 'aiNoHallForDay')}</option>
-                      {availableHalls.map(hall => (
-                        <option key={`${hall.day ?? '__none__'}:${hall.id}`} value={hall.id}>
-                          {hall.venueName ? `${hall.venueName} · ${hall.name}` : hall.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-
-                <label className="tweet-ai-confirm-field">
-                  <span>{t('aiBoothCodeLabel')}</span>
-                  <input
-                    type="text"
-                    value={draftBoothCode}
-                    maxLength={40}
-                    disabled={disabled || applying}
-                    placeholder={t('aiBoothCodePlaceholder')}
-                    onChange={event => setDraftBoothCode(event.currentTarget.value)}
-                  />
-                </label>
-              </div>
-            )}
-
-            <div className="tweet-ai-meta-grid">
-              <label className="tweet-ai-confirm-field">
-                <span>{t('aiCircleNameLabel')}</span>
-                <input
-                  type="text"
-                  value={draftCircleName}
-                  maxLength={200}
-                  disabled={disabled || applying}
-                  placeholder={t('aiCircleNamePlaceholder')}
-                  onChange={event => setDraftCircleName(event.currentTarget.value)}
-                />
-                {fillIfEmptyHint && resolvedBoothState.existingBoothName && (
-                  <span className="tweet-ai-fill-hint">
-                    {t('aiKeepExistingCircleHint', { name: resolvedBoothState.existingBoothName })}
-                  </span>
-                )}
-              </label>
-
-              <label className="tweet-ai-confirm-field">
-                <span>{t('aiBoothInfoUrlLabel')}</span>
-                <input
-                  type="text"
-                  value={draftBoothInfoUrl}
-                  maxLength={2048}
-                  disabled={disabled || applying}
-                  placeholder={t('aiBoothInfoUrlPlaceholder')}
-                  onChange={event => {
-                    setDraftBoothInfoUrl(event.currentTarget.value);
-                    setApplyError(null);
-                  }}
-                />
-                {fillIfEmptyHint && resolvedBoothState.existingBoothInfoUrl && (
-                  <span className="tweet-ai-fill-hint">
-                    {t('aiKeepExistingUrlHint')}
-                  </span>
-                )}
-              </label>
-            </div>
-
-            {!hideBoothNotice && (
-              <TweetAiBoothNoteField value={draftBoothNotice} onChange={setDraftBoothNotice}
-                included={includeBoothNotice} onInclude={setIncludeBoothNotice} disabled={disabled || applying} />
-            )}
-          </div>
-
-          <CrossDayBoothSyncControls {...crossDay.controls} disabled={disabled || applying} />
-          <datalist id={crossDay.listId}>{crossDay.products.map(p => <option key={p.name} value={p.name} />)}</datalist>
-          {/* Catalog Source Images */}
-          {(sourceImages.length > 0 || resolvedBoothState.targetHasCatalogImages) && (
-            <div className="tweet-ai-confirm-section">
-              <div className="tweet-ai-section-head">
-                <h4>{t('aiCatalogOriginalsHeading')}</h4>
-                <div className="tweet-ai-section-tools">
-                  {removedCatalogCount > 0 && (
-                    <button
-                      type="button"
-                      className="tweet-ai-inline-link"
-                      disabled={disabled || applying}
-                      onClick={restoreAllCatalogSourceImages}
-                    >
-                      {t('aiRestoreExcludedBtn', { count: removedCatalogCount })}
-                    </button>
-                  )}
-                  <label
-                    className="tweet-ai-checkbox-line"
-                    data-disabled={catalogCheckboxState.disabled ? '' : undefined}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={catalogCheckboxState.checked}
-                      disabled={disabled || applying || catalogCheckboxState.disabled}
-                      onChange={event => setCatalogUploadPref(event.currentTarget.checked)}
-                    />
-                    <span>
-                      {t('aiUploadCatalogCheckbox')}
-                      {!catalogCheckboxState.disabled && activeCatalogImages.length > 0
-                        ? t('aiCatalogCountParen', { count: activeCatalogImages.length })
-                        : ''}
-                    </span>
-                  </label>
-                </div>
-              </div>
-
+        <TweetAiDualConfirmView
+          layout="modal"
+          mode={mode}
+          scene={scene}
+          disabled={disabled}
+          applying={applying}
+          confirmReady={parseMeta !== null}
+          fillIfEmptyHint={fillIfEmptyHint}
+          hideReferencePrice={hideReferencePrice}
+          requireTaskProducts={requireTaskProducts}
+          confirmLabel={confirmLabel}
+          croppingCount={croppingCount}
+          applyError={applyError}
+          booth={{
+            context: boothContext,
+            days: availableDays,
+            halls: availableHalls,
+            day: draftEventDay,
+            hallId: draftHallId,
+            hallName: draftHallName,
+            code: draftBoothCode,
+            circleName: draftCircleName,
+            infoUrl: draftBoothInfoUrl,
+            notice: draftBoothNotice,
+            includeNotice: includeBoothNotice,
+            hideNotice: hideBoothNotice,
+            matched: resolvedBoothState.matched,
+            existingName: resolvedBoothState.existingBoothName,
+            existingInfoUrl: resolvedBoothState.existingBoothInfoUrl,
+            onDayChange: handleDraftDayChange,
+            onHallChange: handleDraftHallChange,
+            onCodeChange: setDraftBoothCode,
+            onCircleNameChange: setDraftCircleName,
+            onInfoUrlChange: url => {
+              setDraftBoothInfoUrl(url);
+              setApplyError(null);
+            },
+            onNoticeChange: setDraftBoothNotice,
+            onIncludeNoticeChange: setIncludeBoothNotice,
+          }}
+          crossDayControls={(
+            <>
+              <CrossDayBoothSyncControls {...crossDay.controls} disabled={disabled || applying} />
+              <datalist id={crossDay.listId}>{crossDay.products.map(p => <option key={p.name} value={p.name} />)}</datalist>
+            </>
+          )}
+          catalog={{
+            images: activeCatalogImages,
+            totalCount: sourceImages.length,
+            targetHasImages: resolvedBoothState.targetHasCatalogImages,
+            checkbox: catalogCheckboxState,
+            hint: catalogDisabledHint,
+            strip: (
               <TweetAiCatalogImages images={activeCatalogImages} disabled={disabled || applying}
                 onRemove={removeCatalogSourceImage} />
-
-              {catalogDisabledHint ? (
-                <p className="tweet-ai-catalog-reason" role="status">
-                  <Info size={13} aria-hidden="true" />
-                  <span>{catalogDisabledHint}</span>
-                </p>
-              ) : fillIfEmptyHint ? (
-                <p className="tweet-ai-fill-hint">
-                  {t('aiCatalogEmptyOnlyHint')}
-                </p>
-              ) : null}
-            </div>
-          )}
-
-          {/* Products List */}
-          {mode !== 'booth_metadata_only' && (
-            <div className="tweet-ai-confirm-section">
-              <div className="tweet-ai-section-head">
-                <div className="tweet-ai-section-title-group">
-                  <h4>{t('aiProductsSectionHeading')}</h4>
-                  <span className="tweet-ai-count-pill ui-num">
-                    {!requireTaskProducts && !selectedProductRows.length
-                      ? t('commonPureBoothTask')
-                      : t('aiSelectedProductsCount', { selected: selectedProductRows.length, total: draftProducts.length })}
-                  </span>
-                </div>
-                <div className="tweet-ai-section-tools">
-                  {draftProducts.length > 0 && (
-                    <button
-                      type="button"
-                      className="tweet-ai-inline-link"
-                      disabled={disabled || applying}
-                      onClick={handleToggleAllProducts}
-                    >
-                      {t(draftProducts.every(p => p.selected) ? 'aiDeselectAll' : 'aiSelectAll')}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="tweet-ai-inline-link"
-                    disabled={disabled || applying}
-                    onClick={handleAddManualProductRow}
-                  >
-                    <Plus size={13} aria-hidden="true" />
-                    <span>{t('aiAddRowBtn')}</span>
-                  </button>
-                </div>
-              </div>
-
-              <p className="tweet-ai-limit-notice">
-                <Info size={13} aria-hidden="true" />
-                <span>{t('aiProductsNoteHint')}</span>
-              </p>
-
-              {draftProducts.length === 0 ? (
-                <div className="tweet-ai-products-empty">
-                  {t('aiNoProductsRecognized')}
-                </div>
-              ) : (
-                <ul className="tweet-ai-product-list">
-                  {draftProducts.map((row, idx) => (
-                    <li
-                      key={row.id}
-                      className="tweet-ai-product-card"
-                      data-selected={row.selected ? '' : undefined}
-                    >
-                      <div className="tweet-ai-product-lead">
-                        <label className="tweet-ai-product-check" aria-label={t('aiCheckProductAria', { name: row.name || idx + 1 })}>
-                          <input
-                            type="checkbox"
-                            checked={row.selected}
-                            disabled={disabled || applying}
-                            onChange={event => updateProductRow(row.id, { selected: event.currentTarget.checked })}
-                          />
-                        </label>
-
-                        <div className="tweet-ai-product-thumb-slot">
-                          {row.cropping ? (
-                            <div className="tweet-ai-product-thumb tweet-ai-product-thumb--loading" aria-label={t('aiCroppingThumbTitle')}>
-                              <span className="tweet-ai-spinner" aria-hidden="true" />
-                            </div>
-                          ) : row.croppedPreviewUrl ? (
-                            <div className="tweet-ai-product-thumb-wrap">
-                              <button
-                                type="button"
-                                className="tweet-ai-product-thumb"
-                                title={t('aiAdjustCropTitle')}
-                                aria-label={t('aiAdjustCropAria', { name: row.name || t('teMcProductIndexed', { index: idx + 1 }) })}
-                                disabled={disabled || applying || cropModalSourceImages.length === 0}
-                                onClick={() => setCropModalProductId(row.id)}
-                              >
-                                <img src={row.croppedPreviewUrl} alt={row.name || t('aiItemIndexed', { index: idx + 1 })} />
-                                <span className="tweet-ai-product-thumb-edit">
-                                  <Crop size={11} aria-hidden="true" />
-                                  <span>{t('aiAdjustShort')}</span>
-                                </span>
-                              </button>
-                              <button
-                                type="button"
-                                className="tweet-ai-product-thumb-remove"
-                                aria-label={t('aiRemoveCropAria', { name: row.name || t('teMcProductIndexed', { index: idx + 1 }) })}
-                                title={t('aiRemoveCropTitle')}
-                                disabled={disabled || applying}
-                                onClick={() => removeProductCrop(row.id)}
-                              >
-                                <X size={11} aria-hidden="true" />
-                              </button>
-                            </div>
-                          ) : cropModalSourceImages.length > 0 ? (
-                            <button
-                              type="button"
-                              className="tweet-ai-product-thumb tweet-ai-product-thumb--empty"
-                              title={t('aiManualCropTitle')}
-                              aria-label={t('aiManualCropAria', { name: row.name || t('teMcProductIndexed', { index: idx + 1 }) })}
-                              disabled={disabled || applying}
-                              onClick={() => setCropModalProductId(row.id)}
-                            >
-                              <Crop size={14} aria-hidden="true" />
-                              <span>{t('aiManualCropShort')}</span>
-                            </button>
-                          ) : (
-                            <div
-                              className="tweet-ai-product-thumb tweet-ai-product-thumb--none"
-                              title={t('aiTextOnlyNoThumb')}
-                            >
-                              <span>{t('aiNoThumbShort')}</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="tweet-ai-product-fields">
-                        <div className="tweet-ai-product-name-row">
-                          <input
-                            type="text"
-                            className="tweet-ai-product-name-input"
-                            list={crossDay.products.length ? crossDay.listId : undefined}
-                            value={row.name}
-                            maxLength={200}
-                            disabled={disabled || applying}
-                            placeholder={t('aiProductNamePlaceholder')}
-                            aria-label={t('aiProductNameAria', { index: idx + 1 })}
-                            onChange={event => updateProductRow(row.id, { name: event.currentTarget.value })}
-                          />
-                          <button
-                            type="button"
-                            className="tweet-ai-row-delete"
-                            aria-label={t('aiDeleteProductAria', { index: idx + 1 })}
-                            title={t('aiDeleteProductTitle')}
-                            disabled={disabled || applying}
-                            onClick={() => {
-                              revokeTrackedUrl(row.croppedPreviewUrl);
-                              setDraftProducts(prev => prev.filter(item => item.id !== row.id));
-                            }}
-                          >
-                            <Trash2 size={13} aria-hidden="true" />
-                          </button>
-                        </div>
-
-                        <div
-                          className={`tweet-ai-product-metrics${hideReferencePrice ? ' tweet-ai-product-metrics--no-price' : ''}`}
-                        >
-                          {!hideReferencePrice && (
-                            <label className="tweet-ai-mini-field">
-                              <span>{t('commonReferenceUnitPrice')}</span>
-                              <input
-                                type="number"
-                                inputMode="numeric"
-                                min={0}
-                                step={1}
-                                value={row.priceText}
-                                disabled={disabled || applying}
-                                placeholder={t('aiRefPriceShortPlaceholder')}
-                                className="ui-num"
-                                onChange={event => updateProductRow(row.id, { priceText: event.currentTarget.value })}
-                              />
-                            </label>
-                          )}
-
-                          <label className="tweet-ai-mini-field">
-                            <span>{t('aiQtyShortLabel')}</span>
-                            <input
-                              type="number"
-                              inputMode="numeric"
-                              min={1}
-                              max={1000000}
-                              step={1}
-                              value={row.quantityText}
-                              disabled={disabled || applying}
-                              className="ui-num"
-                              onChange={event => updateProductRow(row.id, { quantityText: event.currentTarget.value })}
-                            />
-                          </label>
-
-                          <label className="tweet-ai-mini-field tweet-ai-mini-field--limit">
-                            <span>{t('aiLimitNoteLabel')}</span>
-                            <input
-                              type="text"
-                              value={row.purchaseLimitText}
-                              maxLength={120}
-                              disabled={disabled || applying}
-                              placeholder={t('aiLimitNotePlaceholder')}
-                              onChange={event => updateProductRow(row.id, { purchaseLimitText: event.currentTarget.value })}
-                            />
-                          </label>
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {applyError && (
-            <div className="tweet-ai-status-banner tweet-ai-status-banner--danger" role="alert">
-              <AlertTriangle size={15} aria-hidden="true" />
-              <span>{applyError}</span>
-            </div>
-          )}
-        </DialogBody>
-
-        <DialogFooter className="tweet-ai-confirm-dialog-footer">
-          <span className="tweet-ai-confirm-footer-summary ui-num" aria-live="polite">
-            {mode !== 'booth_metadata_only'
-              ? t('aiFooterSelectedItems', { selected: selectedProductRows.length, total: draftProducts.length })
-              : t('aiFooterBoothInfoOnly')}
-            {catalogCheckboxState.checked && activeCatalogImages.length > 0
-              ? t('aiFooterCatalogCount', { count: activeCatalogImages.length })
-              : ''}
-          </span>
-          <div className="tweet-ai-confirm-dialog-footer-actions">
-            <Button
-              variant="ghost"
-              size="sm"
-              scene={scene}
-              className="tweet-ai-confirm-discard-btn"
-              disabled={applying}
-              onClick={onDiscard}
-            >
-              {t('aiDiscardDraftBtn')}
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              scene={scene}
-              disabled={applying}
-              onClick={() => onOpenChange(false)}
-            >
-              {t('commonCancel')}
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              scene={scene}
-              loading={applying || croppingCount > 0}
-              disabled={disabled || applying || croppingCount > 0 || !parseMeta}
-              onClick={() => { void handleConfirm(); }}
-            >
-              {!applying && croppingCount === 0 && <Check size={14} aria-hidden="true" />}
-              <span>{confirmButtonText}</span>
-            </Button>
-          </div>
-        </DialogFooter>
+            ),
+            onUploadChange: setCatalogUploadPref,
+            onRestoreAll: restoreAllCatalogSourceImages,
+          }}
+          products={{
+            rows: draftProducts,
+            canCrop: cropModalSourceImages.length > 0,
+            listId: crossDay.products.length ? crossDay.listId : undefined,
+            actions: productActions,
+          }}
+          onDiscard={onDiscard}
+          onCancel={() => onOpenChange(false)}
+          onConfirm={() => { void handleConfirm(); }}
+        />
 
         <TweetAiCropModal
           open={cropModalProduct !== null}

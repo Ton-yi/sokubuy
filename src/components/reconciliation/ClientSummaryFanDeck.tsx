@@ -24,6 +24,11 @@ export function InkStamp() {
   return <span className="rv2-stamp">{r('stampVerified')}</span>;
 }
 
+/** Every line is verified and nothing is missing, so the summary can go to the client as it is. */
+export function isClientSummaryReady(card: ClientReconciliationDeckCard | null | undefined): boolean {
+  return Boolean(card && card.verified && card.shortageQty === 0 && card.gaps.pending_allocation === 0 && card.gaps.floor_unhandled === 0);
+}
+
 /** What is missing, by reason. Empty when nothing is missing. */
 export function formatGapSummary(r: ReconciliationV2Translate, gaps: ClientReconciliationDeckCard['gaps']): string {
   return [
@@ -50,15 +55,17 @@ interface FanCardProps {
 function FanCard({ r, card, picked, disabled, onPick }: FanCardProps) {
   const total = ledgerMoney(card.actualMinor);
   const ratio = r('deckBoughtRatio', { got: card.fulfilledQty, want: card.requestedQty });
-  // aria-label replaces the card's text, so it also has to carry the gaps and the stamp.
+  const ready = isClientSummaryReady(card);
+  // aria-label replaces the card's text, so it also has to carry the gaps, the stamp and the ready cue.
   const label = [
     r('deckCardAria', { name: card.displayName, total }),
     ratio,
     formatGapSummary(r, card.gaps),
     card.verified ? r('stampVerified') : '',
+    ready ? r('readyCue') : '',
   ].filter(Boolean).join(r('gapSep'));
   return (
-    <button type="button" className="rv2-card" data-tone={card.tone} aria-pressed={picked} aria-label={label} disabled={disabled}
+    <button type="button" className="rv2-card" data-tone={card.tone} data-ready={ready || undefined} aria-pressed={picked} aria-label={label} disabled={disabled}
       onClick={event => {
         event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         onPick();
@@ -78,6 +85,7 @@ function FanCard({ r, card, picked, disabled, onPick }: FanCardProps) {
       {card.shortageQty > 0 || card.verified ? (
         <span className="rv2-card-foot">
           <GapPill r={r} card={card} />
+          {ready ? <span className="rv2-ready">✨ {r('readyCue')}</span> : null}
           {card.verified ? <InkStamp /> : null}
         </span>
       ) : null}
@@ -86,7 +94,7 @@ function FanCard({ r, card, picked, disabled, onPick }: FanCardProps) {
 }
 
 /** Copies the client's portal link. If the clipboard is blocked, the link is selected for a manual copy. */
-function PortalLink({ r, url }: { r: ReconciliationV2Translate; url: string }) {
+export function PortalLink({ r, url }: { r: ReconciliationV2Translate; url: string }) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'selected'>('idle');
   const codeRef = useRef<HTMLElement>(null);
 
@@ -115,7 +123,7 @@ function PortalLink({ r, url }: { r: ReconciliationV2Translate; url: string }) {
 
   return (
     <div className="rv2-portal" role="group" aria-label={r('deckPortalLabel')}>
-      <code ref={codeRef}>{url}</code>
+      <code ref={codeRef} title={url}>{url}</code>
       <button type="button" className="rv2-btn" data-copied={copyState === 'copied' || undefined} onClick={copy}>
         {copyState === 'copied' ? <Check size={16} strokeWidth={2.6} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
         {buttonLabel}
@@ -135,6 +143,7 @@ export function ClientSummaryFanDeck({
   const focused = cards.find(card => card.customerKey === selectedKey) ?? cards[0];
   if (!focused) return null;
   const filtering = filteredCustomerKey === focused.customerKey;
+  const ready = isClientSummaryReady(focused);
 
   return (
     <section className="rv2-deck" aria-label={r('deckTitle')}>
@@ -155,8 +164,9 @@ export function ClientSummaryFanDeck({
             <GapPill r={r} card={focused} />
           </p>
           <div className="rv2-handoff-actions">
-            <button type="button" className="rv2-btn rv2-btn--primary" disabled={disabled} onClick={() => onOpenShareCustomizer(focused.customerKey)}>
-              <ImageIcon size={16} aria-hidden="true" />{r('deckOpenCustomizer')}
+            <button type="button" className="rv2-btn rv2-btn--primary" data-ready={ready || undefined} disabled={disabled}
+              onClick={() => onOpenShareCustomizer(focused.customerKey)}>
+              {ready ? r('readySummaryCta') : <><ImageIcon size={16} aria-hidden="true" />{r('deckOpenCustomizer')}</>}
             </button>
             {onToggleFilterCustomer ? (
               <button type="button" className="rv2-btn" disabled={disabled} onClick={() => onToggleFilterCustomer(focused.customerKey)}>

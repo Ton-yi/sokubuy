@@ -2615,3 +2615,468 @@
 .field-detail-preview-back,
 .field-reorder-list .field-icon-button,
 .field-reorder-visibility { -webkit-tap-highlight-color: transparent; }
+
+/* ═════════════════════════════════════════════════════════════════════════
+   Overview top bar: instant search, customized count, hand-feel personas
+   ═════════════════════════════════════════════════════════════════════════ */
+.field-settings-persona-bar { display: grid; gap: 10px; min-width: 0; }
+/* Programmatic focus target after reset / undo, so keyboard focus never drops to the page. */
+.field-settings-persona-bar:focus { outline: none; }
+
+.field-settings-search { position: relative; display: flex; align-items: center; min-width: 0; }
+.field-settings-search > svg { position: absolute; left: 15px; color: var(--ui-ink-muted); pointer-events: none; }
+.field-settings-search .field-settings-search-input {
+  appearance: none; -webkit-appearance: none;
+  flex: 1; width: 100%; min-width: 0; height: 46px; min-height: 46px;
+  box-sizing: border-box;
+  margin: 0; padding: 0 48px 0 42px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 999px;
+  background: var(--field-settings-card-bg);
+  color: var(--ui-ink);
+  /* 16px keeps iOS from zooming the page on focus. */
+  font: inherit; font-size: 16px; font-weight: 500;
+  text-overflow: ellipsis;
+  box-shadow: none;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy), box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.field-settings-search-input::placeholder { color: var(--ui-ink-muted); font-size: 14px; opacity: 1; }
+.field-settings-search-input::-webkit-search-cancel-button,
+.field-settings-search-input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
+.field-settings-search .field-settings-search-input:focus,
+.field-settings-search .field-settings-search-input:focus-visible {
+  outline: none;
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+.field-settings-search .field-settings-search-clear {
+  position: absolute; right: 4px;
+  display: grid; place-items: center;
+  width: 38px; min-width: 38px; height: 38px; min-height: 38px;
+  margin: 0; padding: 0;
+  border: 0; border-radius: 999px;
+  background: var(--ui-surface-base);
+  color: var(--ui-ink-secondary);
+  box-shadow: none;
+  cursor: pointer;
+}
+.field-settings-search-status { margin: -2px 4px 0; font-size: 12px; font-weight: 550; line-height: 1.5; color: var(--ui-ink-muted); }
+.field-settings-search-status:empty { display: none; }
+.field-settings-search-status[data-empty] {
+  margin: 0; padding: 14px 16px;
+  border: 1px dashed var(--ui-border-strong);
+  border-radius: var(--ui-r-md);
+  color: var(--ui-ink-secondary);
+  text-wrap: pretty;
+}
+/* Only hits stay rendered while searching; tint them so they read as results. */
+.field-settings-overview[data-searching] .field-settings-row-icon { background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+.field-settings-overview[data-searching] :is(.field-settings-drill-title, .field-settings-toggle-label) { color: var(--ui-accent-soft-fg); }
+
+/* Customized indicator: inline by default, pinned to the icon corner inside rows. */
+.field-settings-custom-dot {
+  display: inline-block; flex: none;
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+}
+:is(.field-settings-row-icon, .field-settings-label-icon) { position: relative; }
+:is(.field-settings-row-icon, .field-settings-label-icon) > .field-settings-custom-dot {
+  position: absolute; top: -2px; right: -2px;
+  width: 9px; height: 9px;
+  box-shadow: 0 0 0 2px var(--field-settings-card-bg);
+}
+.field-settings-label-icon > .field-settings-custom-dot { top: -4px; right: -4px; width: 7px; height: 7px; }
+.field-settings-custom-pill {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  min-height: 26px; padding: 0 10px 0 9px;
+  border-radius: 999px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 12px; font-weight: 650; line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.field-settings-bulk-action {
+  position: relative;
+  display: inline-flex; align-items: center; gap: 5px; flex: none;
+  min-height: 34px; margin: 0; padding: 0 11px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 999px;
+  background: var(--field-settings-raised-bg);
+  color: var(--ui-ink);
+  font: inherit; font-size: 12.5px; font-weight: 600; line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: none;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+/* 34px pill, 44px touch target. */
+.field-settings-bulk-action::after { content: ''; position: absolute; inset: -5px 0; }
+.field-settings-bulk-action > svg { flex: none; color: var(--ui-accent); }
+.field-settings-bulk-action:active { transform: scale(var(--ui-press-scale)); }
+
+.field-settings-persona-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding-inline: 4px; }
+.field-settings-persona-head > .field-settings-label {
+  display: block; flex: 1 1 0; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.field-settings-personas { display: grid; gap: 8px; min-width: 0; }
+.field-settings-persona {
+  display: grid; grid-template-columns: 56px minmax(0, 1fr) 24px; align-items: center; gap: 12px;
+  width: 100%; min-width: 0; min-height: 68px;
+  margin: 0; padding: 10px 12px 10px 11px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-lg);
+  background: var(--field-settings-card-bg);
+  color: var(--ui-ink);
+  font: inherit; text-align: left;
+  box-shadow: none;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-base) var(--ui-ease-snappy),
+    transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+.field-settings-persona:active { transform: scale(0.985); }
+.field-settings-persona[aria-pressed="true"] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--ui-accent), 0 12px 24px -18px var(--ui-accent);
+}
+.field-settings-persona-text { display: grid; gap: 3px; min-width: 0; }
+.field-settings-persona-text > strong { font-size: 14px; font-weight: 650; line-height: 1.3; color: var(--ui-ink); overflow-wrap: anywhere; }
+.field-settings-persona-text > small { font-size: 12px; font-weight: 450; line-height: 1.4; color: var(--ui-ink-muted); text-wrap: pretty; }
+.field-settings-persona[aria-pressed="true"] .field-settings-persona-text > strong { color: var(--ui-accent-soft-fg); }
+.field-settings-persona[aria-pressed="true"] .field-settings-persona-text > small { color: color-mix(in oklab, var(--ui-accent-soft-fg) 82%, transparent); }
+.field-settings-persona-check {
+  display: grid; place-items: center;
+  width: 22px; height: 22px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--ui-border-strong);
+  border-radius: 50%;
+  color: var(--ui-accent-fg);
+  transition: background-color var(--ui-dur-fast), border-color var(--ui-dur-fast), box-shadow var(--ui-dur-base) var(--ui-ease-snappy);
+}
+.field-settings-persona[aria-pressed="true"] .field-settings-persona-check {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  box-shadow: 0 0 0 4px var(--ui-accent-ring);
+}
+.field-settings-persona-check > svg { animation: field-settings-pop var(--ui-dur-base) var(--ui-ease-spring); }
+.field-settings-persona-note {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-width: 0; min-height: 36px; padding-inline: 4px;
+  font-size: 12px; line-height: 1.45;
+  color: var(--ui-ink-muted);
+}
+.field-settings-persona-note > span { min-width: 0; text-wrap: pretty; }
+.field-settings-persona-note[data-undoable] { color: var(--ui-ink); font-weight: 600; }
+
+/* Shared schematic paint for the persona boards and the miniature thumbnails. */
+.field-settings-persona-art { display: block; width: 56px; height: 44px; overflow: visible; }
+:is(.field-settings-persona-art, .field-settings-mini-thumb) [data-part="card"] { fill: var(--field-settings-raised-bg); stroke: var(--ui-border-strong); stroke-width: 1; }
+:is(.field-settings-persona-art, .field-settings-mini-thumb) [data-part="line"] { fill: var(--ui-border-strong); }
+:is(.field-settings-persona-art, .field-settings-mini-thumb) [data-part="art"] { fill: color-mix(in oklab, var(--ui-accent) 58%, var(--ui-surface-lowest)); }
+:is(.field-settings-persona-art, .field-settings-mini-thumb) [data-part="ring"] { fill: none; stroke: var(--ui-ink-subtle); stroke-width: 1.5; }
+:is(.field-settings-persona-art, .field-settings-mini-thumb) [data-part="mark"] { fill: var(--ui-accent); }
+:is(.field-settings-persona-art, .field-settings-mini-thumb) [data-part="glyph"] { fill: color-mix(in oklab, var(--ui-accent-fg) 82%, transparent); }
+:is(.field-settings-persona-art, .field-settings-mini-thumb) [data-part="grid"] { fill: none; stroke: var(--ui-border-strong); stroke-width: 1; }
+
+/* ── Live preview bento: drawer + card density ──────────────────────────── */
+.field-settings-bento-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 12px; }
+.field-settings-bento-stage {
+  display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); gap: 12px;
+  min-width: 0; padding: 10px 0 13px;
+}
+.field-settings-bento-stage + .field-settings-quick-item { border-top: 1px solid var(--ui-border-hairline); }
+.field-settings-bento-stage > figure { display: grid; align-content: start; justify-items: center; gap: 8px; min-width: 0; margin: 0; }
+.field-settings-bento-stage figcaption {
+  display: grid; gap: 1px; min-width: 0;
+  font-size: 11px; line-height: 1.4; text-align: center;
+  color: var(--ui-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.field-settings-bento-stage figcaption > strong { font-size: 12.5px; font-weight: 650; color: var(--ui-ink); }
+
+.field-settings-mini-phone {
+  position: relative; display: block;
+  width: 78px; height: 128px;
+  box-sizing: border-box;
+  border: 3px solid var(--ui-surface-highest);
+  border-radius: 17px;
+  background: var(--field-settings-card-bg);
+  box-shadow: 0 0 0 1px var(--ui-border-subtle);
+  overflow: hidden;
+  isolation: isolate;
+}
+.field-settings-mini-map {
+  position: absolute; inset: 0;
+  opacity: calc(0.12 + var(--mini-map-opacity, 1) * 0.88);
+  background-color: color-mix(in oklab, var(--ui-accent) 14%, var(--ui-surface-lowest));
+  background-image:
+    linear-gradient(to right, color-mix(in oklab, var(--ui-accent) 34%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklab, var(--ui-accent) 34%, transparent) 1px, transparent 1px);
+  background-size: 12px 12px;
+  transition: opacity var(--ui-dur-fast) linear;
+}
+.field-settings-mini-drawer {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  height: var(--mini-middle, 42%);
+  display: grid; align-content: start; justify-items: center; gap: 4px;
+  box-sizing: border-box;
+  padding: 4px 9px 0;
+  border-radius: 10px 10px 0 0;
+  background: var(--field-settings-card-bg);
+  /* The lower copy fills the gap while the free drawer hovers. */
+  box-shadow: 0 8px 0 var(--field-settings-card-bg), 0 -1px 0 var(--ui-border-subtle), 0 -5px 12px -6px var(--ui-shadow-color-deep);
+  transition: height var(--ui-dur-base) var(--ui-ease-spring);
+}
+.field-settings-mini-drawer > i { justify-self: stretch; height: 4px; border-radius: 999px; background: var(--ui-surface-highest); }
+.field-settings-mini-drawer > i:first-child { justify-self: center; width: 18px; height: 3px; background: var(--ui-border-strong); }
+.field-settings-mini-drawer > i:last-child { justify-self: start; width: 58%; }
+.field-settings-mini-drawer > b { font-size: 10px; font-weight: 700; line-height: 1.2; color: var(--ui-accent-soft-fg); font-variant-numeric: tabular-nums; }
+/* Snap: three docking stops, the middle one lit at the saved height. */
+.field-settings-mini-stop {
+  position: absolute; right: 3px;
+  width: 8px; height: 3px;
+  border-radius: 999px;
+  background: var(--ui-ink-subtle);
+  box-shadow: 0 0 0 1.5px var(--field-settings-card-bg);
+}
+.field-settings-mini-stop[data-stop="high"] { bottom: 90%; }
+.field-settings-mini-stop[data-stop="middle"] {
+  bottom: var(--mini-middle, 42%);
+  width: 15px; height: 4px;
+  background: var(--ui-accent);
+  transition: bottom var(--ui-dur-base) var(--ui-ease-spring);
+}
+.field-settings-mini-stop[data-stop="low"] { bottom: 12%; }
+/* Free: one continuous track with a grip that floats at the parked height. */
+.field-settings-mini-track {
+  position: absolute; right: 9px; top: 8%; bottom: 8%;
+  width: 2px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ui-accent) 42%, transparent);
+}
+.field-settings-mini-grip {
+  position: absolute; right: 2px; bottom: calc(var(--mini-middle, 42%) - 8px);
+  display: grid; place-items: center;
+  width: 16px; height: 16px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+  color: var(--ui-accent-fg);
+  box-shadow: 0 0 0 2px var(--field-settings-card-bg);
+  transition: bottom var(--ui-dur-base) var(--ui-ease-spring);
+}
+/* Three short passes show the hover, then the preview rests to spare the battery. */
+.field-settings-mini-phone[data-drag-mode="free"] :is(.field-settings-mini-drawer, .field-settings-mini-grip) {
+  animation: field-settings-mini-hover 2.2s var(--ui-ease-snappy) 3;
+}
+@keyframes field-settings-mini-hover {
+  0%, 100% { translate: 0 0; }
+  50% { translate: 0 -7px; }
+}
+
+.field-settings-mini-list {
+  display: grid; align-content: start; gap: 5px;
+  width: 100%; height: 128px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, var(--ui-ink) 74%, transparent);
+  mask-image: linear-gradient(to bottom, var(--ui-ink) 74%, transparent);
+}
+.field-settings-mini-card {
+  display: flex; align-items: center; gap: 5px;
+  width: 100%; min-width: 0; height: var(--mini-card-h, 57px);
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid var(--ui-border-subtle);
+  border-inline-start: 3px solid var(--ui-warn-border);
+  border-radius: 9px;
+  background: var(--ui-surface-lowest);
+  transition: height var(--ui-dur-base) var(--ui-ease-spring);
+}
+.field-settings-mini-ghost {
+  display: block; height: var(--mini-card-h, 57px);
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--ui-surface-high) 70%, transparent);
+  transition: height var(--ui-dur-base) var(--ui-ease-spring);
+}
+.field-settings-mini-check {
+  flex: none;
+  width: 13px; height: 13px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--ui-accent);
+  border-radius: 50%;
+  animation: field-settings-pop var(--ui-dur-base) var(--ui-ease-spring);
+}
+.field-settings-mini-thumb {
+  display: block; flex: none;
+  width: var(--mini-thumb, calc(var(--mini-card-h, 57px) - 14px));
+  height: var(--mini-thumb, calc(var(--mini-card-h, 57px) - 14px));
+  border-radius: 5px;
+  background: var(--ui-surface-high);
+  overflow: hidden;
+  animation: field-settings-pop var(--ui-dur-base) var(--ui-ease-spring);
+}
+.field-settings-mini-body { flex: 1; display: grid; align-content: center; gap: 4px; min-width: 0; }
+.field-settings-mini-body > b {
+  overflow: hidden; white-space: nowrap;
+  font-size: 10px; font-weight: 750; line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--ui-ink);
+}
+.field-settings-mini-body > i { height: 4px; border-radius: 999px; background: var(--ui-surface-highest); }
+.field-settings-mini-body > i:last-child { width: 60%; }
+.field-settings-mini-card[data-density="compact"] .field-settings-mini-body > i:last-child,
+.field-settings-mini-card[data-density="minimal"] .field-settings-mini-body > i { display: none; }
+.field-settings-mini-more {
+  flex: none; width: 2.5px; height: 2.5px;
+  border-radius: 50%;
+  background: var(--ui-ink-muted);
+  box-shadow: 0 -5px 0 var(--ui-ink-muted), 0 5px 0 var(--ui-ink-muted);
+}
+
+/* ── Gesture & swipe map ────────────────────────────────────────────────── */
+.field-settings-gesture-map {
+  display: grid; gap: 10px;
+  width: 100%; min-width: 0;
+  margin: 0; padding: 10px 12px 12px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background: var(--field-settings-inset-bg);
+  color: var(--ui-ink);
+  font: inherit; text-align: left;
+  box-shadow: none;
+  cursor: pointer;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+.field-settings-gesture-map:active { transform: scale(0.985); border-color: var(--ui-accent); }
+.field-settings-gesture-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; }
+.field-settings-gesture-head > .field-settings-label { flex: 1; }
+.field-settings-gesture-stage {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(88px, 0.95fr) minmax(0, 1fr); align-items: stretch; gap: 6px;
+  min-width: 0;
+}
+.field-settings-gesture-card { --mini-thumb: 22px; display: grid; align-items: center; min-width: 0; }
+.field-settings-gesture-swipe {
+  display: grid; align-content: center; justify-items: center; gap: 4px;
+  min-width: 0; min-height: 66px; padding: 7px 4px;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background: var(--field-settings-raised-bg);
+  text-align: center;
+}
+.field-settings-gesture-direction {
+  display: inline-flex; align-items: center; gap: 3px;
+  font-size: 11px; font-weight: 650; line-height: 1.3;
+  color: var(--ui-ink-secondary);
+}
+.field-settings-gesture-direction > svg { flex: none; }
+.field-settings-gesture-icons { display: inline-flex; align-items: center; gap: 6px; color: var(--ui-accent); }
+.field-settings-gesture-text {
+  max-width: 100%;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere;
+  font-size: 11px; font-weight: 550; line-height: 1.3;
+  color: var(--ui-ink);
+}
+.field-settings-gesture-swipe[data-mode="defer"] { border-color: transparent; background: var(--ui-spark-bg); }
+.field-settings-gesture-swipe[data-mode="defer"] > span { color: var(--ui-spark-fg); }
+.field-settings-gesture-swipe[data-mode="none"] { border-style: dashed; background: transparent; }
+.field-settings-gesture-swipe[data-mode="none"] > span { color: var(--ui-ink-muted); }
+.field-settings-gesture-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; min-width: 0; }
+.field-settings-gesture-strip > small { grid-column: 1 / -1; font-size: 11px; font-weight: 550; line-height: 1.3; color: var(--ui-ink-muted); }
+.field-settings-gesture-badge {
+  display: grid; align-content: start; gap: 1px;
+  min-width: 0; padding: 6px 9px 7px;
+  border-radius: var(--ui-r-sm);
+  background: var(--field-settings-raised-bg);
+  box-shadow: inset 0 0 0 1px var(--ui-border-hairline);
+}
+.field-settings-gesture-badge > small { font-size: 10.5px; font-weight: 550; line-height: 1.35; color: var(--ui-ink-muted); }
+.field-settings-gesture-badge > b { font-size: 12px; font-weight: 650; line-height: 1.35; color: var(--ui-ink); overflow-wrap: anywhere; }
+
+/* ── Inline row previews (summary line) ─────────────────────────────────── */
+/* Paper backing in both modes: route colors are chosen for the always-light map. */
+.field-settings-mini-route {
+  display: inline-flex; flex: none;
+  padding: 1px 3px;
+  border-radius: 6px;
+  background: var(--field-settings-thumb);
+  box-shadow: inset 0 0 0 1px var(--ui-border-subtle);
+}
+.field-settings-mini-route > svg { display: block; width: 46px; height: 19px; }
+
+.field-settings-mini-halo { display: inline-flex; align-items: center; flex: none; gap: 6px; min-height: 26px; padding-inline: 3px; }
+.field-settings-mini-halo > i {
+  position: relative;
+  width: var(--halo-size, 19px); height: var(--halo-size, 19px);
+  border-radius: 50%;
+  background: var(--ui-accent);
+  box-shadow: 0 0 0 1.5px var(--halo-outline, var(--ui-surface-lowest)), 0 0 0 2.5px var(--ui-border-subtle);
+}
+.field-settings-mini-halo > [data-age="fresh"] { opacity: var(--halo-fresh, 0.8); }
+.field-settings-mini-halo > [data-age="settled"] { opacity: max(0.08, var(--halo-settled, 0.2)); }
+.field-settings-mini-halo > [data-age="fresh"]::after {
+  content: '';
+  position: absolute; inset: -3px;
+  border: 1.5px solid var(--ui-accent);
+  border-radius: 50%;
+  animation: field-settings-mini-breath var(--halo-breath, 2s) ease-in-out infinite;
+}
+.field-settings-mini-halo[data-off] > i { background: var(--ui-ink-subtle); opacity: 0.35; }
+.field-settings-mini-halo[data-off] > i::after { content: none; }
+@keyframes field-settings-mini-breath {
+  0%, 100% { opacity: 0.9; transform: scale(0.94); }
+  50% { opacity: 0.25; transform: scale(1.12); }
+}
+
+.field-settings-mini-deferral {
+  display: inline-flex; align-items: center; flex: none; gap: 5px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--ui-spark-bg);
+  color: var(--ui-spark-fg);
+}
+.field-settings-mini-deferral > i { display: grid; }
+.field-settings-mini-deferral > [data-idle] { opacity: 0.32; }
+.field-settings-mini-deferral[data-off] { background: var(--ui-surface-high); color: var(--ui-ink-subtle); }
+
+/* ── Bento interaction, narrow screens, motion & contrast ───────────────── */
+:is(.field-settings-persona, .field-settings-gesture-map, .field-settings-bulk-action, .field-settings-search-clear) { -webkit-tap-highlight-color: transparent; }
+.field-settings-root :is(.field-settings-persona, .field-settings-gesture-map, .field-settings-bulk-action, .field-settings-search-clear):focus-visible {
+  outline: 2px solid var(--ui-accent); outline-offset: 2px;
+}
+@media (hover: hover) {
+  .field-settings-persona:not([aria-pressed="true"]):hover { border-color: var(--ui-border-strong); background: var(--field-settings-row-hover); }
+  .field-settings-gesture-map:hover { border-color: var(--ui-border-strong); }
+  .field-settings-bulk-action:hover { background: var(--field-settings-raised-hover); }
+  .field-settings-search .field-settings-search-clear:hover { background: var(--ui-surface-high); color: var(--ui-ink); }
+}
+@media (max-width: 360px) {
+  .field-settings-persona { gap: 10px; padding-inline: 10px; }
+  .field-settings-bento-stage { gap: 10px; }
+  .field-settings-gesture-map { padding-inline: 10px; }
+  .field-settings-gesture-stage { gap: 5px; }
+  .field-settings-gesture-direction { font-size: 10.5px; letter-spacing: -0.02em; }
+  .field-settings-gesture-badge { padding-inline: 7px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .field-settings-persona-check > svg,
+  .field-settings-mini-check,
+  .field-settings-mini-thumb,
+  .field-settings-mini-halo > [data-age="fresh"]::after,
+  .field-settings-mini-phone[data-drag-mode="free"] :is(.field-settings-mini-drawer, .field-settings-mini-grip) { animation: none; }
+  :is(.field-settings-mini-drawer, .field-settings-mini-grip, .field-settings-mini-stop, .field-settings-mini-card, .field-settings-mini-ghost) { transition: none; }
+  :is(.field-settings-persona, .field-settings-gesture-map, .field-settings-bulk-action):active { transform: none; }
+}
+@media (forced-colors: active) {
+  .field-settings-custom-dot { background: Highlight; forced-color-adjust: none; }
+  .field-settings-persona[aria-pressed="true"] { border: 2px solid Highlight; }
+  .field-settings-persona[aria-pressed="true"] .field-settings-persona-check { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+}

@@ -17,7 +17,7 @@ import type { ClientReconciliationDeckCard } from '../../lib/reconciliation-work
 import type { ManagedTask, TaskManagementScope } from '../../lib/task-management.ts';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import { ReconciliationShareCustomizer, countActiveSummaryBlocks } from '../ReconciliationShareCustomizer.tsx';
-import { InkStamp, formatGapSummary } from './ClientSummaryFanDeck.tsx';
+import { InkStamp, PortalLink, formatGapSummary } from './ClientSummaryFanDeck.tsx';
 import { useReconciliationV2Copy } from './reconciliation-v2-i18n.ts';
 
 export interface ClientSummaryStudioPageProps {
@@ -38,6 +38,9 @@ export interface ClientSummaryStudioPageProps {
   scopeControls?: ReactNode;
   onBackToLedger: () => void;
   onOpenPortalLinks?: () => void;
+  /** The client to show. Applied once for each new focusRequestNonce, so later picks in the studio stay. */
+  focusCustomerKey?: string | null;
+  focusRequestNonce?: number;
 }
 
 type Generated = { result: SummaryImageResult; urls: string[]; signature: string };
@@ -164,31 +167,6 @@ function useSummaryPreview(input: SummaryImageInput, scope: TaskManagementScope)
   return { options, changeOptions, resetOptions, loadingThumbnails, generated, status, errorText, updating, retry: () => setAttempt(value => value + 1) };
 }
 
-/** Copies the client's portal link. If the clipboard is blocked, the link is selected for a manual copy. */
-function PortalBar({ url }: { url: string }) {
-  const { r } = useReconciliationV2Copy();
-  const [state = 'idle', setState] = useExpiring<'copied' | 'selected'>(2400);
-  const codeRef = useRef<HTMLElement>(null);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setState('copied');
-    } catch {
-      if (codeRef.current) window.getSelection()?.selectAllChildren(codeRef.current);
-      setState('selected');
-    }
-  };
-  const feedback = state === 'idle' ? '' : r(state === 'copied' ? 'deckPortalCopied' : 'deckPortalSelected');
-  return <div className="rv2-portal" role="group" aria-label={r('deckPortalLabel')}>
-    <code ref={codeRef} title={url}>{url}</code>
-    <button type="button" className="rv2-btn" data-copied={state === 'copied' || undefined} onClick={copy}>
-      {state === 'copied' ? <Check size={16} strokeWidth={2.6} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}
-      {feedback || r('deckPortalCopy')}
-    </button>
-    <span className="rss-sr" role="status">{feedback}</span>
-  </div>;
-}
-
 function ExportBar({ generated, exportable, isMobile, input, showBoothInfo, meta }: {
   generated?: Generated; exportable: boolean; isMobile: boolean; input: SummaryImageInput; showBoothInfo: boolean; meta: string;
 }) {
@@ -247,7 +225,7 @@ function ExportBar({ generated, exportable, isMobile, input, showBoothInfo, meta
 
 export function ClientSummaryStudioPage({
   scope, eventName, dayLabel, theme, loaded, loading, isMobile = false, cards, baseScopedLines, tasks, lineKind,
-  baseScopeChips, scopeControls, onBackToLedger, onOpenPortalLinks,
+  baseScopeChips, scopeControls, onBackToLedger, onOpenPortalLinks, focusCustomerKey = null, focusRequestNonce = 0,
 }: ClientSummaryStudioPageProps) {
   const { t, locale } = useTasksMessages();
   const { r } = useReconciliationV2Copy();
@@ -258,6 +236,24 @@ export function ClientSummaryStudioPage({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [zoom, setZoom] = useState<1 | 2>(1);
   const [tuneOpen, setTuneOpen] = useState(false);
+  const [handledFocus, setHandledFocus] = useState(0);
+  // Applied during render, so the preview never starts on another client first.
+  if (focusCustomerKey !== null && focusRequestNonce !== handledFocus) {
+    setHandledFocus(focusRequestNonce);
+    setSelectedKey(focusCustomerKey);
+    setQuery('');
+    setFilter('all');
+    setZoom(1);
+  }
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!handledFocus || !stage) return;
+    stage.scrollTo({ top: 0, left: 0 });
+    stage.closest('.rss-work')?.querySelector('.rss-client[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // The button that led here is hidden by now, so keyboard focus moves along with the view.
+    stage.focus({ preventScroll: true });
+    stage.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }, [handledFocus]);
 
   // A client who leaves the day/hall scope gives way to the first one still in it.
   const client = selectedKey === ALL_KEY ? undefined : cards.find(card => card.customerKey === selectedKey) ?? cards[0];
@@ -345,7 +341,7 @@ export function ClientSummaryStudioPage({
           <span className="rv2-badge" data-verified={client.verified}>{r(client.verified ? 'stampVerified' : 'stampPending')}</span>{gapPill(client)}
         </p>
         {/* Keyed by link, so "copied" never carries over to another client. */}
-        {client.portalUrl ? <PortalBar key={client.portalUrl} url={client.portalUrl} /> : <div className="rv2-portal" data-missing="true">
+        {client.portalUrl ? <PortalLink key={client.portalUrl} r={r} url={client.portalUrl} /> : <div className="rv2-portal" data-missing="true">
           <p>{r('deckPortalMissing')}</p>
           {onOpenPortalLinks ? <button type="button" className="rv2-btn" onClick={onOpenPortalLinks}><Link2 size={16} aria-hidden="true" />{r('deckPortalEnableBtn')}</button> : null}
         </div>}
@@ -365,7 +361,7 @@ export function ClientSummaryStudioPage({
 
       <div className="rss-canvas">
         <div className="rss-canvas-head"><h3><ImageDown size={16} aria-hidden="true" />{r('studioPreviewHeading')}</h3>{status === 'ready' ? <span>{r('studioZoomHint')}</span> : null}</div>
-        <div className="rss-stage" ref={stageRef} data-updating={updating || undefined} aria-busy={status === 'loading' || updating}>
+        <div className="rss-stage" ref={stageRef} tabIndex={-1} role="group" aria-label={r('studioPreviewHeading')} data-updating={updating || undefined} aria-busy={status === 'loading' || updating}>
           {(status === 'loading' || status === 'empty') && <div className="rss-state" data-kind={status} role="status">{t(status === 'loading' ? 'recShareGenerating' : 'recShareNoData')}</div>}
           {status === 'error' && <div className="rss-state" data-kind="error" role="alert">
             <p>{preview.errorText || t('recShareGenerateError')}</p>

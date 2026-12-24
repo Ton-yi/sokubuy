@@ -1,31 +1,23 @@
-import { useRef } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   BellRing, BookmarkCheck, Clock, Globe, Images, LayoutList, ListOrdered, ListTodo, Map as MapIcon, MapPinned,
   MessageCircle, PanelBottom, Palette, RefreshCw, Route, SlidersHorizontal, Timer, Users, WifiOff, ZoomIn,
 } from 'lucide-react';
 import { version as appVersion } from '../../package.json';
-import {
-  FIELD_PURCHASE_SYNC_SECONDS,
-  FIELD_TASK_DENSITIES,
-  FIELD_TASK_DENSITY_HEIGHTS,
-  type FieldTaskDensity,
-} from '../lib/field-preferences.ts';
-import {
-  FIELD_MAP_SHEET_DRAG_MODES,
-  type FieldMapSheetDragMode,
-} from '../lib/field-map-preferences.ts';
+import { FIELD_PURCHASE_SYNC_SECONDS } from '../lib/field-preferences.ts';
 import {
   summarizeMapHighlights,
   type FieldSettingsSubpage,
 } from '../lib/field-settings-presets.ts';
-import { fieldRouteArrowColorLabel } from '../lib/field-route-arrow-style.ts';
+import {
+  diffFieldSettingsFromDefault,
+  type FieldSettingsDiffKey,
+  type FieldSettingsSectionId,
+} from '../lib/field-settings-persona.ts';
 import { SUPPORTED_LOCALES, type SupportedLocale } from '../i18n/index.ts';
 import {
   fieldPurchaseSyncIntervalLabels,
   fieldSettingsSubpageTitle,
-  fieldSheetDragModeHints,
-  fieldSheetDragModeLabels,
-  fieldTaskDensityLabels,
   formatFieldDeferralSummary,
   formatFieldDetailSectionsSummary,
   formatFieldMapDisplaySummary,
@@ -36,17 +28,27 @@ import {
   formatFieldTeammatePresenceSummary,
   useFieldMessages,
 } from '../i18n/field.ts';
+import { fieldDeepRouteColorLabel } from '../i18n/field-deep-helpers.ts';
 import FieldPushSettings, { useFieldPushSettings, type FieldPushController } from './FieldPushSettings.tsx';
 import { FieldImagePreload } from './FieldImagePreload.tsx';
 import { FieldSheet } from './live-field/FieldSheet.tsx';
 import {
   DrillRow,
-  PercentageSlider,
   PillToggle,
   SectionCard,
   SegmentedRow,
   type FieldSettingsProps,
 } from './FieldSettingsPrimitives.tsx';
+import { FieldSettingsPersonaBar } from './FieldSettingsPersonaBar.tsx';
+import {
+  CustomDot,
+  DeferralIconPair,
+  fieldSettingsBentoCopy,
+  GestureMapCard,
+  PresenceHaloMini,
+  QuickAdjustBento,
+  RouteStyleMini,
+} from './FieldSettingsBentoPreviews.tsx';
 import { TaskCardSubpage } from './FieldSettingsTaskCardSubpage.tsx';
 import { MapDisplaySubpage, MapHighlightsSubpage, RouteStyleSubpage } from './FieldSettingsMapSubpages.tsx';
 import { DeferralSubpage, DetailOrderSubpage, MarkCommandsSubpage, NavDeviceSubpage } from './FieldSettingsExtraSubpages.tsx';
@@ -113,6 +115,10 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
   onOpenSubpage: (next: FieldSettingsSubpage, opener: HTMLButtonElement) => void;
 }) {
   const { locale, setLocale, t } = useFieldMessages();
+  const copy = fieldSettingsBentoCopy(locale);
+  /** Setting ids hit by the search box; `null` shows everything. */
+  const [matches, setMatches] = useState<ReadonlySet<string> | null>(null);
+  const diff = useMemo(() => diffFieldSettingsFromDefault(preferences), [preferences]);
   const navSummary = formatFieldNavDeviceSummary(preferences, locale, t);
   const taskSummary = formatFieldTaskCardSummary(preferences.normal, preferences.deferral.enabled, locale, t);
   const detailSummary = formatFieldDetailSectionsSummary(preferences, locale, t);
@@ -124,8 +130,24 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
   const sharedCount = markCommands.snapshot?.canManage ? markCommands.snapshot.shared.items.length : null;
   const markSummary = formatFieldMarkCommandsSummary(personalCount, sharedCount, Boolean(markCommands.error), locale, t);
   const syncIntervalLabels = fieldPurchaseSyncIntervalLabels(locale);
+  const routeColor = (hex: string) => ({ color: fieldDeepRouteColorLabel(locale, hex) });
+  const routeColorTitle = [
+    routeArrowStyle.startCap !== 'none' && routeArrowStyle.startCapColor
+      && t('settingsRouteStartColorTooltip', routeColor(routeArrowStyle.startCapColor)),
+    t('settingsRouteLineColorTooltip', routeColor(routeArrowStyle.color)),
+    routeArrowStyle.arrowHead !== 'none' && routeArrowStyle.arrowHeadColor
+      && t('settingsRouteEndColorTooltip', routeColor(routeArrowStyle.arrowHeadColor)),
+  ].filter(Boolean).join(' · ');
 
-  return <div className="field-settings-overview">
+  const shown = (...ids: string[]) => matches === null || ids.some(id => matches.has(id));
+  const changed = (...keys: FieldSettingsDiffKey[]) => keys.some(key => diff.customizedKeys.includes(key));
+  const cardChanged = changed('taskControls', 'taskDensity', 'taskThumbnail', 'taskLayoutSide', 'taskGestures', 'taskSwipe');
+  /** Row icon carrying the customized dot on its corner. */
+  const dotted = (icon: ReactNode, on: boolean) => on ? <>{icon}<CustomDot /></> : icon;
+  const sectionBadge = (id: FieldSettingsSectionId) =>
+    diff.customizedSections.includes(id) ? <CustomDot label={copy.customized} /> : undefined;
+
+  return <div className="field-settings-overview" data-searching={matches !== null ? '' : undefined}>
     {online === false && (
       <section className="field-settings-offline-card" role="status" aria-live="polite" aria-label={t('offlineToastTitle')}>
         <span className="field-settings-offline-card__icon" aria-hidden="true">
@@ -137,62 +159,75 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
         </div>
       </section>
     )}
-    <SectionCard title={t('settingsSectionGeneral')} icon={<SlidersHorizontal size={CARD_ICON} />}>
-      <DrillRow id="nav-device" icon={<PanelBottom size={ROW_ICON} />} title={t('settingsSubpageNavDevice')} summary={navSummary}
-        onClick={opener => onOpenSubpage('nav-device', opener)} />
-      <QuickAdjustGroup preferences={preferences} onChange={onChange} />
-    </SectionCard>
-    <SectionCard title={t('settingsSectionTasks')} icon={<ListTodo size={CARD_ICON} />}>
-      <PillToggle icon={<Timer size={ROW_ICON} />} label={t('settingsEnableDeferral')} checked={preferences.deferral.enabled}
-        onChange={enabled => onChange(v => ({ ...v, deferral: { ...v.deferral, enabled } }))} />
-      <DrillRow id="task-card" icon={<LayoutList size={ROW_ICON} />} title={t('settingsSubpageTaskCard')} summary={taskSummary}
-        onClick={opener => onOpenSubpage('task-card', opener)} />
-      <DrillRow id="detail-order" icon={<ListOrdered size={ROW_ICON} />} title={t('settingsDrillDetailOrder')} summary={detailSummary}
-        onClick={opener => onOpenSubpage('detail-order', opener)} />
-      <DrillRow id="deferral" icon={<Clock size={ROW_ICON} />} title={t('settingsSubpageDeferral')} summary={deferralSummary}
-        onClick={opener => onOpenSubpage('deferral', opener)} />
-    </SectionCard>
-    <SectionCard title={t('settingsSectionMap')} icon={<MapPinned size={CARD_ICON} />}>
-      <PillToggle icon={<ZoomIn size={ROW_ICON} />} label={t('settingsShowZoomButtons')} checked={preferences.map.showZoomButtons}
-        onChange={showZoomButtons => onChange(v => ({ ...v, map: { ...v.map, showZoomButtons } }))} />
-      <PillToggle
-        icon={<MessageCircle size={ROW_ICON} />}
+    <FieldSettingsPersonaBar preferences={preferences} onChange={onChange} matches={matches} onSearch={setMatches} />
+    {shown('nav-device', 'quick-adjust') && <SectionCard title={t('settingsSectionGeneral')}
+      icon={<SlidersHorizontal size={CARD_ICON} />} badge={sectionBadge('general')}>
+      {shown('nav-device') && <DrillRow id="nav-device" title={t('settingsSubpageNavDevice')} summary={navSummary}
+        icon={dotted(<PanelBottom size={ROW_ICON} />, changed('nav', 'rotate', 'shake'))}
+        onClick={opener => onOpenSubpage('nav-device', opener)} />}
+      {shown('quick-adjust') && <QuickAdjustBento preferences={preferences} onChange={onChange}
+        customized={changed('sheetDragMode', 'taskDensity')} />}
+    </SectionCard>}
+    {shown('task-card', 'detail-order', 'deferral') && <SectionCard title={t('settingsSectionTasks')}
+      icon={<ListTodo size={CARD_ICON} />} badge={sectionBadge('tasks')}>
+      {shown('task-card') && <GestureMapCard preferences={preferences} customized={changed('taskGestures', 'taskSwipe')}
+        onOpen={opener => onOpenSubpage('task-card', opener)} />}
+      {shown('task-card') && <DrillRow id="task-card" title={t('settingsSubpageTaskCard')} summary={taskSummary}
+        icon={dotted(<LayoutList size={ROW_ICON} />, cardChanged)}
+        onClick={opener => onOpenSubpage('task-card', opener)} />}
+      {shown('detail-order') && <DrillRow id="detail-order" title={t('settingsDrillDetailOrder')} summary={detailSummary}
+        icon={dotted(<ListOrdered size={ROW_ICON} />, changed('detailOrder', 'hiddenDetailSections'))}
+        onClick={opener => onOpenSubpage('detail-order', opener)} />}
+      {shown('deferral') && <PillToggle label={t('settingsEnableDeferral')} description={copy.hints.deferral}
+        icon={dotted(<Timer size={ROW_ICON} />, changed('deferral') && !preferences.deferral.enabled)}
+        checked={preferences.deferral.enabled}
+        onChange={enabled => onChange(v => ({ ...v, deferral: { ...v.deferral, enabled } }))} />}
+      {shown('deferral') && <DrillRow id="deferral" title={t('settingsSubpageDeferral')} summary={deferralSummary}
+        icon={dotted(<Clock size={ROW_ICON} />, changed('deferral'))}
+        extra={<DeferralIconPair deferral={preferences.deferral} />}
+        onClick={opener => onOpenSubpage('deferral', opener)} />}
+    </SectionCard>}
+    {shown('map-display', 'map-highlights', 'teammate-presence', 'route-style', 'mark-commands') && <SectionCard
+      title={t('settingsSectionMap')} icon={<MapPinned size={CARD_ICON} />} badge={sectionBadge('map')}>
+      {shown('map-display') && <PillToggle label={t('settingsShowZoomButtons')} description={copy.hints.zoomButtons}
+        icon={dotted(<ZoomIn size={ROW_ICON} />, changed('mapDisplay') && !preferences.map.showZoomButtons)}
+        checked={preferences.map.showZoomButtons}
+        onChange={showZoomButtons => onChange(v => ({ ...v, map: { ...v.map, showZoomButtons } }))} />}
+      {shown('map-display') && <PillToggle
+        icon={dotted(<MessageCircle size={ROW_ICON} />, changed('autoFollowMapChatRoom'))}
         label={locale === 'zh-CN' ? '切换地图时自动切换聊天室' : t('settingsAutoFollowMapChatRoom')}
-        description={t('settingsAutoFollowMapChatRoomDesc')}
+        description={copy.hints.chatRoom}
         checked={preferences.autoFollowMapChatRoom}
         onChange={autoFollowMapChatRoom => onChange(v => ({ ...v, autoFollowMapChatRoom }))}
-      />
-      <DrillRow id="map-display" icon={<MapIcon size={ROW_ICON} />} title={t('settingsSubpageMapDisplay')} summary={mapDisplaySummary}
-        onClick={opener => onOpenSubpage('map-display', opener)} />
-      <DrillRow id="map-highlights" icon={<Palette size={ROW_ICON} />} title={t('settingsSubpageMapHighlights')}
+      />}
+      {shown('map-display') && <DrillRow id="map-display" title={t('settingsSubpageMapDisplay')} summary={mapDisplaySummary}
+        icon={dotted(<MapIcon size={ROW_ICON} />, changed('mapDisplay', 'sheetDragMode'))}
+        onClick={opener => onOpenSubpage('map-display', opener)} />}
+      {shown('map-highlights') && <DrillRow id="map-highlights" title={t('settingsSubpageMapHighlights')}
+        icon={dotted(<Palette size={ROW_ICON} />, changed('mapHighlights'))}
         summary={t('settingsHighlightsEnabledCount', { count: mapHighlightsSummary.count })}
         extra={mapHighlightsSummary.swatches.length > 0 && <span className="field-settings-swatch-row" aria-hidden="true">
           {mapHighlightsSummary.swatches.map((s, idx) => <i key={idx} style={{ backgroundColor: s.color }} title={s.label} />)}
         </span>}
-        onClick={opener => onOpenSubpage('map-highlights', opener)} />
-      <DrillRow id="teammate-presence" icon={<Users size={ROW_ICON} />} title={t('settingsSubpageTeammatePresence')}
+        onClick={opener => onOpenSubpage('map-highlights', opener)} />}
+      {shown('teammate-presence') && <DrillRow id="teammate-presence" title={t('settingsSubpageTeammatePresence')}
+        icon={dotted(<Users size={ROW_ICON} />, changed('teammatePresence'))}
         summary={formatFieldTeammatePresenceSummary(preferences.map.teammatePresence, locale, t)}
-        onClick={opener => onOpenSubpage('teammate-presence', opener)} />
-      <DrillRow id="route-style" icon={<Route size={ROW_ICON} />} title={t('settingsSubpageRouteStyle')} summary={routeStyleSummary}
-        extra={<span className="field-settings-swatch-row" aria-hidden="true">
-          {routeArrowStyle.startCap !== 'none' && routeArrowStyle.startCapColor &&
-            <i style={{ backgroundColor: routeArrowStyle.startCapColor }}
-              title={t('settingsRouteStartColorTooltip', { color: fieldRouteArrowColorLabel(routeArrowStyle.startCapColor) })} />}
-          <i style={{ backgroundColor: routeArrowStyle.color }}
-            title={t('settingsRouteLineColorTooltip', { color: fieldRouteArrowColorLabel(routeArrowStyle.color) })} />
-          {routeArrowStyle.arrowHead !== 'none' && routeArrowStyle.arrowHeadColor &&
-            <i style={{ backgroundColor: routeArrowStyle.arrowHeadColor }}
-              title={t('settingsRouteEndColorTooltip', { color: fieldRouteArrowColorLabel(routeArrowStyle.arrowHeadColor) })} />}
-        </span>}
-        onClick={opener => onOpenSubpage('route-style', opener)} />
-      <DrillRow id="mark-commands" icon={<BookmarkCheck size={ROW_ICON} />} title={t('settingsSubpageMarkCommands')} summary={markSummary}
-        onClick={opener => onOpenSubpage('mark-commands', opener)} />
-    </SectionCard>
-    <SectionCard title={t('settingsSectionNotifications')} icon={<BellRing size={CARD_ICON} />}>
+        extra={<PresenceHaloMini presence={preferences.map.teammatePresence} />}
+        onClick={opener => onOpenSubpage('teammate-presence', opener)} />}
+      {shown('route-style') && <DrillRow id="route-style" title={t('settingsSubpageRouteStyle')} summary={routeStyleSummary}
+        icon={<Route size={ROW_ICON} />} extra={<RouteStyleMini style={routeArrowStyle} title={routeColorTitle} />}
+        onClick={opener => onOpenSubpage('route-style', opener)} />}
+      {shown('mark-commands') && <DrillRow id="mark-commands" title={t('settingsSubpageMarkCommands')} summary={markSummary}
+        icon={<BookmarkCheck size={ROW_ICON} />}
+        onClick={opener => onOpenSubpage('mark-commands', opener)} />}
+    </SectionCard>}
+    {shown('notifications') && <SectionCard title={t('settingsSectionNotifications')} icon={<BellRing size={CARD_ICON} />}
+      badge={sectionBadge('notifications')}>
       <div className="field-settings-embedded"><FieldPushSettings client={client} userId={userId} controller={pushController} /></div>
       <div className="field-settings-embedded">
         <SegmentedRow<string>
-          icon={<RefreshCw size={16} />}
+          icon={dotted(<RefreshCw size={16} />, changed('purchaseSyncSeconds'))}
           label={t('settingsPurchaseSyncInterval')}
           value={String(preferences.purchaseSyncSeconds)}
           options={FIELD_PURCHASE_SYNC_SECONDS.map(String)}
@@ -208,8 +243,8 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
         <strong className="field-settings-embedded-title"><Images size={16} aria-hidden="true" />{t('settingsImagePreloadTitle')}</strong>
         <FieldImagePreload {...imagePreload} />
       </div>
-    </SectionCard>
-    <section className="field-settings-card field-settings-footer-language" aria-label={t('settingsLanguageLabel')}>
+    </SectionCard>}
+    {shown('language') && <section className="field-settings-card field-settings-footer-language" aria-label={t('settingsLanguageLabel')}>
       <div className="field-settings-card-body">
         <SegmentedRow<SupportedLocale>
           icon={<Globe size={16} />}
@@ -221,43 +256,7 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
           hint={t('settingsLanguageHint')}
         />
       </div>
-    </section>
+    </section>}
     <p className="field-settings-version">{t('settingsVersionFooter', { version: appVersion })}</p>
-  </div>;
-}
-
-/** High-frequency controls adjusted mid-run without drilling into a subpage.
- *  They write the same preference keys as their subpages, so both stay in sync. */
-function QuickAdjustGroup({ preferences, onChange }: Pick<FieldSettingsProps, 'preferences' | 'onChange'>) {
-  const { locale, t } = useFieldMessages();
-  const density = preferences.normal.density;
-  const dragLabels = fieldSheetDragModeLabels(locale);
-  const dragHints = fieldSheetDragModeHints(locale);
-  const densityLabels = fieldTaskDensityLabels(locale);
-  return <div className="field-settings-quick-group" role="group" aria-label={t('settingsQuickAdjustAria')}>
-    <div className="field-settings-quick-item">
-      <SegmentedRow<FieldMapSheetDragMode>
-        label={t('settingsSheetDragMode')}
-        value={preferences.map.sheetDragMode}
-        options={FIELD_MAP_SHEET_DRAG_MODES}
-        labels={dragLabels}
-        onChange={sheetDragMode => onChange(v => ({ ...v, map: { ...v.map, sheetDragMode } }))}
-        hint={dragHints[preferences.map.sheetDragMode]}
-      />
-    </div>
-    <div className="field-settings-quick-item">
-      <PercentageSlider label={t('settingsBgOpacity')} value={preferences.map.backgroundOpacity}
-        onChange={backgroundOpacity => onChange(v => ({ ...v, map: { ...v.map, backgroundOpacity } }))} />
-    </div>
-    <div className="field-settings-quick-item">
-      <SegmentedRow<FieldTaskDensity>
-        label={t('settingsTaskDensity')}
-        value={density}
-        options={FIELD_TASK_DENSITIES}
-        labels={densityLabels}
-        onChange={next => onChange(v => ({ ...v, normal: { ...v.normal, density: next } }))}
-        hint={t('settingsDensityHint', { height: FIELD_TASK_DENSITY_HEIGHTS[density] })}
-      />
-    </div>
   </div>;
 }
