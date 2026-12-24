@@ -26,9 +26,8 @@ function nonEmpty(value: unknown): value is string {
 
 function getDefaultStorage(storage?: MinimalStorage | null): MinimalStorage | null {
   if (storage !== undefined) return storage;
-  if (typeof localStorage === 'undefined') return null;
   try {
-    return localStorage;
+    return typeof localStorage === 'undefined' ? null : localStorage;
   } catch {
     return null;
   }

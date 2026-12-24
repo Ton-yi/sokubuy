@@ -1512,6 +1512,19 @@ test('9a. last-field location strictly isolates by (projectRef, userId), require
   saveLastFieldLocation({ projectRef, userId: USER_A, teamId: TEAM_ID, eventId: EVENT_ID, mapId: MAP_A_ID }, storage);
   clearLastFieldLocation({ storage });
   assert.equal(readLastFieldLocation({ projectRef, userId: USER_A }, storage), null);
+
+  // Throwing global localStorage getter (strict privacy mode) must return null without crashing App boot
+  const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  try {
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() { throw new DOMException('Blocked by privacy settings', 'SecurityError'); },
+    });
+    assert.equal(resolveOfflineLastFieldLocation({ projectRef, environment: 'staging' }), null);
+  } finally {
+    if (prevLocalStorage) Object.defineProperty(globalThis, 'localStorage', prevLocalStorage);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
 });
 
 test('9b. shouldAutoResumeLastFieldOffline only triggers on offline PWA root/login and never hijacks online, OAuth, portal, or explicit routes', () => {
