@@ -18,6 +18,7 @@ type Props = {
   invitation: ReactNode;
   onRetry: () => void;
   onDemo: () => void;
+  onOpenOfflineField?: () => void;
   onBeforeAuthRedirect?: () => void;
 };
 
@@ -80,7 +81,7 @@ function GoogleMark() {
   </svg>;
 }
 
-export default function LoginPage({ client, loading, restoreError, notice, invitation, onRetry, onDemo, onBeforeAuthRedirect }: Props) {
+export default function LoginPage({ client, loading, restoreError, notice, invitation, onRetry, onDemo, onOpenOfflineField, onBeforeAuthRedirect }: Props) {
   const { locale, t } = useLoginMessages();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
@@ -225,6 +226,11 @@ export default function LoginPage({ client, loading, restoreError, notice, invit
             </>}
           {errorText && <p className="environment-error" role="alert">{errorText}</p>}
           {messageText && <p className="environment-message" role="status">{messageText}</p>}
+          {client && !loading && restoreError && onOpenOfflineField && (
+            <button type="button" className="primary" disabled={Boolean(busy)} onClick={onOpenOfflineField}>
+              <CloudOff size={16} aria-hidden="true" />{t('openOfflineLastField')}
+            </button>
+          )}
           {client && !loading && restoreError && <button type="button" className="text-button" disabled={Boolean(busy)} onClick={onRetry}><RefreshCw size={15} />{t('retrySession')}</button>}
         </section>
         <div className="login-actions"><InstallApp /></div>

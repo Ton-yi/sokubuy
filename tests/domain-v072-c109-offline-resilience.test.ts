@@ -47,6 +47,15 @@ import {
   preloadFieldOfflineBundle,
   type PreloadProgress,
 } from '../src/lib/field-image-preload.ts';
+import {
+  clearLastFieldLocation,
+  LAST_FIELD_LOCATION_STORAGE_KEY,
+  readLastFieldLocation,
+  resolveOfflineLastFieldLocation,
+  saveLastFieldLocation,
+  shouldAutoResumeLastFieldOffline,
+} from '../src/lib/field-last-location.ts';
+import { attemptChunkLoadRecovery } from '../src/lib/chunk-load-recovery.ts';
 import { scheduleFieldLazyChunkWarmup } from '../src/lib/field-chunk-warmup.ts';
 import { defaultFieldPreferences, parseFieldPreferences } from '../src/lib/field-preferences.ts';
 import { groupFieldBoothTodos } from '../src/lib/field-booth-todos.ts';
@@ -1443,4 +1452,146 @@ test('8e. Codex PR review guards: FieldImagePreload never reports reopen ready w
       else Reflect.deleteProperty(globalThis, key);
     }
   }
+});
+
+// ============================================================================
+// 9. Offline Cold-Start Last-Field Resume & White-Screen Guards
+// ============================================================================
+
+function createMemoryStorage() {
+  const map = new Map<string, string>();
+  return {
+    get length() { return map.size; },
+    key(index: number) { return [...map.keys()][index] ?? null; },
+    getItem(key: string) { return map.get(key) ?? null; },
+    setItem(key: string, value: string) { map.set(key, value); },
+    removeItem(key: string) { map.delete(key); },
+  };
+}
+
+test('9a. last-field location strictly isolates by (projectRef, userId), requires non-anonymous persisted session, and wipes on SIGNED_OUT / user switch / 42501', async () => {
+  const storage = createMemoryStorage();
+  const projectRef = 'muatxhjhpynhkpogkbog';
+  const authKey = `stallrun-staging-${projectRef}-auth`;
+
+  saveLastFieldLocation({ projectRef, userId: USER_A, teamId: TEAM_ID, eventId: EVENT_ID, mapId: MAP_A_ID }, storage);
+  assert.deepEqual(
+    readLastFieldLocation({ projectRef, userId: USER_A }, storage),
+    { teamId: TEAM_ID, eventId: EVENT_ID, mapId: MAP_A_ID },
+  );
+  // Different user or different projectRef must NEVER see USER_A's last field
+  assert.equal(readLastFieldLocation({ projectRef, userId: USER_B }, storage), null);
+  assert.equal(readLastFieldLocation({ projectRef: 'other-project', userId: USER_A }, storage), null);
+
+  // Without persisted auth session -> resolveOfflineLastFieldLocation returns null
+  assert.equal(resolveOfflineLastFieldLocation({ projectRef, environment: 'staging', storage }), null);
+
+  // Anonymous persisted session -> rejected
+  storage.setItem(authKey, JSON.stringify({ refresh_token: 'rt', user: { id: USER_A, is_anonymous: true } }));
+  assert.equal(resolveOfflineLastFieldLocation({ projectRef, environment: 'staging', storage }), null);
+
+  // Non-anonymous persisted session matching USER_A -> allowed
+  storage.setItem(authKey, JSON.stringify({ refresh_token: 'rt', user: { id: USER_A, is_anonymous: false } }));
+  assert.deepEqual(
+    resolveOfflineLastFieldLocation({ projectRef, environment: 'staging', storage }),
+    { teamId: TEAM_ID, eventId: EVENT_ID, mapId: MAP_A_ID },
+  );
+
+  // Switching to USER_B clears USER_A's last field
+  clearLastFieldLocation({ keepUserId: USER_B, storage });
+  assert.equal(storage.getItem(LAST_FIELD_LOCATION_STORAGE_KEY), null);
+
+  // 42501 access loss on event clears last field for that event (leaving unrelated event intact)
+  saveLastFieldLocation({ projectRef, userId: USER_A, teamId: TEAM_ID, eventId: EVENT_ID, mapId: MAP_A_ID }, storage);
+  clearLastFieldLocation({ projectRef, teamId: TEAM_ID, eventId: '00000000-0000-4000-8000-000000009999', storage });
+  assert.ok(readLastFieldLocation({ projectRef, userId: USER_A }, storage));
+  clearLastFieldLocation({ projectRef, teamId: TEAM_ID, eventId: EVENT_ID, storage });
+  assert.equal(readLastFieldLocation({ projectRef, userId: USER_A }, storage), null);
+
+  // Explicit SIGNED_OUT clears unconditionally
+  saveLastFieldLocation({ projectRef, userId: USER_A, teamId: TEAM_ID, eventId: EVENT_ID, mapId: MAP_A_ID }, storage);
+  clearLastFieldLocation({ storage });
+  assert.equal(readLastFieldLocation({ projectRef, userId: USER_A }, storage), null);
+});
+
+test('9b. shouldAutoResumeLastFieldOffline only triggers on offline PWA root/login and never hijacks online, OAuth, portal, or explicit routes', () => {
+  // Offline at PWA root / or #environment or #login -> YES
+  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '', hash: '', hasCleanRoute: false, onLine: false }), true);
+  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '?lang=ja', hash: '#environment', hasCleanRoute: false, onLine: false }), true);
+  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/index.html', search: '', hash: '#login', hasCleanRoute: false, onLine: false }), true);
+
+  // Online -> NEVER hijack
+  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '', hash: '', hasCleanRoute: false, onLine: true }), false);
+  // OAuth callback / invite / clean route / portal / intake / explicit field or workspace event -> NEVER hijack
+  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '?code=pkce123', hash: '', hasCleanRoute: false, onLine: false }), false);
+  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '', hash: '#portal=tok', hasCleanRoute: false, onLine: false }), false);
+  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '', hash: '#intake=tok', hasCleanRoute: false, onLine: false }), false);
+  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '', hash: `#field/${TEAM_ID}/${EVENT_ID}/${MAP_A_ID}`, hasCleanRoute: false, onLine: false }), false);
+  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '', hash: `#environment/${TEAM_ID}/${EVENT_ID}`, hasCleanRoute: false, onLine: false }), false);
+  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/t/demo/e/c109', search: '', hash: '', hasCleanRoute: true, onLine: false }), false);
+});
+
+test('9c. attemptChunkLoadRecovery never reloads while offline, and sw.js serves App Shell for /?lang=ja while still bypassing /?code=', async () => {
+  let reloaded = 0;
+  const storage = createMemoryStorage();
+  assert.equal(attemptChunkLoadRecovery({
+    storage,
+    href: 'https://skby.app/#field',
+    online: false,
+    reload: () => { reloaded++; },
+  }), false);
+  assert.equal(reloaded, 0, 'Offline chunk load failure must never trigger a reload loop');
+
+  let online = true;
+  const harness = loadServiceWorkerHarness(async req => {
+    const url = new URL(req.url);
+    if (!online) throw new TypeError('offline');
+    if (url.pathname === '/') {
+      return new Response('<!doctype html><html><script type="module" src="/assets/app-abc.js"></script></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    }
+    if (url.pathname === '/assets/app-abc.js') {
+      return new Response('export const ok = true;', {
+        status: 200,
+        headers: { 'Content-Type': 'application/javascript' },
+      });
+    }
+    return new Response('ok', { status: 200 });
+  });
+
+  // Prime App Shell + asset
+  await harness.dispatchFetch({ url: 'https://skby.app/', mode: 'navigate' });
+  online = false;
+
+  // Offline navigate with ?lang=ja MUST serve cached App Shell
+  const langRes = await harness.dispatchFetch({ url: 'https://skby.app/?lang=ja', mode: 'navigate' });
+  assert.ok(langRes);
+  assert.match(await langRes.text(), /app-abc\.js/);
+
+  // OAuth callback ?code= MUST still bypass SW completely
+  const oauthRes = await harness.dispatchFetch({ url: 'https://skby.app/?code=oauth-pkce', mode: 'navigate' });
+  assert.equal(oauthRes, null);
+});
+
+test('9d. App.tsx avoids mounting hidden EnvironmentPage on direct #field cold start, index.html fonts are non-blocking, and idle warmup persists App Shell', () => {
+  const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(appSource, /workspaceMountedOnce\s*&&\s*page === 'field'/);
+  assert.match(appSource, /shouldAutoResumeLastFieldOffline/);
+  assert.match(appSource, /resolveOfflineLastFieldLocation/);
+  const firstEarlyReturnIdx = appSource.indexOf("if (page === 'portal')");
+  assert.ok(firstEarlyReturnIdx > 0);
+  const afterFirstEarlyReturn = appSource.slice(firstEarlyReturnIdx);
+  assert.doesNotMatch(
+    afterFirstEarlyReturn,
+    /\buse(?:Effect|LayoutEffect|State|Memo|Callback|Ref)\s*\(/,
+    'App.tsx must never call React hooks after early route returns (#promo <-> #environment navigation guard)',
+  );
+
+  const warmupSource = readFileSync(new URL('../src/lib/field-chunk-warmup.ts', import.meta.url), 'utf8');
+  assert.match(warmupSource, /warmFieldLazyChunks\(\{\s*warmAppShell:\s*true\s*\}\)/);
+
+  const indexHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(indexHtml, /fonts\.googleapis\.com[\s\S]*media="print"/);
 });

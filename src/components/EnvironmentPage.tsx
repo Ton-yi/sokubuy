@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { version as appVersion } from '../../package.json';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
+import { resolveOfflineLastFieldLocation } from '../lib/field-last-location.ts';
 import {
   clearLegacyWorkspaceAttempt,
   readLegacyWorkspaceAttempt,
@@ -1080,8 +1081,15 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     {client && cloudConfig.status === 'configured' && <InvitationJoin key={user?.id ?? 'signed-out'} client={client} projectRef={cloudConfig.projectRef} userId={user?.id ?? null} token={inviteToken} onJoined={joinedActivity} onDismiss={dismissInvitation} onBusyChange={onJoinBusy} />}
   </>;
   if (!user && (!loading || !setupUserId.current)) {
+    const offlineResumeField = !loading && error
+      ? resolveOfflineLastFieldLocation({
+          projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local',
+          environment: cloudConfig.environment,
+        })
+      : null;
     return <LoginPage client={client} loading={loading} restoreError={error} notice={message}
       invitation={invitation} onRetry={() => setReload(value => value + 1)} onDemo={onDemo}
+      onOpenOfflineField={offlineResumeField ? () => onEventField(offlineResumeField) : undefined}
       onBeforeAuthRedirect={prepareAuthRedirect} />;
   }
 

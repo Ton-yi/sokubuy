@@ -22,6 +22,8 @@ export type ChunkLoadRecoveryOptions = {
   cooldownMs?: number;
   /** 未传入时使用 window.location.reload()，保留当前完整 URL。 */
   reload?: () => void;
+  /** 未传入时检查 navigator.onLine；离线时绝不触发无意义的重载循环。 */
+  online?: boolean;
   event?: { preventDefault?: () => void };
 };
 
@@ -189,6 +191,8 @@ export function shouldShowReturnWorkspace(hash: string): boolean {
  * 此时不会阻止事件默认行为，错误继续冒泡给 RouteErrorBoundary。
  */
 export function attemptChunkLoadRecovery(options: ChunkLoadRecoveryOptions = {}): boolean {
+  const isOnline = options.online ?? (typeof navigator === 'undefined' ? true : navigator.onLine !== false);
+  if (!isOnline) return false;
   const storage = resolveStorage(options.storage);
   // 无法记录重载次数时绝不盲目重载，避免无限循环。
   if (!storage) return false;

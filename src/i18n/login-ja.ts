@@ -102,4 +102,5 @@ export const loginJa: Record<keyof LoginMessages, string> = {
   shellLoadingShowcase: 'システム紹介を開いています…',
   shellLoadingWorkspace: 'ワークスペースを開いています…',
   languageSwitcherAria: '表示言語',
+  openOfflineLastField: '前回の現場を開く（オフライン）',
 };

@@ -95,6 +95,7 @@ export const loginZh = {
   shellLoadingShowcase: '正在打开系统介绍…',
   shellLoadingWorkspace: '正在打开工作区…',
   languageSwitcherAria: '界面语言',
+  openOfflineLastField: '进入上次现场（离线模式）',
 } as const;
 
 export type LoginMessages = typeof loginZh;

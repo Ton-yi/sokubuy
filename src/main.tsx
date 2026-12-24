@@ -14,6 +14,9 @@ import './styles/ui-foundation.css';
 
 initAppearance();
 initLocale();
+if (typeof performance !== 'undefined' && typeof performance.setResourceTimingBufferSize === 'function') {
+  try { performance.setResourceTimingBufferSize(1000); } catch { /* ignore */ }
+}
 installChunkLoadRecovery();
 // Synchronously capture and scrub `/join/...` credentials BEFORE any Supabase client is created so
 // `detectSessionInUrl` never confuses an invitation `?code=` with an OAuth PKCE callback on `/`.
