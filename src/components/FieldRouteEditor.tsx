@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as Reac
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, Check, ChevronDown, Copy, GripVertical, Image as ImageIcon, Images, ListChecks, Map as MapIcon, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import type { EventPriorityMode } from '../domain/priority.ts';
+import type { AutoRouteBoothNode, AutoRoutePlanResult } from '../domain/route-auto-planner.ts';
 import type { EventMapRow } from '../lib/event-maps.ts';
 import type { FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import {
@@ -37,6 +38,9 @@ import { FieldRouteArrowPreview, FieldRouteArrowStyleEditor } from './FieldRoute
 import { FieldPriorityPill } from './FieldPriorityPill.tsx';
 import { FieldSearchBox } from './FieldTaskSearch.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
+import { SmartRoutePlannerPanel, SmartRoutePlannerTrigger } from './field-route/SmartRoutePlannerPopover.tsx';
+import { LiveCollabSyncBadge } from './field-route/LiveCollabSyncBadge.tsx';
+import { useSmartRouteCopy } from './field-route/smart-route-i18n.ts';
 import './live-field-task-card.css';
 import './field-route-editor.css';
 
@@ -76,6 +80,12 @@ type EditorProps = {
   onTogglePersonalStyle?: (usePersonalStyle: boolean) => void;
   onDuplicate?: () => void;
   onDelete?: () => void;
+  boothCoords?: ReadonlyMap<string, { x: number; y: number }>;
+  mapAspectRatio?: number;
+  collabActive?: boolean;
+  collabPulsing?: boolean;
+  collabSenderName?: string;
+  onDismissCollab?: () => void;
 };
 
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
@@ -633,14 +643,17 @@ function RouteEditor({ draft, priorityMode = 'three_tier', maps, groups, scope, 
   onSave, onCancel, onPreview, searchTarget, footerTarget, error,
   originalVisibility = 'shared', canManageVisibility = true, canDelete = true, saving = false,
   personalDefaultStyle = defaultFieldRouteArrowStyle, onVisibilityChange, onStyleChange,
-  onLoadPersonalDefault, onTogglePersonalStyle, onDuplicate, onDelete }: EditorProps) {
+  onLoadPersonalDefault, onTogglePersonalStyle, onDuplicate, onDelete,
+  boothCoords, mapAspectRatio = 1, collabActive = false, collabPulsing = false, collabSenderName, onDismissCollab }: EditorProps) {
   const { locale, t } = useFieldDeepMessages();
+  const { sr } = useSmartRouteCopy();
   const imageLabels: Record<ImageKind, string> = { catalog: t('cardImgCatalog'), booth: t('cardImgBooth') };
   const list = useRef<HTMLOListElement>(null);
   const ghost = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const startSelect = useRef<HTMLButtonElement>(null);
   const stylePanelId = useId();
+  const smartPlannerId = useId();
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
   const [imageKind, setImageKind] = useState<ImageKind>('catalog');
@@ -648,6 +661,7 @@ function RouteEditor({ draft, priorityMode = 'three_tier', maps, groups, scope, 
   const [selection, setSelection] = useState<ReadonlySet<string>>();
   const [drag, setDrag] = useState<RouteDrag>();
   const [styleOpen, setStyleOpen] = useState(false);
+  const [smartPlannerOpen, setSmartPlannerOpen] = useState(false);
   const [pendingPrivateTransfer, setPendingPrivateTransfer] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const visibility = draft.visibility ?? 'shared';
@@ -689,6 +703,26 @@ function RouteEditor({ draft, priorityMode = 'three_tier', maps, groups, scope, 
   selectionRef.current = selection;
   const byBooth = useMemo(() => new Map(groups.filter(group => group.task.eventMapId === draft.mapId && group.task.boothIsMapped !== false)
     .map(group => [group.task.eventBoothId, group])), [groups, draft.mapId]);
+  const smartNodes = useMemo<AutoRouteBoothNode[]>(() => stops.map(stop => {
+    const coord = boothCoords?.get(stop.boothId);
+    const group = byBooth.get(stop.boothId);
+    const priority = resolveRouteStopPriority((group?.rows ?? []).map(row => row.priority), priorityMode);
+    return { boothId: stop.boothId, x: coord?.x ?? null, y: coord?.y ?? null, priority: priority ?? 'normal' };
+  }), [stops, boothCoords, byBooth, priorityMode]);
+
+  function handleApplySmartPlan(result: AutoRoutePlanResult) {
+    if (saving) return;
+    const stopById = new Map(stops.map(stop => [stop.boothId, stop]));
+    const reordered: FieldRouteStop[] = [];
+    for (const id of result.orderedBoothIds) {
+      const match = stopById.get(id);
+      if (match) reordered.push(match);
+    }
+    if (reordered.length === stops.length) {
+      onOrder(reordered);
+      setNotice(result.savedPercent > 0 ? sr('appliedNotice', { pct: result.savedPercent }) : sr('appliedNoticeBasic'));
+    }
+  }
   // Body presses in multi-select that are still down or inside
   // useFieldGesture's 290ms single/double window. Exiting multi-select would
   // disable those gestures and silently drop the tap, so an exit caused by any
@@ -987,20 +1021,43 @@ function RouteEditor({ draft, priorityMode = 'three_tier', maps, groups, scope, 
             }}>{t('routeEdDeleteSelectedBtn')}</button>
           <button key="end-select" type="button" className="text-button" onClick={() => { selectionRef.current = undefined; setSelection(undefined); }}>{t('routeEdEndSelectBtn')}</button>
         </> : <>
+          <SmartRoutePlannerTrigger
+            open={smartPlannerOpen}
+            panelId={smartPlannerId}
+            disabled={saving || stops.length < 2}
+            onToggle={() => setSmartPlannerOpen(open => !open)}
+          />
           <button key="toggle-image" type="button" className="text-button" disabled={!stops.length} onClick={() => {
             setImageKind(oppositeImage(imageKind)); setImageOverrides(new Map());
           }}><Images size={15} aria-hidden="true" />{t('routeEdViewAllImageBtn', { kind: imageLabels[oppositeImage(imageKind)] })}</button>
           <button key="start-select" ref={startSelect} type="button" className="text-button" disabled={!stops.length}
             onKeyDown={suppressHeldActivation}
-            onClick={() => { const empty = new Set<string>(); deferredExit.current = false; selectionRef.current = empty; setSelection(empty); }}>
+            onClick={() => { setSmartPlannerOpen(false); const empty = new Set<string>(); deferredExit.current = false; selectionRef.current = empty; setSelection(empty); }}>
             <ListChecks size={15} aria-hidden="true" />{t('routeEdMultiSelectBtn')}</button>
           <button key="clear-all" type="button" className="text-button" disabled={!stops.length}
             onKeyDown={suppressHeldActivation}
-            onClick={() => remove([...ids])}>
+            onClick={() => { setSmartPlannerOpen(false); remove([...ids]); }}>
             <Trash2 size={14} aria-hidden="true" />{t('routeEdClearBtn')}</button>
         </>}
       </div>
     </div>
+    <SmartRoutePlannerPanel
+      id={smartPlannerId}
+      open={smartPlannerOpen && !selection}
+      nodes={smartNodes}
+      priorityMode={priorityMode}
+      aspectRatio={mapAspectRatio}
+      disabled={saving}
+      onApply={handleApplySmartPlan}
+      onClose={() => setSmartPlannerOpen(false)}
+    />
+    <LiveCollabSyncBadge
+      active={collabActive}
+      pulsing={collabPulsing}
+      senderName={collabSenderName}
+      compact
+      onDismiss={onDismissCollab}
+    />
     {notice && <p className="field-route-editor__notice" role="status">{notice}</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
     <ol ref={list} className="field-task-list field-route-editor__list field-list-motion" data-list-content="tasks" aria-label={t('routeEdListAria')}

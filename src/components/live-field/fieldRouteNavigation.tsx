@@ -18,9 +18,11 @@ import type { useFieldViewportState, useFieldMapChatState, useFieldSessionState 
 import type { createSheetNavigation } from './fieldNavigation.tsx';
 import type { useFieldDataRefresh } from './fieldDataRefresh.tsx';
 import type { useFieldPurchaseActions } from './fieldPurchases.tsx';
+import type { useFieldRouteLiveCollab } from '../field-route/useFieldRouteLiveCollab.ts';
 
 type FieldPageModels = Pick<FieldPagePorts, 'focus' | 'props' | 'updates' | 'routeUpdates'> & {
   routeLibrary: ReturnType<typeof useRouteLibraryActions>;
+  routeCollab?: ReturnType<typeof useFieldRouteLiveCollab>;
   directory: ReturnType<typeof useBoothDirectory>;
   viewportState: ReturnType<typeof useFieldViewportState>;
   mapChat: ReturnType<typeof useFieldMapChatState>;
@@ -35,7 +37,7 @@ type FieldPageModels = Pick<FieldPagePorts, 'focus' | 'props' | 'updates' | 'rou
 export function useRouteNavigation(
   model: Pick<FieldPageModels,
     'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'directory' | 'roster' | 'sync' | 'focus' |
-    'sheetNavigation' | 'purchases' | 'dayRoutes' | 'routeUpdates' | 'routeLibrary'>,
+    'sheetNavigation' | 'purchases' | 'dayRoutes' | 'routeUpdates' | 'routeLibrary' | 'routeCollab'>,
   quickBoothPurchase: (group: FieldBoothTodo, outcome: 'purchased' | 'unavailable') => Promise<boolean>,
 ) {
   const { activity } = model.props;
@@ -354,12 +356,35 @@ export function useRouteNavigation(
     }
   }, [sheet, routeVisit, routeLiveIsComplete]);
 
-  const routeViewport = routeDisplayed?.mapId === mapId ? (() => {
+  const { routeCollab } = model;
+  const resolvedDisplayedRoute = routeDisplayed?.mapId === mapId
+    ? (routeCollab
+        ? routeCollab.resolvePreviewStops(routeDisplayed.id, routeDisplayed.mapId, routeDisplayed.stops)
+        : { stops: routeDisplayed.stops, isRemotePreview: false })
+    : undefined;
+  const isRemoteRoutePreview = Boolean(resolvedDisplayedRoute?.isRemotePreview);
+  const routeViewport = routeDisplayed?.mapId === mapId && resolvedDisplayedRoute ? (() => {
     const mode: RouteVisit['mode'] = routeVisit?.mode === 'live' ? 'live' : 'practice';
+    let currentIndex = routeVisit?.index;
+    let previousIndex = routeVisit?.previousIndex;
+    if (resolvedDisplayedRoute.isRemotePreview && routeVisit) {
+      const currentStopId = routeVisit.route.stops[routeVisit.index]?.boothId;
+      const prevStopId = routeVisit.previousIndex !== undefined
+        ? routeVisit.route.stops[routeVisit.previousIndex]?.boothId
+        : undefined;
+      const remappedCurrent = currentStopId
+        ? resolvedDisplayedRoute.stops.findIndex(stop => stop.boothId === currentStopId)
+        : -1;
+      const remappedPrev = prevStopId
+        ? resolvedDisplayedRoute.stops.findIndex(stop => stop.boothId === prevStopId)
+        : -1;
+      currentIndex = remappedCurrent >= 0 ? remappedCurrent : undefined;
+      previousIndex = remappedPrev >= 0 ? remappedPrev : undefined;
+    }
     const projected = projectFieldMapRoute(
-      routeDisplayed.stops,
-      routeVisit?.index,
-      { ...routeLiveOptions(mode), previousIndex: routeVisit?.previousIndex },
+      resolvedDisplayedRoute.stops,
+      currentIndex,
+      { ...routeLiveOptions(mode), previousIndex },
     );
     return {
       stops: projected.stops,
@@ -422,7 +447,7 @@ export function useRouteNavigation(
   return {
     routeLiveOptions, showRouteStop, routeBoothSheet, activeRouteLiveOptions, routeNextStop, startRoute,
     stopRoute, routeNavigation, advanceRecordedVisit, savePurchaseForRoute, routeStopAlreadyOpen,
-    locateRouteIndex, routeNavPlacement, canStepRoutePrev, canStepRouteNext, stepRoute, routeViewport,
+    locateRouteIndex, routeNavPlacement, canStepRoutePrev, canStepRouteNext, stepRoute, routeViewport, isRemoteRoutePreview,
     routeProgress, canEditRouteStyle, handleRouteStyleOpenChange, effectiveRouteArrowStyle, capsuleMode,
     displayedRouteRecord, displayedUsePersonalStyle, toggleActiveRoutePersonalStyle, editActiveDisplayedRoute,
     openPersonalRouteSettings, displayedIntrinsicStyle, matchesPersonalDefaultStyle,
