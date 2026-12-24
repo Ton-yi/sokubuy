@@ -15,6 +15,9 @@ import type { SupportedLocale } from '../i18n/index.ts';
 import { BoothInfoLink } from './FieldSettlementReview.tsx';
 import FilterPopoverSelect, { type FilterPopoverGroup, type FilterPopoverOption } from './FilterPopoverSelect.tsx';
 import ReconciliationCustomerSelect, { type ReconciliationCustomerOption } from './ReconciliationCustomerSelect.tsx';
+import { stableClientTone, type ClientReconciliationDeckCard } from '../lib/reconciliation-workbench-v2.ts';
+import { useReconciliationV2Copy } from './reconciliation/reconciliation-v2-i18n.ts';
+import { InkStamp, formatGapSummary } from './reconciliation/ClientSummaryFanDeck.tsx';
 
 type Tone = 'ok' | 'warn' | 'danger' | 'accent' | 'neutral' | 'muted';
 
@@ -66,6 +69,9 @@ export type DesktopReconciliationMobileViewProps = {
   onOpenPortalLinks?: () => void;
   pendingAllocationCount: number;
   onOpenAllocation?: () => void;
+  pinnedAllocation?: ReactNode;
+  clientDeck?: ReactNode;
+  clientCardByKey?: ReadonlyMap<string, ClientReconciliationDeckCard>;
   query: string;
   onQueryChange: (value: string) => void;
   commentSearchLoading: boolean;
@@ -169,6 +175,7 @@ function Row({ line, groupBy, status, confirmable, confirming, blocked, open, er
 /** Phone layout of the management comparison page: the live field card language plus the management-only entries. */
 export default function DesktopReconciliationMobileView(props: DesktopReconciliationMobileViewProps) {
   const { locale, t } = useTasksMessages();
+  const { r } = useReconciliationV2Copy();
   const searchRef = useRef<HTMLInputElement>(null);
   const { groups, groupBy, metrics, loaded } = props;
   const purchaseOptions: FilterPopoverOption[] = desktopPurchaseStatusFilters
@@ -215,12 +222,13 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
           </button>
         </div>
       </section>
-      {props.onOpenAllocation && props.pendingAllocationCount > 0 && <button type="button" className="field-rec-alloc-strip"
+      {props.pinnedAllocation ?? (props.onOpenAllocation && props.pendingAllocationCount > 0 && <button type="button" className="field-rec-alloc-strip"
         aria-haspopup="dialog" onClick={props.onOpenAllocation}>
         <TriangleAlert size={16} aria-hidden="true" />
         <span className="field-rec-alloc-strip__text">{t('recMobPendingAllocBanner', { count: props.pendingAllocationCount })}</span>
         <span className="field-rec-alloc-strip__go">{t('recMobGoAllocate')}<ChevronRight size={16} aria-hidden="true" /></span>
-      </button>}
+      </button>)}
+      {props.clientDeck}
       <div className="mobile-recon-search">
         <Search size={16} aria-hidden="true" />
         <input ref={searchRef} type="search" aria-label={t('recSearchLedgerAria')} placeholder={t('recSearchLedgerPlaceholder')} value={props.query}
@@ -292,6 +300,10 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
           ? (group.locationLabel ?? group.hallName)
           : ([group.dayNumber ? t('commonDayNumbered', { index: group.dayNumber }) : null, group.venueName?.trim() || null, group.hallName?.trim() || null]
             .filter(Boolean).join(' · ') || group.hallName);
+        const clientCard = groupBy === 'customer' && group.customerKey ? props.clientCardByKey?.get(group.customerKey) : undefined;
+        const avatarTone = clientCard?.tone ?? stableClientTone(group.customerKey ?? group.key);
+        const avatarInitial = clientCard?.initial ?? [...groupTitle][0] ?? '?';
+        const gapSummary = clientCard && clientCard.shortageQty > 0 ? formatGapSummary(r, clientCard.gaps) : '';
         return <section key={group.key} className="field-rec-card" data-group-by={groupBy} aria-label={label}
           data-anomaly={group.hasAnomaly || undefined}>
           <div className="field-rec-card__head">
@@ -301,9 +313,13 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
               {group.boothName && <span className="field-rec-card__name">{group.boothName}</span>}
               {boothLoc && <span className="field-rec-card__hall">{boothLoc}</span>}
             </div> : <div className="field-rec-card__id">
+              <span className="rv2-avatar" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span>
               <strong className="field-rec-card__customer">{groupTitle}</strong>
-              <span className="field-rec-count ui-mono">{t('recCountItems', { items: group.itemCount })}</span>
-              {anomaly}
+              {clientCard?.verified && <InkStamp />}
+              <span className="field-rec-count ui-mono">
+                {clientCard ? r('deckBoughtRatio', { got: clientCard.fulfilledQty, want: clientCard.requestedQty }) : t('recCountItems', { items: group.itemCount })}
+              </span>
+              {gapSummary ? <span className="rv2-gap" data-kind={clientCard!.gaps.short > 0 ? 'short' : 'open'}>{gapSummary}</span> : anomaly}
             </div>}
             <div className="field-rec-card__sum">
               <strong className="ui-mono">{ledgerMoney(group.actualMinor)}</strong>
