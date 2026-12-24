@@ -73,7 +73,7 @@ export const tasksReconcileEn: Record<keyof typeof tasksReconcileZh, string> = {
   recMobUnallocatedActual: 'Unallocated · Bought {qty}',
   recMobPendingAllocOriginal: 'Unallocated · Req. {qty}',
   recMobOriginalVsActual: 'Requested {req}, bought {actual}',
-  recMobPendingRecordShort: 'Not recorded',
+  recMobPendingRecordShort: 'Unlogged',
   recMobConfirmCorrection: 'Confirm correction',
   recMobConfirmRecord: 'Confirm record',
   recMobLineAria: '{booth} {item}, {customer}, {status}',

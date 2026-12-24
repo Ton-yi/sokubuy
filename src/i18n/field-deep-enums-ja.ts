@@ -84,15 +84,15 @@ export const fieldDeepEnumsJa: Record<keyof FieldDeepEnumsMessages, string> = {
   enumCornerTopLeft: '左上',
   enumCornerTopRight: '右上',
   /* ---------------------------------------------- FIELD_MAP_LOCATE_DRAG_MODES */
-  enumLocateDragJoystick: 'スティック移動',
-  enumLocateDragZoom: 'スライドでズーム',
+  enumLocateDragJoystick: 'スティック',
+  enumLocateDragZoom: 'スライド拡大',
   enumLocateDragJoystickHint: '位置ボタンを長押しして好きな方向へドラッグすると、引いた量に応じてマップがなめらかに移動し、指を離すと止まります。',
   enumLocateDragZoomHint: '位置ボタンを長押しして上へスライドで拡大、下へで縮小。画面中央を基準になめらかに無段階でズームします。',
   /* ------------------------------------------------------- FIELD_TASK_PRESETS */
-  enumPresetStandardLabel: '標準の買い回り',
+  enumPresetStandardLabel: '標準',
   enumPresetStandardCaption: 'バランス型 · 左チェック・右サムネイル',
-  enumPresetOneHandLabel: '右手で片手操作',
+  enumPresetOneHandLabel: '片手操作',
   enumPresetOneHandCaption: 'チェック右寄せ · 親指で素早く',
-  enumPresetMinimalLabel: 'シンプルリスト',
+  enumPresetMinimalLabel: 'シンプル',
   enumPresetMinimalCaption: 'チェックのみ · 高密度のコンパクト表示',
 };

@@ -113,7 +113,7 @@ export const fieldCoreEn: Record<keyof FieldCoreMessages, string> = {
   multiSelectSummary: 'Selected · Booths: {booths} · Requests: {tasks}',
   multiSelectBatchDay: 'Change day',
   multiSelectEnd: 'Done',
-  combineSameProductBtn: 'Combine same item',
+  combineSameProductBtn: 'Merge same',
   combineSameProductAria: 'Combined requests for the same item',
   combineSameProductHeading: 'Same item · {total} requested',
   boothFocusEmpty: 'No shared tasks for booth {code}.',

@@ -306,3 +306,57 @@ test('default task thumbnail is catalog and every rehearsal booth ships multi-im
   assert.equal(new Set(boothCatalogFirst.values()).size, boothCatalogFirst.size, 'Distinct rehearsal booths must not borrow another booth catalog image');
   assert.equal(new Set(boothPhotoByBooth.values()).size, boothPhotoByBooth.size, 'Distinct rehearsal booths must have unique boothPhoto artwork');
 });
+
+test('ja/en field compact button labels stay concise to avoid mobile button overflow', async () => {
+  const { fieldDeepBoothJa } = await import('../src/i18n/field-deep-booth-ja.ts');
+  const { fieldDeepBoothEn } = await import('../src/i18n/field-deep-booth-en.ts');
+  const { fieldDeepCardJa } = await import('../src/i18n/field-deep-card-ja.ts');
+  const { fieldDeepCardEn } = await import('../src/i18n/field-deep-card-en.ts');
+  const { fieldDeepSettingsJa } = await import('../src/i18n/field-deep-settings-ja.ts');
+  const { fieldDeepSettingsEn } = await import('../src/i18n/field-deep-settings-en.ts');
+  const { fieldDeepEnumsJa } = await import('../src/i18n/field-deep-enums-ja.ts');
+  const { fieldDeepEnumsEn } = await import('../src/i18n/field-deep-enums-en.ts');
+  const { fieldDeepRouteJa } = await import('../src/i18n/field-deep-route-ja.ts');
+  const { fieldPanelsJa } = await import('../src/i18n/field-panels-ja.ts');
+  const { fieldPanelsEn } = await import('../src/i18n/field-panels-en.ts');
+
+  const visualWidth = (s: string) => [...s].reduce((sum, ch) => sum + ((ch.codePointAt(0) ?? 0) > 0x2e80 ? 2 : 1), 0);
+
+  // Booth purchase confirm button sits inside a narrow 76-84px mobile grid track.
+  for (const outcome of [fieldDeepBoothJa.boothOutcomePurchased, fieldDeepBoothJa.boothOutcomePartial, fieldDeepBoothJa.boothOutcomeUnavailable]) {
+    const rendered = fieldDeepBoothJa.boothConfirmOutcome.replace('{outcome}', outcome);
+    assert.ok(visualWidth(rendered) <= 8, `JA boothConfirmOutcome too wide: "${rendered}"`);
+  }
+  assert.equal(fieldDeepBoothJa.boothConfirmOutcome.replace('{outcome}', fieldDeepBoothJa.boothOutcomePurchased), '購入済み');
+  for (const outcome of [fieldDeepBoothEn.boothOutcomePurchased, fieldDeepBoothEn.boothOutcomePartial, fieldDeepBoothEn.boothOutcomeUnavailable]) {
+    const rendered = fieldDeepBoothEn.boothConfirmOutcome.replace('{outcome}', outcome);
+    assert.ok(visualWidth(rendered) <= 9, `EN boothConfirmOutcome too wide: "${rendered}"`);
+  }
+
+  // Swipe rail compact action buttons (3-up in ~220px rail).
+  const compactKeys = [
+    'cardCompactDetail', 'cardCompactFocusPrice', 'cardCompactFocusNote', 'cardCompactViewCurrentImage',
+    'cardCompactCatalogImages', 'cardCompactBoothPhoto', 'cardCompactOpenBoothUrl', 'cardCompactCamera',
+    'cardCompactEditPartial', 'cardCompactEditUnavailable', 'cardCompactCompletePartial',
+    'cardCompactCompleteUnavailable', 'cardCompactCompleteCancelled', 'cardCompactLocate', 'cardCompactShare',
+    'cardMarkDone', 'cardUndoDone',
+  ] as const;
+  for (const key of compactKeys) {
+    assert.ok(visualWidth(fieldDeepCardJa[key]) <= 8, `JA ${key} too wide: "${fieldDeepCardJa[key]}"`);
+    assert.ok(visualWidth(fieldDeepCardEn[key]) <= 10, `EN ${key} too wide: "${fieldDeepCardEn[key]}"`);
+  }
+
+  // Tight multi-column segmented controls & filter status chips.
+  for (const key of ['setPrefixTemplate', 'setPrefixShow', 'setPrefixHide', 'setSwipeModeIcons', 'setSwipeModeDefer', 'setSwipeModeNone'] as const) {
+    assert.ok(visualWidth(fieldDeepSettingsJa[key]) <= 10, `JA ${key} too wide: "${fieldDeepSettingsJa[key]}"`);
+    assert.ok(visualWidth(fieldDeepSettingsEn[key]) <= 10, `EN ${key} too wide: "${fieldDeepSettingsEn[key]}"`);
+  }
+  for (const key of ['enumCornerBottomLeft', 'enumCornerBottomRight', 'enumCornerTopLeft', 'enumCornerTopRight'] as const) {
+    assert.ok(visualWidth(fieldDeepEnumsJa[key]) <= 6, `JA ${key} too wide: "${fieldDeepEnumsJa[key]}"`);
+    assert.ok(visualWidth(fieldDeepEnumsEn[key]) <= 8, `EN ${key} too wide: "${fieldDeepEnumsEn[key]}"`);
+  }
+  assert.ok(visualWidth(fieldDeepRouteJa.routeEdVisSharedOption) <= 12, `JA routeEdVisSharedOption too wide: "${fieldDeepRouteJa.routeEdVisSharedOption}"`);
+  assert.ok(visualWidth(fieldPanelsJa.filterStatusCancelled) <= 8, `JA filterStatusCancelled too wide: "${fieldPanelsJa.filterStatusCancelled}"`);
+  assert.ok(visualWidth(fieldPanelsJa.purchaseOutcomeFull) <= 8, `JA purchaseOutcomeFull too wide: "${fieldPanelsJa.purchaseOutcomeFull}"`);
+  assert.ok(visualWidth(fieldPanelsEn.purchaseOutcomeFull) <= 8, `EN purchaseOutcomeFull too wide: "${fieldPanelsEn.purchaseOutcomeFull}"`);
+});
