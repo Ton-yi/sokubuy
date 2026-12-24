@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
 import {
   ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleDot, Database,
-  FileInput, FileSpreadsheet, Flag, GitBranch, KeyRound, Languages, LayoutTemplate, Link2, LogIn, Map as MapIcon,
+  FileInput, FileSpreadsheet, Film, Flag, GitBranch, KeyRound, Languages, LayoutTemplate, Link2, LogIn, Map as MapIcon,
   MapPin, MessagesSquare, NotebookPen, ReceiptText, ScanText, ShieldCheck, Smartphone, WifiOff, Zap,
 } from 'lucide-react';
 import { useLocale } from '../i18n/index.ts';
@@ -238,7 +238,7 @@ function ModelSection({ copy }: { copy: ShowcaseCopy['model'] }) {
 
 /* ---------- #roadmap ---------- */
 
-export const ROADMAP_CHRONICLE_KEYS = ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5', 'v0.6'] as const;
+export const ROADMAP_CHRONICLE_KEYS = ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5', 'v0.6', 'v0.7'] as const;
 
 /** 切换单张版本卡片的工程笔记；返回新集合，不修改入参。 */
 export function toggleRoadmapChronicle(expanded: ReadonlySet<string>, key: string): Set<string> {
@@ -319,7 +319,7 @@ export function RoadmapSection({ appVersion, onNavigate, initialExpandedKeys = [
   const allOpen = openCount === total;
   const toggleOne = (key: string) => setExpanded(prev => toggleRoadmapChronicle(prev, key));
   const toggleAll = () => setExpanded(prev => toggleAllRoadmapChronicles(prev, ROADMAP_CHRONICLE_KEYS));
-  const currentOpen = expanded.has('v0.6');
+  const currentOpen = expanded.has('v0.7');
 
   return <>
     <PageHeading eyebrow={copy.eyebrow} title={copy.title} text={copy.text} />
@@ -353,8 +353,8 @@ export function RoadmapSection({ appVersion, onNavigate, initialExpandedKeys = [
           <div className="showcase-stage-title"><span className="showcase-mono showcase-ver">v{appVersion}</span><h2>{copy.current.title}</h2><span className="showcase-pill is-current">{copy.statusCurrent}</span></div>
           <p>{copy.current.text}</p>
           <ul>{copy.current.items.map(i => <li key={i}><Check size={14} />{i}</li>)}</ul>
-          <ChronicleToggle chronicleKey="v0.6" label={`v${appVersion}`} toggleLabel={copy.chronicleToggleLabel} countSuffix={copy.chronicleCountSuffix} count={copy.current.notes.length} open={currentOpen} onToggle={() => toggleOne('v0.6')} />
-          {currentOpen && <ChroniclePanel chronicleKey="v0.6" label={`v${appVersion}`} toggleLabel={copy.chronicleToggleLabel} notes={copy.current.notes} />}
+          <ChronicleToggle chronicleKey="v0.7" label={`v${appVersion}`} toggleLabel={copy.chronicleToggleLabel} countSuffix={copy.chronicleCountSuffix} count={copy.current.notes.length} open={currentOpen} onToggle={() => toggleOne('v0.7')} />
+          {currentOpen && <ChroniclePanel chronicleKey="v0.7" label={`v${appVersion}`} toggleLabel={copy.chronicleToggleLabel} notes={copy.current.notes} />}
         </div>
       </li>
     </ol>
@@ -368,7 +368,7 @@ export function RoadmapSection({ appVersion, onNavigate, initialExpandedKeys = [
         <li className="showcase-stage is-next is-near">
           <span className="showcase-node" aria-hidden="true" />
           <div className="showcase-card showcase-plan-body">
-            <div className="showcase-stage-title"><span className="showcase-mono showcase-ver">v0.7</span><h3>{copy.nearTermTitle}</h3><span className="showcase-pill is-plan">{copy.nearTermBadge}</span></div>
+            <div className="showcase-stage-title"><span className="showcase-mono showcase-ver">v0.8</span><h3>{copy.nearTermTitle}</h3><span className="showcase-pill is-plan">{copy.nearTermBadge}</span></div>
             <p>{copy.nearTermDesc}</p>
             <PlanTracks tracks={copy.nearTermPlan} />
           </div>
@@ -376,7 +376,7 @@ export function RoadmapSection({ appVersion, onNavigate, initialExpandedKeys = [
         <li className="showcase-stage is-next is-far">
           <span className="showcase-node" aria-hidden="true" />
           <div className="showcase-card showcase-plan-body">
-            <div className="showcase-stage-title"><span className="showcase-mono showcase-ver">v0.7+</span><h3>{copy.longTermTitle}</h3><span className="showcase-pill is-far">{copy.longTermBadge}</span></div>
+            <div className="showcase-stage-title"><span className="showcase-mono showcase-ver">v0.8+</span><h3>{copy.longTermTitle}</h3><span className="showcase-pill is-far">{copy.longTermBadge}</span></div>
             <p>{copy.longTermDesc}</p>
             <PlanTracks tracks={copy.longTermPlan} />
           </div>
@@ -397,7 +397,21 @@ export function RoadmapSection({ appVersion, onNavigate, initialExpandedKeys = [
 export default function PublicShowcasePages({ section, appVersion, onNavigate }: Props) {
   const { locale } = useLocale();
   const copy = resolveShowcaseCopy(locale);
+  const { topNav } = copy;
   return <div className="showcase-root" lang={locale} data-ui-root="" data-ui-scene="crisp">
+    <nav className="showcase-top-tabs" aria-label={topNav.ariaLabel}>
+      <button type="button" className="showcase-top-tab is-promo" onClick={() => onNavigate('promo')}>
+        <Film size={15} aria-hidden="true" />
+        <span>{topNav.promo}</span>
+        <span className="showcase-mono showcase-top-badge">{topNav.promoBadge}</span>
+      </button>
+      {(['overview', 'model', 'roadmap'] as const).map(id => (
+        <button key={id} type="button" className={`showcase-top-tab${section === id ? ' is-active' : ''}`}
+          aria-current={section === id ? 'page' : undefined} onClick={() => onNavigate(id)}>
+          {topNav[id]}
+        </button>
+      ))}
+    </nav>
     {section === 'overview' ? <OverviewSection copy={copy} appVersion={appVersion} onNavigate={onNavigate} />
       : section === 'model' ? <ModelSection copy={copy.model} />
         : <RoadmapSection appVersion={appVersion} onNavigate={onNavigate} />}

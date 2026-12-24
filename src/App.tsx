@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { version as appVersion } from '../package.json';
-import { Boxes, FileInput, FlaskConical, LayoutDashboard, MapPin, Route, Settings2, Zap } from 'lucide-react';
+import { Boxes, FileInput, Film, FlaskConical, LayoutDashboard, MapPin, Route, Settings2, Zap } from 'lucide-react';
 import type { EventMapLocation } from './lib/event-maps.ts';
 import { formatFieldReminderLocation, parseFieldReminderLocation } from './lib/field-reminder-location.ts';
 import { blockFieldEdgeNavigation } from './lib/field-viewport.ts';
@@ -30,12 +30,13 @@ const ImportLab = lazy(() => import('./components/ImportLab.tsx'));
 const UxLabPage = lazy(() => import('./components/ux-lab/UxLabPage.tsx'));
 const RehearsalTaskManagementPage = lazy(() => import('./components/RehearsalTaskManagementPage.tsx'));
 const TranslationGlossaryPage = lazy(() => import('./components/TranslationGlossaryPage.tsx'));
+const PromoHubPage = lazy(() => import('./components/promo/PromoHubPage.tsx'));
 
 function RouteFallback({ label }: { label: string }) {
   return <div role="status" style={{ padding: 24 }}>{label}</div>;
 }
 
-type Page = 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management' | 'rehearsal-tasks' | 'portal' | 'intake' | 'ux-lab' | 'glossary';
+type Page = 'promo' | 'overview' | 'model' | 'import' | 'lab' | 'environment' | 'maps' | 'team-maps' | 'map-editor' | 'roadmap' | 'field' | 'fixture' | 'task-management' | 'rehearsal-tasks' | 'portal' | 'intake' | 'ux-lab' | 'glossary';
 const teamMapsPattern = /^#team-maps\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
 function teamMapsLocation(hash: string): string | undefined {
@@ -71,6 +72,7 @@ function taskManagementHash(location: TaskManagementLocation) {
   return formatTaskManagementHash(location);
 }
 const navigation = [
+  { id: 'promo' as Page, label: { 'zh-CN': '宣传与 C109 地图', ja: '紹介動画・C109地図', en: 'Promo & C109 Maps' }, icon: Film },
   { id: 'overview' as Page, label: { 'zh-CN': '项目概览', ja: '概要', en: 'Overview' }, icon: LayoutDashboard },
   { id: 'model' as Page, label: { 'zh-CN': '底层模型', ja: 'データモデル', en: 'Data Model' }, icon: Boxes },
   { id: 'maps' as Page, label: { 'zh-CN': '地图与模板', ja: 'マップとテンプレート', en: 'Maps & Templates' }, icon: MapPin },
@@ -160,6 +162,7 @@ function pageFromHash(cleanRoute?: CleanRoute | null): Page {
   if (hash.startsWith('#intake=')) return 'intake';
   if (isUxLabHash(hash)) return 'ux-lab';
   if (baseHash === '#glossary') return 'glossary';
+  if (baseHash === '#promo' || baseHash.startsWith('#promo/')) return 'promo';
   if (cleanRoute || parseCleanRoute(window.location.pathname, window.location.search, window.location.hash)) return 'environment';
   const query = new URLSearchParams(window.location.search);
   if (!hash || hash === '#login' || hash.startsWith('#join=') || hash.startsWith('#error=') || query.has('code') || query.has('error')) return 'environment';
@@ -397,6 +400,14 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
           if (typeof window !== 'undefined' && window.history.length > 1) window.history.back();
           else navigate('environment');
         }} />
+      </Suspense>
+    </RouteErrorBoundary>);
+  }
+
+  if (page === 'promo') {
+    return guarded(<RouteErrorBoundary resetKey="promo">
+      <Suspense fallback={<div role="status" style={{ padding: 24 }}>{shellCopy[locale].loadingShowcase}</div>}>
+        <PromoHubPage appVersion={appVersion} onNavigate={target => navigate(target)} />
       </Suspense>
     </RouteErrorBoundary>);
   }

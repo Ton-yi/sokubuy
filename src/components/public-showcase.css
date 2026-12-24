@@ -548,6 +548,77 @@
   .showcase-chronicle-toggle, .showcase-chronicle-chevron { transition: none; }
 }
 
+/* ---------- Top public tabs (#promo / #overview / #model / #roadmap) ---------- */
+
+.showcase-top-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-low);
+}
+
+.showcase-top-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-sm);
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.showcase-top-tab:hover {
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+}
+
+.showcase-top-tab.is-active {
+  background: var(--ui-surface-lowest);
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-btn-secondary-shadow);
+}
+
+.showcase-top-tab.is-promo {
+  background: var(--ui-accent-soft);
+  border-color: var(--ui-accent-soft-border);
+  color: var(--ui-accent-soft-fg);
+}
+
+.showcase-top-tab.is-promo:hover {
+  background: var(--ui-accent);
+  border-color: transparent;
+  color: var(--ui-accent-fg);
+}
+
+.showcase-top-badge {
+  padding: 1px 6px;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-spark-bg);
+  color: var(--ui-spark-fg);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.showcase-top-tab:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--ui-accent-ring);
+}
+
 /* ---------- Responsive ---------- */
 
 @media (max-width: 1100px) {

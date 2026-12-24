@@ -11,13 +11,15 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const read = (rel: string) => readFileSync(join(root, rel), 'utf8');
 const latestV060Migration = '20261222150000_v060_team_customer_presets_and_isolation.sql';
 
-test('v0.6.0 release manifest, lockfile, and release documentation are aligned', () => {
+test('v0.6.0 release manifest, lockfile, and release documentation are preserved across releases', () => {
   const manifest = JSON.parse(read('package.json'));
   const lock = JSON.parse(read('package-lock.json'));
-  assert.deepEqual([manifest.version, lock.version, lock.packages[''].version], ['0.6.0', '0.6.0', '0.6.0']);
+  assert.equal(manifest.version, lock.version);
+  assert.equal(manifest.version, lock.packages[''].version);
+  assert.match(manifest.version, /^0\.[6-9]\.\d+$/);
 
   const releaseLog = read('docs/release-log.md');
-  assert.match(releaseLog, /\| 应用版本 \| 变更 \|\r?\n\|[- |]+\|\r?\n\| v0\.6\.0 \| \S/);
+  assert.match(releaseLog, /\| v0\.6\.0 \| \S/);
 
   for (const docPath of ['docs/handoff.md', 'docs/implementation-status.md']) {
     const doc = read(docPath);
@@ -43,7 +45,7 @@ test('v0.6.0 entry-bundle isolation prevents workspace/field-deep i18n and heavy
   assert.match(taskMgmt, /const\s+ExcelIoModals\s*=\s*lazy\(/);
 });
 
-test('v0.6.0 #roadmap renders all 6 milestones and v0.7 / v0.7+ plans cleanly across zh-CN, ja, and en', async t => {
+test('v0.6.0+ #roadmap preserves all milestones and future plans cleanly across zh-CN, ja, and en', async t => {
   const server = await createServer({
     configFile: false,
     appType: 'custom',
@@ -61,13 +63,13 @@ test('v0.6.0 #roadmap renders all 6 milestones and v0.7 / v0.7+ plans cleanly ac
     for (const locale of ['zh-CN', 'ja', 'en'] as const) {
       i18n.setLocale(locale);
       const html = renderToStaticMarkup(createElement(showcaseMod.RoadmapSection, {
-        appVersion: '0.6.0',
+        appVersion: '0.7.0',
         onNavigate() {},
         initialExpandedKeys: showcaseMod.ROADMAP_CHRONICLE_KEYS,
       }));
       assert.equal(html.includes('undefined'), false, `Roadmap (${locale}) rendered undefined`);
-      for (const marker of ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5', 'v0.6.0', 'v0.7', 'v0.7+', 'Gallery View', 'Realtime', 'TSP', '.xlsx', '33,000+']) {
-        assert.ok(html.includes(marker), `Roadmap (${locale}) missing expected v0.6.0/v0.7+ marker: ${marker}`);
+      for (const marker of ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5', 'v0.6', 'v0.7.0', 'v0.8', 'Gallery View', 'Realtime', '2-Opt', '.xlsx', '33,000+']) {
+        assert.ok(html.includes(marker), `Roadmap (${locale}) missing expected milestone marker: ${marker}`);
       }
     }
   } finally {

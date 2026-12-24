@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { ArrowRight, ArrowUpRight, CloudOff, Link2, LogIn, Map as MapIcon, RefreshCw, ScanText } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, CloudOff, Film, Link2, LogIn, Map as MapIcon, RefreshCw, ScanText } from 'lucide-react';
 import { version as appVersion } from '../../package.json';
 import { useLoginMessages, type LoginMessageKey } from '../i18n/login.ts';
 import { oauthRootRedirectUrl } from '../lib/clean-routes.ts';
@@ -232,6 +232,14 @@ export default function LoginPage({ client, loading, restoreError, notice, invit
       </div>
       <section className="login-showcase" aria-label={t('showcaseAria')}>
         <MiniFloorplan t={t} />
+        <a className="login-promo-banner" href="#promo">
+          <span className="login-promo-icon" aria-hidden="true"><Film size={18} /></span>
+          <span className="login-promo-copy">
+            <strong>{t('promoLinkTitle')}</strong>
+            <small>{t('promoLinkSub')}</small>
+          </span>
+          <ArrowUpRight size={17} className="login-promo-arrow" aria-hidden="true" />
+        </a>
         <nav className="login-secondary" aria-label={t('secondaryNavAria')}>
           <a className="login-overview-link" href="#overview">{t('overviewLink')}<ArrowUpRight size={16} /></a>
           <button type="button" className="login-demo-trigger" onClick={onDemo}>{t('demoTrigger')}<ArrowRight size={16} /></button>
