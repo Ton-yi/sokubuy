@@ -1702,7 +1702,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                   pendingEvent={pendingEvent}
                   eventName={pendingEvent?.input.eventName ?? eventName}
                   onEventNameChange={value => { setEventName(value); setEventError(''); }}
-                  eventSlug={eventSlug}
+                  eventSlug={pendingEvent?.input.eventSlug ?? eventSlug}
                   onEventSlugChange={value => { setEventSlug(value); setEventError(''); }}
                   officialUrl={pendingEvent?.input.officialUrl ?? eventOfficialUrl}
                   onOfficialUrlChange={value => { setEventOfficialUrl(value); setEventError(''); }}

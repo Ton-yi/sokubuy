@@ -1,16 +1,25 @@
-import { useState } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { AlertTriangle, ArrowRight, CalendarPlus, Check, Lock, RotateCcw, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CalendarPlus,
+  Check,
+  Lock,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
 import type { EventPriorityMode } from '../domain/priority.ts';
 import { inspectPassphraseInput } from '../lib/access-passphrase-ux.ts';
 import type { ActivityInitialPortalDefaults } from '../lib/activity-lifecycle.ts';
+import { ACTIVITY_CREATE_STEP_METAS, type ActivityCreateStepId } from '../lib/activity-create-wizard.ts';
 import type { ActivityLocationsInput } from '../lib/activity-locations.ts';
-import { inspectSlugInput } from '../lib/clean-routes.ts';
 import type { DayHours } from '../lib/event-calendar.ts';
 import type { EventAttempt, InitialEventStatus } from '../lib/event-attempt.ts';
 import type { DualAspectBannerCrop } from '../lib/dual-aspect-crop.ts';
 import type { TeamMember } from '../lib/team-members.ts';
 import type { TeamRole } from '../lib/workspace-selection.ts';
+import { workspaceCreateStepMeta } from '../i18n/workspace.ts';
 import { EventBannerArt } from './EventBannerCropDialog.tsx';
 import {
   Button,
@@ -20,13 +29,18 @@ import {
   DialogDescription,
   DialogScrollBody,
   DialogStickyFooter,
+  DialogTabsBar,
   DialogTitle,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
 } from '../ui/index.ts';
-import { studioSay, studioWording, type StudioCopy } from './activity-studio/ActivityCreateAdvancedSections.tsx';
-import {
-  ActivityCreatePanoramicBody, revealStudioTarget, studioTargetOf, type StudioTarget,
-} from './activity-studio/ActivityCreatePanoramicBody.tsx';
-import type { EditableStep } from './activity-studio/ActivityCreateHelpers.tsx';
+import { EDITABLE_STEPS, REQUIRED_STEPS, isStepId, type EditableStep } from './activity-studio/ActivityCreateHelpers.tsx';
+import { ActivityCreateFormSteps } from './activity-studio/ActivityCreateFormSteps.tsx';
+import { ActivityCreateReviewStep } from './activity-studio/ActivityCreateReviewStep.tsx';
+import { carryDayPassphrases, extendConsecutiveDates, followFirstDay } from './activity-studio/ActivityCreateSchedulePresets.tsx';
+import { cipherTerm, pickCopy, slugIssueText } from './activity-studio/ActivityCreateSlugField.tsx';
 import { useActivityCreateWizard } from './activity-studio/useActivityCreateWizard.ts';
 import './activity-management.css';
 import './activity-create-venue-step.css';
@@ -46,6 +60,7 @@ export interface ActivityCreatePanelProps {
   pendingEvent: EventAttempt | null;
   eventName: string;
   onEventNameChange: (value: string) => void;
+  /** Optional custom slug for `skby.app/<team>/<event>`; blank keeps the automatic link. */
   eventSlug?: string;
   onEventSlugChange?: (value: string) => void;
   officialUrl?: string;
@@ -63,6 +78,7 @@ export interface ActivityCreatePanelProps {
   onPortalDefaultsChange: (value: ActivityInitialPortalDefaults) => void;
   passphrase: string;
   onPassphraseChange: (value: string) => void;
+  /** Optional per-day passphrases keyed by ISO date. */
   dayPassphrases?: Record<string, string>;
   onDayPassphrasesChange?: (next: Record<string, string>) => void;
   dates: string[];
@@ -82,69 +98,117 @@ export interface ActivityCreatePanelProps {
   onCancel: () => void;
 }
 
-const COPY = {
-  intro: [
-    '填好名称、日期和展厅就能创建，其余设置都有默认值。',
-    '名前・日付・ホールを入力すれば作成できます。ほかの設定には初期値があります。',
-    'Add a name, dates and a hall to create the event. Everything else has a default.',
-  ],
-  verifyIntro: [
-    '先看一遍锁定的内容，再核对上次是否已经创建成功。',
-    '固定済みの内容を確認してから、前回作成できたかどうかを調べます。',
-    'Review the locked details, then check whether the last attempt succeeded.',
-  ],
-  create: ['创建活动', 'イベントを作成', 'Create event'],
-  ready: ['可以创建了', '作成できます', 'Ready to create'],
-  remaining: ['还差 {n} 项', '残り {n} 件', '{n} left'],
-  slugSkipped: [
-    '短路径格式不对，创建时不会保存',
-    '短縮パスの形式が正しくないため、作成時に保存されません',
-    'The short path is invalid and will not be saved',
-  ],
-  daysSkipped: [
-    '{days} 的暗号格式不对，创建时不会保存',
-    '{days} の合言葉は形式が正しくないため、作成時に保存されません',
-    'The passphrase for {days} is invalid and will not be saved',
-  ],
-} as const satisfies Record<string, StudioCopy>;
+const PANEL_COPY = {
+  zh: {
+    optional: '可选',
+    createNow: '直接创建',
+    createNowHint: '其余步骤沿用当前设置，立即创建活动',
+    dayIssue: (days: string) => `按日暗号格式有误，请修改：${days}。`,
+  },
+  ja: {
+    optional: '任意',
+    createNow: '今すぐ作成',
+    createNowHint: '残りのステップは現在の設定のまま、イベントを作成します',
+    dayIssue: (days: string) => `日別の合言葉の形式を修正してください：${days}`,
+  },
+  en: {
+    optional: 'Optional',
+    createNow: 'Create now',
+    createNowHint: 'Create the event with the current settings for the remaining steps',
+    dayIssue: (days: string) => `Fix the day passphrase format for ${days}.`,
+  },
+};
 
-/** Optional values that creation leaves out without an error, so the footer has to say so beforehand. */
-function skippedValue(props: ActivityCreatePanelProps): { copy: StudioCopy; days: string; target: StudioTarget } | null {
-  const slugStatus = inspectSlugInput(props.eventSlug).status;
-  if (props.onEventSlugChange && slugStatus !== 'empty' && slugStatus !== 'valid') {
-    return { copy: COPY.slugSkipped, days: '', target: 'slug' };
-  }
-  const days = props.dates.flatMap((date, index) => {
-    const { status } = inspectPassphraseInput((date && props.dayPassphrases?.[date]) || '');
-    return status === 'empty' || status === 'valid' ? [] : [`D${index + 1}`];
-  });
-  return days.length > 0 ? { copy: COPY.daysSkipped, days: days.join(' / '), target: 'daypass' } : null;
-}
+const NO_DAY_PASSPHRASES: Record<string, string> = {};
 
-/** New-activity workbench: the whole form on one screen, with the create button always in the footer. */
 export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
   const {
-    open, teamName, teamId, busy, creating, pendingEvent, eventName, bannerCrop = null, hasDraft = false, error, onSubmit,
+    open, teamName, teamSlug = null, client, userId, teamId, busy, creating, pendingEvent,
+    eventName, onEventNameChange, eventSlug = '', onEventSlugChange, officialUrl = '', onOfficialUrlChange,
+    bannerFile = null, onBannerFileChange, bannerCrop = null, onBannerCropChange,
+    initialStatus, onInitialStatusChange, priorityMode, onPriorityModeChange,
+    portalDefaults, onPortalDefaultsChange, passphrase, onPassphraseChange,
+    dayPassphrases = NO_DAY_PASSPHRASES, onDayPassphrasesChange,
+    dates, onDatesChange, hours, locations, onLocationsChange, memberIds, onMemberIdsChange,
+    roster, onReloadRoster, hasDraft = false, error, onSubmit,
   } = props;
-  const w = useActivityCreateWizard(props);
-  const { t, locale } = w;
 
-  // The attempt is stored before the request is sent. Switching views only between requests keeps the
-  // form on screen during a first creation and the locked summary on screen during a retry.
-  const [verifying, setVerifying] = useState(Boolean(pendingEvent));
-  if (!creating && verifying !== Boolean(pendingEvent)) setVerifying(Boolean(pendingEvent));
-
-  const nextIssue = w.issueGroups[0];
-  const skipped = nextIssue || pendingEvent ? null : skippedValue(props);
-  const reveal = (target: StudioTarget, step?: EditableStep) => {
-    if (step) w.markAttempted(step);
-    revealStudioTarget(w.panelsRef.current, target);
+  // Every date edit goes through here, so day passphrases always travel with their row.
+  const parkedDates = useRef(new Map<number, string>());
+  const presetRun = useRef(false);
+  const removedIndexRef = useRef<number | undefined>(undefined);
+  const commitDates = (next: string[]) => {
+    const carried = onDayPassphrasesChange && carryDayPassphrases(
+      dayPassphrases,
+      dates,
+      next,
+      parkedDates.current,
+      removedIndexRef.current,
+    );
+    if (carried) onDayPassphrasesChange?.(carried);
+    onDatesChange(next);
   };
+  const handleDatesChange = (next: string[]) => {
+    if (dates.length === 1) presetRun.current = false;
+    commitDates(presetRun.current ? followFirstDay(dates, next) : next);
+  };
+  const extendDays = (count: number) => {
+    if (dates.length === 1 || dates.every(day => !day)) presetRun.current = true;
+    commitDates(extendConsecutiveDates(dates, count));
+  };
+
+  const w = useActivityCreateWizard({ ...props, onDatesChange: handleDatesChange });
+  const handleRemoveDay = (index: number) => {
+    removedIndexRef.current = index;
+    try { w.removeDay(index); } finally { removedIndexRef.current = undefined; }
+  };
+  useEffect(() => {
+    parkedDates.current.clear();
+    presetRun.current = false;
+  }, [w.resetSignal, teamId, pendingEvent]);
+  const { t, locale } = w;
+  const copy = pickCopy(locale, PANEL_COPY);
+  const term = (text: string) => cipherTerm(text, locale);
+  // The passphrase validator only throws Chinese text, so other languages get the catalogue message instead.
+  const issueText = (text: string) =>
+    (locale !== 'zh-CN' && text.startsWith('合言葉至少需') ? t('actValPassphraseFormat') : term(text));
+
+  // Optional short link and day passphrases: blank is fine, anything typed has to be usable.
+  const slugIssue = !pendingEvent && onEventSlugChange ? slugIssueText(eventSlug, locale) : null;
+  const badDays = pendingEvent || !onDayPassphrasesChange ? [] : dates.flatMap((date, index) => {
+    const { status } = inspectPassphraseInput(dayPassphrases[date] ?? '');
+    return !date || status === 'empty' || status === 'valid' ? [] : [`D${index + 1}`];
+  });
+  const dayIssue = badDays.length > 0 ? copy.dayIssue(badDays.join(locale === 'en' ? ', ' : '、')) : null;
+  const extraIssue = (step: ActivityCreateStepId) => (step === 'basics' ? slugIssue : step === 'members' ? dayIssue : null);
+  const canSubmitAll = w.evaluation.canSubmit && !slugIssue && !dayIssue;
+
+  const stepIssues = Object.fromEntries(
+    EDITABLE_STEPS.map(step => [step, w.localizedStepIssues[step].map(issueText)]),
+  ) as Record<EditableStep, string[]>;
+  const issueGroups = EDITABLE_STEPS.map(step => {
+    const extra = extraIssue(step);
+    return { step, messages: extra ? [...stepIssues[step], extra] : stepIssues[step] };
+  }).filter(group => group.messages.length > 0);
+  const completedSteps = EDITABLE_STEPS
+    .filter(step => w.evaluation.stepStatuses[step] === 'complete' && !extraIssue(step)).length;
+
+  // Skipping ahead would also skip the notice that the passphrase was cleared, so it has to be seen first.
+  const showCreateNow = !pendingEvent && w.activeStep !== 'review' && canSubmitAll && !w.passphraseClearedNotice;
+
+  function handleNext() {
+    const step = w.activeStep;
+    if (step === 'review' || !extraIssue(step) || stepIssues[step].length > 0) { w.handleNextStep(); return; }
+    // Only the optional field is wrong; its message is already inline, so take the user to it.
+    w.panelsRef.current?.querySelector<HTMLInputElement>(
+      step === 'basics' ? '.esu-slug-input [aria-invalid="true"]' : '.esu-daypass [aria-invalid="true"]',
+    )?.focus();
+  }
 
   return (
     <Dialog open={open} onOpenChange={w.handleOpenChange} disablePointerDismissal>
-      <DialogContent size="xl" scene="crisp" scrollable fixedHeight showClose={!creating} className="esu-studio-dialog"
-        closeLabel={verifying ? t('actCloseVerifyLater') : t('actCloseSaveDraft')}>
+      <DialogContent size="xl" scene="crisp" scrollable fixedHeight showClose={!creating} className="esu-wizard"
+        closeLabel={pendingEvent ? t('actCloseVerifyLater') : t('actCloseSaveDraft')}>
         <DialogCompactHeader className="activity-modal-compact-header activity-create-header"
           data-has-reset={w.canResetDraft ? '' : undefined}>
           <div className="activity-modal-header">
@@ -154,16 +218,17 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
             <div className="activity-modal-head-text">
               <div className="activity-modal-head-top">
                 {teamName && <span className="activity-create-team">{teamName}</span>}
-                {verifying
+                {pendingEvent
                   ? <span className="activity-pill" data-tone="warn">{t('actPillPendingVerify')}</span>
                   : hasDraft && <span className="activity-pill" data-tone="info">{t('actPillDraftSaved')}</span>}
+                <span className="activity-modal-head-meta ui-num">
+                  {t('actProgressMeta', { completed: completedSteps })}
+                </span>
               </div>
               <DialogTitle className="activity-modal-head-title">
-                {verifying ? t('actTitleVerifyLast') : t('dirNewEvent')}
+                {pendingEvent ? t('actTitleVerifyLast') : t('dirNewEvent')}
               </DialogTitle>
-              <DialogDescription className="activity-modal-head-desc">
-                {studioSay(locale, verifying ? COPY.verifyIntro : COPY.intro)}
-              </DialogDescription>
+              <DialogDescription className="activity-modal-head-desc">{term(w.activeMeta.description)}</DialogDescription>
             </div>
           </div>
           {w.canResetDraft && (
@@ -189,54 +254,140 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
               )}
             </div>
           )}
+          <span className="esu-progress" aria-hidden="true"
+            style={{ '--esu-done': completedSteps / EDITABLE_STEPS.length } as CSSProperties} />
         </DialogCompactHeader>
 
-        <DialogScrollBody hideScrollbar className="activity-modal-scroll activity-create-scroll">
-          <div ref={w.panelsRef} className="activity-create-panels">
-            <ActivityCreatePanoramicBody panel={props} w={w} verifying={verifying} />
-          </div>
-        </DialogScrollBody>
+        <Tabs value={w.activeStep} onValueChange={value => { if (isStepId(value)) w.goToStep(value); }}
+          className="flex min-h-0 flex-1 flex-col">
+          <DialogTabsBar className="activity-modal-tabs activity-create-tabs-bar">
+            <div className="activity-modal-tabs-scroll">
+              <TabsList variant="underline" className="border-b-0 activity-create-tabs-list" aria-label={t('actStepsTabsAria')}>
+                {ACTIVITY_CREATE_STEP_METAS.map(step => {
+                  const status = extraIssue(step.id) ? 'error' : w.badgeStatus(step.id);
+                  const needsFix = status === 'error' || status === 'warn';
+                  const stepMeta = workspaceCreateStepMeta(step.id, locale);
+                  return (
+                    <TabsTrigger key={step.id} value={step.id} disabled={false} className="activity-create-step-tab">
+                      <span className="activity-create-step-badge" data-status={status} aria-hidden="true">
+                        <span key={status} className="esu-badge-glyph ui-num">
+                          {status === 'complete' ? <Check size={12} strokeWidth={3} /> : needsFix ? '!' : step.index}
+                        </span>
+                      </span>
+                      <span className="activity-create-step-label">{term(stepMeta.shortLabel)}</span>
+                      {step.id !== 'review' && !REQUIRED_STEPS.has(step.id) && <span className="esu-step-tag">{copy.optional}</span>}
+                      {status === 'complete' && <span className="activity-create-sr">{t('actStepSrComplete')}</span>}
+                      {needsFix && <span className="activity-create-sr">{t('actStepSrNeedsFix')}</span>}
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
+            </div>
+          </DialogTabsBar>
+
+          <DialogScrollBody hideScrollbar className="activity-modal-scroll activity-create-scroll">
+            <div ref={w.panelsRef} className="activity-create-panels">
+              <ActivityCreateFormSteps
+                client={client} userId={userId} teamId={teamId} busy={busy} creating={creating}
+                editLocked={w.editLocked} pendingEvent={pendingEvent} resetSignal={w.resetSignal}
+                eventName={eventName} onEventNameChange={onEventNameChange}
+                officialUrl={officialUrl} officialUrlInvalid={w.officialUrlInvalid} onOfficialUrlChange={onOfficialUrlChange}
+                teamSlug={teamSlug} eventSlug={eventSlug} onEventSlugChange={onEventSlugChange}
+                bannerFile={bannerFile} bannerCrop={bannerCrop} bannerPreviewUrl={w.bannerPreviewUrl}
+                onBannerFileChange={onBannerFileChange} onBannerCropChange={onBannerCropChange}
+                initialStatus={initialStatus} onInitialStatusChange={onInitialStatusChange}
+                statusMatchesPlan={w.statusMatchesPlan} effectiveStatusText={w.effectiveStatusText}
+                dates={dates} hours={hours} timesEnabled={w.timesEnabled}
+                onToggleTimes={w.toggleTimes} onAddDay={w.addDay} onExtendDays={extendDays} onRemoveDay={handleRemoveDay}
+                onUpdateDate={w.updateDate} onUpdateDayHours={w.updateDayHours}
+                scheduleSummary={w.scheduleSummary} locations={locations} onLocationsChange={onLocationsChange}
+                onCatalogLoaded={w.setCatalog} locationsSummary={w.locationsSummary}
+                priorityMode={priorityMode} onPriorityModeChange={onPriorityModeChange}
+                portalDefaults={portalDefaults} onPortalDefaultsChange={onPortalDefaultsChange}
+                onPortalExpiryInvalidChange={w.setPortalExpiryInvalid}
+                configurePassphrase={w.configurePassphrase} passphrase={passphrase} onPassphraseChange={onPassphraseChange}
+                passphraseClearedNotice={w.passphraseClearedNotice}
+                dayPassphrases={dayPassphrases} onDayPassphrasesChange={onDayPassphrasesChange} members={w.members}
+                rosterLoaded={Boolean(roster?.members)} rosterError={roster?.error} onReloadRoster={onReloadRoster}
+                memberIds={memberIds} onMemberIdsChange={onMemberIdsChange}
+                lockedMemberIds={w.lockedMemberIds} selectedMemberNames={w.membersSummary.selectedNames}
+                showIssues={w.showIssues} localizedStepIssues={stepIssues}
+                memberStepMessages={w.memberStepMessages.map(issueText)} onGoToStep={w.goToStep}
+              />
+              <TabsContent keepMounted value="review" className="mt-0">
+                <ActivityCreateReviewStep
+                  teamId={teamId} teamSlug={teamSlug} eventName={eventName} eventSlug={eventSlug} officialUrl={officialUrl}
+                  bannerPreviewUrl={w.bannerPreviewUrl} bannerCrop={bannerCrop}
+                  initialStatus={initialStatus} statusMatchesPlan={w.statusMatchesPlan}
+                  effectiveStatusText={w.effectiveStatusText} dates={dates}
+                  passphrase={passphrase} onPassphraseChange={onPassphraseChange}
+                  passphraseClearedNotice={w.passphraseClearedNotice} dayPassphrases={dayPassphrases} pendingEvent={pendingEvent}
+                  busy={busy} creating={creating} portalExpiryInvalid={w.portalExpiryInvalid}
+                  rosterError={roster?.error} onReloadRoster={onReloadRoster}
+                  issueGroups={issueGroups} localizedMemberIssues={stepIssues.members}
+                  showMemberIssues={w.showIssues('members')} scheduleSummary={w.scheduleSummary}
+                  locationsSummary={w.locationsSummary} portalSummary={w.portalSummary}
+                  membersSummary={w.membersSummary} onGoToStep={w.goToStep} onMarkAttempted={w.markAttempted}
+                />
+              </TabsContent>
+            </div>
+          </DialogScrollBody>
+        </Tabs>
 
         {error && (
           <div className="activity-create-error-bar" role="alert">
             <AlertTriangle size={14} aria-hidden="true" />
-            <p>{studioWording(locale, error)}</p>
+            <p>{term(error)}</p>
           </div>
         )}
 
         <DialogStickyFooter className="activity-create-footer">
-          <div className="esu-studio-status" aria-live="polite">
-            {nextIssue ? (
-              <button type="button" className="esu-ready" data-state="todo" disabled={creating}
-                onClick={() => reveal(studioTargetOf(nextIssue.step, props), nextIssue.step)}>
-                <b className="ui-num">{studioSay(locale, COPY.remaining).replace('{n}', String(w.evaluation.issues.length))}</b>
-                <span>{studioWording(locale, nextIssue.messages[0] ?? '')}</span>
-                <ArrowRight size={14} aria-hidden="true" />
-              </button>
-            ) : verifying ? (
+          <div className="activity-create-footer-hint">
+            {pendingEvent ? (
               <span className="activity-create-footer-lock">
                 <Lock size={12} aria-hidden="true" />{t('actFooterLockedOpId')}
               </span>
-            ) : skipped ? (
-              <button type="button" className="esu-ready" data-state="todo" onClick={() => reveal(skipped.target)}>
-                <AlertTriangle size={14} aria-hidden="true" />
-                <span>{studioSay(locale, skipped.copy).replace('{days}', skipped.days)}</span>
-                <ArrowRight size={14} aria-hidden="true" />
-              </button>
-            ) : !creating && (
-              <span className="esu-ready" data-state="ok">
-                <Check size={14} strokeWidth={3} aria-hidden="true" />{studioSay(locale, COPY.ready)}
-              </span>
+            ) : (
+              <span className="ui-num">{t('actFooterStepCounter', { index: w.activeMeta.index, label: term(w.activeMeta.label) })}</span>
             )}
           </div>
           <div className="activity-create-footer-actions">
             <Button variant="ghost" size="sm" scene="crisp" disabled={creating} onClick={() => w.handleOpenChange(false)}>
-              {verifying ? t('actCloseVerifyLater') : t('actCloseSaveDraftShort')}
+              {pendingEvent ? t('actCloseVerifyLater') : t('actCloseSaveDraftShort')}
             </Button>
-            <Button className="activity-footer-primary" variant="primary" size="md" scene="crisp"
-              loading={creating} disabled={busy || creating || !w.evaluation.canSubmit} onClick={onSubmit}>
-              {creating ? t('commonCreating') : verifying ? t('homeVerifyLastCreate') : studioSay(locale, COPY.create)}
-            </Button>
+            {w.activeStep !== 'review' ? (
+              <>
+                {w.prevStep && (
+                  <Button variant="secondary" size="sm" scene="crisp" disabled={creating} onClick={() => w.goToStep(w.prevStep!)}>
+                    {t('actFooterPrevStep')}
+                  </Button>
+                )}
+                {pendingEvent && (
+                  <Button variant="tonal" size="sm" scene="crisp" onClick={() => w.goToStep('review')}>{t('actFooterBackToReview')}</Button>
+                )}
+                {showCreateNow && (
+                  <Button variant="tonal" size="sm" scene="crisp" className="esu-enter" title={copy.createNowHint}
+                    loading={creating} disabled={busy || creating} onClick={onSubmit}>
+                    {!creating && <Check size={13} strokeWidth={2.5} aria-hidden="true" />}{copy.createNow}
+                  </Button>
+                )}
+                <Button variant="primary" size="sm" scene="crisp" disabled={creating} onClick={handleNext}>
+                  {t('actFooterNextStep')}<ArrowRight size={13} aria-hidden="true" />
+                </Button>
+              </>
+            ) : (
+              <>
+                {!pendingEvent && (
+                  <Button variant="secondary" size="sm" scene="crisp" disabled={creating} onClick={() => w.goToStep('members')}>
+                    {t('actFooterPrevStep')}
+                  </Button>
+                )}
+                <Button className="activity-footer-primary" variant="primary" size="md" scene="crisp"
+                  loading={creating} disabled={busy || creating || !canSubmitAll} onClick={onSubmit}>
+                  {creating ? t('commonCreating') : pendingEvent ? t('homeVerifyLastCreate') : t('actFooterCreateEvent')}
+                </Button>
+              </>
+            )}
           </div>
         </DialogStickyFooter>
       </DialogContent>

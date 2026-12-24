@@ -5,15 +5,17 @@ import {
   Globe,
   Info,
   KeyRound,
+  Link2,
   MapPin,
   Settings2,
   Sparkles,
   Users,
 } from 'lucide-react';
 import { activityStatusTone } from '../../lib/activity-lifecycle.ts';
+import { inspectPassphraseInput } from '../../lib/access-passphrase-ux.ts';
+import { inspectSlugInput } from '../../lib/clean-routes.ts';
 import type {
   ActivityCreateStepId,
-  ActivityCreateWizardEvaluation,
   ActivityLocationsSummary,
   ActivityMembersSummary,
   ActivityScheduleSummary,
@@ -21,14 +23,12 @@ import type {
 import type { DualAspectBannerCrop } from '../../lib/dual-aspect-crop.ts';
 import type { EventAttempt, InitialEventStatus } from '../../lib/event-attempt.ts';
 import {
-  useWorkspaceMessages,
   workspaceActivityStatusLabel,
   workspaceCreateStepMeta,
   workspaceFormatTokyoDateTime,
   type workspaceSummarizePortalDefaults,
 } from '../../i18n/workspace.ts';
 import { Button } from '../../ui/index.ts';
-import { ActivityCreationPassphraseField } from '../AccessPassphrases.tsx';
 import { EventBannerArt } from '../EventBannerCropDialog.tsx';
 import {
   HallTags,
@@ -37,10 +37,28 @@ import {
   StepIssues,
   type EditableStep,
 } from './ActivityCreateHelpers.tsx';
+import { WizardPassphraseField, cipherTerm, pickCopy, useWizardMessages } from './ActivityCreateSlugField.tsx';
+
+const DAY_CODE_COPY = {
+  zh: {
+    title: '按日暗号',
+    lost: (days: string) => `${days} 的暗号没有保留下来，创建后请在活动设置中补设。`,
+  },
+  ja: {
+    title: '日別の合言葉',
+    lost: (days: string) => `${days} の合言葉は保持されていません。作成後にイベント設定で設定してください。`,
+  },
+  en: {
+    title: 'Day passphrases',
+    lost: (days: string) => `The passphrase for ${days} was not kept. Set it in event settings after creation.`,
+  },
+};
 
 export type ActivityCreateReviewStepProps = {
   teamId: string;
+  teamSlug: string | null;
   eventName: string;
+  eventSlug: string;
   officialUrl: string;
   bannerPreviewUrl: string | null;
   bannerCrop: DualAspectBannerCrop | null;
@@ -51,13 +69,14 @@ export type ActivityCreateReviewStepProps = {
   passphrase: string;
   onPassphraseChange: (value: string) => void;
   passphraseClearedNotice: boolean;
+  dayPassphrases: Record<string, string>;
   pendingEvent: EventAttempt | null;
   busy: boolean;
   creating: boolean;
   portalExpiryInvalid: boolean;
   rosterError?: string;
   onReloadRoster: () => void;
-  evaluation: ActivityCreateWizardEvaluation;
+  /** Every open issue per step, including the optional short link and day passphrases. */
   issueGroups: readonly { step: EditableStep; messages: readonly string[] }[];
   localizedMemberIssues: readonly string[];
   showMemberIssues: boolean;
@@ -70,15 +89,29 @@ export type ActivityCreateReviewStepProps = {
 };
 
 export function ActivityCreateReviewStep({
-  teamId, eventName, officialUrl, bannerPreviewUrl, bannerCrop,
+  teamId, teamSlug, eventName, eventSlug, officialUrl, bannerPreviewUrl, bannerCrop,
   initialStatus, statusMatchesPlan, effectiveStatusText,
-  dates, passphrase, onPassphraseChange, passphraseClearedNotice,
+  dates, passphrase, onPassphraseChange, passphraseClearedNotice, dayPassphrases,
   pendingEvent, busy, creating, portalExpiryInvalid, rosterError, onReloadRoster,
-  evaluation, issueGroups, localizedMemberIssues, showMemberIssues,
+  issueGroups, localizedMemberIssues, showMemberIssues,
   scheduleSummary, locationsSummary, portalSummary, membersSummary,
   onGoToStep, onMarkAttempted,
 }: ActivityCreateReviewStepProps) {
-  const { t, locale } = useWorkspaceMessages();
+  const { t, locale } = useWizardMessages();
+  const dayCopy = pickCopy(locale, DAY_CODE_COPY);
+  const hasIssue = (step: EditableStep) => issueGroups.some(group => group.step === step);
+  const issueCount = issueGroups.reduce((sum, group) => sum + group.messages.length, 0);
+  const slug = inspectSlugInput(eventSlug);
+
+  // A pending attempt only remembers which days had a passphrase; the text itself is lost on reload.
+  const pendingDays = pendingEvent ? pendingEvent.input.configureDayPassphraseDays ?? [] : null;
+  const dayCodes = dates.flatMap((date, index) => {
+    const status = inspectPassphraseInput(dayPassphrases[date] ?? '').status;
+    if (!date || (pendingDays ? !pendingDays.includes(date) : status === 'empty')) return [];
+    return [{ badge: `D${index + 1}`, date, status }];
+  });
+  const lostDays = dayCodes.filter(day => day.status === 'empty').map(day => day.badge);
+
   return (
     <div className="activity-create-step">
       <StepIntro step="review" />
@@ -90,7 +123,7 @@ export function ActivityCreateReviewStep({
       )}
       {pendingEvent && pendingEvent.input.configurePassphrase === true && (
         <div className="activity-create-focus-card">
-          <ActivityCreationPassphraseField value={passphrase} pending
+          <WizardPassphraseField value={passphrase} pending
             disabled={busy || creating} onChange={onPassphraseChange} />
           {showMemberIssues && <StepIssues messages={localizedMemberIssues} />}
         </div>
@@ -99,13 +132,13 @@ export function ActivityCreateReviewStep({
         <div className="activity-create-checklist" role="group" aria-label={t('actChecklistAria')}>
           <div className="activity-create-checklist-head">
             <AlertTriangle size={14} aria-hidden="true" />
-            <strong className="ui-num">{t('actChecklistHeading', { count: evaluation.issues.length })}</strong>
+            <strong className="ui-num">{t('actChecklistHeading', { count: issueCount })}</strong>
             <small>{t('actChecklistSub')}</small>
           </div>
           <ul>
             {issueGroups.map(group => (
               <li key={group.step} className="activity-create-checklist-row">
-                <span className="activity-create-checklist-step">{workspaceCreateStepMeta(group.step, locale).label}</span>
+                <span className="activity-create-checklist-step">{cipherTerm(workspaceCreateStepMeta(group.step, locale).label, locale)}</span>
                 <span className="activity-create-checklist-msgs">
                   {group.messages.map(message => <span key={message}>{message}</span>)}
                 </span>
@@ -127,7 +160,7 @@ export function ActivityCreateReviewStep({
 
       <div className="activity-review-grid">
         <ReviewCard title={t('actStepBasicsLabel')} icon={Sparkles} editable={!pendingEvent}
-          hasIssue={evaluation.stepIssues.basics.length > 0} onEdit={() => onGoToStep('basics')}>
+          hasIssue={hasIssue('basics')} onEdit={() => onGoToStep('basics')}>
           <div className="activity-review-basics">
             {bannerPreviewUrl && (
               <EventBannerArt eventId={teamId || 'draft'} name={eventName || t('bannerFallbackEventName')} url={bannerPreviewUrl}
@@ -148,6 +181,12 @@ export function ActivityCreateReviewStep({
                   <span>{officialUrl.trim()}</span>
                 </small>
               )}
+              {slug.status === 'valid' && (
+                <span className="esu-link-chip">
+                  <Link2 size={12} aria-hidden="true" />
+                  <span>skby.app/{teamSlug || '…'}/<b>{slug.normalized}</b></span>
+                </span>
+              )}
               <div className="activity-review-pills">
                 <span className="activity-pill">
                   {t('actReviewInitialStatus', { label: workspaceActivityStatusLabel(initialStatus, locale) })}
@@ -161,7 +200,7 @@ export function ActivityCreateReviewStep({
         </ReviewCard>
 
         <ReviewCard title={t('actStepScheduleLabel')} icon={CalendarClock} editable={!pendingEvent}
-          hasIssue={evaluation.stepIssues.schedule.length > 0} onEdit={() => onGoToStep('schedule')}>
+          hasIssue={hasIssue('schedule')} onEdit={() => onGoToStep('schedule')}>
           <div className="activity-review-pills">
             <span className="activity-pill ui-num">{t('actScheduleTotalDays', { count: scheduleSummary.dayCount })}</span>
             <span className="activity-pill" data-tone={scheduleSummary.hasCustomTimes ? 'info' : undefined}>
@@ -192,7 +231,7 @@ export function ActivityCreateReviewStep({
         </ReviewCard>
 
         <ReviewCard title={t('actStepLocationsLabel')} icon={MapPin} editable={!pendingEvent}
-          hasIssue={evaluation.stepIssues.locations.length > 0} onEdit={() => onGoToStep('locations')}>
+          hasIssue={hasIssue('locations')} onEdit={() => onGoToStep('locations')}>
           {locationsSummary.totalUniqueHalls === 0 ? (
             <p className="activity-review-muted" data-tone="warn">{t('actReviewNoHallsSelected')}</p>
           ) : locationsSummary.allDaysSame ? (
@@ -227,7 +266,7 @@ export function ActivityCreateReviewStep({
         </ReviewCard>
 
         <ReviewCard title={t('actStepPortalLabel')} icon={Settings2} editable={!pendingEvent}
-          hasIssue={evaluation.stepIssues.portal.length > 0} onEdit={() => onGoToStep('portal')}>
+          hasIssue={hasIssue('portal')} onEdit={() => onGoToStep('portal')}>
           <dl className="activity-review-defs" data-layout="rows">
             <div><dt>{t('actReviewPriorityModeTerm')}</dt><dd>{portalSummary.priorityModeLabel}</dd></div>
             <div><dt>{t('actPortalDefaultAccess')}</dt><dd>{portalSummary.accessModeLabel}</dd></div>
@@ -240,7 +279,7 @@ export function ActivityCreateReviewStep({
         </ReviewCard>
 
         <ReviewCard title={t('actStepMembersLabel')} icon={Users} editable={!pendingEvent} wide
-          hasIssue={evaluation.stepIssues.members.length > 0} onEdit={() => onGoToStep('members')}>
+          hasIssue={hasIssue('members')} onEdit={() => onGoToStep('members')}>
           <div className="activity-review-members">
             <div className="activity-review-members-line">
               <Users size={13} aria-hidden="true" />
@@ -249,9 +288,25 @@ export function ActivityCreateReviewStep({
             <div className="activity-review-members-line">
               <KeyRound size={13} aria-hidden="true" />
               <span className="activity-pill" data-tone={membersSummary.passphraseConfigured ? 'ok' : undefined}>
-                {membersSummary.passphraseLabel}
+                {cipherTerm(membersSummary.passphraseLabel, locale)}
               </span>
             </div>
+            {dayCodes.length > 0 && (
+              <div className="activity-review-members-line esu-day-pills" role="group" aria-label={dayCopy.title}>
+                <CalendarClock size={13} aria-hidden="true" />
+                <span>{dayCopy.title}</span>
+                {dayCodes.map(({ badge, date, status }) => (
+                  <span key={badge} className="activity-pill ui-num"
+                    data-tone={status === 'valid' ? 'ok' : status === 'empty' ? 'warn' : 'danger'}>
+                    {status === 'valid' && <Check size={11} strokeWidth={3} aria-hidden="true" />}
+                    <b>{badge}</b> {date.slice(5).replace('-', '/')}
+                  </span>
+                ))}
+              </div>
+            )}
+            {lostDays.length > 0 && (
+              <p className="activity-review-muted" data-tone="warn">{dayCopy.lost(lostDays.join(locale === 'en' ? ', ' : '、'))}</p>
+            )}
             {passphraseClearedNotice && !pendingEvent && (
               <div className="activity-create-inline-note" data-tone="warn" role="status">
                 <Info size={14} aria-hidden="true" />
