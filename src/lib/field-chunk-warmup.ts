@@ -1,0 +1,238 @@
+export const FIELD_APP_SHELL_CACHE_NAME = 'sokubuy-app-shell-v1';
+export const FIELD_STATIC_ASSET_CACHE_NAME = 'sokubuy-static-assets-v1';
+
+export type FieldChunkWarmupSummary = {
+  total: number;
+  warmed: number;
+  failed: number;
+  appShellReady: boolean;
+};
+
+export type FieldAppShellReadiness = {
+  swSupported: boolean;
+  swControlled: boolean;
+  shellCached: boolean;
+  chunksWarmed: boolean;
+};
+
+type ChunkLoader = {
+  id: string;
+  load: () => Promise<unknown>;
+};
+
+// Strictly only modules that are genuinely code-split via React.lazy() in #field so Vite
+// never emits "dynamically imported but also statically imported" warnings.
+// (FieldImageViewer is already statically bundled inside LiveFieldPage's base chunk.)
+const FIELD_LAZY_CHUNKS: readonly ChunkLoader[] = [
+  { id: 'field-settings', load: () => import('../components/FieldSettingsPanel.tsx') },
+  { id: 'field-temp-order', load: () => import('../components/FieldTemporaryOrder.tsx') },
+  { id: 'field-reconcile-share', load: () => import('../components/ReconciliationShareSheet.tsx') },
+  { id: 'field-chat-room-manager', load: () => import('../components/FieldChatRoomManagerModal.tsx') },
+  { id: 'field-task-checkpoints', load: () => import('../components/TaskManualCheckpoints.tsx') },
+];
+
+const warmedIds = new Set<string>();
+let inFlightWarmup: Promise<FieldChunkWarmupSummary> | null = null;
+
+export function areFieldLazyChunksWarmed(): boolean {
+  return warmedIds.size >= FIELD_LAZY_CHUNKS.length;
+}
+
+export function extractShellAssetPaths(html: string): string[] {
+  if (typeof html !== 'string' || !html) return [];
+  const paths = new Set<string>();
+  const pattern = /(?:src|href)=["'](\/assets\/[^"'?#]+)["']/gi;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(html)) !== null) {
+    paths.add(match[1]);
+  }
+  return [...paths];
+}
+
+function collectLoadedDocumentAssetPaths(): string[] {
+  if (typeof document === 'undefined' || typeof location === 'undefined') return [];
+  const paths = new Set<string>();
+  const nodes = document.querySelectorAll('script[src], link[href]');
+  for (const node of nodes) {
+    const raw = node.getAttribute('src') ?? node.getAttribute('href');
+    if (!raw) continue;
+    try {
+      const parsed = new URL(raw, location.origin);
+      if (parsed.origin === location.origin && !parsed.search && parsed.pathname.startsWith('/assets/')) {
+        paths.add(parsed.pathname);
+      }
+    } catch { /* ignore malformed attributes */ }
+  }
+  return [...paths];
+}
+
+async function ensureAssetsCached(assetCache: Cache, paths: readonly string[]): Promise<boolean> {
+  if (typeof location === 'undefined') return false;
+  for (const path of paths) {
+    const url = new URL(path, location.origin).href;
+    const hit = await assetCache.match(url);
+    if (hit) continue;
+    try {
+      const response = await fetch(url);
+      const ct = (response.headers.get('content-type') || '').toLowerCase();
+      if (!response.ok || ct.includes('text/html')) return false;
+      await assetCache.put(url, response.clone());
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function readFieldAppShellReadiness(): Promise<FieldAppShellReadiness> {
+  const swSupported = typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
+  let swControlled = false;
+  if (swSupported) {
+    try {
+      swControlled = Boolean(navigator.serviceWorker.controller);
+      if (!swControlled && typeof navigator.serviceWorker.getRegistration === 'function') {
+        const reg = await navigator.serviceWorker.getRegistration();
+        swControlled = Boolean(reg?.active);
+      }
+    } catch { /* ignore */ }
+  }
+  let shellCached = false;
+  if (typeof caches !== 'undefined' && typeof location !== 'undefined') {
+    try {
+      const [shellCache, assetCache] = await Promise.all([
+        caches.open(FIELD_APP_SHELL_CACHE_NAME),
+        caches.open(FIELD_STATIC_ASSET_CACHE_NAME),
+      ]);
+      const hit = await shellCache.match(new URL('/', location.origin).href);
+      if (hit) {
+        const html = await hit.clone().text();
+        const assetPaths = extractShellAssetPaths(html);
+        if (assetPaths.length === 0) {
+          shellCached = true;
+        } else {
+          const matches = await Promise.all(
+            assetPaths.map(path => assetCache.match(new URL(path, location.origin).href)),
+          );
+          shellCached = matches.every(Boolean);
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  return {
+    swSupported,
+    swControlled,
+    shellCached,
+    chunksWarmed: areFieldLazyChunksWarmed(),
+  };
+}
+
+export async function warmFieldAppShellCache(): Promise<boolean> {
+  if (typeof caches === 'undefined' || typeof fetch !== 'function' || typeof location === 'undefined') {
+    return false;
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const status = await readFieldAppShellReadiness();
+    return status.shellCached;
+  }
+  try {
+    const [shellCache, assetCache] = await Promise.all([
+      caches.open(FIELD_APP_SHELL_CACHE_NAME),
+      caches.open(FIELD_STATIC_ASSET_CACHE_NAME),
+    ]);
+    // Best-effort ensure the currently running document's entry assets exist in SW Cache Storage
+    // (covers the first session right after SW install before the SW intercepted initial page load).
+    const docPaths = collectLoadedDocumentAssetPaths();
+    if (docPaths.length > 0) {
+      await ensureAssetsCached(assetCache, docPaths).catch(() => false);
+    }
+
+    const shellUrl = new URL('/', location.origin).href;
+    const response = await fetch(shellUrl, { cache: 'no-cache' });
+    const ct = (response.headers.get('content-type') || '').toLowerCase();
+    if (response.ok && ct.includes('text/html')) {
+      const html = await response.clone().text();
+      const assetPaths = extractShellAssetPaths(html);
+      // Only commit the new shell HTML after EVERY /assets/* entry it points to is cached.
+      const allAssetsCached = await ensureAssetsCached(assetCache, assetPaths);
+      if (allAssetsCached) {
+        await shellCache.put(shellUrl, response.clone());
+        return true;
+      }
+    }
+  } catch { /* keep offline readiness truthful */ }
+  const status = await readFieldAppShellReadiness();
+  return status.shellCached;
+}
+
+export async function warmFieldLazyChunks(options?: {
+  warmAppShell?: boolean;
+}): Promise<FieldChunkWarmupSummary> {
+  if (inFlightWarmup) return inFlightWarmup;
+  const run = (async (): Promise<FieldChunkWarmupSummary> => {
+    const pending = FIELD_LAZY_CHUNKS.filter(chunk => !warmedIds.has(chunk.id));
+    if (pending.length > 0 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      await Promise.allSettled(pending.map(async chunk => {
+        try {
+          await chunk.load();
+          warmedIds.add(chunk.id);
+        } catch { /* keep uncached so next online opportunity retries */ }
+      }));
+    }
+    const appShellReady = options?.warmAppShell
+      ? await warmFieldAppShellCache()
+      : (await readFieldAppShellReadiness()).shellCached;
+    const total = FIELD_LAZY_CHUNKS.length;
+    const warmed = warmedIds.size;
+    return {
+      total,
+      warmed,
+      failed: Math.max(0, total - warmed),
+      appShellReady,
+    };
+  })().finally(() => {
+    inFlightWarmup = null;
+  });
+  inFlightWarmup = run;
+  return run;
+}
+
+export function scheduleFieldLazyChunkWarmup(options?: {
+  delayMs?: number;
+  run?: () => Promise<unknown> | void;
+}): () => void {
+  const delayMs = options?.delayMs ?? 1500;
+  const execute = options?.run ?? (() => warmFieldLazyChunks({ warmAppShell: false }));
+  let cancelled = false;
+  let idleHandle: number | undefined;
+
+  const timer = setTimeout(() => {
+    if (cancelled) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const ric = typeof globalThis !== 'undefined'
+      ? (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
+      : undefined;
+    if (typeof ric === 'function') {
+      idleHandle = ric(() => {
+        idleHandle = undefined;
+        if (!cancelled) void execute();
+      }, { timeout: 4000 });
+    } else {
+      void execute();
+    }
+  }, delayMs);
+  if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof timer.unref === 'function') {
+    timer.unref();
+  }
+
+  return () => {
+    cancelled = true;
+    clearTimeout(timer);
+    if (idleHandle !== undefined) {
+      const cic = typeof globalThis !== 'undefined'
+        ? (globalThis as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback
+        : undefined;
+      if (typeof cic === 'function') cic(idleHandle);
+      idleHandle = undefined;
+    }
+  };
+}

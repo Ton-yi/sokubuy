@@ -2,8 +2,9 @@ import { deferralKinds, type FieldDeferralIcon } from '../lib/field-deferrals.ts
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown, ArrowUp, BookmarkCheck, Clock, Eye, GripVertical, ListOrdered, LoaderCircle, Lock, PanelBottom, Plus,
-  RotateCw, Smartphone, TriangleAlert, Vibrate,
+  RotateCw, Smartphone, Sun, TriangleAlert, Vibrate,
 } from 'lucide-react';
+import { isScreenWakeLockSupported } from '../lib/field-wake-lock.ts';
 import {
   alignFieldClock,
   canHideFieldTab,
@@ -43,10 +44,19 @@ export function NavDeviceSubpage({ preferences, onChange }: FieldSettingsProps) 
   const kindLabels = fieldDeepDeferralKindLongLabels(locale);
   const dualEnabled = preferences.deferral.enabled && preferences.deferral.dualEnabled;
   const defaults = useMemo(() => defaultFieldPreferences(), []);
-  const isDefault = preferences.deferral.longPressKind === defaults.deferral.longPressKind && JSON.stringify([preferences.nav, preferences.rotate, preferences.shake])
-    === JSON.stringify([defaults.nav, defaults.rotate, defaults.shake]);
+  const wakeLockSupported = isScreenWakeLockSupported();
+  const isDefault = preferences.deferral.longPressKind === defaults.deferral.longPressKind
+    && JSON.stringify([preferences.nav, preferences.rotate, preferences.shake, preferences.keepScreenAwake])
+    === JSON.stringify([defaults.nav, defaults.rotate, defaults.shake, defaults.keepScreenAwake]);
   function resetToDefault() {
-    onChange(v => ({ ...v, deferral: { ...v.deferral, longPressKind: defaults.deferral.longPressKind }, nav: defaults.nav.map(entry => ({ ...entry })), rotate: defaults.rotate, shake: defaults.shake }));
+    onChange(v => ({
+      ...v,
+      deferral: { ...v.deferral, longPressKind: defaults.deferral.longPressKind },
+      nav: defaults.nav.map(entry => ({ ...entry })),
+      rotate: defaults.rotate,
+      shake: defaults.shake,
+      keepScreenAwake: defaults.keepScreenAwake,
+    }));
   }
   const visibleCount = preferences.nav.filter(row => row.visible).length;
   function setNav(next: FieldPreferencesValue['nav']) {
@@ -107,6 +117,14 @@ export function NavDeviceSubpage({ preferences, onChange }: FieldSettingsProps) 
       <PillToggle label={t('setDeviceShakeLabel')} description={t('setDeviceShakeDesc')} icon={<Vibrate {...rowIcon} />}
         checked={preferences.shake}
         onChange={shake => onChange(v => ({ ...v, shake }))} />
+      <PillToggle
+        label={t('setDeviceWakeLockLabel')}
+        description={wakeLockSupported ? t('setDeviceWakeLockDesc') : t('setDeviceWakeLockUnsupported')}
+        icon={<Sun {...rowIcon} />}
+        checked={wakeLockSupported && preferences.keepScreenAwake}
+        disabled={!wakeLockSupported}
+        onChange={keepScreenAwake => onChange(v => ({ ...v, keepScreenAwake }))}
+      />
     </SectionCard>
     <ResetFooter disabled={isDefault} onClick={resetToDefault} />
   </div>;

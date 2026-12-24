@@ -1,0 +1,296 @@
+/* ─────────────────────────────────────────────────────────────────────────
+   Comiket 109 Battlefield Offline Resilience UI
+   - Topbar settings button outbox count badge
+   - Settings top Outbox attention & emergency backup escape hatch card
+   - One-click pre-battle offline prep checklist card
+   All colors flow strictly through OKLCH semantic `--ui-*` tokens.
+   ──────────────────────────────────────────────────────────────────────── */
+
+/* ── Settings trigger badge ─────────────────────────────────────────────────
+   Pending is an amber pill, rejected a crimson rounded square, so the two
+   differ in lightness and shape as well as hue. */
+.field-settings-trigger { position: relative; }
+
+.field-settings-trigger__badge {
+  --field-badge-ring: var(--ui-surface-lowest);
+  position: absolute; top: -3px; right: -3px;
+  display: inline-flex; align-items: center; justify-content: center;
+  box-sizing: border-box;
+  min-width: 18px; height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--ui-warn-fg) 25%, var(--ui-warn-border));
+  color: var(--ui-ink);
+  font-size: 11px; font-weight: 700; line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: inset 0 0 0 1px var(--ui-warn-fg), 0 0 0 2px var(--field-badge-ring), 0 2px 6px 1px var(--ui-shadow-color-deep);
+  pointer-events: none;
+}
+/* The topbar button has no visible disc, so the badge tucks in towards the gear. */
+.field-topbar > .field-settings-trigger > .field-settings-trigger__badge { top: 1px; right: -1px; }
+
+[data-ui-resolved-mode='dark'] .field-settings-trigger__badge {
+  --field-badge-ring: var(--ui-canvas);
+  background: var(--ui-warn-fg);
+  color: var(--ui-canvas);
+}
+.field-settings-trigger__badge[data-rejected],
+[data-ui-resolved-mode='dark'] .field-settings-trigger__badge[data-rejected] {
+  border-radius: 6px;
+  background: var(--ui-danger-fg);
+  color: var(--ui-surface-lowest);
+  box-shadow: 0 0 0 2px var(--field-badge-ring), 0 2px 6px 1px var(--ui-shadow-color-deep);
+}
+
+/* ── Settings top Outbox card ───────────────────────────────────────────── */
+.field-settings-outbox-card {
+  --field-outbox-fg: var(--ui-warn-fg);
+  --field-outbox-border: var(--ui-warn-border);
+  display: grid; gap: 12px; min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--field-outbox-border);
+  border-radius: var(--ui-r-lg);
+  background: var(--ui-warn-bg);
+  color: var(--ui-ink);
+}
+.field-settings-outbox-card[data-tone='danger'] {
+  --field-outbox-fg: var(--ui-danger-fg);
+  --field-outbox-border: var(--ui-danger-border);
+  background: var(--ui-danger-bg);
+}
+
+.field-settings-outbox-card__head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.field-settings-outbox-card__icon {
+  display: inline-grid; place-items: center; flex: none;
+  width: 38px; height: 38px;
+  border-radius: 12px;
+  background: var(--field-outbox-fg);
+  color: var(--ui-surface-lowest);
+}
+.field-settings-outbox-card__titles { display: grid; gap: 5px; flex: 1; min-width: 0; }
+.field-settings-outbox-card__titles strong {
+  font-size: 15px; font-weight: 700; line-height: 1.3;
+  color: var(--ui-ink);
+}
+.field-settings-outbox-card__chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.field-settings-outbox-chip {
+  display: inline-flex; align-items: center;
+  min-height: 22px;
+  padding: 2px 9px;
+  border: 1px solid var(--ui-warn-border);
+  border-radius: 999px;
+  background: var(--ui-surface-lowest);
+  color: var(--ui-warn-fg);
+  font-size: 12px; font-weight: 650; line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.field-settings-outbox-chip[data-rejected] {
+  border-color: transparent;
+  background: var(--ui-danger-fg);
+  color: var(--ui-surface-lowest);
+}
+
+.field-settings-outbox-card__list {
+  display: grid; min-width: 0;
+  margin: 0; padding: 0 12px;
+  list-style: none;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-lowest);
+  font-size: 13px; line-height: 1.4;
+}
+.field-settings-outbox-card__list li {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  min-width: 0;
+  padding: 9px 0;
+}
+.field-settings-outbox-card__list li + li { border-top: 1px solid var(--ui-border-hairline); }
+
+.field-settings-outbox-item__code {
+  flex: none; max-width: 50%;
+  padding: 2px 8px;
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-surface-high);
+  color: var(--ui-ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.field-settings-outbox-item__kind { flex: none; font-weight: 600; color: var(--ui-ink-secondary); }
+.field-settings-outbox-item__detail {
+  flex: 1 1 0; min-width: 0;
+  color: var(--ui-ink-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* A rejection reason needs reading: it takes its own line and up to two rows. */
+.field-settings-outbox-card__list li[data-rejected] .field-settings-outbox-item__code {
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+.field-settings-outbox-card__list li[data-rejected] .field-settings-outbox-item__detail {
+  flex-basis: 100%;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  color: var(--ui-danger-fg);
+  white-space: normal; overflow-wrap: anywhere;
+}
+.field-settings-outbox-card__list .field-settings-outbox-item__more {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-ink-muted);
+}
+
+/* Stacked on phones, side by side once both labels fit. */
+.field-settings-outbox-card__actions {
+  display: grid; gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+}
+.field-settings-outbox-card__actions > button:is(.primary, .secondary) {
+  gap: 8px;
+  width: 100%; min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  font-size: 14px; font-weight: 650; line-height: 1.3;
+}
+.field-settings-outbox-card__actions > button.secondary {
+  border: 1px solid var(--field-outbox-border);
+  background: var(--field-settings-raised-bg, var(--ui-surface-lowest));
+  color: var(--ui-ink);
+  box-shadow: none;
+}
+.field-settings-outbox-card__actions > button > svg,
+.field-outbox-export-btn > svg { flex: none; }
+
+/* Compact variant inside 通知与数据: the embedded block already styles the button. */
+.field-outbox-compact { display: grid; gap: 10px; min-width: 0; }
+.field-outbox-compact__hint { display: flex; align-items: flex-start; gap: 7px; }
+.field-outbox-compact__hint > svg { flex: none; margin-top: 2px; color: var(--ui-ok-fg); }
+
+.field-outbox-feedback {
+  display: flex; align-items: flex-start; gap: 8px; min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--ui-ok-border);
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+  font-size: 12.5px; font-weight: 600; line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  animation: field-outbox-feedback-in var(--ui-dur-base) var(--ui-ease-snappy);
+}
+.field-outbox-feedback > svg { flex: none; margin-top: 1.5px; }
+.field-outbox-feedback > span { min-width: 0; overflow-wrap: anywhere; }
+.field-outbox-feedback[data-error] {
+  border-color: var(--ui-danger-border);
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+@keyframes field-outbox-feedback-in {
+  from { opacity: 0; transform: translate3d(0, -4px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+/* ── Pre-battle offline prep ────────────────────────────────────────────── */
+.field-offline-prep {
+  min-width: 0;
+  padding: 2px 12px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background: var(--field-settings-card-bg, var(--ui-surface-lowest));
+  transition: border-color var(--ui-dur-base) var(--ui-ease-snappy);
+}
+.field-offline-prep[data-ready] { border-color: var(--ui-ok-border); }
+
+.field-offline-checklist {
+  display: grid;
+  margin: 0; padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+.field-offline-checklist__row {
+  --field-prep-bg: var(--ui-surface-high);
+  --field-prep-fg: var(--ui-ink-secondary);
+  display: flex; align-items: center; gap: 10px;
+  min-width: 0; min-height: 50px;
+}
+.field-offline-checklist__row[data-state='ready'] { --field-prep-bg: var(--ui-ok-bg); --field-prep-fg: var(--ui-ok-fg); }
+.field-offline-checklist__row[data-state='active'] { --field-prep-bg: var(--ui-accent-soft); --field-prep-fg: var(--ui-accent-soft-fg); }
+.field-offline-checklist__row[data-state='partial'] { --field-prep-bg: var(--ui-warn-bg); --field-prep-fg: var(--ui-warn-fg); }
+
+.field-offline-checklist__icon {
+  display: inline-grid; place-items: center; flex: none;
+  width: 30px; height: 30px;
+  border-radius: 10px;
+  background: var(--field-prep-bg);
+  color: var(--field-prep-fg);
+}
+/* A long value drops below its label instead of squeezing it. */
+.field-offline-checklist__body {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  align-self: stretch; flex: 1; min-width: 0;
+  padding: 9px 0;
+}
+.field-offline-checklist__row + .field-offline-checklist__row > .field-offline-checklist__body {
+  border-top: 1px solid var(--ui-border-hairline);
+}
+.field-offline-checklist__label {
+  flex: 1 1 auto;
+  font-size: 13.5px; font-weight: 600; line-height: 1.35;
+  color: var(--ui-ink);
+}
+.field-offline-checklist__value {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  min-width: 0;
+}
+.field-offline-checklist__size { font-size: 12px; font-weight: 500; color: var(--ui-ink-muted); white-space: nowrap; }
+.field-offline-checklist__pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-width: 0; min-height: 24px; box-sizing: border-box;
+  padding: 3px 10px 3px 8px;
+  border-radius: 999px;
+  background: var(--field-prep-bg);
+  color: var(--field-prep-fg);
+  font-size: 12px; font-weight: 650; line-height: 1.35;
+}
+.field-offline-checklist__pill > svg { flex: none; }
+.field-offline-checklist__dot {
+  flex: none; box-sizing: border-box;
+  width: 8px; height: 8px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.field-offline-checklist__row[data-state='pending'] .field-offline-checklist__dot {
+  border: 1.5px solid currentColor;
+  background: transparent;
+}
+.field-offline-checklist__row[data-state='active'] .field-offline-checklist__dot {
+  animation: field-offline-dot-pulse 1.4s ease-in-out infinite;
+}
+@keyframes field-offline-dot-pulse {
+  50% { opacity: 0.35; }
+}
+
+.field-offline-prep .field-offline-prep__progress {
+  -webkit-appearance: none; appearance: none;
+  display: block;
+  margin: 2px 0 10px;
+  overflow: hidden;
+}
+.field-offline-prep__progress::-webkit-progress-value { transition: inline-size var(--ui-dur-slow) var(--ui-ease-snappy); }
+
+.field-image-preload > button.field-offline-prep__cta {
+  gap: 8px;
+  width: 100%; min-height: 48px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  font-size: 14px; font-weight: 650; line-height: 1.3;
+}
+.field-offline-prep__cta > svg { flex: none; }
+.field-offline-prep__status { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.field-image-preload > small.field-offline-prep__status[data-tone='warning'] { color: var(--ui-warn-fg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .field-outbox-feedback,
+  .field-offline-checklist__row[data-state='active'] .field-offline-checklist__dot { animation: none; }
+  .field-offline-prep,
+  .field-offline-prep__progress::-webkit-progress-value { transition: none; }
+}

@@ -23,6 +23,7 @@ export type FieldSettingsDiffKey =
   | 'nav'
   | 'rotate'
   | 'shake'
+  | 'keepScreenAwake'
   | 'autoFollowMapChatRoom'
   | 'purchaseSyncSeconds'
   | 'detailOrder'
@@ -147,6 +148,7 @@ export function diffFieldSettingsFromDefault(prefs: FieldPreferencesValue): Fiel
   if (!shallowJsonEqual(prefs.nav, defaults.nav)) { keys.push('nav'); sections.add('general'); }
   if (prefs.rotate !== defaults.rotate) { keys.push('rotate'); sections.add('general'); }
   if (prefs.shake !== defaults.shake) { keys.push('shake'); sections.add('general'); }
+  if (prefs.keepScreenAwake !== defaults.keepScreenAwake) { keys.push('keepScreenAwake'); sections.add('general'); }
   if (prefs.purchaseSyncSeconds !== defaults.purchaseSyncSeconds) {
     keys.push('purchaseSyncSeconds');
     sections.add('notifications');
@@ -262,9 +264,9 @@ const SEARCH_INDEX: ReadonlyArray<{ id: string; terms: Record<SupportedLocale, r
   {
     id: 'nav-device',
     terms: {
-      'zh-CN': ['底部菜单', '导航', '旋转', '摇一摇', '设备', '横竖屏', '外观', '主题'],
-      ja: ['ナビ', 'タブ', '回転', 'シェイク', '端末', '外観', 'テーマ'],
-      en: ['nav', 'navigation', 'tab', 'rotate', 'shake', 'device', 'appearance', 'theme'],
+      'zh-CN': ['底部菜单', '导航', '旋转', '摇一摇', '设备', '横竖屏', '外观', '主题', '屏幕常亮', '常亮', '防熄屏'],
+      ja: ['ナビ', 'タブ', '回転', 'シェイク', '端末', '外観', 'テーマ', '画面点灯', 'スリープ防止'],
+      en: ['nav', 'navigation', 'tab', 'rotate', 'shake', 'device', 'appearance', 'theme', 'wake lock', 'screen awake', 'keep awake'],
     },
   },
   {

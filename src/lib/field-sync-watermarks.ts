@@ -93,6 +93,10 @@ export function isAccessDeniedError(error: unknown): boolean {
 
 export const isAccessLostError = isAccessDeniedError;
 
+export function isSessionAccountChangedError(error: unknown): boolean {
+  return error instanceof Error && /登录账号已变化|请选择有效的登录账号/.test(error.message);
+}
+
 export function isWatermarkRpcMissingError(error: unknown): boolean {
   return walkErrorChain(error, record => {
     const code = normalizedErrorCode(record)?.toUpperCase();
@@ -210,6 +214,46 @@ export function diffFieldSyncWatermarks(
   };
 }
 
+export const FIELD_SYNC_TIMEOUT_BACKOFF_MS = [30_000, 60_000, 90_000] as const;
+
+export function isNetworkOrTimeoutError(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  return walkErrorChain(error, (record, raw) => {
+    const name = typeof record.name === 'string' ? record.name : (typeof raw.constructor?.name === 'string' ? raw.constructor.name : '');
+    if (name === 'AbortError' || name === 'TimeoutError' || name === 'TypeError') return true;
+    const code = normalizedErrorCode(record)?.toUpperCase();
+    if (code === '57014' || code === 'ETIMEDOUT' || code === 'ECONNRESET' || code === 'ECONNABORTED') return true;
+    const status = Number(record.status ?? record.statusCode);
+    if (status === 408 || status === 502 || status === 503 || status === 504 || status === 522 || status === 524) return true;
+    if (typeof record.message === 'string' && /timeout|timed out|超时|超時|network|failed to fetch|load failed|err_internet|offline|aborted/i.test(record.message)) {
+      return true;
+    }
+    return false;
+  });
+}
+
+export function computeWatermarkPollDelayMs(input: {
+  baseIntervalMs: number;
+  consecutiveTimeoutErrors: number;
+  backoffStepsMs?: readonly number[];
+  jitterMinMs?: number;
+  jitterMaxMs?: number;
+  random?: () => number;
+}): number {
+  const steps = input.backoffStepsMs && input.backoffStepsMs.length > 0
+    ? input.backoffStepsMs
+    : FIELD_SYNC_TIMEOUT_BACKOFF_MS;
+  const effectiveBaseMs = input.consecutiveTimeoutErrors > 0
+    ? steps[Math.min(input.consecutiveTimeoutErrors - 1, steps.length - 1)]
+    : input.baseIntervalMs;
+  return computeJitteredIntervalMs(
+    effectiveBaseMs,
+    input.jitterMinMs ?? 1000,
+    input.jitterMaxMs ?? 2000,
+    input.random ?? Math.random,
+  );
+}
+
 export function computeJitteredIntervalMs(
   baseMs: number,
   jitterMinMs = 1000,
@@ -253,6 +297,7 @@ export type FieldSyncWatermarkPollerOptions = {
   jitterMinMs?: number;
   jitterMaxMs?: number;
   maxConsecutiveErrors?: number;
+  backoffStepsMs?: readonly number[];
   random?: () => number;
   canPoll?: () => boolean;
   onSync: (diff: FieldSyncWatermarkDiff, watermarks: FieldSyncWatermarks | null) => Promise<void> | void;
@@ -268,9 +313,11 @@ export type FieldSyncWatermarkPoller = {
   setEnabled(enabled: boolean): void;
   pollNow(): Promise<void>;
   invalidate(): void;
+  resetBackoff(): void;
   recordLocalMutation(): void;
   isAccessLost(): boolean;
   isUnsupported(): boolean;
+  getConsecutiveTimeoutErrors(): number;
   getLastWatermarks(): FieldSyncWatermarks | null;
 };
 
@@ -285,6 +332,7 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
     jitterMinMs = 1_000,
     jitterMaxMs = 2_000,
     maxConsecutiveErrors = 3,
+    backoffStepsMs = FIELD_SYNC_TIMEOUT_BACKOFF_MS,
     random = Math.random,
     canPoll = () => true,
     onSync,
@@ -301,6 +349,7 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
   let inFlight = false;
   let dirty = false;
   let consecutiveErrors = 0;
+  let consecutiveTimeoutErrors = 0;
   let mutationEpoch = 0;
   let lastWatermarks: FieldSyncWatermarks | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -326,7 +375,14 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
   function scheduleNext() {
     clearScheduled();
     if (!running || !enabled || accessLost) return;
-    const delay = computeJitteredIntervalMs(baseIntervalMs, jitterMinMs, jitterMaxMs, random);
+    const delay = computeWatermarkPollDelayMs({
+      baseIntervalMs,
+      consecutiveTimeoutErrors,
+      backoffStepsMs,
+      jitterMinMs,
+      jitterMaxMs,
+      random,
+    });
     timer = setTimeoutFn(() => {
       timer = undefined;
       void pollOnce();
@@ -381,6 +437,9 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
 
       if (result.status === 'error') {
         consecutiveErrors++;
+        if (isNetworkOrTimeoutError(result.error)) {
+          consecutiveTimeoutErrors++;
+        }
         if (consecutiveErrors >= Math.max(1, maxConsecutiveErrors)) {
           dirty = true;
           await onSync({ ...ALL_FIELD_SYNC_CHANGED }, null);
@@ -389,6 +448,7 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
       }
 
       consecutiveErrors = 0;
+      consecutiveTimeoutErrors = 0;
       const next = result.watermarks;
       if (seedInitialBaseline && lastWatermarks === null && !wasDirty && mutationEpoch === epochAtStart) {
         lastWatermarks = next;
@@ -414,6 +474,9 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
       if (!controller.signal.aborted && isAccessDeniedError(error)) {
         haltForAccessLost();
       } else if (!controller.signal.aborted) {
+        if (isNetworkOrTimeoutError(error)) {
+          consecutiveTimeoutErrors++;
+        }
         dirty = true;
         mutationEpoch++;
       }
@@ -459,6 +522,14 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
       dirty = true;
       mutationEpoch++;
     },
+    resetBackoff() {
+      const hadBackoff = consecutiveTimeoutErrors > 0;
+      consecutiveTimeoutErrors = 0;
+      consecutiveErrors = 0;
+      if (hadBackoff && running && enabled && !accessLost && !inFlight) {
+        scheduleNext();
+      }
+    },
     recordLocalMutation() {
       dirty = true;
       mutationEpoch++;
@@ -468,6 +539,9 @@ export function createFieldSyncWatermarkPoller(options: FieldSyncWatermarkPoller
     },
     isUnsupported() {
       return unsupported;
+    },
+    getConsecutiveTimeoutErrors() {
+      return consecutiveTimeoutErrors;
     },
     getLastWatermarks() {
       return lastWatermarks ? { ...lastWatermarks } : null;

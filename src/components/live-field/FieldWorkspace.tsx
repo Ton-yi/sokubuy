@@ -10,8 +10,9 @@ import { fieldTabLabels, getFieldTranslator } from '../../i18n/field.ts';
 import { FieldMapHeaderSearch, FieldMapSearchBar, FieldMapSearchResults } from '../FieldMapSearch.tsx';
 import FieldTodoRows from '../FieldTodoRows.tsx';
 import { MobileReconciliationPanel } from '../FieldSettlementReview.tsx';
-import ReconciliationShareSheet from '../ReconciliationShareSheet.tsx';
+import { createRetryableLazy } from '../FieldLazySheetBoundary.tsx';
 import FieldPurchaseFilterMenu from '../FieldPurchaseFilterMenu.tsx';
+const ReconciliationShareSheet = createRetryableLazy(() => import('../ReconciliationShareSheet.tsx'));
 import FieldMapNavMenu from '../FieldMapNavMenu.tsx';
 import { FieldNavDialogs } from '../FieldNavDialog.tsx';
 import FieldChat from '../FieldChat.tsx';
@@ -343,7 +344,7 @@ export function renderFieldWorkspace(
             onRevision={refreshAfterMutation}
           />
         </section>
-        {listPanel && <FieldListEdgePull scroller={mainViewport} enabled={edgePullEnabled} onSearch={edgePullSearch} onRefresh={refresh} />}
+        {listPanel && <FieldListEdgePull scroller={mainViewport} enabled={edgePullEnabled} onSearch={edgePullSearch} onRefresh={() => { pollerRef.current?.resetBackoff(); return refresh(); }} />}
         <section hidden={tab !== 'chat'} className="live-field-chat-panel" aria-label={t('panelChatAria')}>
           <FieldChat client={client} teamId={teamId} eventId={eventId} userId={userId}
             eventDay={chatDay}
@@ -439,14 +440,10 @@ export function renderFieldWorkspace(
       </nav>
       {comparisonShareTarget && <ReconciliationShareSheet open={Boolean(comparisonShareTarget)} variant="mobile" onClose={() => setComparisonShareTarget(null)}
         title={comparisonShareTarget.customerLabel ? t('reconcileShareTitle', { customer: comparisonShareTarget.customerLabel }) : undefined}
-        mediaScope={{ client, teamId, eventId, userId }} locale={locale}
-        input={{
+        mediaScope={{ client, teamId, eventId, userId }} locale={locale} input={{
           eventName: activity?.eventName ?? t('panelDifferencesAria'), dayLabel: dayName ?? selectedDay ?? null, theme: appearanceTheme, locale,
-          scopeChips: comparisonScopeLabels(comparisonShareTarget.customerKey
-            ? { ...comparisonFilters, customer: comparisonShareTarget.customerKey } : comparisonFilters, {
-            purchase: purchaseStatusFilterSummary(purchaseFilter),
-            search: searchTerms.join(' '),
-          }),
+          scopeChips: comparisonScopeLabels(comparisonShareTarget.customerKey ? { ...comparisonFilters, customer: comparisonShareTarget.customerKey } : comparisonFilters,
+            { purchase: purchaseStatusFilterSummary(purchaseFilter), search: searchTerms.join(' ') }),
           rows: comparisonShareRows(comparisonShareTarget.customerKey), fileKey: eventId,
         }} />}
     </div>

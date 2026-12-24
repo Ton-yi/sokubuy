@@ -2,6 +2,7 @@ import { flushSync } from 'react-dom';
 import { AlertCircle, Map as MapIcon, RotateCw, Settings, WifiOff } from 'lucide-react';
 import { orderFieldEventMaps } from '../../lib/field-event-menu.ts';
 import type { FieldOfflineUiState } from '../../lib/field-offline-notice.ts';
+import { summarizeFieldOutboxStatus } from '../../lib/field-outbox-backup.ts';
 import { type FieldTab } from '../../lib/field-preferences.ts';
 import { fieldBoothTodoKey } from '../../lib/field-booth-todos.ts';
 import { type FieldSavedRoute } from '../../lib/field-route-library.ts';
@@ -21,6 +22,7 @@ import type { useFieldListSummary } from './fieldComparison.tsx';
 import type { useRouteLibraryActions, useDayRoutes } from './fieldRouteLibrary.tsx';
 import type { useRouteNavigation } from './fieldRouteNavigation.tsx';
 import type { useLiveTeammatePresence } from './fieldTeammatePresence.tsx';
+import '../field-offline-resilience.css';
 
 type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'routeUpdates' | 'deferralUpdates'> & {
   viewportState: ReturnType<typeof useFieldViewportState>;
@@ -45,7 +47,7 @@ export function createFieldMenus(
   const { maps, activity, onBack, eventDays, eventDayHours } = model.props;
   const {
     setDayWithoutMap, offlineUi, dismissOfflineToast, readError, writeError, tab, sheet, navigationRevision, navigation, settingsOpen,
-    guardSettingsExit, mapId, busy, batchBusy, data, dayWithoutMap, query, setQuery, locale,
+    guardSettingsExit, mapId, busy, batchBusy, data, dayWithoutMap, query, setQuery, online, hydratedFromCache, locale,
   } = model.session;
   const t = getFieldTranslator(locale);
   const {
@@ -60,7 +62,7 @@ export function createFieldMenus(
   } = model.viewportState;
   const { chatDay, selectedDay, activeMap, pollerRef, rows, tasksById, boothsById, states } = model.updates;
   const { deferrals } = model.deferralUpdates;
-  const { purchaseQueue, refresh } = model.sync;
+  const { purchaseQueue, productEdits, refresh } = model.sync;
   const { closeMapSearch } = model.navigationEffects;
   const { clearSheets, selectFieldMap, chooseTab, openSheet } = model.sheetNavigation;
   const { dayName, dayMaps, selectableDays, dayHoursLabel, dayRows } = model.dayRoutes;
@@ -69,7 +71,7 @@ export function createFieldMenus(
   const { startRoute, stopRoute } = model.routes;
   const {
     failedCount, reviewCount, pendingCount, draftCount, syncLabel, activeDate,
-    activeNav, daySummaries, mapProgress, routeProgress,
+    activeNav, daySummaries, mapProgress, routeProgress, boothEntries, completionEntries,
   } = model.list;
   const { teammatePresence } = model;
 
@@ -97,7 +99,7 @@ export function createFieldMenus(
       onClick={() => openFailedChat(chatImageFailure)}>{t('chatImageFailedAction')}</button></div>}
     {commentImageFailure && <div className="field-error" role="alert">{t('commentImageFailedBanner')} <button type="button" className="text-button"
       onClick={event => openFailedComment(event.currentTarget)}>{t('commentImageFailedAction')}</button></div>}
-    {readError && <div className="field-error" role="alert">{readError} <button className="text-button" onClick={() => void refresh()}>{t('retryAction')}</button></div>}
+    {readError && <div className="field-error" role="alert">{readError} <button type="button" className="text-button" onClick={() => { pollerRef.current?.resetBackoff(); void refresh(); }}>{t('retryAction')}</button></div>}
   </>;
   const queueHasAttention = failedCount > 0 || reviewCount > 0;
   const sendingCount = pendingCount - failedCount;
@@ -109,7 +111,10 @@ export function createFieldMenus(
     <span><strong>{syncLabel}</strong><small>{failedCount ? t('syncSavedSubtitle') : queueTitle}</small></span>
     {failedCount > 0 && <span>{queueTitle}</span>}
   </button>;
-  const pageStatus = readError || writeError || (commentImageFailure ? t('commentImageFailedStatus') : '') || (chatImageFailure ? t('chatImageFailedStatus') : '') || (purchaseQueue.error ? t('syncDraftUnavailableStatus') : failedPhotos.length ? t('photoWaitingUploadStatus') : '');
+  const hydratedCacheStatus = hydratedFromCache
+    ? (online ? t('offlineCacheBadgeSyncing') : t('offlineCacheBadgeOffline'))
+    : '';
+  const pageStatus = readError || writeError || (commentImageFailure ? t('commentImageFailedStatus') : '') || (chatImageFailure ? t('chatImageFailedStatus') : '') || (purchaseQueue.error ? t('syncDraftUnavailableStatus') : failedPhotos.length ? t('photoWaitingUploadStatus') : '') || hydratedCacheStatus;
   const routeEditingTasks = tab === 'tasks' && Boolean(routeDraft);
   const coveredNavigation = Boolean(viewportBounds?.navigationCovered);
   const imageViewerOpen = sheet?.kind === 'image' && (sheet.image === 'booth' || sheet.image === 'catalog');
@@ -203,13 +208,37 @@ export function createFieldMenus(
   </FieldEventMenu>;
   const offlineState: FieldOfflineUiState = offlineUi;
   const settingsOffline = offlineState.settingsIcon === 'offline-alert';
-  const settingsButtonLabel = settingsOffline ? t('settingsTriggerOfflineLabel') : t('settingsTriggerLabel');
+  const outboxSummary = summarizeFieldOutboxStatus({
+    boothPurchases: boothEntries,
+    boothCompletions: completionEntries,
+    legacyPurchases: [...purchaseQueue.tasks.values()].flatMap(item =>
+      [item.pending, item.rejected].filter((attempt): attempt is NonNullable<typeof attempt> => Boolean(attempt)),
+    ),
+    productEdits: productEdits.entries,
+  });
+  const outboxRejectedCount = outboxSummary.rejectedCount;
+  const outboxAttentionCount = outboxSummary.totalAttentionCount;
+  const settingsButtonLabel = outboxAttentionCount > 0
+    ? (settingsOffline
+      ? t('settingsTriggerOfflinePendingLabel', { count: outboxAttentionCount })
+      : t('settingsTriggerPendingLabel', { count: outboxAttentionCount }))
+    : (settingsOffline ? t('settingsTriggerOfflineLabel') : t('settingsTriggerLabel'));
   const settingsTrigger = <button type="button" className="field-icon-button field-settings-trigger"
     data-offline={settingsOffline || undefined}
+    data-outbox-count={outboxAttentionCount || undefined}
     aria-label={settingsButtonLabel}
     title={settingsButtonLabel}
     onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}>
     {settingsOffline ? <AlertCircle size={21} aria-hidden="true" /> : <Settings size={21} aria-hidden="true" />}
+    {outboxAttentionCount > 0 && (
+      <span
+        className="field-settings-trigger__badge"
+        data-rejected={outboxRejectedCount > 0 || undefined}
+        aria-hidden="true"
+      >
+        {outboxAttentionCount > 99 ? '99+' : outboxAttentionCount}
+      </span>
+    )}
   </button>;
   const offlineToast = offlineState.showToast ? <FieldMentionToast
     key={offlineState.toastKey} tone="offline" icon={WifiOff}

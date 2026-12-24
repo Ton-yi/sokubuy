@@ -17,15 +17,41 @@ import {
   type FieldImageScope,
 } from './field-image-bytes.ts';
 import { fieldMediaPathKey, signFieldMediaPaths } from './field-media-cache.ts';
-import { validFieldMapImagePath } from './event-maps.ts';
+import {
+  countCachedEventMapGeometries,
+  loadEventFieldMap,
+  loadEventMaps,
+  validFieldMapImagePath,
+  type EventMapGeometryCacheStore,
+  type EventMapRow,
+} from './event-maps.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
-import { withFieldRequestDeadline } from './field-operations.ts';
+import { loadFieldOperations, withFieldRequestDeadline, type FieldOperationsSnapshot } from './field-operations.ts';
+import { loadEventDays } from './map-management.ts';
+import {
+  isConsistentFieldDataPair,
+  purgeEventFieldOfflineCaches,
+  readFieldOfflineReadCache,
+  writeFieldOfflineReadCachePatch,
+  type FieldOfflineReadCacheStore,
+} from './field-offline-read-cache.ts';
+import {
+  readFieldAppShellReadiness,
+  warmFieldLazyChunks,
+  type FieldAppShellReadiness,
+  type FieldChunkWarmupSummary,
+} from './field-chunk-warmup.ts';
+import { isAccessLostError, isSessionAccountChangedError } from './field-sync-watermarks.ts';
+import { orderFieldEventMaps } from './field-event-menu.ts';
+import { readFieldImageCacheSummary, type FieldImageCacheSummary } from './field-image-byte-store.ts';
 
 type StoredItem = { kind: 'storage'; key: string; path: string; bucket: string; owner?: string; size?: number };
 export type PreloadImage = StoredItem | { kind: 'external' | 'inline' | 'direct'; key: string; url: string };
 export type PreloadProgress = {
-  phase: 'collect' | 'load' | 'done'; total: number; processed: number; retained: number;
+  phase: 'collect' | 'maps' | 'load' | 'done'; total: number; processed: number; retained: number;
   failed: number; inline: number; notStored: number; partialDiscovery?: boolean;
+  mapsTotal?: number; mapsReady?: number; mapsFailed?: number;
+  snapshotSaved?: boolean; chunksWarmed?: boolean; appShellReady?: boolean;
 };
 export const initialPreloadProgress: PreloadProgress = { phase: 'collect', total: 0, processed: 0, retained: 0, failed: 0, inline: 0, notStored: 0 };
 const demandBucket = 'stallrun-demand-images', photoBucket = 'stallrun-field-photos';
@@ -134,10 +160,6 @@ async function listPhotoDirectory(scope: FieldImageScope, directory: string, sig
     if (last === previous) throw new Error('实拍图清单有变化，请重试。');
     previous = last;
   }
-}
-
-function isSessionAccountChangedError(error: unknown): boolean {
-  return error instanceof Error && /登录账号已变化|请选择有效的登录账号/.test(error.message);
 }
 
 async function collectLegacyEventFieldPhotos(scope: FieldImageScope, signal: AbortSignal,
@@ -430,4 +452,273 @@ export async function preloadFieldEventImages(scope: FieldImageScope, signal: Ab
   const result = await warmEventImages(items, io, signal, emit);
   await mapRequestBearer(scope.client, scope.userId, signal);
   return partialDiscovery ? { ...result, partialDiscovery: true } : result;
+}
+
+export type FieldOfflinePrepScope = FieldImageScope & {
+  projectRef: string;
+  maps?: readonly EventMapRow[];
+  eventDay?: string | null;
+};
+
+export type FieldOfflinePrepReadiness = {
+  images: FieldImageCacheSummary;
+  mapsReady: number;
+  mapsTotal: number;
+  hasMapsSnapshot: boolean;
+  hasTaskSnapshot: boolean;
+  snapshotUpdatedAt: number | null;
+  appShell: FieldAppShellReadiness;
+};
+
+export async function readFieldOfflinePrepReadiness(
+  scope: { projectRef: string; userId: string; teamId: string; eventId: string },
+  maps: readonly EventMapRow[],
+  options?: {
+    geometryStore?: EventMapGeometryCacheStore;
+    readCacheStore?: FieldOfflineReadCacheStore;
+  },
+): Promise<FieldOfflinePrepReadiness> {
+  const [images, cachedRead, appShell] = await Promise.all([
+    readFieldImageCacheSummary(scope),
+    readFieldOfflineReadCache(scope, options?.readCacheStore),
+    readFieldAppShellReadiness(),
+  ]);
+  const effectiveMaps = maps.length > 0 ? maps : (cachedRead?.maps ?? []);
+  const mapCounts = await countCachedEventMapGeometries(scope, effectiveMaps, options?.geometryStore);
+  return {
+    images,
+    mapsReady: mapCounts.ready,
+    mapsTotal: mapCounts.total,
+    hasMapsSnapshot: Boolean(cachedRead?.maps?.length),
+    hasTaskSnapshot: Boolean(cachedRead?.fieldData),
+    snapshotUpdatedAt: cachedRead?.fieldDataUpdatedAt ?? cachedRead?.updatedAt ?? null,
+    appShell,
+  };
+}
+
+function prioritizeMapsForPrewarm(maps: readonly EventMapRow[], activeEventDay?: string | null): EventMapRow[] {
+  const ordered = orderFieldEventMaps(maps);
+  if (!activeEventDay) return ordered;
+  const today = ordered.filter(map => (map.event_day ?? null) === activeEventDay);
+  const others = ordered.filter(map => (map.event_day ?? null) !== activeEventDay);
+  return [...today, ...others];
+}
+
+export type PreloadOfflineBundleOptions = {
+  geometryStore?: EventMapGeometryCacheStore;
+  readCacheStore?: FieldOfflineReadCacheStore;
+  warmChunks?: () => Promise<FieldChunkWarmupSummary>;
+  skipImageWarmup?: boolean;
+  loadFieldSnapshot?: (signal: AbortSignal) => Promise<{ rows: CloudDemandTask[]; snapshot: FieldOperationsSnapshot }>;
+};
+
+/**
+ * One-click pre-battle offline preparation:
+ * 1. Pre-warms App Shell HTML + #field lazy chunks into the Service Worker cache.
+ * 2. Fetches latest event map directory & pre-warms ALL applied hall map geometries into EventMapGeometryCache.
+ * 3. Captures latest event calendar & field task/operations snapshot into field-offline-read-cache.
+ * 4. Downloads map backgrounds, catalog/product/booth/note/photo/chat images into field-image-byte-store.
+ */
+export async function preloadFieldOfflineBundle(
+  scope: FieldOfflinePrepScope,
+  signal: AbortSignal,
+  update: (progress: PreloadProgress) => void,
+  options?: PreloadOfflineBundleOptions,
+): Promise<PreloadProgress> {
+  signal.throwIfAborted();
+  const readCacheScope = {
+    projectRef: scope.projectRef,
+    userId: scope.userId,
+    teamId: scope.teamId,
+    eventId: scope.eventId,
+  };
+  const bundleController = new AbortController();
+  const onParentAbort = () => bundleController.abort(signal.reason);
+  signal.addEventListener('abort', onParentAbort, { once: true });
+  const bundleSignal = bundleController.signal;
+
+  const handleFatalAccessError = async (error: unknown) => {
+    bundleController.abort(error);
+    if (isAccessLostError(error)) {
+      await purgeEventFieldOfflineCaches(readCacheScope, {
+        readStore: options?.readCacheStore,
+        geometryStore: options?.geometryStore,
+      });
+    }
+  };
+
+  try {
+  let mapsTotal = scope.maps?.length ?? 0;
+  let mapsReady = 0;
+  let mapsFailed = 0;
+  let snapshotSaved = false;
+  let chunksWarmed = false;
+  let appShellReady = false;
+
+  const meta = () => ({
+    mapsTotal,
+    mapsReady,
+    mapsFailed,
+    snapshotSaved,
+    chunksWarmed,
+    appShellReady,
+  });
+
+  update({ ...initialPreloadProgress, phase: 'maps', ...meta() });
+
+  // Kick off App Shell + #field lazy chunk warmup in parallel (non-fatal if offline/restricted).
+  const chunkPromise = (options?.warmChunks ?? (() => warmFieldLazyChunks({ warmAppShell: true })))()
+    .then(summary => {
+      chunksWarmed = summary.failed === 0;
+      appShellReady = summary.appShellReady;
+    })
+    .catch(() => {});
+
+  // Step 1: Resolve authoritative map list and prioritize current day's halls.
+  let allMaps: EventMapRow[] = scope.maps ? [...scope.maps] : [];
+  try {
+    const freshMaps = await withFieldRequestDeadline(
+      bundleSignal,
+      active => loadEventMaps(scope.client, scope.teamId, scope.eventId, active, true, { includeOrder: true }),
+      20_000,
+    );
+    if (freshMaps.length > 0) allMaps = freshMaps;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (isAccessLostError(error) || isSessionAccountChangedError(error)) {
+      await handleFatalAccessError(error);
+      throw error;
+    }
+  }
+  const orderedMaps = prioritizeMapsForPrewarm(allMaps, scope.eventDay);
+  mapsTotal = orderedMaps.length;
+  if (orderedMaps.length > 0 && !bundleSignal.aborted) {
+    await writeFieldOfflineReadCachePatch(readCacheScope, { maps: orderedMaps }, options?.readCacheStore);
+  }
+  update({ ...initialPreloadProgress, phase: 'maps', ...meta() });
+
+  // Step 2: Pre-warm geometry for ALL applied halls in this event (concurrency = 3).
+  if (orderedMaps.length > 0) {
+    let fatalError: unknown = null;
+    await workers(orderedMaps, 3, bundleSignal, async map => {
+      try {
+        await withFieldRequestDeadline(
+          bundleSignal,
+          active => loadEventFieldMap(
+            scope.client,
+            { teamId: scope.teamId, eventId: scope.eventId, mapId: map.id },
+            active,
+            false,
+            scope.userId,
+            {
+              expectedTemplateVersionId: map.template_version_id,
+              fieldDirectory: orderedMaps,
+              ...(options?.geometryStore ? { cacheStore: options.geometryStore } : {}),
+            },
+          ),
+          30_000,
+        );
+        mapsReady++;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        if (isAccessLostError(error) || isSessionAccountChangedError(error)) {
+          fatalError ??= error;
+          await handleFatalAccessError(error);
+          throw error;
+        }
+        if (bundleSignal.aborted) return;
+        mapsFailed++;
+      }
+      if (!bundleSignal.aborted) {
+        update({ ...initialPreloadProgress, phase: 'maps', ...meta() });
+      }
+    }).catch(error => {
+      if (fatalError) throw fatalError;
+      throw error;
+    });
+    if (fatalError) throw fatalError;
+  }
+
+  // Step 3: Persist latest calendar + consistent field tasks/operations snapshot for 0ms offline cold start.
+  let step3Fatal: unknown = null;
+  const snapshotWork = (async () => {
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        bundleSignal.throwIfAborted();
+        const data = options?.loadFieldSnapshot
+          ? await options.loadFieldSnapshot(bundleSignal)
+          : await withFieldRequestDeadline(bundleSignal, async active => {
+              const [rows, snapshot] = await Promise.all([
+                loadCloudDemandTasks(scope.client, scope.teamId, scope.eventId, active, scope.userId),
+                loadFieldOperations(scope.client, scope.teamId, scope.eventId, active, scope.userId),
+              ]);
+              return { rows, snapshot };
+            }, 30_000);
+        bundleSignal.throwIfAborted();
+        if (!isConsistentFieldDataPair(data.rows, data.snapshot)) continue;
+        await writeFieldOfflineReadCachePatch(readCacheScope, { fieldData: data }, options?.readCacheStore);
+        snapshotSaved = true;
+        return;
+      }
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (isAccessLostError(error) || isSessionAccountChangedError(error)) {
+        step3Fatal ??= error;
+        await handleFatalAccessError(error);
+      }
+    }
+  })();
+
+  const calendarWork = (async () => {
+    if (options?.loadFieldSnapshot) return;
+    try {
+      const calendar = await withFieldRequestDeadline(
+        bundleSignal,
+        active => loadEventDays(
+          scope.client,
+          { teamId: scope.teamId, eventId: scope.eventId, userId: scope.userId, localScope: `field:${scope.userId}:${scope.eventId}` },
+          active,
+        ),
+        15_000,
+      );
+      bundleSignal.throwIfAborted();
+      await writeFieldOfflineReadCachePatch(readCacheScope, { calendar }, options?.readCacheStore);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (isAccessLostError(error) || isSessionAccountChangedError(error)) {
+        step3Fatal ??= error;
+        await handleFatalAccessError(error);
+      }
+    }
+  })();
+
+  await Promise.all([chunkPromise, snapshotWork, calendarWork]);
+  signal.throwIfAborted();
+  if (step3Fatal) throw step3Fatal;
+
+  if (options?.skipImageWarmup) {
+    const done: PreloadProgress = {
+      ...initialPreloadProgress,
+      phase: 'done',
+      ...meta(),
+    };
+    update(done);
+    return done;
+  }
+
+  // Step 4: Preload map backgrounds, catalog/product/booth/note/photo/chat images.
+  try {
+    const imageResult = await preloadFieldEventImages(scope, bundleSignal, progress => {
+      update({ ...progress, ...meta() });
+    });
+    return { ...imageResult, ...meta() };
+  } catch (error) {
+    if (!signal.aborted && (isAccessLostError(error) || isSessionAccountChangedError(error))) {
+      await handleFatalAccessError(error);
+    }
+    throw error;
+  }
+  } finally {
+    signal.removeEventListener('abort', onParentAbort);
+  }
 }

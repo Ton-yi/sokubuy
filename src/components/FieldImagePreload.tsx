@@ -1,30 +1,56 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { CheckCircle2, Download, HardDrive, Square } from 'lucide-react';
-import { initialPreloadProgress, preloadFieldEventImages, type PreloadProgress } from '../lib/field-image-preload.ts';
-import type { FieldImageScope } from '../lib/field-image-bytes.ts';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Check, Download, Images, Map as MapIcon, RefreshCw, Shield, ShieldCheck, Square } from 'lucide-react';
+import {
+  initialPreloadProgress,
+  preloadFieldOfflineBundle,
+  readFieldOfflinePrepReadiness,
+  type FieldOfflinePrepReadiness,
+  type FieldOfflinePrepScope,
+  type PreloadProgress,
+} from '../lib/field-image-preload.ts';
+import type { EventMapRow } from '../lib/event-maps.ts';
 import { readFieldImageCacheSummary, type FieldImageCacheSummary } from '../lib/field-image-byte-store.ts';
 import { getLocale } from '../i18n/index.ts';
 import { getFieldDeepTranslator, useFieldDeepMessages } from '../i18n/field-deep.ts';
+import './field-offline-resilience.css';
 
-type View = { scope: FieldImageScope; progress?: PreloadProgress; message?: string; running: boolean };
-type StoredSummary = { scope: FieldImageScope; summary: FieldImageCacheSummary };
+type HookScope = Omit<FieldOfflinePrepScope, 'projectRef'> & {
+  projectRef?: string;
+  maps?: readonly EventMapRow[];
+  eventDay?: string | null;
+};
 
-export function useFieldImagePreload({ client, teamId, eventId, userId }: FieldImageScope, enabled: boolean) {
-  const scope = useMemo(() => ({ client, teamId, eventId, userId }), [client, teamId, eventId, userId]);
+type View = { scopeKey: string; progress?: PreloadProgress; message?: string; running: boolean };
+type StoredReadiness = { scopeKey: string; summary: FieldImageCacheSummary; readiness: FieldOfflinePrepReadiness };
+
+export function useFieldImagePreload(
+  { client, projectRef = 'local', teamId, eventId, userId, maps, eventDay }: HookScope,
+  enabled: boolean,
+) {
+  const scopeKey = JSON.stringify([projectRef, userId, teamId, eventId]);
+  const mapsRef = useRef<readonly EventMapRow[]>(maps ?? []);
+  mapsRef.current = maps ?? [];
+  const eventDayRef = useRef<string | null | undefined>(eventDay);
+  eventDayRef.current = eventDay;
+  const scope = useMemo(
+    () => ({ client, projectRef, teamId, eventId, userId }),
+    [client, projectRef, teamId, eventId, userId],
+  );
   const request = useRef<AbortController>(undefined);
-  // Every summary read takes a new token; scope changes and unmount also bump it,
-  // so only the latest read for the current scope may write state.
   const summaryToken = useRef(0);
   const [snapshot, setSnapshot] = useState<View>();
-  const [stored, setStored] = useState<StoredSummary>();
+  const [stored, setStored] = useState<StoredReadiness>();
 
   const refreshSummary = useCallback(() => {
     if (!enabled) return;
     const token = ++summaryToken.current;
-    void readFieldImageCacheSummary(scope).then(summary => {
-      if (summaryToken.current === token) setStored({ scope, summary });
+    void Promise.all([
+      readFieldImageCacheSummary(scope),
+      readFieldOfflinePrepReadiness(scope, mapsRef.current),
+    ]).then(([summary, readiness]) => {
+      if (summaryToken.current === token) setStored({ scopeKey, summary, readiness });
     }).catch(() => { /* Keep the last known summary; the byte store already degrades to empty. */ });
-  }, [scope, enabled]);
+  }, [scope, scopeKey, enabled]);
 
   useEffect(() => {
     setSnapshot(undefined);
@@ -34,37 +60,53 @@ export function useFieldImagePreload({ client, teamId, eventId, userId }: FieldI
       request.current?.abort();
       request.current = undefined;
     };
-  }, [scope, enabled, refreshSummary]);
+  }, [scopeKey, enabled, refreshSummary]);
 
-  const current = enabled && snapshot?.scope === scope ? snapshot : undefined;
-  const summary = enabled && stored?.scope === scope ? stored.summary : undefined;
+  const mapIdsSignature = maps?.map(m => `${m.id}:${m.template_version_id ?? ''}`).join(',') ?? '';
+  useEffect(() => {
+    if (enabled && mapIdsSignature) refreshSummary();
+  }, [enabled, mapIdsSignature, refreshSummary]);
+
+  const current = enabled && snapshot?.scopeKey === scopeKey ? snapshot : undefined;
+  const summary = enabled && stored?.scopeKey === scopeKey ? stored.summary : undefined;
+  const readiness = enabled && stored?.scopeKey === scopeKey ? stored.readiness : undefined;
 
   function start() {
     if (!enabled || request.current) return;
     const controller = new AbortController();
     request.current = controller;
-    setSnapshot({ scope, running: true, progress: initialPreloadProgress });
-    void preloadFieldEventImages(scope, controller.signal, progress => {
-      if (!controller.signal.aborted) setSnapshot({ scope, progress, running: true });
-    }).then(progress => {
+    setSnapshot({ scopeKey, running: true, progress: { ...initialPreloadProgress, phase: 'maps', mapsTotal: mapsRef.current.length, mapsReady: 0 } });
+    void preloadFieldOfflineBundle(
+      { ...scope, maps: mapsRef.current, eventDay: eventDayRef.current },
+      controller.signal,
+      progress => {
+        if (!controller.signal.aborted) setSnapshot({ scopeKey, progress, running: true });
+      },
+    ).then(progress => {
       if (controller.signal.aborted) return;
-      setSnapshot({ scope, progress, running: false });
+      setSnapshot({ scopeKey, progress, running: false });
       refreshSummary();
     }).catch(error => {
       if (controller.signal.aborted) return;
-      setSnapshot({ scope, running: false, message: error instanceof Error ? error.message : getFieldDeepTranslator(getLocale())('preloadInterruptedError') });
+      setSnapshot({
+        scopeKey,
+        running: false,
+        message: error instanceof Error ? error.message : getFieldDeepTranslator(getLocale())('preloadInterruptedError'),
+      });
       refreshSummary();
     }).finally(() => {
       if (request.current === controller) request.current = undefined;
     });
   }
+
   function stop() {
     request.current?.abort();
     request.current = undefined;
-    setSnapshot({ scope, running: false, message: getFieldDeepTranslator(getLocale())('preloadStoppedMsg') });
+    setSnapshot({ scopeKey, running: false, message: getFieldDeepTranslator(getLocale())('preloadStoppedMsg') });
     refreshSummary();
   }
-  return { current, summary, start, stop, refreshSummary };
+
+  return { current, summary, readiness, start, stop, refreshSummary };
 }
 
 const KiB = 1024;
@@ -75,27 +117,47 @@ function formatCacheSize(bytes: number) {
   return `${bytes} B`;
 }
 
-const numeric: CSSProperties = { fontVariantNumeric: 'tabular-nums' };
-const readinessRow: CSSProperties = {
-  ...numeric,
-  display: 'flex', alignItems: 'center', gap: 8, minWidth: 0,
-  fontSize: 13, fontWeight: 600, lineHeight: 1.4, color: 'var(--ui-ink)',
-};
-const readinessText: CSSProperties = { flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' };
-const sizeBadge: CSSProperties = {
-  ...numeric,
-  flex: 'none', padding: '2px 8px', borderRadius: 999,
-  border: '1px solid var(--ui-border-hairline)', background: 'var(--ui-surface-high)',
-  color: 'var(--ui-ink-secondary)', fontSize: 12, fontWeight: 500, lineHeight: 1.4,
-};
+type PrepState = 'ready' | 'active' | 'partial' | 'pending';
+
+/** One checklist row: topic icon, label, and a status pill whose mark also reads without colour. */
+function PrepRow({ state, icon, label, value, size }: {
+  state: PrepState; icon: ReactNode; label: string; value: string; size?: string;
+}) {
+  return (
+    <li className="field-offline-checklist__row" data-state={state}>
+      <span className="field-offline-checklist__icon" aria-hidden="true">{icon}</span>
+      <span className="field-offline-checklist__body">
+        <span className="field-offline-checklist__label">{label}</span>
+        <span className="field-offline-checklist__value">
+          {size && <span className="field-offline-checklist__size">{size}</span>}
+          <span className="field-offline-checklist__pill">
+            {state === 'ready'
+              ? <Check size={12} strokeWidth={3} aria-hidden="true" />
+              : <i className="field-offline-checklist__dot" aria-hidden="true" />}
+            <span>{value}</span>
+          </span>
+        </span>
+      </span>
+    </li>
+  );
+}
 
 function doneText(p: PreloadProgress, t: ReturnType<typeof getFieldDeepTranslator>) {
-  if (!p.total) {
+  if (p.mapsTotal !== undefined && p.mapsTotal > 0 && !p.mapsFailed && !p.failed && !p.notStored && !p.partialDiscovery) {
+    return t('preloadPrepDoneSummary', {
+      mapsReady: p.mapsReady ?? 0,
+      mapsTotal: p.mapsTotal,
+      retained: p.retained,
+      total: p.total,
+    });
+  }
+  if (!p.total && !p.mapsFailed) {
     return p.partialDiscovery ? t('preloadPartialEmptyMsg') : t('preloadNoImagesMsg');
   }
   const parts = [
+    p.mapsFailed && t('preloadPrepMapsFailedPart', { count: p.mapsFailed }),
     p.partialDiscovery ? t('preloadPartialDiscoveryPart') : '',
-    t('preloadSummaryPart', { total: p.total, retained: p.retained, offlineSuffix: p.retained ? t('preloadOfflineSuffix') : '' }),
+    p.total > 0 && t('preloadSummaryPart', { total: p.total, retained: p.retained, offlineSuffix: p.retained ? t('preloadOfflineSuffix') : '' }),
     p.inline && t('preloadInlinePart', { count: p.inline }),
     p.notStored && t('preloadNotStoredPart', { count: p.notStored }),
     p.failed && t('preloadFailedPart', { count: p.failed }),
@@ -103,51 +165,131 @@ function doneText(p: PreloadProgress, t: ReturnType<typeof getFieldDeepTranslato
   return parts.join(t('preloadDoneJoin')) + t('preloadDoneEnd');
 }
 
-export function FieldImagePreload({ current, summary, start, stop, refreshSummary }: ReturnType<typeof useFieldImagePreload>) {
+export function FieldImagePreload({ current, summary, readiness, start, stop, refreshSummary }: ReturnType<typeof useFieldImagePreload>) {
   const { locale, t } = useFieldDeepMessages();
   // Re-read durable readiness each time the panel opens.
-  useEffect(() => { refreshSummary(); }, [refreshSummary]);
+  useEffect(() => { refreshSummary?.(); }, [refreshSummary]);
 
   const p = current?.progress;
   const running = current?.running ?? false;
+  const incomplete = p?.phase === 'done' && Boolean(p.failed || p.mapsFailed || p.partialDiscovery);
+  const mapsRunFailed = p?.phase === 'done' && Boolean(p.mapsFailed);
   const manifest = summary?.manifestTotal !== undefined && summary.manifestTotal > 0 ? summary.manifestTotal : undefined;
   const manifestReady = manifest !== undefined && summary?.manifestReadyCount !== undefined
     ? Math.min(summary.manifestReadyCount, manifest)
     : undefined;
   const hasCachedBytes = summary !== undefined && summary.count > 0;
-  const showReadiness = !running && (manifestReady !== undefined || hasCachedBytes);
-  const complete = manifest !== undefined && manifestReady !== undefined && manifestReady >= manifest;
-  const ReadinessIcon = complete ? CheckCircle2 : HardDrive;
-  const ActionIcon = running ? Square : Download;
+  const imagesComplete = manifest !== undefined && manifestReady !== undefined && manifestReady >= manifest;
 
-  const action = running ? t('preloadStopBtn')
-    : complete ? t('preloadUpdateBtn')
-    : (manifestReady !== undefined || hasCachedBytes) ? t('preloadResumeBtn')
-    : t('preloadStartBtn');
-  const readiness = manifest !== undefined && manifestReady !== undefined
-    ? (manifestReady > 0
-      ? (locale === 'zh-CN' ? `本机已就绪 ${manifestReady} / ${manifest} 张（离线可用）` : t('preloadReadyOnline', { ready: manifestReady, total: manifest }))
-      : t('preloadReadyPending', { total: manifest }))
-    : hasCachedBytes
-      ? (locale === 'zh-CN' ? `本机已缓存 ${summary.count} 张（离线可用）` : t('preloadCachedCount', { count: summary.count }))
-      : undefined;
-  const status = current?.message ?? (p?.phase === 'collect' ? t('preloadCollecting', { total: p.total })
-    : p?.phase === 'load' ? t('preloadLoading', { processed: p.processed, total: p.total, retained: p.retained })
-    : p?.phase === 'done' ? doneText(p, t)
-    : complete ? t('preloadAllReadyHint')
-    : (manifestReady !== undefined || hasCachedBytes) ? t('preloadResumeHint')
-    : t('preloadDefaultHint'));
+  const mapsTotal = p?.mapsTotal ?? readiness?.mapsTotal ?? 0;
+  const mapsReady = (running || mapsRunFailed) && p?.mapsReady !== undefined
+    ? p.mapsReady
+    : Math.max(p?.mapsReady ?? 0, readiness?.mapsReady ?? 0);
+  const mapsComplete = mapsTotal > 0 && mapsReady >= mapsTotal && !mapsRunFailed;
 
-  return <section className="field-image-preload" aria-label={t('preloadSectionAria')}>
-    {showReadiness && readiness && <div style={readinessRow}>
-      <ReadinessIcon size={16} aria-hidden="true" style={{ flex: 'none', color: complete ? 'var(--ui-accent)' : 'var(--ui-ink-secondary)' }} />
-      <span style={readinessText}>{readiness}</span>
-      {summary && summary.bytes > 0 && <span style={sizeBadge}>{formatCacheSize(summary.bytes)}</span>}
-    </div>}
-    <button type="button" className="secondary" onClick={running ? stop : start}>
-      <ActionIcon size={17} aria-hidden="true" />{action}
-    </button>
-    {running && p?.phase === 'load' && <progress aria-label={t('preloadProgressAria')} value={p.processed} max={Math.max(1, p.total)} />}
-    <small role="status" style={numeric}>{status}</small>
-  </section>;
+  const snapshotReady = Boolean(p?.snapshotSaved || (readiness?.hasMapsSnapshot && readiness?.hasTaskSnapshot));
+  const shellReady = Boolean(p?.appShellReady || readiness?.appShell?.shellCached || readiness?.appShell?.swControlled);
+  const chunksReady = Boolean(p?.chunksWarmed || readiness?.appShell?.chunksWarmed);
+  const reopenState: 'ready' | 'partial' | 'pending' =
+    snapshotReady && (shellReady || chunksReady || mapsComplete)
+      ? 'ready'
+      : (snapshotReady || mapsReady > 0 || hasCachedBytes || shellReady || chunksReady)
+        ? 'partial'
+        : 'pending';
+
+  const allComplete = !incomplete && (mapsTotal === 0 || mapsComplete) && imagesComplete && reopenState === 'ready';
+  const hasAnyProgress = mapsReady > 0 || manifestReady !== undefined || hasCachedBytes || snapshotReady;
+  const ActionIcon = running ? Square : allComplete ? RefreshCw : Download;
+
+  const warmingMaps = running && p?.phase === 'maps';
+  // While images load, the pill follows live progress instead of the last stored summary.
+  const loading = running && p?.phase === 'load' ? p : undefined;
+  const mapsState: PrepState = mapsComplete ? 'ready' : warmingMaps ? 'active' : mapsReady > 0 ? 'partial' : 'pending';
+  const imagesState: PrepState = loading
+    ? 'active'
+    : imagesComplete ? 'ready' : hasCachedBytes || manifestReady ? 'partial' : 'pending';
+  const bar = warmingMaps && mapsTotal > 0
+    ? { value: mapsReady, max: mapsTotal }
+    : loading ? { value: loading.processed, max: Math.max(1, loading.total) } : undefined;
+
+  const action = running
+    ? t('preloadStopBtn')
+    : allComplete
+      ? t('preloadPrepUpdateBtn')
+      : hasAnyProgress
+        ? t('preloadPrepResumeBtn')
+        : t('preloadPrepStartBtn');
+
+  const imagesLabel = loading && loading.total > 0
+    ? t('preloadImagesRowValue', { ready: loading.retained, total: loading.total })
+    : manifest !== undefined && manifestReady !== undefined
+      ? t('preloadImagesRowValue', { ready: manifestReady, total: manifest })
+      : hasCachedBytes
+        ? (locale === 'zh-CN' ? `已缓存 ${summary.count} 张（离线可用）` : t('preloadImagesRowCachedOnly', { count: summary.count }))
+        : t('preloadImagesRowEmpty');
+
+  const reopenLabel = reopenState === 'ready'
+    ? t('preloadReopenReady')
+    : reopenState === 'partial'
+      ? t('preloadReopenPartial')
+      : t('preloadReopenPending');
+
+  const status = current?.message ?? (
+    p?.phase === 'maps'
+      ? (mapsTotal > 0
+        ? t('preloadWarmingMaps', { ready: mapsReady, total: mapsTotal })
+        : t('preloadWarmingMapsPreparing'))
+      : p?.phase === 'collect'
+        ? t('preloadCollecting', { total: p.total })
+        : p?.phase === 'load'
+          ? t('preloadLoading', { processed: p.processed, total: p.total, retained: p.retained })
+          : p?.phase === 'done'
+            ? doneText(p, t)
+            : allComplete
+              ? t('preloadAllReadyHint')
+              : hasAnyProgress
+                ? t('preloadResumeHint')
+                : t('preloadDefaultHint')
+  );
+
+  return (
+    <section className="field-image-preload" aria-label={t('preloadSectionAria')}>
+      <div className="field-offline-prep" data-ready={(allComplete && !running) || undefined}>
+        <ul className="field-offline-checklist" role="list">
+          <PrepRow
+            state={mapsState}
+            icon={<MapIcon size={16} />}
+            label={t('preloadMapsRowLabel')}
+            value={t('preloadMapsRowValue', { ready: mapsReady, total: mapsTotal })}
+          />
+          <PrepRow
+            state={imagesState}
+            icon={<Images size={16} />}
+            label={t('preloadImagesRowLabel')}
+            value={imagesLabel}
+            size={summary && summary.bytes > 0 ? formatCacheSize(summary.bytes) : undefined}
+          />
+          <PrepRow
+            state={reopenState}
+            icon={reopenState === 'ready' ? <ShieldCheck size={16} /> : <Shield size={16} />}
+            label={t('preloadReopenRowLabel')}
+            value={reopenLabel}
+          />
+        </ul>
+        {/* Keyed by phase so the fill restarts instead of sliding backwards between maps and images. */}
+        {bar && (
+          <progress key={p?.phase} className="field-offline-prep__progress" aria-label={t('preloadProgressAria')} {...bar} />
+        )}
+      </div>
+
+      <button
+        type="button"
+        className={`${running || allComplete ? 'secondary' : 'primary'} field-offline-prep__cta`}
+        onClick={running ? stop : start}
+      >
+        <ActionIcon size={17} aria-hidden="true" /><span>{action}</span>
+      </button>
+      <small role="status" className="field-offline-prep__status" data-tone={incomplete ? 'warning' : undefined}>{status}</small>
+    </section>
+  );
 }

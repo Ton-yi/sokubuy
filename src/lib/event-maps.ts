@@ -14,6 +14,7 @@ import { orderFieldEventMaps } from './field-event-menu.ts';
 import type { TemplateImage } from './map-template-package.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import { DictionaryMismatch, loadBoothDictionaries } from './map-booth-dictionary-cache.ts';
+import { isAccessLostError, isSessionAccountChangedError } from './field-sync-watermarks.ts';
 
 export type EventMapRow = {
   id: string;
@@ -372,6 +373,7 @@ export async function loadEventFieldMapBackground(
     return image;
   } catch (error) {
     signal.throwIfAborted();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) throw error;
     const currentVersion = await withFieldRequestDeadline(
       signal,
       active => loadEventMapVersionId(client, { teamId, eventId, mapId }, active),
@@ -581,6 +583,7 @@ export interface EventMapGeometryCacheStore {
   put(id: string, mapScope: string, entry: EventMapGeometryCacheEntry): Promise<void>;
   deleteByMapScope(mapScope: string): Promise<void>;
   deleteByMapScopeExcept(mapScope: string, keepId: string): Promise<void>;
+  deleteByEventScope?(userId: string, teamId: string, eventId: string): Promise<void>;
   deleteOtherUsers(keepUserId: string): Promise<void>;
   clearAll(): Promise<void>;
   getSkeleton?(id: string): Promise<EventMapGeometrySkeletonCacheEntry | undefined>;
@@ -665,6 +668,18 @@ const defaultEventMapGeometryCacheStore: EventMapGeometryCacheStore = {
       if (stale.length) await target.table.bulkDelete(stale);
     } catch { /* Storage may be unavailable. */ }
   },
+  async deleteByEventScope(userId, teamId, eventId) {
+    const target = getGeometryCacheTables();
+    if (!target) return;
+    try {
+      const stale = await target.table
+        .where('userId')
+        .equals(userId)
+        .filter(row => row.teamId === teamId && row.eventId === eventId)
+        .primaryKeys();
+      if (stale.length) await target.table.bulkDelete(stale);
+    } catch { /* Storage may be unavailable. */ }
+  },
   async deleteOtherUsers(keepUserId) {
     const target = getGeometryCacheTables();
     if (!target) return;
@@ -729,6 +744,11 @@ export function createMemoryEventMapGeometryCacheStore(): EventMapGeometryCacheS
     async deleteByMapScopeExcept(mapScope, keepId) {
       for (const [key, row] of rows) {
         if (row.mapScope === mapScope && key !== keepId) rows.delete(key);
+      }
+    },
+    async deleteByEventScope(userId, teamId, eventId) {
+      for (const [key, row] of rows) {
+        if (row.userId === userId && row.teamId === teamId && row.eventId === eventId) rows.delete(key);
       }
     },
     async deleteOtherUsers(keepUserId) {
@@ -824,6 +844,16 @@ export async function deleteEventMapGeometryCache(
 ): Promise<void> {
   if (!validGeometryScope(scope)) return;
   await store.deleteByMapScope(geometryMapScopeKey(scope));
+}
+
+export async function deleteEventMapGeometryCacheForEvent(
+  scope: { userId: string; teamId: string; eventId: string },
+  store: EventMapGeometryCacheStore = defaultEventMapGeometryCacheStore,
+): Promise<void> {
+  if (!nonEmptyKeyPart(scope.userId) || !nonEmptyKeyPart(scope.teamId) || !nonEmptyKeyPart(scope.eventId)) return;
+  if (typeof store.deleteByEventScope === 'function') {
+    await store.deleteByEventScope(scope.userId, scope.teamId, scope.eventId);
+  }
 }
 
 export async function readEventMapGeometryCache(
@@ -993,6 +1023,45 @@ export async function writeEventMapGeometryCache(
     extractEventMapGeometrySkeleton(payload),
     store,
   );
+}
+
+export async function peekEventMapGeometryCache(
+  scope: EventMapGeometryScopeKey,
+  store: EventMapGeometryCacheStore = defaultEventMapGeometryCacheStore,
+): Promise<{ templateVersionId: string; payload: CachedEventMapGeometryPayload } | undefined> {
+  return peekEventMapGeometryCacheForMap(scope, store);
+}
+
+export async function countCachedEventMapGeometries(
+  scope: { userId: string; teamId: string; eventId: string },
+  maps: readonly { id: string; template_version_id?: string }[],
+  store: EventMapGeometryCacheStore = defaultEventMapGeometryCacheStore,
+): Promise<{ ready: number; total: number; missingMapIds: string[] }> {
+  const unique = new Map<string, { id: string; template_version_id?: string }>();
+  for (const map of maps) {
+    if (nonEmptyKeyPart(map.id) && !unique.has(map.id)) unique.set(map.id, map);
+  }
+  const list = [...unique.values()];
+  if (!list.length || !nonEmptyKeyPart(scope.userId) || !nonEmptyKeyPart(scope.teamId) || !nonEmptyKeyPart(scope.eventId)) {
+    return { ready: 0, total: list.length, missingMapIds: list.map(m => m.id) };
+  }
+  await store.deleteOtherUsers(scope.userId);
+  let ready = 0;
+  const missingMapIds: string[] = [];
+  for (const map of list) {
+    const scopeKey: EventMapGeometryScopeKey = {
+      userId: scope.userId,
+      teamId: scope.teamId,
+      eventId: scope.eventId,
+      mapId: map.id,
+    };
+    const hit = nonEmptyKeyPart(map.template_version_id)
+      ? await readEventMapGeometryCache({ ...scopeKey, templateVersionId: map.template_version_id }, store)
+      : (await peekEventMapGeometryCacheForMap(scopeKey, store))?.payload;
+    if (hit) ready++;
+    else missingMapIds.push(map.id);
+  }
+  return { ready, total: list.length, missingMapIds };
 }
 
 async function peekEventMapGeometryCacheForMap(
@@ -1172,15 +1241,38 @@ export async function loadEventFieldMap(
     } else {
       const existing = await peekEventMapGeometryCacheForMap(scopeKey, cacheStore);
       if (existing) {
-        const remoteVersionId = await loadEventMapVersionId(client, location, signal);
-        signal.throwIfAborted();
-        if (!remoteVersionId) {
-          await deleteEventMapGeometryCache(scopeKey, cacheStore);
-          throw new FieldMapUnavailableError();
-        }
-        if (remoteVersionId === existing.templateVersionId) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
           const hydrated = await hydrateCachedFieldMap(client, location, existing.payload, signal, downloadBackground, userId);
-          if (hydrated) return hydrated;
+          if (hydrated) return { ...hydrated, fromCache: true as const };
+        }
+        try {
+          const remoteVersionId = await withFieldRequestDeadline(
+            signal,
+            active => loadEventMapVersionId(client, location, active),
+            10_000,
+          );
+          signal.throwIfAborted();
+          if (!remoteVersionId) {
+            await deleteEventMapGeometryCache(scopeKey, cacheStore);
+            throw new FieldMapUnavailableError();
+          }
+          if (remoteVersionId === existing.templateVersionId) {
+            const hydrated = await hydrateCachedFieldMap(client, location, existing.payload, signal, downloadBackground, userId);
+            if (hydrated) return hydrated;
+          }
+        } catch (cause) {
+          signal.throwIfAborted();
+          if (cause instanceof FieldMapUnavailableError || isAccessLostError(cause)) {
+            await deleteEventMapGeometryCacheForEvent(
+              { userId, teamId: location.teamId, eventId: location.eventId },
+              cacheStore,
+            );
+            throw cause;
+          }
+          if (isSessionAccountChangedError(cause)) throw cause;
+          // Transient offline/timeout while verifying version: hydrate cached geometry instead of white-screening.
+          const hydrated = await hydrateCachedFieldMap(client, location, existing.payload, signal, downloadBackground, userId);
+          if (hydrated) return { ...hydrated, fromCache: true as const };
         }
       }
     }
