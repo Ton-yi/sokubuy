@@ -48,11 +48,8 @@
 
 /* ---------- Fields ---------- */
 .team-editor-split { display: grid; gap: 18px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 760px) { .team-editor-split { grid-template-columns: minmax(0, 1.35fr) minmax(220px, 1fr); align-items: start; } }
+@media (min-width: 680px) { .team-editor-split { grid-template-columns: minmax(270px, 0.6fr) minmax(0, 1fr); gap: 22px; align-items: start; } }
 .team-editor-fields { display: grid; gap: 14px; min-width: 0; }
-.team-editor-preview { position: sticky; top: 0; display: grid; gap: 8px; min-width: 0; }
-.team-card--preview { pointer-events: none; }
-.team-card--preview:hover { transform: none; }
 .team-field { display: grid; gap: 6px; min-width: 0; margin: 0; }
 .team-field > label, .team-field-label, .team-fieldset > legend {
   display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 0; color: var(--ui-ink-secondary); font-size: 12.5px; font-weight: 650;
@@ -92,7 +89,6 @@ textarea.team-input { resize: vertical; line-height: 1.55; }
 .team-motif-option[aria-pressed='true'] { border-color: var(--ui-accent); color: var(--ui-accent-soft-fg); box-shadow: 0 0 0 2px var(--ui-accent-ring); }
 :where(.team-palette-swatch, .team-motif-option, .team-icon-btn, .team-text-btn):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 :where(.team-palette-swatch, .team-motif-option, .team-icon-btn, .team-text-btn):disabled { opacity: 0.45; cursor: not-allowed; }
-.team-icon-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .team-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 .team-upload-label, .team-text-btn {
@@ -109,6 +105,82 @@ textarea.team-input { resize: vertical; line-height: 1.55; }
 }
 .team-icon-btn:hover { background: var(--ui-surface-high); color: var(--ui-ink); }
 .team-icon-btn[data-tone='danger']:hover { background: var(--ui-danger-bg); color: var(--ui-danger-fg); }
+
+/* ---------- Brand hero card (basic tab): banner, overlapping avatar, short URL, palette ---------- */
+.team-hero.team-brand-hero { --hero-ring: oklch(0.6 0.11 var(--team-h)); grid-template-columns: minmax(0, 1fr); align-content: start; }
+[data-ui-resolved-mode='dark'] .team-hero.team-brand-hero { --hero-ring: oklch(0.7 0.11 var(--team-h)); }
+/* Sticky only while the whole card fits the 660px dialog; on shorter screens it scrolls with the form. */
+@media (min-width: 680px) and (min-height: 700px) { .team-hero.team-brand-hero { position: sticky; top: 0; } }
+
+.team-brand-hero .team-brand-hero-banner {
+  position: relative; display: block; width: 100%; min-width: 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; text-align: inherit;
+}
+.team-brand-hero .team-brand-hero-banner > * { pointer-events: none; }
+.team-brand-hero button.team-brand-hero-banner { cursor: pointer; outline: 2px solid transparent; outline-offset: -3px; }
+/* The card clips outer outlines, so focus and file-drag feedback is drawn inside the banner. */
+.team-brand-hero button.team-brand-hero-banner::after {
+  content: ''; position: absolute; inset: 0; z-index: 1; opacity: 0; pointer-events: none;
+  box-shadow: inset 0 0 0 3px var(--ui-accent), inset 0 0 0 5px var(--ui-card-bg); transition: opacity var(--ui-dur-fast) ease;
+}
+.team-brand-hero button.team-brand-hero-banner:is(:focus-visible, [data-dragging])::after { opacity: 1; }
+.team-brand-hero button.team-brand-hero-banner[data-dragging]::after { background: color-mix(in oklch, var(--ui-accent) 24%, transparent); }
+.team-brand-hero button.team-brand-hero-banner[aria-disabled='true'] { cursor: not-allowed; }
+.team-brand-hero-cue {
+  position: absolute; top: 10px; right: 10px; z-index: 2; display: inline-flex; align-items: center; gap: 4px; max-width: calc(100% - 20px);
+  padding: 3px 9px; overflow: hidden; border-radius: 999px; background: oklch(0.2 0.01 250 / 0.66); color: oklch(0.98 0 0);
+  font-size: 11px; font-weight: 650; line-height: 1.5; white-space: nowrap; text-overflow: ellipsis; transition: background-color var(--ui-dur-fast) ease;
+}
+.team-brand-hero-banner:is(:hover, :focus-visible, [data-dragging]):not([aria-disabled='true']) .team-brand-hero-cue { background: oklch(0.2 0.01 250 / 0.88); }
+.team-brand-hero-banner[aria-disabled='true']:not([aria-busy]) .team-brand-hero-cue { opacity: 0.6; }
+/* Palette changes recolor the vector art in place instead of swapping it. */
+.team-brand-hero .team-art-canvas :is(rect, polygon, circle, path, text) { transition: fill var(--ui-dur-slow) ease, stroke var(--ui-dur-slow) ease; }
+.team-brand-hero .team-avatar { transition: background-color var(--ui-dur-slow) ease; }
+
+.team-brand-hero-body { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; min-width: 0; padding: 46px 16px 16px; }
+/* 94px tile (84px avatar) crossing the banner edge; shares hover, focus and badge styles with .team-basic-avatar-hit. */
+.team-brand-hero .team-basic-avatar-hit.team-brand-hero-avatar {
+  position: absolute; top: -56px; left: 14px; z-index: 2; padding: 4px; border-radius: 28px; background: var(--ui-card-bg);
+  box-shadow: 0 0 0 2px var(--hero-ring), 0 10px 20px -10px var(--ui-shadow-color-deep);
+}
+.team-brand-hero .team-basic-avatar-hit.team-brand-hero-avatar[data-dragging] { background: var(--ui-accent-soft); box-shadow: 0 0 0 4px var(--ui-accent); }
+/* Fade only the picture when locked: a translucent tile would let the banner show through. */
+.team-brand-hero .team-basic-avatar-hit.team-brand-hero-avatar[aria-disabled='true'] { opacity: 1; }
+.team-brand-hero .team-brand-hero-avatar[aria-disabled='true'] > * { opacity: 0.55; }
+.team-brand-hero .team-brand-hero-avatar .team-basic-avatar-badge { right: -5px; bottom: -5px; width: 28px; height: 28px; }
+
+.team-brand-hero-id { display: grid; gap: 2px; min-width: 0; }
+.team-brand-hero .team-hero-title {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 21px; font-weight: 780; letter-spacing: -0.02em;
+}
+.team-brand-hero .team-card-summary { line-height: 1.55; }
+
+.team-brand-hero-link { display: grid; gap: 5px; min-width: 0; }
+.team-brand-hero-link-url {
+  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; margin: 0; padding: 6px 14px; border-radius: 20px;
+  border: 1px dashed var(--ui-border-strong); background: var(--ui-surface-high); color: var(--ui-ink-muted);
+  font-family: var(--ui-font-mono); font-size: 12px; line-height: 1.6;
+}
+.team-brand-hero-link-url > span { min-width: 0; overflow-wrap: anywhere; }
+.team-brand-hero-link-url b { font-weight: 700; }
+.team-brand-hero-link[data-state='invalid'] .team-brand-hero-link-url { border-color: var(--ui-danger-fg); }
+.team-brand-hero-link[data-state='invalid'] .team-brand-hero-link-url b { color: var(--ui-danger-fg); }
+/* The live bar keeps its group name for screen readers; the URL itself needs no visible label here. */
+.team-brand-hero .esu-slug-label { display: none; }
+.team-brand-hero .esu-slug-bar {
+  flex-wrap: nowrap; min-height: 48px; padding: 5px 5px 5px 15px; border-radius: 24px;
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--esu-spark) 45%, transparent); animation: team-hero-link-lit var(--ui-dur-slow) var(--ui-ease-spring);
+}
+.team-brand-hero .esu-slug-url { flex: 1 1 0; font-size: 12px; }
+/* The slug drops to its own line as a unit instead of splitting at a hyphen. */
+.team-brand-hero .esu-slug-url > b { display: inline-block; max-width: 100%; line-height: 1.5; }
+@keyframes team-hero-link-lit { from { box-shadow: 0 0 0 0 transparent; transform: scale(0.98); } }
+
+.team-brand-hero .team-swatches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.team-brand-hero .team-palette-swatch {
+  display: grid; justify-items: center; align-content: center; gap: 4px; min-width: 0; height: auto; min-height: 56px; padding: 6px 3px;
+  border-radius: var(--ui-r-md); font-size: 11.5px; line-height: 1.2; text-align: center; overflow-wrap: anywhere;
+}
+.team-brand-hero .team-swatch-dot { width: 26px; height: 26px; border-radius: 9px; }
 
 /* ---------- Gallery editor (centered 3×3) ---------- */
 .team-gallery-editor { display: grid; gap: 10px; min-width: 0; }
@@ -211,4 +283,7 @@ textarea.team-input { resize: vertical; line-height: 1.55; }
 @media (prefers-reduced-motion: reduce) {
   .team-gallery-progress > span { transition: none; }
   .team-banner-tab .team-banner-hit, .team-banner-tab .team-banner-hit-cue, .team-gallery-editor .team-gallery-edit-grid { transition: none; }
+  .team-brand-hero .team-art-canvas :is(rect, polygon, circle, path, text), .team-brand-hero .team-avatar, .team-brand-hero-cue,
+  .team-brand-hero button.team-brand-hero-banner::after { transition: none; }
+  .team-brand-hero .esu-slug-bar { animation: none; }
 }

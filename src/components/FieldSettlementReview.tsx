@@ -8,8 +8,14 @@ import { COMPARISON_ALL, DEFAULT_COMPARISON_FILTERS, comparisonDiffLabels, compa
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { useFieldImageSource, type FieldImageGalleryEntry } from '../lib/field-image-gallery.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
+import { taskBoothPhoto, taskCatalogImages } from '../lib/field-task-images.ts';
+import {
+  buildMobileClientBagCards, evaluateBagCheckState, mobileBagCheckStorageKey, readMobileBagChecks, toggleClientBagCheck, writeMobileBagChecks,
+  type MobileBagLineInput, type MobileClientBagCard,
+} from '../lib/mobile-reconciliation-bag.ts';
 import FieldImageViewer from './FieldImageViewer.tsx';
 import FieldCachedImage from './FieldCachedImage.tsx';
+import MobileClientBagView, { FieldRecThumb, mobileBagCopy } from './live-field/MobileClientBagView.tsx';
 import { matchBoothReceiptProduct } from '../lib/field-booth-purchase.ts';
 import { fieldBoothProductGroups, fieldBoothTodoKey, suggestedPurchasePrice } from '../lib/field-booth-todos.ts';
 import {
@@ -33,7 +39,7 @@ import {
   loadReconciliation, ReconciliationError, saveReconciliation,
   type LedgerMetric, type ReconciliationCommand, type ReconciliationLine, type ReconciliationReport,
 } from '../lib/field-reconciliation.ts';
-import { useTasksMessages, tasksGroupModeLabel } from '../i18n/tasks.ts';
+import { useTasksMessages } from '../i18n/tasks.ts';
 import type { SupportedLocale } from '../i18n/index.ts';
 import './booth-info-url-popover.css';
 import './field-settlement.css';
@@ -726,7 +732,17 @@ type RecItem = {
   focused: boolean;
   /** Shown only because the chat-focused booth is pinned; it is outside the active filters. */
   outOfScope: boolean;
+  thumbnail: RecThumbnail | null;
 };
+
+type RecThumbnail = { path?: string; url?: string };
+
+function recThumbnail(row: CloudDemandTask): RecThumbnail | null {
+  const image = taskCatalogImages(row)[0] ?? taskBoothPhoto(row);
+  const path = image?.path?.trim() || undefined;
+  const url = image?.url?.trim() || undefined;
+  return path || url ? { path, url } : null;
+}
 
 const isMemberPendingAllocation = (state: FieldTaskState | undefined) =>
   Boolean(state?.boothPurchase?.pendingAllocation && (state.boothPurchase.memberPendingAllocation ?? !state.purchase));
@@ -799,10 +815,10 @@ function RecQuantity({ item }: { item: RecItem }) {
   </span>;
 }
 
-function RecRow({ item, mode, focusRef, confirming, blocked, error, onOpen, onConfirm, onDismissError }: {
+function RecRow({ item, thumbScope, confirming, blocked, error, onOpen, onConfirm, onDismissError }: {
   item: RecItem;
-  mode: ReconciliationGroupBy;
-  focusRef?: Ref<HTMLDivElement>;
+  /** Set when any row of the card has an image, so rows without one keep the same indent. */
+  thumbScope?: FieldTaskLocationScope;
   confirming: boolean;
   blocked: boolean;
   error?: string;
@@ -814,14 +830,14 @@ function RecRow({ item, mode, focusRef, confirming, blocked, error, onOpen, onCo
   const customer = item.unallocated ? t('commonUnallocated') : item.customerName?.trim() || t('commonUnspecifiedCustomer');
   const action = item.line?.proposal ? t('recMobConfirmCorrection') : t('recMobConfirmRecord');
   const itemLabel = item.itemName.trim() || t('commonPureBoothTask');
-  return <div className="field-rec-row" role="listitem" ref={focusRef} tabIndex={focusRef ? -1 : undefined}
+  return <div className="field-rec-row" role="listitem"
     data-chat-focused={item.focused || undefined} data-out-of-scope={item.outOfScope || undefined} data-tone={item.status.tone}>
+    {thumbScope && <FieldRecThumb scope={thumbScope} path={item.thumbnail?.path} url={item.thumbnail?.url} label={`${item.boothCode} · ${itemLabel}`} />}
     <button type="button" className="field-rec-row__main" onClick={event => onOpen(item.target, event.currentTarget)}
       aria-label={t('recMobLineAria', { booth: item.boothCode, item: itemLabel, customer, status: item.status.label })}>
       <span className="field-rec-row__line">
-        {mode === 'customer' && <span className="field-rec-chip field-rec-chip--booth ui-mono">{item.boothCode || '—'}</span>}
         <strong className="field-rec-row__name">{itemLabel}</strong>
-        {mode === 'booth' && <span className="field-rec-chip" data-tone={item.unallocated || !item.customerName?.trim() ? 'warn' : undefined}>{customer}</span>}
+        <span className="field-rec-chip" data-tone={item.unallocated || !item.customerName?.trim() ? 'warn' : undefined}>{customer}</span>
         <span className="field-rec-status" data-tone={item.status.tone}>{item.status.label}</span>
       </span>
       <span className="field-rec-row__line field-rec-row__line--figures">
@@ -830,8 +846,6 @@ function RecRow({ item, mode, focusRef, confirming, blocked, error, onOpen, onCo
         <RecDelta value={item.deltaMinor} />
       </span>
     </button>
-    {mode === 'customer' && item.boothInfoUrl && <BoothInfoLink url={item.boothInfoUrl} label={item.boothName ?? item.boothCode}
-      className="field-rec-row__link" />}
     {item.confirmable && item.line && <button type="button" className="field-rec-row__confirm" disabled={blocked || confirming}
       aria-busy={confirming || undefined} aria-label={t('recMobConfirmActionAria', { action, booth: item.boothCode, item: itemLabel })}
       onClick={event => {
@@ -916,6 +930,22 @@ function ScopedMobileReconciliationPanel({
   // A confirm we already applied locally must not be undone by a read that started before it.
   const revisionFloor = useRef(0n);
   const report = loadedReport?.key === reportKey ? loadedReport.report : undefined;
+  const mediaScope: FieldTaskLocationScope = { client, teamId, eventId, userId };
+
+  // Bag stamps live on this device, one record per person, event and day.
+  const bagCopy = mobileBagCopy(locale);
+  const bagKey = mobileBagCheckStorageKey({ userId, teamId, eventId, eventDay });
+  const [bagStore, setBagStore] = useState(() => ({ key: bagKey, checks: readMobileBagChecks(bagKey) }));
+  let bagChecks = bagStore.checks;
+  if (bagStore.key !== bagKey) {
+    bagChecks = readMobileBagChecks(bagKey);
+    setBagStore({ key: bagKey, checks: bagChecks });
+  }
+  const toggleBag = (card: MobileClientBagCard) => {
+    const checks = toggleClientBagCheck(bagChecks, card);
+    writeMobileBagChecks(bagKey, checks);
+    setBagStore({ key: bagKey, checks });
+  };
 
   useEffect(() => {
     setConfirming(null);
@@ -1014,6 +1044,7 @@ function ScopedMobileReconciliationPanel({
       confirmable: lineConfirmable(line, frozen, canWrite),
       focused: Boolean(comparisonFocusId && fieldBoothTodoKey(row) === comparisonFocusId),
       outOfScope: !comparisonStrictIds.has(row.taskId),
+      thumbnail: recThumbnail(row),
     };
     groupable.push(reconciliationGroupItemFromFieldItem({
       id: item.key, item, eventDay, venueName: row.venueName ?? '', hallName: row.hallName, boothCode: row.boothCode,
@@ -1048,6 +1079,7 @@ function ScopedMobileReconciliationPanel({
       confirmable: lineConfirmable(line, frozen, canWrite),
       focused: false,
       outOfScope: false,
+      thumbnail: null,
     };
     groupable.push(reconciliationGroupItemFromFieldItem({
       id: item.key, item, eventDay, venueName: comparisonVenueForHall(unallocated.hallName), hallName: unallocated.hallName,
@@ -1057,7 +1089,29 @@ function ScopedMobileReconciliationPanel({
       pendingCorrection: !frozen && Boolean(line?.proposal), isUnallocated: true, comparisonKind: 'diff', frozen,
     }));
   }
-  const groups = groupReconciliationItems(groupable, groupBy);
+  const groups = groupBy === 'booth' ? groupReconciliationItems(groupable, 'booth') : [];
+
+  // Bags are built from the whole day: a filter hides rows, but it must never change a bag's signature and turn its stamp stale.
+  const bagLines = dayRows.map((row): MobileBagLineInput => {
+    const state = states.get(row.taskId);
+    const purchase = state?.purchase ?? null;
+    const thumbnail = recThumbnail(row);
+    return {
+      key: 'task:' + row.taskId, taskId: row.taskId, boothCode: row.boothCode, boothName: row.boothName ?? null,
+      boothInfoUrl: resolveBoothInfoUrl(row), hallName: row.hallName, itemName: row.itemName, unitLabel: row.unitLabel,
+      customerName: row.customerName, quantityRequested: row.quantityRequested, quantityActual: purchase?.quantity ?? null,
+      resultStatus: purchase?.resultStatus ?? null, actualMinor: purchase?.amountMinor ?? null,
+      pendingAllocation: !frozen && isMemberPendingAllocation(state), thumbnailUrl: thumbnail?.url, thumbnailPath: thumbnail?.path,
+    };
+  });
+  for (const item of comparisonUnallocatedAll) bagLines.push({
+    key: 'unallocated:' + item.id, unallocatedItemId: item.id, boothCode: item.boothCode, boothName: item.boothName ?? null,
+    hallName: item.hallName, itemName: item.itemName, unitLabel: item.unitLabel, customerName: null, quantityRequested: null,
+    quantityActual: item.quantity, resultStatus: item.quantity ? 'purchased' : 'unavailable', actualMinor: item.amountMinor, pendingAllocation: false,
+  });
+  const bagCards = buildMobileClientBagCards(bagLines, { unspecifiedLabel: t('commonUnspecifiedCustomer') });
+  const checkedBagCount = bagCards.filter(card => evaluateBagCheckState(card, bagChecks[card.customerKey]) === 'checked').length;
+  const totalBagCount = bagCards.length;
 
   // Hall choices come from the whole day so the control never disappears because of another filter.
   const hallKeys = normalizeComparisonKeys(comparisonFilters.hall);
@@ -1139,16 +1193,16 @@ function ScopedMobileReconciliationPanel({
     focusAssigned = true;
     return true;
   };
-  const renderRows = (group: ReconciliationGroup<RecItem>, rowFocus: boolean) => <div className="field-rec-card__rows" role="list">
-    {group.items.map(item => <RecRow key={item.key} item={item} mode={groupBy}
-      focusRef={rowFocus && claimFocus(item.focused) ? comparisonFocusTarget : undefined}
+  const renderRows = (group: ReconciliationGroup<RecItem>) => <div className="field-rec-card__rows" role="list">
+    {group.items.map(item => <RecRow key={item.key} item={item}
+      thumbScope={group.items.some(entry => entry.thumbnail) ? mediaScope : undefined}
       confirming={confirming === item.key} blocked={blocked}
       error={confirmError?.key === item.key ? confirmError.message : undefined}
       onOpen={(target, opener) => onOpenItem(target, opener)} onConfirm={line => void confirmLine(line, item.key)}
       onDismissError={() => setConfirmError(undefined)} />)}
   </div>;
 
-  return <div className="field-rec" data-group-by={groupBy}>
+  return <div className="field-rec field-rec--live" data-group-by={groupBy}>
     <div className="field-rec-head">
       <div className="field-rec-topbar">
         <div className="field-rec-topbar__summary" role="status" aria-live="polite">
@@ -1178,11 +1232,16 @@ function ScopedMobileReconciliationPanel({
         <span className="field-rec-alloc-strip__text">{t('recMobPendingAllocBanner', { count: pendingInfo.receiptCount })}</span>
         <span className="field-rec-alloc-strip__go">{t('recMobGoAllocate')}<ChevronRight size={16} aria-hidden="true" /></span>
       </button>}
-      <div className="field-rec-filter-bar" role="toolbar" aria-label={t('recMobGroupFilterAria')}>
-        <div className="field-rec-seg" role="group" aria-label={t('recGroupModeAria')}>
+      <div className="field-rec-modebar">
+        <div className="field-rec-mode" role="group" aria-label={t('recGroupModeAria')} data-value={groupBy}>
           {reconciliationGroupByOptions.map(([value]) => <button type="button" key={value} aria-pressed={groupBy === value}
-            data-active={groupBy === value || undefined} onClick={() => setGroupBy(value)}>{tasksGroupModeLabel(value, locale)}</button>)}
+            data-active={groupBy === value || undefined} onClick={() => setGroupBy(value)}>{bagCopy.mode[value]}</button>)}
         </div>
+        {totalBagCount > 0 && <span className="field-rec-progress" role="status" data-complete={checkedBagCount === totalBagCount || undefined}
+          aria-label={bagCopy.progressAria(checkedBagCount, totalBagCount)}>
+          <CircleCheck size={15} aria-hidden="true" />{bagCopy.progress} <b className="ui-mono">{checkedBagCount} / {totalBagCount}</b></span>}
+      </div>
+      <div className="field-rec-filter-bar" role="toolbar" aria-label={t('recMobGroupFilterAria')}>
         <FilterPopoverSelect multiple variant="chip" scene="expressive" icon="user" allLabel={t('tmFiltAllCustomers')}
           ariaLabelPrefix={t('tmFiltCustomerAria')} listboxLabel={t('tmFiltCustomerAria')} searchPlaceholder={t('tmFiltCustomerSearchPlaceholder')}
           options={localizedCustomerOptions} values={customerKeys}
@@ -1213,52 +1272,35 @@ function ScopedMobileReconciliationPanel({
         <p role="status">{t('fsrBoothNoReconcile', { code: comparisonFocus.code })}</p>
         <button type="button" className="text-button" onClick={onClearComparisonFocus}>{t('fsrCancelLocate')}</button>
       </div>}
-      {!groups.length && loaded && !comparisonFocus && <p className="field-empty" role="status">
+      {!groupable.length && loaded && !comparisonFocus && <p className="field-empty" role="status">
         {commentSearchLoading ? t('tmSearchingComments') : t('fsrNoMatchingRecords')}</p>}
+      {groupBy === 'customer' && <MobileClientBagView cards={bagCards} visibleKeys={new Set(groupable.map(entry => entry.item.key))}
+        checks={bagChecks} checkedCount={checkedBagCount} scope={mediaScope} shareDisabled={!loaded}
+        focusedKeys={new Set(groupable.flatMap(entry => entry.item.focused ? [entry.item.key] : []))} focusRef={comparisonFocusTarget}
+        onToggleCheck={toggleBag} onOpenItem={(target, opener) => onOpenItem(target, opener)} onOpenShare={target => onOpenShare(target)}
+        renderBoothLink={item => item.boothInfoUrl && <BoothInfoLink url={item.boothInfoUrl} label={item.boothName ?? item.boothCode}
+          className="field-rec-row__link" />} />}
       {groups.map(group => {
         const anomalyLabel = localizedGroupAnomaly(group, locale, t);
-        if (groupBy === 'booth') {
-          const focusedCard = claimFocus(group.items.some(item => item.focused));
-          const label = group.boothName ? `${group.title} · ${group.boothName}` : group.title;
-          return <div key={group.key} className="field-rec-card" data-group-by="booth" role="group" aria-label={label}
-            ref={focusedCard ? comparisonFocusTarget : undefined} tabIndex={focusedCard ? -1 : undefined}
-            data-chat-focused={group.items.some(item => item.focused) || undefined}>
-            <div className="field-rec-card__head">
-              <div className="field-rec-card__id">
-                <strong className="field-rec-card__code ui-mono">{group.title}</strong>
-                <BoothInfoLink url={group.boothInfoUrl} label={group.boothName ?? group.title} className="field-rec-card__link" />
-                {group.boothName && <span className="field-rec-card__name">{group.boothName}</span>}
-                {group.hallName && <span className="field-rec-card__hall">{group.hallName}</span>}
-              </div>
-              <div className="field-rec-card__sum">
-                <strong className="ui-mono">{ledgerMoney(group.actualMinor)}</strong>
-                {anomalyLabel && <span className="field-rec-badge" data-tone={anomalyTones[group.anomalies[0]]}>
-                  {anomalyLabel}</span>}
-              </div>
-            </div>
-            {renderRows(group, false)}
-          </div>;
-        }
-        const customerKey = group.customerKey ?? group.key;
-        const customerTitle = group.customerName ?? t('commonUnspecifiedCustomer');
-        return <div key={group.key} className="field-rec-card" data-group-by="customer" role="group" aria-label={customerTitle}>
+        const focusedCard = claimFocus(group.items.some(item => item.focused));
+        const label = group.boothName ? `${group.title} · ${group.boothName}` : group.title;
+        return <div key={group.key} className="field-rec-card" data-group-by="booth" role="group" aria-label={label}
+          ref={focusedCard ? comparisonFocusTarget : undefined} tabIndex={focusedCard ? -1 : undefined}
+          data-chat-focused={group.items.some(item => item.focused) || undefined}>
           <div className="field-rec-card__head">
             <div className="field-rec-card__id">
-              <strong className="field-rec-card__customer">{customerTitle}</strong>
-              <span className="field-rec-count ui-mono">{t('recCountItems', { items: group.itemCount })}</span>
-              {anomalyLabel && <span className="field-rec-badge" data-tone={anomalyTones[group.anomalies[0]]}>
-                {anomalyLabel}</span>}
+              <strong className="field-rec-card__code ui-mono">{group.title}</strong>
+              <BoothInfoLink url={group.boothInfoUrl} label={group.boothName ?? group.title} className="field-rec-card__link" />
+              {group.boothName && <span className="field-rec-card__name">{group.boothName}</span>}
+              {group.hallName && <span className="field-rec-card__hall">{group.hallName}</span>}
             </div>
             <div className="field-rec-card__sum">
               <strong className="ui-mono">{ledgerMoney(group.actualMinor)}</strong>
-              <RecDelta value={group.deltaMinor} />
-              <button type="button" className="field-rec-share" disabled={!loaded}
-                aria-label={t('fsrGenerateGroupLongImageAria', { title: customerTitle })}
-                onClick={() => onOpenShare({ customerKey, customerLabel: customerTitle })}>
-                <ImageDown size={15} aria-hidden="true" />{t('recMobLongImageShort')}</button>
+              {anomalyLabel && <span className="field-rec-badge" data-tone={anomalyTones[group.anomalies[0]]}>
+                {anomalyLabel}</span>}
             </div>
           </div>
-          {renderRows(group, true)}
+          {renderRows(group)}
         </div>;
       })}
     </div>

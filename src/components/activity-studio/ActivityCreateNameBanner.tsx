@@ -1,16 +1,23 @@
 import { useEffect } from 'react';
-import { Crop, ImagePlus, Trash2 } from 'lucide-react';
+import { Check, Crop, ImagePlus, Trash2 } from 'lucide-react';
 import type { DualAspectBannerCrop } from '../../lib/dual-aspect-crop.ts';
 import { useWorkspaceMessages } from '../../i18n/workspace.ts';
 import { Button } from '../../ui/index.ts';
 import { EventBannerArt, useEventBannerPicker } from '../EventBannerCropDialog.tsx';
 import { formatFileSize } from './ActivityCreateHelpers.tsx';
+import { pickCopy } from './ActivityCreateSlugField.tsx';
+
+const COVER_COPY = {
+  zh: { untitled: '填写活动名称后显示在这里', upload: '创建活动后自动上传' },
+  ja: { untitled: 'イベント名を入力すると、ここに表示されます', upload: 'イベント作成後に自動でアップロード' },
+  en: { untitled: 'The event name will appear here', upload: 'Uploads after the event is created' },
+};
 
 /**
  * Activity name input with the banner upload folded into it: an image button sits inside the
  * field, and the field itself accepts dropped or pasted images. Nothing extra renders until an
- * image has been cropped; then a compact 16:9 preview strip appears below. The preview object
- * URL is owned by the wizard so header, this strip and the review card share a single URL.
+ * image has been cropped; then a cover strip shows both crops next to the event name. The preview
+ * object URL is owned by the wizard so header, this strip and the review card share a single URL.
  */
 export function ActivityNameWithBanner({
   teamId, value, onChange, disabled, invalid, bannerFile, bannerCrop, previewUrl, onBannerFileChange, onBannerCropChange,
@@ -26,7 +33,8 @@ export function ActivityNameWithBanner({
   onBannerFileChange?: ((file: File | null) => void) | undefined;
   onBannerCropChange?: ((crop: DualAspectBannerCrop | null) => void) | undefined;
 }) {
-  const { t } = useWorkspaceMessages();
+  const { t, locale } = useWorkspaceMessages();
+  const copy = pickCopy(locale, COVER_COPY);
   const uploadEnabled = Boolean(onBannerFileChange);
   const picker = useEventBannerPicker({
     disabled: disabled || !uploadEnabled,
@@ -38,6 +46,8 @@ export function ActivityNameWithBanner({
   });
   const resetPicker = picker.reset;
   useEffect(() => { if (!bannerFile) resetPicker(); }, [bannerFile]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const art = { eventId: teamId || 'draft', name: value || t('bannerFallbackEventName'), url: previewUrl, crop: bannerCrop };
 
   return (
     <div className="activity-panel-field activity-create-name-field">
@@ -61,26 +71,30 @@ export function ActivityNameWithBanner({
       </div>
       {picker.error && <p className="activity-panel-alert" role="alert">{picker.error}</p>}
       {bannerFile && previewUrl && (
-        <div className="activity-banner-staged">
-          <EventBannerArt eventId={teamId || 'draft'} name={value || t('bannerFallbackEventName')} url={previewUrl} crop={bannerCrop}
-            size="thumb" className="activity-banner-staged-thumb" />
-          <span className="activity-banner-staged-text">
-            <strong>{t('actBannerReadyTitle')}</strong>
-            <small className="ui-num">
-              {t('actBannerReadyMeta', { aspect: bannerCrop ? '16:9 ＋ 9:16' : '16:9', size: formatFileSize(bannerFile.size) })}
-            </small>
-          </span>
-          <span className="activity-banner-staged-actions">
-            {picker.hasSource && (
-              <Button variant="ghost" size="sm" scene="crisp" disabled={disabled} onClick={picker.reopenCrop}>
-                <Crop size={13} aria-hidden="true" />{t('teamRecropBtn')}
+        <div className="esu-cover esu-enter">
+          <div className="esu-cover-art">
+            <EventBannerArt {...art} size="thumb" className="esu-cover-wide" />
+            {bannerCrop && <EventBannerArt {...art} size="thumb" ratio="portrait" className="esu-cover-tall" />}
+          </div>
+          <div className="esu-cover-body">
+            <span className="esu-cover-meta">
+              <span className="esu-cover-ratio ui-num">{bannerCrop ? '16:9 ＋ 9:16' : '16:9'}</span>
+              <span className="esu-cover-ready"><Check size={12} strokeWidth={3} aria-hidden="true" />{t('actBannerReadyTitle')}</span>
+            </span>
+            <strong className="esu-cover-title" data-empty={value.trim() ? undefined : ''}>{value.trim() || copy.untitled}</strong>
+            <small className="ui-num">{formatFileSize(bannerFile.size)} · {copy.upload}</small>
+            <span className="esu-cover-actions">
+              {picker.hasSource && (
+                <Button variant="secondary" size="sm" scene="crisp" disabled={disabled} onClick={picker.reopenCrop}>
+                  <Crop size={13} aria-hidden="true" />{t('teamRecropBtn')}
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" scene="crisp" disabled={disabled}
+                onClick={() => { onBannerFileChange?.(null); onBannerCropChange?.(null); picker.reset(); }}>
+                <Trash2 size={13} aria-hidden="true" />{t('commonRemove')}
               </Button>
-            )}
-            <Button variant="ghost" size="sm" scene="crisp" disabled={disabled}
-              onClick={() => { onBannerFileChange?.(null); onBannerCropChange?.(null); picker.reset(); }}>
-              <Trash2 size={13} aria-hidden="true" />{t('commonRemove')}
-            </Button>
-          </span>
+            </span>
+          </div>
         </div>
       )}
       {picker.elements}

@@ -15,35 +15,43 @@ export function useActivityCreateDraft() {
   const [newEventBannerFile, setNewEventBannerFile] = useState<File | null>(null);
   const [newEventBannerCrop, setNewEventBannerCrop] = useState<DualAspectBannerCrop | null>(null);
   const [eventName, setEventName] = useState('');
+  const [eventSlug, setEventSlug] = useState('');
   const [eventOfficialUrl, setEventOfficialUrl] = useState('');
   const [eventPassphrase, setEventPassphrase] = useState('');
+  const [eventDayPassphrases, setEventDayPassphrases] = useState<Record<string, string>>({});
   const [eventDates, setEventDates] = useState<string[]>(['']);
   const [eventHours, setEventHours] = useState<(DayHours | undefined)[]>([]);
   const [eventLocations, setEventLocations] = useState(emptyActivityLocations);
   const [eventMemberIds, setEventMemberIds] = useState<string[]>([]);
 
-  const hasCreateDraft = useMemo(() => hasActivityCreateDraft({
-    eventName,
-    officialUrl: eventOfficialUrl,
-    bannerFile: newEventBannerFile,
-    initialStatus: newEventInitialStatus,
-    dates: eventDates,
-    hours: eventHours,
-    locations: eventLocations,
-    priorityMode: newEventPriorityMode,
-    portalDefaults: newEventPortalDefaults,
-    passphrase: eventPassphrase,
-    memberIds: eventMemberIds,
-  }), [
-    eventName, eventOfficialUrl, newEventBannerFile, newEventInitialStatus, eventDates, eventHours,
-    eventLocations, newEventPriorityMode, newEventPortalDefaults, eventPassphrase, eventMemberIds,
+  const hasCreateDraft = useMemo(() => (
+    Boolean(eventSlug.trim())
+    || eventDates.some(day => Boolean(day && eventDayPassphrases[day]?.trim()))
+    || hasActivityCreateDraft({
+      eventName,
+      officialUrl: eventOfficialUrl,
+      bannerFile: newEventBannerFile,
+      initialStatus: newEventInitialStatus,
+      dates: eventDates,
+      hours: eventHours,
+      locations: eventLocations,
+      priorityMode: newEventPriorityMode,
+      portalDefaults: newEventPortalDefaults,
+      passphrase: eventPassphrase,
+      memberIds: eventMemberIds,
+    })
+  ), [
+    eventName, eventSlug, eventOfficialUrl, newEventBannerFile, newEventInitialStatus, eventDates, eventHours,
+    eventLocations, newEventPriorityMode, newEventPortalDefaults, eventPassphrase, eventDayPassphrases, eventMemberIds,
   ]);
 
   /** Restores every draft field except the selected members (callers clear those explicitly where needed). */
   const clearDraftFields = useCallback(() => {
     setEventName('');
+    setEventSlug('');
     setEventOfficialUrl('');
     setEventPassphrase('');
+    setEventDayPassphrases({});
     setNewEventInitialStatus('draft');
     setNewEventPriorityMode('three_tier');
     setNewEventPortalDefaults(defaultActivityInitialPortalDefaults());
@@ -58,8 +66,8 @@ export function useActivityCreateDraft() {
     newEventInitialStatus, setNewEventInitialStatus, newEventPriorityMode, setNewEventPriorityMode,
     newEventPortalDefaults, setNewEventPortalDefaults, newEventBannerFile, setNewEventBannerFile,
     newEventBannerCrop, setNewEventBannerCrop,
-    eventName, setEventName, eventOfficialUrl, setEventOfficialUrl,
-    eventPassphrase, setEventPassphrase, eventDates, setEventDates,
+    eventName, setEventName, eventSlug, setEventSlug, eventOfficialUrl, setEventOfficialUrl,
+    eventPassphrase, setEventPassphrase, eventDayPassphrases, setEventDayPassphrases, eventDates, setEventDates,
     eventHours, setEventHours, eventLocations, setEventLocations, eventMemberIds, setEventMemberIds,
     hasCreateDraft, clearDraftFields,
   };

@@ -1,32 +1,38 @@
-import { useId, useMemo } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import {
-  ArrowRight, CalendarClock, Check, Info, KeyRound, Lock, Pencil, Plus, Trash2, Users, X,
-} from 'lucide-react';
+import { CalendarClock, Check, Info, KeyRound, Lock, Pencil, Search, Users, X } from 'lucide-react';
 import type { EventPriorityMode } from '../../domain/priority.ts';
 import type { ActivityInitialPortalDefaults } from '../../lib/activity-lifecycle.ts';
 import {
   MAX_INITIAL_EVENT_MEMBERS, type ActivityCreateStepId, type ActivityLocationsSummary, type ActivityScheduleSummary,
 } from '../../lib/activity-create-wizard.ts';
 import type { ActivityLocationsInput } from '../../lib/activity-locations.ts';
-import { draftDayHours, isDayHours, maxEventDays, validEventDates, type DayHours } from '../../lib/event-calendar.ts';
+import { validEventDates, type DayHours } from '../../lib/event-calendar.ts';
 import type { EventAttempt, InitialEventStatus } from '../../lib/event-attempt.ts';
 import type { DualAspectBannerCrop } from '../../lib/dual-aspect-crop.ts';
 import type { MapCatalog } from '../../lib/map-management.ts';
 import type { TeamMember } from '../../lib/team-members.ts';
 import { initialEventRole } from '../../lib/workspace-selection.ts';
 import {
-  useWorkspaceMessages, workspaceActivityStatusDesc, workspaceEventRoleLabel,
-  workspaceFormatTokyoDateTime, workspacePriorityModeDesc,
+  workspaceActivityStatusDesc, workspaceEventRoleLabel, workspaceFormatTokyoDateTime, workspacePriorityModeDesc,
 } from '../../i18n/workspace.ts';
 import { Button, SegmentedControl, SegmentedControlItem, TabsContent } from '../../ui/index.ts';
 import ActivityLocationFields from '../ActivityLocationFields.tsx';
-import { ActivityCreationPassphraseField } from '../AccessPassphrases.tsx';
-import { ActivitySwitch } from './ActivityMgmtTypes.tsx';
+import { ActivityCreateDayPassphraseStrip } from './ActivityCreateDayPassphraseStrip.tsx';
 import { STATUS_OPTION_SPECS, StepIntro, StepIssues, type EditableStep } from './ActivityCreateHelpers.tsx';
 import { ActivityNameWithBanner } from './ActivityCreateNameBanner.tsx';
 import { PortalDefaultsEditor } from './ActivityCreatePortalEditor.tsx';
+import { ActivityCreateScheduleEditor } from './ActivityCreateSchedulePresets.tsx';
+import { ActivityCreateSlugField, WizardPassphraseField, pickCopy, useWizardMessages } from './ActivityCreateSlugField.tsx';
 import { PriorityModeLivePreview, RunnerSelectorPreview } from './EventStudioPreviewWidgets.tsx';
+
+const MEMBER_FILTER_MIN = 6;
+const MEMBER_FILTER_COPY = {
+  zh: { label: '按名称筛选成员', empty: '没有符合条件的成员。', selectShown: '勾选筛选结果' },
+  ja: { label: '名前でメンバーを絞り込む', empty: '該当するメンバーはいません。', selectShown: '表示中を選択' },
+  en: { label: 'Filter members by name', empty: 'No members match.', selectShown: 'Select shown' },
+};
+const searchKey = (value: string) => value.normalize('NFKC').trim().toLowerCase();
 
 export type ActivityCreateFormStepsProps = {
   client: SupabaseClient;
@@ -42,6 +48,9 @@ export type ActivityCreateFormStepsProps = {
   officialUrl: string;
   officialUrlInvalid: boolean;
   onOfficialUrlChange?: (value: string) => void;
+  teamSlug: string | null;
+  eventSlug: string;
+  onEventSlugChange?: (value: string) => void;
   bannerFile: File | null;
   bannerCrop: DualAspectBannerCrop | null;
   bannerPreviewUrl: string | null;
@@ -56,6 +65,7 @@ export type ActivityCreateFormStepsProps = {
   timesEnabled: boolean;
   onToggleTimes: (next: boolean) => void;
   onAddDay: () => void;
+  onExtendDays: (count: number) => void;
   onRemoveDay: (index: number) => void;
   onUpdateDate: (index: number, value: string) => void;
   onUpdateDayHours: (index: number, patch: Partial<DayHours>) => void;
@@ -73,6 +83,8 @@ export type ActivityCreateFormStepsProps = {
   passphrase: string;
   onPassphraseChange: (value: string) => void;
   passphraseClearedNotice: boolean;
+  dayPassphrases: Record<string, string>;
+  onDayPassphrasesChange?: (next: Record<string, string>) => void;
   members: readonly TeamMember[];
   rosterLoaded: boolean;
   rosterError?: string;
@@ -88,27 +100,31 @@ export type ActivityCreateFormStepsProps = {
 };
 
 export function ActivityCreateFormSteps(props: ActivityCreateFormStepsProps) {
-  const { t, locale } = useWorkspaceMessages();
-  const timesNoteId = useId();
+  const { t, locale } = useWizardMessages();
   const priorityLabelId = useId();
+  const [memberQuery, setMemberQuery] = useState('');
   const {
     client, userId, teamId, busy, creating, editLocked, pendingEvent, resetSignal,
     eventName, onEventNameChange, officialUrl, officialUrlInvalid, onOfficialUrlChange,
+    teamSlug, eventSlug, onEventSlugChange,
     bannerFile, bannerCrop, bannerPreviewUrl, onBannerFileChange, onBannerCropChange,
     initialStatus, onInitialStatusChange, statusMatchesPlan, effectiveStatusText,
-    dates, hours, timesEnabled, onToggleTimes, onAddDay, onRemoveDay, onUpdateDate, onUpdateDayHours,
+    dates, hours, timesEnabled, onToggleTimes, onAddDay, onExtendDays, onRemoveDay, onUpdateDate, onUpdateDayHours,
     scheduleSummary, locations, onLocationsChange, onCatalogLoaded, locationsSummary,
     priorityMode, onPriorityModeChange, portalDefaults, onPortalDefaultsChange, onPortalExpiryInvalidChange,
-    configurePassphrase, passphrase, onPassphraseChange, passphraseClearedNotice,
+    configurePassphrase, passphrase, onPassphraseChange, passphraseClearedNotice, dayPassphrases, onDayPassphrasesChange,
     members, rosterLoaded, rosterError, onReloadRoster, memberIds, onMemberIdsChange,
     lockedMemberIds, selectedMemberNames, showIssues, localizedStepIssues, memberStepMessages, onGoToStep,
   } = props;
 
-  const selectableCap = Math.min(members.length, MAX_INITIAL_EVENT_MEMBERS);
-  const allMembersChecked = members.length > 0 && (
-    members.length <= MAX_INITIAL_EVENT_MEMBERS
-      ? members.every(member => memberIds.includes(member.userId))
-      : memberIds.length >= MAX_INITIAL_EVENT_MEMBERS
+  const filterCopy = pickCopy(locale, MEMBER_FILTER_COPY);
+  const memberNeedle = members.length >= MEMBER_FILTER_MIN ? searchKey(memberQuery) : '';
+  const shownMembers = memberNeedle ? members.filter(member => searchKey(member.displayName).includes(memberNeedle)) : members;
+  const allShownChecked = memberIds.length >= MAX_INITIAL_EVENT_MEMBERS
+    || shownMembers.every(member => memberIds.includes(member.userId));
+  // With a filter on, only the visible matches are added; hidden selections stay as they are.
+  const selectShown = () => onMemberIdsChange(
+    [...new Set([...(memberNeedle ? memberIds : []), ...shownMembers.map(member => member.userId)])].slice(0, MAX_INITIAL_EVENT_MEMBERS),
   );
   const toggleMember = (id: string, checked: boolean) => {
     if (checked) {
@@ -131,6 +147,10 @@ export function ActivityCreateFormSteps(props: ActivityCreateFormStepsProps) {
     }).filter(day => Boolean(day.date))
   ), [dates, locationsSummary, t]);
 
+  const eventPassphraseField = configurePassphrase
+    ? <WizardPassphraseField value={passphrase} pending={Boolean(pendingEvent)} disabled={busy || creating} onChange={onPassphraseChange} />
+    : <p className="activity-panel-help">{t('actPassphraseRetryUnset')}</p>;
+
   return (
     <>
       <TabsContent keepMounted value="basics" className="mt-0">
@@ -152,6 +172,10 @@ export function ActivityCreateFormSteps(props: ActivityCreateFormStepsProps) {
                 onChange={event => onOfficialUrlChange(event.currentTarget.value)} />
               <p className="activity-panel-help">{t('actOfficialUrlCreateHelp')}</p>
             </div>
+          )}
+
+          {onEventSlugChange && (
+            <ActivityCreateSlugField teamId={teamId} teamSlug={teamSlug} value={eventSlug} onChange={onEventSlugChange} disabled={editLocked} />
           )}
 
           <div className="activity-panel-field">
@@ -183,83 +207,10 @@ export function ActivityCreateFormSteps(props: ActivityCreateFormStepsProps) {
         <div className="activity-create-step">
           <StepIntro step="schedule" />
           {showIssues('schedule') && <StepIssues messages={localizedStepIssues.schedule} />}
-          <div className="activity-create-toolbar">
-            <div className="activity-title-row-main">
-              <h4 className="activity-create-block-title">{t('actScheduleBlockTitle')}</h4>
-              <span className="activity-pill ui-num">{t('actScheduleTotalDays', { count: dates.length })}</span>
-            </div>
-            <div className="activity-title-row-actions">
-              <label className="activity-switch-inline">
-                <span>{t('actScheduleToggleTimes')}</span>
-                <ActivitySwitch checked={timesEnabled} onCheckedChange={onToggleTimes} disabled={editLocked}
-                  aria-describedby={timesEnabled ? timesNoteId : undefined} />
-              </label>
-              <Button variant="secondary" size="sm" scene="crisp"
-                disabled={editLocked || dates.length >= maxEventDays} onClick={onAddDay}>
-                <Plus size={13} aria-hidden="true" />{t('actScheduleAddDay')}
-              </Button>
-            </div>
-          </div>
-
-          <p className="activity-create-flow-note">
-            <ArrowRight size={12} aria-hidden="true" />{t('actScheduleTip')}
-          </p>
-
-          <div className="activity-schedule-list" data-times={timesEnabled ? 'on' : 'off'}>
-            {timesEnabled && (
-              <div className="activity-schedule-head" aria-hidden="true">
-                <span>{t('actScheduleColDay')}</span>
-                <span>{t('actScheduleColDateJst')}</span>
-                <span>{t('actScheduleColStart')}</span>
-                <span>{t('actScheduleColEnd')}</span>
-                <span />
-              </div>
-            )}
-            {dates.map((date, index) => {
-              const dayHours = draftDayHours(hours, index);
-              const overnight = isDayHours(dayHours) && dayHours.closeTime < dayHours.openTime;
-              const dayLabel = t('shellDayNumbered', { number: index + 1 });
-              return (
-                <div className="activity-schedule-row" key={index} role="group" aria-label={dayLabel}>
-                  <span className="activity-schedule-day ui-num">{dayLabel}</span>
-                  <input type="date" className="activity-schedule-input activity-schedule-date ui-num" required
-                    aria-label={t('actScheduleDateAria', { day: dayLabel })}
-                    aria-invalid={(showIssues('schedule') && !date) || undefined}
-                    min={dates[index - 1] || undefined} value={date} disabled={editLocked}
-                    onInput={event => onUpdateDate(index, event.currentTarget.value)}
-                    onChange={event => onUpdateDate(index, event.currentTarget.value)} />
-                  {timesEnabled && (
-                    <>
-                      <div className="activity-schedule-cell activity-schedule-cell--open">
-                        <span className="activity-schedule-cell-label" aria-hidden="true">{t('actScheduleStartShort')}</span>
-                        <input type="time" className="activity-schedule-input ui-num"
-                          aria-label={t('actScheduleStartAria', { day: dayLabel })}
-                          value={dayHours.openTime} disabled={editLocked}
-                          onInput={event => onUpdateDayHours(index, { openTime: event.currentTarget.value })}
-                          onChange={event => onUpdateDayHours(index, { openTime: event.currentTarget.value })} />
-                      </div>
-                      <div className="activity-schedule-cell activity-schedule-cell--close">
-                        <span className="activity-schedule-cell-label" aria-hidden="true">{t('actScheduleEndShort')}</span>
-                        <input type="time" className="activity-schedule-input ui-num"
-                          aria-label={t('actScheduleEndAria', { day: dayLabel })}
-                          value={dayHours.closeTime} disabled={editLocked}
-                          onInput={event => onUpdateDayHours(index, { closeTime: event.currentTarget.value })}
-                          onChange={event => onUpdateDayHours(index, { closeTime: event.currentTarget.value })} />
-                        {overnight && <span className="activity-schedule-overnight">{t('actScheduleOvernight')}</span>}
-                      </div>
-                    </>
-                  )}
-                  <button type="button" className="activity-icon-button"
-                    aria-label={t('actScheduleRemoveDayAria', { day: dayLabel })}
-                    title={t('actScheduleRemoveDayAria', { day: dayLabel })}
-                    disabled={editLocked || dates.length <= 1} onClick={() => onRemoveDay(index)}>
-                    <Trash2 size={14} aria-hidden="true" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-          {timesEnabled && <p className="activity-panel-help" id={timesNoteId}>{t('actScheduleTimesHelp')}</p>}
+          <ActivityCreateScheduleEditor
+            dates={dates} hours={hours} timesEnabled={timesEnabled} disabled={editLocked} showMissing={showIssues('schedule')}
+            onToggleTimes={onToggleTimes} onAddDay={onAddDay} onExtendDays={onExtendDays}
+            onRemoveDay={onRemoveDay} onUpdateDate={onUpdateDate} onUpdateDayHours={onUpdateDayHours} />
 
           <div className="activity-lifecycle-bar activity-create-lifecycle" role="group" aria-label={t('actLifecyclePreviewAria')}>
             <div className="activity-create-lifecycle-head">
@@ -358,21 +309,30 @@ export function ActivityCreateFormSteps(props: ActivityCreateFormStepsProps) {
 
       <TabsContent keepMounted value="members" className="mt-0">
         <div className="activity-create-step">
-          <StepIntro step="members" />
+          {/* Same markup as StepIntro, which reads the shared catalogue and cannot take the wizard's「暗号」wording. */}
+          <div className="activity-create-step-intro">
+            <span className="activity-create-step-intro-icon" aria-hidden="true"><Users size={15} /></span>
+            <div className="activity-create-step-intro-text">
+              <div className="activity-create-step-intro-head"><h3>{t('actStepMembersLabel')}</h3></div>
+              <p>{t('actStepMembersHint')}</p>
+            </div>
+          </div>
           {showIssues('members') && memberStepMessages.length > 0 && <StepIssues messages={memberStepMessages} />}
           <section className="activity-create-block" aria-label={t('actEventPassphraseHeading')}>
-            <h4 className="activity-create-block-title"><KeyRound size={14} aria-hidden="true" />{t('actEventPassphraseHeading')}</h4>
             {passphraseClearedNotice && !pendingEvent && (
               <div className="activity-create-inline-note" data-tone="warn" role="status">
                 <Info size={14} aria-hidden="true" />
                 <p>{t('actPassphraseClearedWarn')}</p>
               </div>
             )}
-            {configurePassphrase ? (
-              <ActivityCreationPassphraseField value={passphrase} pending={Boolean(pendingEvent)}
-                disabled={busy || creating} onChange={onPassphraseChange} />
+            {!pendingEvent && onDayPassphrasesChange && dates.length > 0 ? (
+              <ActivityCreateDayPassphraseStrip dates={dates} dayPassphrases={dayPassphrases}
+                onDayPassphrasesChange={onDayPassphrasesChange} disabled={busy || creating} activityWide={eventPassphraseField} />
             ) : (
-              <p className="activity-panel-help">{t('actPassphraseRetryUnset')}</p>
+              <>
+                <h4 className="activity-create-block-title"><KeyRound size={14} aria-hidden="true" />{t('actEventPassphraseHeading')}</h4>
+                {eventPassphraseField}
+              </>
             )}
           </section>
           <div className="activity-create-divider" role="separator" />
@@ -384,12 +344,14 @@ export function ActivityCreateFormSteps(props: ActivityCreateFormStepsProps) {
                   <span className="activity-panel-label" style={{ margin: 0 }}>
                     {t('actTeamMembersCount', { count: members.length })}
                   </span>
+                  {memberIds.length > 0 && (
+                    <span className="activity-pill ui-num" data-tone="ok">{t('actSumMembersSelectedCount', { count: memberIds.length })}</span>
+                  )}
                   {members.length > 1 && (
                     <>
-                      <Button variant="ghost" size="sm" scene="crisp" disabled={busy || creating || allMembersChecked}
-                        onClick={() => onMemberIdsChange(members.slice(0, selectableCap).map(m => m.userId))}>
+                      <Button variant="ghost" size="sm" scene="crisp" disabled={busy || creating || allShownChecked} onClick={selectShown}>
                         <Check size={13} aria-hidden="true" />
-                        {members.length > MAX_INITIAL_EVENT_MEMBERS
+                        {memberNeedle ? filterCopy.selectShown : members.length > MAX_INITIAL_EVENT_MEMBERS
                           ? t('actSelectFirstMembers', { max: MAX_INITIAL_EVENT_MEMBERS })
                           : t('actSelectAllMembers')}
                       </Button>
@@ -403,13 +365,26 @@ export function ActivityCreateFormSteps(props: ActivityCreateFormStepsProps) {
                     onClick={onReloadRoster}>{t('actRefreshRoster')}</Button>
                 </div>
                 {rosterError && <p className="activity-panel-alert" role="alert">{rosterError}</p>}
+                {members.length >= MEMBER_FILTER_MIN && (
+                  <div className="esu-member-search">
+                    <Search size={14} aria-hidden="true" />
+                    <input type="text" value={memberQuery} placeholder={filterCopy.label} aria-label={filterCopy.label}
+                      autoComplete="off" spellCheck={false} onChange={event => setMemberQuery(event.currentTarget.value)} />
+                    {memberQuery && (
+                      <button type="button" aria-label={t('commonClear')} title={t('commonClear')} onClick={() => setMemberQuery('')}>
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                )}
+                {memberNeedle && shownMembers.length === 0 && <p className="activity-panel-help" role="status">{filterCopy.empty}</p>}
                 {members.length === 0 ? (
                   <p className="activity-panel-help">
                     {rosterLoaded ? t('actNoOtherTeamMembers') : t('actLoadingTeamRoster')}
                   </p>
                 ) : (
                   <ul className="activity-member-list">
-                    {members.map(member => (
+                    {shownMembers.map(member => (
                       <li key={member.userId}>
                         <label className="activity-member-item">
                           <input type="checkbox" checked={memberIds.includes(member.userId)}

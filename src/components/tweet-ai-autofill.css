@@ -2076,12 +2076,16 @@
 
 /* Confirmation dialog shell — fixed header, scrollable body, fixed footer */
 .tweet-ai-confirm-dialog[data-ui-root] {
-  max-width: min(780px, calc(100vw - 32px));
+  max-width: min(1120px, calc(100vw - 32px));
   max-height: min(88dvh, 860px);
   display: flex;
   flex-direction: column;
   padding: 0;
   overflow: hidden;
+}
+
+.tweet-ai-confirm-dialog--booth-only[data-ui-root] {
+  max-width: min(780px, calc(100vw - 32px));
 }
 
 .tweet-ai-confirm-dialog-header {
@@ -2270,5 +2274,803 @@
     width: 100%;
     margin-left: 0;
     justify-content: flex-end;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   9. Scanning transition — light band over the selected images, or a poster
+      skeleton when only a link or text was given
+   -------------------------------------------------------------------------- */
+.tweet-ai-scan-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-accent-soft-border);
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 40%, var(--ui-surface-lowest));
+  animation: tweet-ai-fade-in var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+.tweet-ai-scan-status p {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.73rem;
+  line-height: 1.45;
+  color: var(--ui-ink-secondary);
+}
+
+.tweet-ai-scan-status strong {
+  font-size: 0.8rem;
+  font-weight: 650;
+  color: var(--ui-ink);
+}
+
+.tweet-ai-scan-poster {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: 1fr 1fr 6px;
+  gap: 5px;
+  flex: 0 0 auto;
+  width: 66px;
+  height: 88px;
+  padding: 7px;
+  overflow: hidden;
+  border-radius: var(--ui-r-xs);
+  border: 1px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-lowest);
+}
+
+.tweet-ai-scan-poster > span {
+  border-radius: 3px;
+  background-color: var(--ui-surface-high);
+}
+
+.tweet-ai-scan-poster > span:first-child,
+.tweet-ai-scan-poster > span:last-child {
+  grid-column: 1 / -1;
+}
+
+.tweet-ai-scan-poster::after,
+.tweet-ai-image-strip[data-scanning] > .tweet-ai-image-tile::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 40%;
+  border-bottom: 1.5px solid var(--ui-accent);
+  background-image: linear-gradient(180deg, transparent, color-mix(in oklch, var(--ui-accent) 38%, transparent));
+  pointer-events: none;
+  animation: tweet-ai-scan-sweep 1.9s ease-in-out infinite;
+}
+
+@keyframes tweet-ai-scan-sweep {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: translateY(250%);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   10. Dual-column confirmation (`TweetAiDualConfirmView`)
+       Base rules are the narrow stack. The source column dissolves there so the
+       poster bar can stay pinned above the whole product list.
+   -------------------------------------------------------------------------- */
+.tweet-ai-dual,
+.tweet-ai-dual-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.tweet-ai-dual-source {
+  display: contents;
+}
+
+.tweet-ai-dual-main {
+  display: grid;
+  align-content: start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.tweet-ai-dual .tweet-ai-location-grid {
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+}
+
+.tweet-ai-dual .tweet-ai-meta-grid {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+
+.tweet-ai-fact-capsule {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: var(--ui-r-md);
+  border: 1px solid var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.tweet-ai-fact-capsule > svg {
+  flex: 0 0 auto;
+}
+
+.tweet-ai-fact-capsule > strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.86rem;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.tweet-ai-fact-capsule > .tweet-ai-match-badge {
+  flex: 0 0 auto;
+}
+
+/* Source poster */
+.tweet-ai-dual-poster {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  order: -1;
+  display: grid;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--ui-r-md);
+  border: 1px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-lowest);
+  box-shadow: var(--ui-card-shadow);
+}
+
+.tweet-ai-poster-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 12px 6px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-ink);
+  font-size: 0.8rem;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tweet-ai-poster-bar > img {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: var(--ui-r-xs);
+}
+
+.tweet-ai-poster-bar > span {
+  flex: 1 1 auto;
+}
+
+.tweet-ai-poster-bar > svg {
+  color: var(--ui-ink-muted);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tweet-ai-poster-bar[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+
+.tweet-ai-poster-body {
+  display: none;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+}
+
+.tweet-ai-dual-poster[data-open] > .tweet-ai-poster-body {
+  display: grid;
+}
+
+.tweet-ai-poster-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  overflow: hidden;
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-high);
+}
+
+/* Shrink-wraps the image so percentage crop boxes line up with its pixels */
+.tweet-ai-poster-frame {
+  position: relative;
+  isolation: isolate;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+}
+
+.tweet-ai-poster-frame > img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(38dvh, 320px);
+  border-radius: var(--ui-r-xs);
+}
+
+.tweet-ai-poster-zoom {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.tweet-ai-poster-hotbox {
+  position: absolute;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 2px solid color-mix(in oklch, var(--ui-accent) 74%, transparent);
+  border-radius: var(--ui-r-xs);
+  background-color: color-mix(in oklch, var(--ui-accent) 12%, transparent);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    opacity var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tweet-ai-poster-hotbox > span {
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  padding: 3px 6px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.tweet-ai-poster-hotbox:not([data-selected]) {
+  border-style: dashed;
+  opacity: 0.6;
+}
+
+.tweet-ai-poster-hotbox[data-static] {
+  pointer-events: none;
+}
+
+.tweet-ai-poster-hotbox[data-highlighted] {
+  border-color: var(--ui-accent);
+  background-color: color-mix(in oklch, var(--ui-accent) 28%, transparent);
+  opacity: 1;
+  animation: tweet-ai-hotbox-pulse 1.3s ease-out infinite;
+}
+
+.tweet-ai-poster-hotbox:focus-visible,
+.tweet-ai-poster-zoom:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+@keyframes tweet-ai-hotbox-pulse {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--ui-accent) 60%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 9px transparent;
+  }
+}
+
+.tweet-ai-poster-switcher {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px;
+  scrollbar-width: thin;
+}
+
+.tweet-ai-poster-switcher > button {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-surface-base);
+  opacity: 0.66;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    opacity var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tweet-ai-poster-switcher > button:is(:hover, [aria-pressed='true']) {
+  opacity: 1;
+}
+
+.tweet-ai-poster-switcher > button[aria-pressed='true'] {
+  border-color: var(--ui-accent);
+}
+
+.tweet-ai-poster-switcher img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tweet-ai-poster-hint {
+  margin: 0;
+  font-size: 0.71rem;
+  line-height: 1.45;
+  color: var(--ui-ink-muted);
+}
+
+/* Product cards */
+.tweet-ai-item-card {
+  display: grid;
+  grid-template-columns: auto 80px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 10px;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-low);
+  opacity: 0.56;
+  scroll-margin: 12px;
+  transition:
+    opacity var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tweet-ai-item-card[data-selected] {
+  border-color: var(--ui-border-subtle);
+  background-color: var(--ui-surface-lowest);
+  opacity: 1;
+}
+
+.tweet-ai-item-card[data-highlighted] {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
+}
+
+.tweet-ai-confirm-dialog[data-ui-scene='expressive'] .tweet-ai-item-card {
+  border-radius: var(--ui-r-md);
+}
+
+.tweet-ai-item-thumb-slot {
+  position: relative;
+  width: 80px;
+  height: 80px;
+}
+
+.tweet-ai-item-thumb {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 80px;
+  height: 80px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--ui-r-sm);
+  border: 1px solid var(--ui-border-subtle);
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  transition:
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tweet-ai-item-thumb[data-state] {
+  border-style: dashed;
+}
+
+button.tweet-ai-item-thumb {
+  cursor: pointer;
+}
+
+button.tweet-ai-item-thumb:hover:not(:disabled) {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+
+button.tweet-ai-item-thumb:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+.tweet-ai-item-thumb > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tweet-ai-item-thumb-crop,
+.tweet-ai-item-ordinal {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.tweet-ai-item-thumb-crop {
+  right: 4px;
+  bottom: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--ui-r-xs);
+  background-color: color-mix(in oklch, var(--ui-surface-lowest) 90%, transparent);
+  color: var(--ui-ink);
+}
+
+.tweet-ai-item-ordinal {
+  top: -5px;
+  left: -5px;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-accent);
+  color: var(--ui-accent-fg);
+  box-shadow: 0 0 0 2px var(--ui-surface-lowest);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.tweet-ai-item-thumb-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+}
+
+.tweet-ai-item-thumb-remove:hover:not(:disabled) {
+  border-color: var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.tweet-ai-item-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tweet-ai-item-price {
+  flex: 1 1 92px;
+}
+
+.tweet-ai-item-limit {
+  flex: 2 1 116px;
+}
+
+.tweet-ai-item-price em {
+  margin-left: 6px;
+  font-style: normal;
+  color: var(--ui-accent);
+}
+
+.tweet-ai-dual .tweet-ai-item-metrics .tweet-ai-mini-field input {
+  height: 36px;
+  padding: 0 9px;
+  font-size: 0.8rem;
+}
+
+.tweet-ai-stepper {
+  display: grid;
+  grid-template-columns: 36px 52px 36px;
+  flex: 0 0 auto;
+  height: 36px;
+  margin-left: auto;
+  border-radius: var(--ui-r-pill);
+  box-shadow: inset 0 0 0 1px var(--ui-border-strong);
+  background-color: var(--ui-surface-low);
+}
+
+.tweet-ai-stepper:focus-within {
+  box-shadow: inset 0 0 0 1px var(--ui-accent), 0 0 0 3px var(--ui-accent-ring);
+}
+
+.tweet-ai-stepper > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-pill);
+  background: transparent;
+  color: var(--ui-ink);
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+.tweet-ai-stepper > button:hover:not(:disabled) {
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.tweet-ai-stepper > button:active:not(:disabled) {
+  transform: scale(0.86);
+}
+
+.tweet-ai-stepper > button:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.tweet-ai-dual .tweet-ai-stepper input[type='number'] {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-align: center;
+  appearance: textfield;
+  transition: transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+.tweet-ai-dual .tweet-ai-stepper input::-webkit-inner-spin-button,
+.tweet-ai-dual .tweet-ai-stepper input::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+.tweet-ai-dual .tweet-ai-stepper:has(> button:active:not(:disabled)) input[type='number'] {
+  transform: scale(1.16);
+}
+
+.tweet-ai-item-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px dashed var(--ui-border-strong);
+  border-radius: var(--ui-r-sm);
+  background: transparent;
+  color: var(--ui-accent);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tweet-ai-item-add:hover:not(:disabled) {
+  background-color: var(--ui-accent-soft);
+}
+
+/* Live totals footer */
+.tweet-ai-dual-error {
+  flex: 1 0 100%;
+}
+
+.tweet-ai-live-summary {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  margin-right: auto;
+}
+
+.tweet-ai-live-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.tweet-ai-live-total > strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.05rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  color: var(--ui-ink);
+}
+
+.tweet-ai-live-total > span {
+  padding: 1px 7px;
+  border: 1px solid var(--ui-warn-border);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  font-size: 0.69rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.tweet-ai-live-total > span[data-tone='ok'] {
+  border-color: var(--ui-ok-border);
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+.tweet-ai-dual-inline-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  padding-bottom: 6px;
+  background-color: var(--ui-surface-lowest);
+}
+
+@media (pointer: coarse) {
+  .tweet-ai-stepper {
+    grid-template-columns: 44px 52px 44px;
+    height: 44px;
+  }
+
+  .tweet-ai-item-thumb-remove::after {
+    content: '';
+    position: absolute;
+    inset: -9px;
+  }
+}
+
+/* Wide modal: 840px is the viewport where the dialog leaves about 760px for its content.
+   Each column scrolls on its own, so the poster stays beside a long product list. */
+@media (min-width: 840px) {
+  .tweet-ai-confirm-dialog-body {
+    grid-template-rows: minmax(0, 1fr);
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .tweet-ai-dual[data-layout='modal'] {
+    display: grid;
+    grid-template-columns: minmax(280px, 0.92fr) minmax(0, 1.15fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 0;
+    min-height: 0;
+  }
+
+  .tweet-ai-dual[data-layout='modal'] > .tweet-ai-dual-source,
+  .tweet-ai-dual[data-layout='modal'] > .tweet-ai-dual-main {
+    display: grid;
+    align-content: start;
+    gap: 14px;
+    min-width: 0;
+    min-height: 0;
+    padding: 16px 22px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .tweet-ai-dual[data-layout='modal']:not([data-single]) > .tweet-ai-dual-source {
+    border-right: 1px solid var(--ui-border-hairline);
+  }
+
+  .tweet-ai-dual[data-layout='modal'][data-single] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tweet-ai-dual[data-layout='modal'] .tweet-ai-dual-poster {
+    position: static;
+    order: 0;
+    box-shadow: none;
+  }
+
+  .tweet-ai-dual[data-layout='modal'] .tweet-ai-poster-bar {
+    display: none;
+  }
+
+  .tweet-ai-dual[data-layout='modal'] .tweet-ai-poster-body {
+    display: grid;
+  }
+
+  .tweet-ai-dual[data-layout='modal'] .tweet-ai-poster-frame > img {
+    max-height: min(50dvh, 480px);
+  }
+}
+
+/* Wide inline panel: `.tweet-ai-panel` is the size container */
+@container (min-width: 760px) {
+  .tweet-ai-dual[data-layout='inline'] {
+    display: grid;
+    grid-template-columns: minmax(280px, 0.92fr) minmax(0, 1.15fr);
+    align-items: start;
+    gap: 18px;
+  }
+
+  .tweet-ai-dual[data-layout='inline'][data-single] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tweet-ai-dual[data-layout='inline'] > .tweet-ai-dual-source {
+    display: grid;
+    align-content: start;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .tweet-ai-dual[data-layout='inline'] .tweet-ai-dual-poster {
+    position: static;
+    order: 0;
+    box-shadow: none;
+  }
+
+  .tweet-ai-dual[data-layout='inline'] .tweet-ai-poster-bar {
+    display: none;
+  }
+
+  .tweet-ai-dual[data-layout='inline'] .tweet-ai-poster-body {
+    display: grid;
+  }
+
+  .tweet-ai-dual[data-layout='inline'] .tweet-ai-poster-frame > img {
+    max-height: min(50dvh, 480px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tweet-ai-scan-status,
+  .tweet-ai-poster-hotbox[data-highlighted] {
+    animation: none;
+  }
+
+  .tweet-ai-poster-hotbox[data-highlighted] {
+    box-shadow: 0 0 0 3px var(--ui-accent-ring);
+  }
+
+  /* The band rests as an even tint; the status text carries the progress */
+  .tweet-ai-scan-poster::after,
+  .tweet-ai-image-strip[data-scanning] > .tweet-ai-image-tile::after {
+    height: 100%;
+    border-bottom: 0;
+    background-image: none;
+    background-color: color-mix(in oklch, var(--ui-accent) 16%, transparent);
+    animation: none;
+  }
+
+  .tweet-ai-stepper > button,
+  .tweet-ai-dual .tweet-ai-stepper input[type='number'],
+  .tweet-ai-poster-bar > svg {
+    transition: none;
   }
 }

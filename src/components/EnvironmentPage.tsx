@@ -215,8 +215,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     newEventInitialStatus, setNewEventInitialStatus, newEventPriorityMode, setNewEventPriorityMode,
     newEventPortalDefaults, setNewEventPortalDefaults, newEventBannerFile, setNewEventBannerFile,
     newEventBannerCrop, setNewEventBannerCrop,
-    eventName, setEventName, eventOfficialUrl, setEventOfficialUrl,
-    eventPassphrase, setEventPassphrase, eventDates, setEventDates,
+    eventName, setEventName, eventSlug, setEventSlug, eventOfficialUrl, setEventOfficialUrl,
+    eventPassphrase, setEventPassphrase, eventDayPassphrases, setEventDayPassphrases, eventDates, setEventDates,
     eventHours, setEventHours, eventLocations, setEventLocations, eventMemberIds, setEventMemberIds,
     hasCreateDraft, clearDraftFields,
   } = useActivityCreateDraft();
@@ -834,7 +834,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   const createEvent = createActivityCreationAction({
     client, user, busy, mutation, authVersion, mounted, verifiedUserId, retainedSelection, selectedTeam, canCreateEvent, roster,
-    eventName, eventOfficialUrl, eventPassphrase, eventDates, eventHours, eventLocations, eventMemberIds, newEventInitialStatus, newEventPriorityMode,
+    eventName, eventSlug, eventOfficialUrl, eventPassphrase, eventDayPassphrases, eventDates, eventHours, eventLocations, eventMemberIds, newEventInitialStatus, newEventPriorityMode,
     newEventPortalDefaults, newEventBannerFile, newEventBannerCrop, clearDraftFields, setEventName, setEventPassphrase, setEventMemberIds, setPendingEvent,
     setPendingEventMinimized, setEventOpen, setEventCreating, setEventError, setEventMessage, setSelectionMessage,
     reloadRoster: () => setRosterReload(value => value + 1), reloadWorkspace: refreshWorkspace, onOpenWorkspace,
@@ -1692,6 +1692,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                     }
                   }}
                   teamName={selectedTeam.name}
+                  teamSlug={selectedTeam.slug ?? null}
                   client={client}
                   userId={user.id}
                   teamId={selectedTeam.id}
@@ -1701,6 +1702,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                   pendingEvent={pendingEvent}
                   eventName={pendingEvent?.input.eventName ?? eventName}
                   onEventNameChange={value => { setEventName(value); setEventError(''); }}
+                  eventSlug={pendingEvent?.input.eventSlug ?? eventSlug}
+                  onEventSlugChange={value => { setEventSlug(value); setEventError(''); }}
                   officialUrl={pendingEvent?.input.officialUrl ?? eventOfficialUrl}
                   onOfficialUrlChange={value => { setEventOfficialUrl(value); setEventError(''); }}
                   bannerFile={newEventBannerFile}
@@ -1715,6 +1718,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                   onPortalDefaultsChange={setNewEventPortalDefaults}
                   passphrase={eventPassphrase}
                   onPassphraseChange={value => { setEventPassphrase(value); setEventError(''); }}
+                  dayPassphrases={eventDayPassphrases}
+                  onDayPassphrasesChange={value => { setEventDayPassphrases(value); setEventError(''); }}
                   dates={pendingEvent?.input.eventDays ?? eventDates}
                   onDatesChange={dates => {
                     setEventLocations(value => carryActivityHallSelections(value, eventDates, dates));

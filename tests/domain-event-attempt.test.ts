@@ -162,3 +162,39 @@ test('a selected activity retries with the same members and rejects a changed se
   assert.throws(() => saveEventAttempt(storage, project, { ...selected, input: { ...selected.input, memberIds: [] } }), /上次活动/);
   assert.throws(() => saveEventAttempt(storage, project, { ...selected, input: { ...selected.input, memberIds: [user, user] } }), /无法恢复/);
 });
+
+test('event creation retries preserve eventSlug and non-secret day-passphrase intent across reloads', () => {
+  const storage = memoryStorage();
+  const days = ['2026-12-30', '2026-12-31'];
+  const withSlugAndDayCodes: EventAttempt = {
+    ...attempt,
+    input: {
+      ...attempt.input,
+      eventDays: days,
+      eventHours: [null, null],
+      memberIds: [],
+      eventSlug: 'C109-Winter',
+      configureDayPassphraseDays: ['2026-12-31', '2026-12-30'],
+    },
+  };
+  saveEventAttempt(storage, project, withSlugAndDayCodes);
+  const restored = readEventAttempt(storage, project, user);
+  assert.equal(restored?.input.eventSlug, 'c109-winter');
+  assert.deepEqual(restored?.input.configureDayPassphraseDays, ['2026-12-30', '2026-12-31']);
+  assert.throws(
+    () => saveEventAttempt(storage, project, { ...withSlugAndDayCodes, input: { ...withSlugAndDayCodes.input, eventSlug: 'c110' } }),
+    /上次活动/,
+  );
+  assert.throws(
+    () => saveEventAttempt(storage, project, { ...withSlugAndDayCodes, input: { ...withSlugAndDayCodes.input, configureDayPassphraseDays: ['2026-12-30'] } }),
+    /上次活动/,
+  );
+  assert.throws(
+    () => saveEventAttempt(storage, project, { ...withSlugAndDayCodes, input: { ...withSlugAndDayCodes.input, configureDayPassphraseDays: ['2027-01-01'] } }),
+    /无法恢复/,
+  );
+  assert.throws(
+    () => saveEventAttempt(storage, project, { ...withSlugAndDayCodes, input: { ...withSlugAndDayCodes.input, eventSlug: '!!bad!!' } }),
+    /短路径/,
+  );
+});

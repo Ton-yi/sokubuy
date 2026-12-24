@@ -1,4 +1,5 @@
 import { AlertTriangle, CheckCircle2, ImagePlus, Link2, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
+import type { SupportedLocale } from '../../i18n/index.ts';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import { Button } from '../../ui/index.ts';
 import { TweetAiModelChips } from '../TweetAiModelChips.tsx';
@@ -6,12 +7,34 @@ import { MAX_MANUAL_IMAGES, MANUAL_IMAGE_ACCEPT, type PanelOptions } from './aut
 import type { TweetAiSession } from './useTweetAiSession.ts';
 import type { TweetAiRecognition } from './useTweetAiRecognition.ts';
 
+function scanCopy(locale: SupportedLocale, imageCount: number, hasUrl: boolean): { title: string; detail: string } {
+  if (locale === 'ja') {
+    return {
+      title: imageCount > 0 ? `お品書き画像 ${imageCount} 枚をスキャン中`
+        : hasUrl ? 'リンク先のお品書きを読み取り中' : '貼り付けたテキストを解析中',
+      detail: '商品・価格・スペース情報を読み取っています。完了後に内容を確認できます',
+    };
+  }
+  if (locale === 'en') {
+    return {
+      title: imageCount > 0 ? `Scanning ${imageCount} menu image${imageCount === 1 ? '' : 's'}`
+        : hasUrl ? 'Reading the menu from your link' : 'Reading the pasted text',
+      detail: 'Looking for items, prices and booth details. You can review everything before it is filled in',
+    };
+  }
+  return {
+    title: imageCount > 0 ? `正在扫描 ${imageCount} 张品书图`
+      : hasUrl ? '正在读取链接中的品书' : '正在解析粘贴的文字',
+    detail: '正在识别商品、价格与摊位信息，完成后可逐项核对',
+  };
+}
+
 export function TweetAiInputCard({ options, session, recognition }: {
   options: PanelOptions;
   session: TweetAiSession;
   recognition: TweetAiRecognition;
 }) {
-  const { t } = useTasksMessages();
+  const { locale, t } = useTasksMessages();
   const { mode, scene, compact, disabled } = options;
   const {
     urlInputId, noteInputId, manualTextId, urlInputRef, manualFileInputRef,
@@ -27,6 +50,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
   } = session.input;
   const { parseMeta, confirmModalSeed } = session.draft;
   const { handleParse, handleCancelParse, handleTweetUrlChange, handleUrlInputKeyDown } = recognition;
+  const scan = parsing ? scanCopy(locale, manualImages.length, tweetUrlInput.trim().length > 0) : null;
   return (
     <div className="tweet-ai-input-card">
       <div className="tweet-ai-field">
@@ -142,7 +166,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
 
       {!manualSectionOpen && manualImages.length > 0 && (
         <div className="tweet-ai-url-image-preview">
-          <ul className="tweet-ai-image-strip">
+          <ul className="tweet-ai-image-strip" data-scanning={parsing ? '' : undefined}>
             {manualImages.map((item, idx) => (
               <li key={item.id} className="tweet-ai-image-tile" title={item.file.name || t('aiCatalogImageIndexed', { index: idx + 1 })}>
                 <img src={item.previewUrl} alt={item.file.name || t('aiUploadedImageIndexed', { index: idx + 1 })} />
@@ -241,7 +265,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
           {(manualImages.length > 0 || manualImageWarning) && (
             <div className="tweet-ai-manual-image-strip">
               {manualImages.length > 0 && (
-                <ul className="tweet-ai-image-strip">
+                <ul className="tweet-ai-image-strip" data-scanning={parsing ? '' : undefined}>
                   {manualImages.map((item, idx) => (
                     <li key={item.id} className="tweet-ai-image-tile" title={item.file.name || t('aiCatalogImageIndexed', { index: idx + 1 })}>
                       <img src={item.previewUrl} alt={item.file.name || t('aiUploadedImageIndexed', { index: idx + 1 })} />
@@ -264,6 +288,20 @@ export function TweetAiInputCard({ options, session, recognition }: {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {scan && (
+        <div className="tweet-ai-scan-status" role="status">
+          {manualImages.length === 0 && (
+            <div className="tweet-ai-scan-poster" aria-hidden="true">
+              <span /><span /><span /><span />
+            </div>
+          )}
+          <p>
+            <strong>{scan.title}</strong>
+            <span>{scan.detail}</span>
+          </p>
         </div>
       )}
 

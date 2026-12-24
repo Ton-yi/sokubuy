@@ -97,6 +97,9 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
   useEffect(() => { setAssignees([]); }, [eventId, assignmentEnabled]);
   const [groupBy, setGroupBy] = useState<ReconciliationGroupBy>('booth');
   const [shareTarget, setShareTarget] = useState<ReconciliationShareTarget | null>(null);
+  const [studioFocus, setStudioFocus] = useState<{ key: string | null; nonce: number }>({ key: null, nonce: 0 });
+  // A jump counts for one visit: opening the studio from the menu later starts without it.
+  useEffect(() => { if (subTab !== 'summary') setStudioFocus(prev => prev.key === null ? prev : { ...prev, key: null }); }, [subTab]);
   const { theme } = useAppearance();
   const detailRef = useRef<HTMLElement>(null);
   const priorActive = useRef(false);
@@ -190,6 +193,11 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
   function chooseQueue(key: DesktopQueueKind) { resetIndex(); setKind(key); }
   function choosePurchaseStatus(value: DesktopPurchaseStatusFilter) { resetIndex(); setPurchaseStatus(value); }
   function chooseGroupBy(value: ReconciliationGroupBy) { resetIndex(); setGroupBy(value); }
+  function openClientStudio(key: string) {
+    if (!onSubTabChange) { setShareTarget({ kind: 'customer', key, source: 'ledger' }); return; }
+    setStudioFocus(prev => ({ key, nonce: prev.nonce + 1 }));
+    onSubTabChange('summary');
+  }
   function resetFilters() { resetIndex(); setFilters(DEFAULT_COMPARISON_FILTERS); setAssignees([]); if (selectedHalls.length > 0) onHallsChange([]); }
 
   const rowFeedback = feedback?.taskId && feedback.taskId === current?.taskId ? (feedback.error ? { error: feedback.text } : { notice: feedback.text }) : undefined;
@@ -279,7 +287,7 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
         baseScopedLines={baseScoped} tasks={tasks} lineKind={lineKind}
         baseScopeChips={comparisonScopeLabels({ customer: 'all', hall: selectedHalls, diff: 'all' })}
         scopeControls={studioScopeControls} onBackToLedger={() => onSubTabChange?.('ledger')}
-        onOpenPortalLinks={onOpenPortalLinks} />
+        onOpenPortalLinks={onOpenPortalLinks} focusCustomerKey={studioFocus.key} focusRequestNonce={studioFocus.nonce} />
     </section>;
   })() : null;
 
@@ -377,8 +385,8 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
         commentSearchError={Boolean(commentSearch.error)} onRetryCommentSearch={commentSearch.retry}
         categoryLabel={categoryLabel} loading={loading} loaded={Boolean(report)} countLabel={countLabel}
         groups={groups} clientCardByKey={clientCardByKey} orderedCount={orderedRows.length} current={current}
-        formalForDay={formalForDay} linePurchaseContext={linePurchaseContext} onSelectRow={selectRow}
-        onShareGroup={key => setShareTarget({ kind: 'customer', key, source: 'ledger' })} emptyText={emptyText}
+        formalForDay={formalForDay} linePurchaseContext={linePurchaseContext} onSelectRow={selectRow} taskMap={taskMap} scope={scope}
+        onShareGroup={key => setShareTarget({ kind: 'customer', key, source: 'ledger' })} onOpenClientStudio={openClientStudio} emptyText={emptyText}
         showAllQueueAction={showAllQueueAction} allQueueForPurchaseStatusCount={allQueueForPurchaseStatusCount}
         onShowAllQueue={() => chooseQueue('all')} />
       <aside ref={detailRef} className="desktop-ledger-surface desktop-ledger-detail" aria-label={t('recCurrentDetailAria')}>

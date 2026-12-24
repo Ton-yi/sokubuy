@@ -1,6 +1,7 @@
 import { isConflictCode } from './conflict-code.ts';
 import { isEventPriorityMode, type EventPriorityMode } from '../domain/priority.ts';
 import type { ActivityInitialPortalDefaults } from './activity-lifecycle.ts';
+import { inspectSlugInput } from './clean-routes.ts';
 import { sameEventDates, sameEventHours, validEventDates, validEventHours, type DayHours } from './event-calendar.ts';
 import { normalizeActivityLocations, type ActivityLocationsInput } from './activity-locations.ts';
 import { isValidEventOfficialUrl } from './event-official-url.ts';
@@ -20,6 +21,8 @@ export interface EventInput {
   memberIds?: string[];
   locations?: ActivityLocationsInput;
   configurePassphrase?: true;
+  eventSlug?: string;
+  configureDayPassphraseDays?: string[];
 }
 export interface EventAttempt { id: string; userId: string; input: EventInput }
 interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
@@ -57,6 +60,23 @@ function checked(value: unknown, userId: string): EventAttempt {
   if (attempt.input.configurePassphrase !== undefined && (attempt.input.configurePassphrase !== true || !attempt.input.locations)) {
     throw new Error('活动创建进度无法恢复。');
   }
+  if (attempt.input.eventSlug !== undefined && (typeof attempt.input.eventSlug !== 'string' || inspectSlugInput(attempt.input.eventSlug).status !== 'valid')) {
+    throw new Error('活动短路径无效。');
+  }
+  if (attempt.input.configureDayPassphraseDays !== undefined) {
+    const allowedDays = new Set(attempt.input.eventDays ?? []);
+    if (
+      !Array.isArray(attempt.input.configureDayPassphraseDays)
+      || attempt.input.configureDayPassphraseDays.some(day => typeof day !== 'string' || !allowedDays.has(day))
+      || new Set(attempt.input.configureDayPassphraseDays).size !== attempt.input.configureDayPassphraseDays.length
+    ) {
+      throw new Error('活动创建进度无法恢复。');
+    }
+  }
+  const normalizedSlug = attempt.input.eventSlug ? inspectSlugInput(attempt.input.eventSlug).normalized : undefined;
+  const normalizedDayPassphraseDays = attempt.input.configureDayPassphraseDays?.length
+    ? [...attempt.input.configureDayPassphraseDays].sort()
+    : undefined;
   return { id: attempt.id, userId, input: { teamId: attempt.input.teamId, eventName: attempt.input.eventName,
     ...(attempt.input.officialUrl ? { officialUrl: attempt.input.officialUrl } : {}),
     ...(attempt.input.initialStatus ? { initialStatus: attempt.input.initialStatus } : {}),
@@ -67,7 +87,9 @@ function checked(value: unknown, userId: string): EventAttempt {
     ...(attempt.input.eventHours ? { eventHours: attempt.input.eventHours.map(hours => hours && { ...hours }) } : {}),
     ...(attempt.input.memberIds ? { memberIds: attempt.input.memberIds.map(id => id.toLowerCase()).sort() } : {}),
     ...(attempt.input.locations !== undefined ? { locations: normalizeActivityLocations(attempt.input.locations, attempt.input.eventDays!) } : {}),
-    ...(attempt.input.configurePassphrase ? { configurePassphrase: true } : {}) } };
+    ...(attempt.input.configurePassphrase ? { configurePassphrase: true } : {}),
+    ...(normalizedSlug ? { eventSlug: normalizedSlug } : {}),
+    ...(normalizedDayPassphraseDays ? { configureDayPassphraseDays: normalizedDayPassphraseDays } : {}) } };
 }
 export function readEventAttempt(storage: StorageLike, projectRef: string, userId: string): EventAttempt | null {
   const raw = storage.getItem(eventAttemptKey(projectRef, userId));
@@ -85,6 +107,8 @@ export function saveEventAttempt(storage: StorageLike, projectRef: string, attem
     previous.input.memberIds?.join(',') !== value.input.memberIds?.join(',') ||
     previous.input.initialStatus !== value.input.initialStatus ||
     previous.input.priorityMode !== value.input.priorityMode || previous.input.configurePassphrase !== value.input.configurePassphrase ||
+    previous.input.eventSlug !== value.input.eventSlug ||
+    (previous.input.configureDayPassphraseDays?.join(',') ?? '') !== (value.input.configureDayPassphraseDays?.join(',') ?? '') ||
     JSON.stringify(previous.input.portalDefaults ?? null) !== JSON.stringify(value.input.portalDefaults ?? null) ||
     JSON.stringify(previous.input.locations) !== JSON.stringify(value.input.locations))) {
     throw new Error('请先核对上次活动的创建结果。');

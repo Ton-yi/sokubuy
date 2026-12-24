@@ -1,7 +1,9 @@
-import { useRef } from 'react';
-import { ImageDown, Search, User, X } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { Image as ImageIcon, ImageDown, Search, User, X } from 'lucide-react';
 import { ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../../lib/field-reconciliation.ts';
 import type { FormalReport } from '../../lib/field-formal-settlement.ts';
+import { buildTaskDemandGalleryEntries, type TaskDemandGalleryEntry } from '../../lib/field-task-images.ts';
+import type { ManagedTask, TaskManagementScope } from '../../lib/task-management.ts';
 import {
   desktopLedgerPurchaseStatus, desktopLedgerStatus, type DesktopPurchaseStatusContext,
 } from '../../lib/desktop-reconciliation.ts';
@@ -16,9 +18,39 @@ import {
 import { useTasksMessages, tasksGroupModeLabel, tasksLedgerStatusLabel } from '../../i18n/tasks.ts';
 import type { SupportedLocale } from '../../i18n/index.ts';
 import { Button, SegmentedControl, SegmentedControlItem } from '../../ui/index.ts';
+import FieldCachedImage from '../FieldCachedImage.tsx';
+import FieldImageViewer from '../FieldImageViewer.tsx';
 import { BoothInfoLink } from '../FieldSettlementReview.tsx';
 import { useReconciliationV2Copy } from './reconciliation-v2-i18n.ts';
-import { InkStamp, formatGapSummary } from './ClientSummaryFanDeck.tsx';
+import { InkStamp, formatGapSummary, isClientSummaryReady } from './ClientSummaryFanDeck.tsx';
+
+type OpenedImages = { entries: TaskDemandGalleryEntry[]; opener: HTMLElement };
+
+/** Cover of the row's task: catalog page, then product picture, then booth photo. The viewer pages through all of them. */
+function LedgerThumbnail({ task, line, scope, onOpen }: {
+  task: ManagedTask; line: ReconciliationLine; scope?: TaskManagementScope; onOpen: (images: OpenedImages) => void;
+}) {
+  const { t } = useTasksMessages();
+  const { r } = useReconciliationV2Copy();
+  const [failedId, setFailedId] = useState<string>();
+  // Stored files need the scope to be signed. Without it only direct links can be shown.
+  const entries = useMemo(() => buildTaskDemandGalleryEntries(task.row)
+    .filter(({ kind, image }) => kind !== 'note' && Boolean(scope || image.url)), [task.row, scope]);
+  const cover = entries[0];
+  if (!cover) return null;
+  const item = line.itemName.trim() || t('commonPureBoothTask');
+  const path = scope ? cover.image.path : undefined;
+  return <button type="button" className="rv2-thumb" aria-label={r('ledgerThumbAria', { item })} onClick={event => {
+    event.stopPropagation();
+    setFailedId(undefined);
+    const title = `${line.boothCode || t('commonUnlocatedBooth')} · ${item}`;
+    onOpen({ entries: entries.map(entry => ({ ...entry, label: title })), opener: event.currentTarget });
+  }}>
+    {failedId === cover.id ? <ImageIcon size={15} aria-hidden="true" />
+      : <FieldCachedImage key={cover.id} resource={scope && { scope, bucket: 'stallrun-demand-images', path }} src={path ? undefined : cover.image.url}
+        alt="" draggable={false} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedId(cover.id)} />}
+  </button>;
+}
 
 const anomalyTones: Record<ReconciliationAnomalyKind, 'warn' | 'danger' | 'info'> = {
   pending_allocation: 'warn',
@@ -103,8 +135,9 @@ function GroupHeader({ group, clientCard, canShare, onShare }: {
   const avatarTone = clientCard?.tone ?? stableClientTone(group.customerKey ?? group.key);
   const avatarInitial = clientCard?.initial ?? [...groupTitle][0] ?? '?';
   const gapSummary = clientCard && clientCard.shortageQty > 0 ? formatGapSummary(r, clientCard.gaps) : '';
+  const ready = isClientSummaryReady(clientCard);
 
-  return <header className="desktop-ledger-group-head" data-group-by="customer">
+  return <header className="desktop-ledger-group-head" data-group-by="customer" data-ready={ready || undefined}>
     <div className="desktop-ledger-group-id">
       <span className="rv2-avatar" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span>
       <h3 className="desktop-ledger-group-title">
@@ -124,9 +157,9 @@ function GroupHeader({ group, clientCard, canShare, onShare }: {
       {!gapSummary && anomaly}
       <span className="desktop-ledger-group-total ui-mono">{ledgerMoney(group.actualMinor)}</span>
       <DeltaBadge delta={group.deltaMinor} />
-      <Button variant="ghost" size="sm" scene="crisp" className="desktop-ledger-group-share" disabled={!canShare}
-        aria-label={t('recGenerateLongImageAria', { title: groupTitle })} onClick={onShare}>
-        <ImageDown size={14} aria-hidden="true" /><span>{t('recLongImageBtn')}</span>
+      <Button variant="ghost" size="sm" scene="crisp" className="desktop-ledger-group-share" data-ready={ready || undefined} disabled={!canShare}
+        aria-label={ready ? r('readySummaryAria', { name: groupTitle }) : t('recGenerateLongImageAria', { title: groupTitle })} onClick={onShare}>
+        {ready ? <span>{r('readySummaryCta')}</span> : <><ImageDown size={14} aria-hidden="true" /><span>{t('recLongImageBtn')}</span></>}
       </Button>
     </div>
   </header>;
@@ -189,20 +222,27 @@ export type ReconciliationLedgerListProps = {
   linePurchaseContext: (line: ReconciliationLine) => DesktopPurchaseStatusContext;
   onSelectRow: (line: ReconciliationLine) => void;
   onShareGroup: (groupKey: string) => void;
+  /** Opens the summary studio on a ready client. Without it, the ready button shares the group as before. */
+  onOpenClientStudio?: (customerKey: string) => void;
   emptyText: string;
   showAllQueueAction: boolean;
   allQueueForPurchaseStatusCount: number;
   onShowAllQueue: () => void;
+  /** Tasks by id, for the row thumbnails. */
+  taskMap?: ReadonlyMap<string, ManagedTask>;
+  scope?: TaskManagementScope;
 };
 
 export function ReconciliationLedgerList({
   query, onQueryChange, groupBy, onGroupByChange, commentSearchLoading, commentSearchError, onRetryCommentSearch,
   categoryLabel, loading, loaded, countLabel, groups, clientCardByKey, orderedCount, current,
-  formalForDay, linePurchaseContext, onSelectRow, onShareGroup, emptyText,
-  showAllQueueAction, allQueueForPurchaseStatusCount, onShowAllQueue,
+  formalForDay, linePurchaseContext, onSelectRow, onShareGroup, onOpenClientStudio, emptyText,
+  showAllQueueAction, allQueueForPurchaseStatusCount, onShowAllQueue, taskMap, scope,
 }: ReconciliationLedgerListProps) {
   const { locale, t } = useTasksMessages();
   const searchRef = useRef<HTMLInputElement>(null);
+  const [opened, setOpened] = useState<OpenedImages>();
+  const viewerControls = opened && { restoreTo: opened.opener, onClose: () => setOpened(undefined) };
   const resultLabelFor = (status: NonNullable<ReconciliationLine['resultStatus']>) => locale === 'zh-CN'
     ? ledgerResultLabels[status]
     : status === 'purchased' ? t('commonStatusPurchased')
@@ -250,7 +290,8 @@ export function ReconciliationLedgerList({
                 ? t('recBoothGroupAria', { title: group.title, suffix: group.boothName ? ' · ' + group.boothName : '' })
                 : t('recCustomerGroupAria', { title: groupTitle })}>
               <GroupHeader group={group} clientCard={clientCard} canShare={loaded && group.items.length > 0}
-                onShare={() => onShareGroup(group.key)} />
+                onShare={() => clientCard && onOpenClientStudio && isClientSummaryReady(clientCard)
+                  ? onOpenClientStudio(clientCard.customerKey) : onShareGroup(group.key)} />
               <ul className="desktop-ledger-group-rows">
                 {group.items.map(line => {
                   const selected = current === line;
@@ -258,6 +299,7 @@ export function ReconciliationLedgerList({
                   const statusLabel = tasksLedgerStatusLabel(status, locale);
                   const purchase = desktopLedgerPurchaseStatus(line, linePurchaseContext(line));
                   const customer = line.customerName?.trim() || null;
+                  const task = line.taskId ? taskMap?.get(line.taskId) : undefined;
                   const caption = [
                     line.boothExpenseId ? t('recBoothFeeItem') : line.unallocatedItemId ? t('recUnallocatedItem') : null,
                     groupBy === 'customer' ? line.boothName : null,
@@ -273,6 +315,7 @@ export function ReconciliationLedgerList({
                       onSelectRow(line);
                     }}>
                     <div className="desktop-ledger-row-main">
+                      {task && <LedgerThumbnail task={task} line={line} scope={scope} onOpen={setOpened} />}
                       <div className="desktop-ledger-row-line">
                         {groupBy === 'customer' && <span className="desktop-ledger-row-booth">
                           <span className="desktop-ledger-row-booth-code ui-mono">{line.boothCode || t('commonUnlocatedBooth')}</span>
@@ -311,6 +354,9 @@ export function ReconciliationLedgerList({
           )}
         </div>}
       </section>
+      {opened && viewerControls && (scope
+        ? <FieldImageViewer scope={scope} entries={opened.entries} {...viewerControls} />
+        : <FieldImageViewer entries={opened.entries.map(({ id, label, image }) => ({ id, label, alt: image.alt, url: image.url }))} {...viewerControls} />)}
     </div>
   );
 }
