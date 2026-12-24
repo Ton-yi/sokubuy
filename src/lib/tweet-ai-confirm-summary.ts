@@ -76,7 +76,7 @@ export function mapProductCropOverlays(
   return overlays;
 }
 
-function parseNonNegInt(raw: string): number | null {
+export function parseAiPriceMinor(raw: string): number | null {
   const trimmed = raw.normalize('NFKC').trim();
   if (!trimmed || !/^\d+$/.test(trimmed)) return null;
   const parsed = Number(trimmed);
@@ -84,7 +84,7 @@ function parseNonNegInt(raw: string): number | null {
 }
 
 function parseQtyInt(raw: string): number {
-  const parsed = parseNonNegInt(raw);
+  const parsed = parseAiPriceMinor(raw);
   return parsed !== null && parsed >= 1 ? parsed : 1;
 }
 
@@ -112,7 +112,7 @@ export function summarizeAiConfirmSelection(
       unpricedItemCount += 1;
       continue;
     }
-    const unitPrice = parseNonNegInt(trimmedPrice);
+    const unitPrice = parseAiPriceMinor(trimmedPrice);
     if (unitPrice === null) {
       unpricedItemCount += 1;
       continue;

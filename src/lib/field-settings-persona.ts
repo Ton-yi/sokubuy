@@ -126,6 +126,7 @@ export function detectFieldSettingsPersona(prefs: FieldPreferencesValue): FieldS
     if (
       prefs.map.sheetDragMode === expectedDrag
       && isSameFieldTaskPreferences(prefs.normal, expectedTask)
+      && isSameFieldTaskPreferences(prefs.deferred, expectedTask)
     ) {
       return persona.id;
     }
@@ -159,19 +160,29 @@ export function diffFieldSettingsFromDefault(prefs: FieldPreferencesValue): Fiel
     keys.push('hiddenDetailSections');
     sections.add('tasks');
   }
-  if (prefs.normal.controls !== defaults.normal.controls || prefs.normal.showMoreActions !== defaults.normal.showMoreActions) {
+  if (
+    prefs.normal.controls !== defaults.normal.controls
+    || prefs.normal.showMoreActions !== defaults.normal.showMoreActions
+    || prefs.deferred.controls !== defaults.deferred.controls
+    || prefs.deferred.showMoreActions !== defaults.deferred.showMoreActions
+  ) {
     keys.push('taskControls');
     sections.add('tasks');
   }
-  if (prefs.normal.density !== defaults.normal.density) {
+  if (prefs.normal.density !== defaults.normal.density || prefs.deferred.density !== defaults.deferred.density) {
     keys.push('taskDensity');
     sections.add('tasks');
   }
-  if (prefs.normal.thumbnail !== defaults.normal.thumbnail) {
+  if (prefs.normal.thumbnail !== defaults.normal.thumbnail || prefs.deferred.thumbnail !== defaults.deferred.thumbnail) {
     keys.push('taskThumbnail');
     sections.add('tasks');
   }
-  if (prefs.normal.imageSide !== defaults.normal.imageSide || prefs.normal.checkSide !== defaults.normal.checkSide) {
+  if (
+    prefs.normal.imageSide !== defaults.normal.imageSide
+    || prefs.normal.checkSide !== defaults.normal.checkSide
+    || prefs.deferred.imageSide !== defaults.deferred.imageSide
+    || prefs.deferred.checkSide !== defaults.deferred.checkSide
+  ) {
     keys.push('taskLayoutSide');
     sections.add('tasks');
   }
@@ -179,11 +190,17 @@ export function diffFieldSettingsFromDefault(prefs: FieldPreferencesValue): Fiel
     !shallowJsonEqual(prefs.normal.image, defaults.normal.image)
     || !shallowJsonEqual(prefs.normal.checkbox, defaults.normal.checkbox)
     || !shallowJsonEqual(prefs.normal.body, defaults.normal.body)
+    || !shallowJsonEqual(prefs.deferred.image, defaults.deferred.image)
+    || !shallowJsonEqual(prefs.deferred.checkbox, defaults.deferred.checkbox)
+    || !shallowJsonEqual(prefs.deferred.body, defaults.deferred.body)
   ) {
     keys.push('taskGestures');
     sections.add('tasks');
   }
-  if (!shallowJsonEqual(prefs.normal.swipe, defaults.normal.swipe)) {
+  if (
+    !shallowJsonEqual(prefs.normal.swipe, defaults.normal.swipe)
+    || !shallowJsonEqual(prefs.deferred.swipe, defaults.deferred.swipe)
+  ) {
     keys.push('taskSwipe');
     sections.add('tasks');
   }

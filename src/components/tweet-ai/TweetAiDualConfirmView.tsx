@@ -3,7 +3,12 @@ import { AlertTriangle, Check, ChevronDown, Crop, Info, Lock, MapPin, Minus, Plu
 import type { SupportedLocale } from '../../i18n/index.ts';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import type { AppearanceScene } from '../../lib/appearance.ts';
-import { mapProductCropOverlays, stepQuantityText, summarizeAiConfirmSelection } from '../../lib/tweet-ai-confirm-summary.ts';
+import {
+  mapProductCropOverlays,
+  parseAiPriceMinor,
+  stepQuantityText,
+  summarizeAiConfirmSelection,
+} from '../../lib/tweet-ai-confirm-summary.ts';
 import { Button, DialogBody, DialogFooter } from '../../ui/index.ts';
 import FieldImageViewer from '../FieldImageViewer.tsx';
 import { formatShortDay, type EditableProductRow, type SourceCatalogImage, type TweetAiBoothContext } from './autofill-model.ts';
@@ -83,8 +88,8 @@ function ProductCard({ row, index, copy, locked, canCrop, listId, hidePrice, hig
 }) {
   const { t } = useTasksMessages();
   const name = row.name || t('teMcProductIndexed', { index: index + 1 });
-  const price = row.priceText.trim();
-  const priceTag = !price ? copy.unpricedTag : Number(price) === 0 ? copy.freeTag : null;
+  const parsedPrice = parseAiPriceMinor(row.priceText);
+  const priceTag = parsedPrice === null ? copy.unpricedTag : parsedPrice === 0 ? copy.freeTag : null;
   const patch = (next: Partial<EditableProductRow>) => actions.onPatch(row.id, next);
   const step = (delta: 1 | -1) => patch({ quantityText: stepQuantityText(row.quantityText, delta) });
   return (

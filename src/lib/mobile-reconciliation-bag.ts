@@ -76,7 +76,7 @@ function buildCardSignature(items: readonly MobileBagItemLine[]): string {
       item.key,
       item.quantityActual ?? 'null',
       item.resultStatus ?? 'null',
-      item.soldOut ? '0' : String(item.billableMinor),
+      item.soldOut ? '0' : item.actualMinor === null ? 'null' : String(item.billableMinor),
       item.pendingAllocation ? 'P' : 'R',
     ].join(':'))
     .join('|');

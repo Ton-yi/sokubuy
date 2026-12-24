@@ -26,7 +26,7 @@ export function useActivityCreateDraft() {
 
   const hasCreateDraft = useMemo(() => (
     Boolean(eventSlug.trim())
-    || Object.values(eventDayPassphrases).some(code => Boolean(code.trim()))
+    || eventDates.some(day => Boolean(day && eventDayPassphrases[day]?.trim()))
     || hasActivityCreateDraft({
       eventName,
       officialUrl: eventOfficialUrl,

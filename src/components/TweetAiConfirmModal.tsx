@@ -716,6 +716,7 @@ export function TweetAiConfirmModal({
     onOpenCropModal: setCropModalProductId,
     onRemoveCrop: removeProductCrop,
     onDelete: row => {
+      cropGenByProductRef.current.delete(row.id);
       revokeTrackedUrl(row.croppedPreviewUrl);
       setDraftProducts(prev => prev.filter(item => item.id !== row.id));
     },

@@ -257,16 +257,22 @@ export function createActivityCreationAction({
         }
         if (!current()) return;
       }
+      const locale = getLocale();
       const slugCheck = inspectSlugInput(eventSlug);
       if (slugCheck.status === 'valid' && slugCheck.normalized) {
         try {
           await updateEventSlug(client, userId, value.teamId, value.eventId, slugCheck.normalized, AbortSignal.timeout(30_000));
         } catch {
-          // Optional post-create slug setup can be retried in activity settings without rolling back creation.
+          extraNotice += locale === 'ja'
+            ? '（短縮URLの保存に失敗しました。イベント設定から再設定できます）'
+            : locale === 'en'
+              ? ' (Short link could not be saved; you can retry in event settings.)'
+              : '（活动短路径保存失败，可在活动设置中重新保存）';
         }
         if (!current()) return;
       }
       const validDayCodes = (attempt.input.eventDays ?? []).filter(day => Boolean(day && eventDayPassphrases[day]?.trim()));
+      const failedDays: string[] = [];
       for (const day of validDayCodes) {
         const rawCode = eventDayPassphrases[day]?.trim();
         if (!rawCode) continue;
@@ -288,9 +294,17 @@ export function createActivityCreationAction({
             AbortSignal.timeout(30_000),
           );
         } catch {
-          // Optional per-day passphrase slot can be updated in activity settings without blocking creation.
+          failedDays.push(day);
         }
         if (!current()) return;
+      }
+      if (failedDays.length > 0) {
+        const joinedDays = failedDays.join(', ');
+        extraNotice += locale === 'ja'
+          ? `（日別合言葉の保存に失敗した日程：${joinedDays}。イベント設定から再設定できます）`
+          : locale === 'en'
+            ? ` (Per-day passphrase failed for ${joinedDays}; you can retry in event settings.)`
+            : `（按日暗号保存失败：${joinedDays}，可在活动设置中补充设置）`;
       }
       // Resets name, officialUrl, passphrase, initial status, priority mode, portal defaults, banner, dates, hours and halls.
       clearDraftFields();

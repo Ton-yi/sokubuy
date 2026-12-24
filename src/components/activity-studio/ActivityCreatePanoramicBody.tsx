@@ -151,16 +151,26 @@ function ScheduleSection({ panel, w }: ActivityCreateStudioProps) {
   const passphraseIssue = studioPassphraseIssue({ panel, w });
   const showDateIssues = w.showIssues('schedule') && !validEventDates(dates);
 
-  // Passphrases are keyed by date, so they follow a re-dated day and leave with a removed one.
+  // Passphrases are keyed by date, so they follow a re-dated day and prune cleanly on clear/remove.
   const movePassphrase = (index: number, nextDate: string | null) => {
     const from = dates[index];
-    const code = from ? dayPassphrases[from] : undefined;
-    if (!from || !code || nextDate === '' || nextDate === from) return;
+    if (!from || nextDate === from) return;
     if (dates.some((day, dayIndex) => dayIndex !== index && day === from)) return;
+    const code = dayPassphrases[from];
     const next = { ...dayPassphrases };
-    delete next[from];
-    if (nextDate && !next[nextDate]) next[nextDate] = code;
-    onDayPassphrasesChange?.(next);
+    if (nextDate === null || nextDate === '') {
+      if (!(from in next)) return;
+      delete next[from];
+      onDayPassphrasesChange?.(next);
+      return;
+    }
+    if (!code) return;
+    // Never destroy an existing passphrase on a colliding target date; only transfer when target is empty.
+    if (!next[nextDate]?.trim()) {
+      delete next[from];
+      next[nextDate] = code;
+      onDayPassphrasesChange?.(next);
+    }
   };
   const changeDate = (index: number, value: string) => {
     movePassphrase(index, value);
@@ -180,7 +190,6 @@ function ScheduleSection({ panel, w }: ActivityCreateStudioProps) {
               <span className="esu-day-badge" aria-hidden="true">{`D${index + 1}`}</span>
               <input type="date" className="ui-num" required value={date} disabled={editLocked} min={dates[index - 1] || undefined}
                 aria-label={t('actScheduleDateAria', { day })} aria-invalid={missing}
-                onInput={event => changeDate(index, event.currentTarget.value)}
                 onChange={event => changeDate(index, event.currentTarget.value)} />
               {dates.length > 1 && (
                 <button type="button" className="esu-icon-btn" disabled={editLocked}
