@@ -8,6 +8,7 @@ export type WorkspaceScope = 'personal' | 'team' | 'event';
 export type PersonalWorkspaceSection = 'home' | 'events' | 'appearance';
 export type TeamWorkspaceSection = 'events' | 'maps' | 'members';
 export const EVENT_WORKSPACE_SECTIONS = [
+  'overview',
   'maps',
   'tasks',
   'reconciliation',

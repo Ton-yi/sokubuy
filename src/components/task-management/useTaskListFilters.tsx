@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CalendarDays, ChevronDown, FilterX, Search, X } from 'lucide-react';
 import { isDemandPriority, resolvePriorityLabel, type DemandPriority, type ResolvedPriorityDisplayStyle } from '../../domain/priority.ts';
 import { mergeBoothExistingProducts, type BoothExistingProductSource } from '../../lib/booth-product-catalog.ts';
@@ -63,10 +63,11 @@ type Options = {
   viewport: ReturnType<typeof resolveTaskManagementViewport>;
   isMobile: boolean;
   priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
+  initialFilter?: { assigneeId?: string; boothCode?: string; nonce: number } | null;
 };
 
 export function useTaskListFilters({
-  externalDay, callbacks, data, editingBooth, calendar, catalog, scope, metadataAttempt, authorized, page, review, viewport, isMobile, priorityDisplayStyle
+  externalDay, callbacks, data, editingBooth, calendar, catalog, scope, metadataAttempt, authorized, page, review, viewport, isMobile, priorityDisplayStyle, initialFilter,
 }: Options) {
   const { locale, t } = useTasksMessages();
   const { client, teamId, eventId, userId } = scope;
@@ -96,6 +97,14 @@ export function useTaskListFilters({
   useEffect(() => {
     if (externalDay !== undefined) setDayState(externalDay);
   }, [externalDay]);
+
+  const appliedInitialFilterNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!initialFilter || appliedInitialFilterNonceRef.current === initialFilter.nonce) return;
+    appliedInitialFilterNonceRef.current = initialFilter.nonce;
+    if (initialFilter.assigneeId) setMembers([initialFilter.assigneeId]);
+    if (initialFilter.boothCode) setQuery(initialFilter.boothCode);
+  }, [initialFilter]);
 
   const tasks = useMemo(() => data?.tasks.slice().sort(sortManagedTasks) ?? emptyTasks, [data]);
   const customerTaskCounts = useMemo(() => countCustomerTaskFrequencies(tasks), [tasks]);

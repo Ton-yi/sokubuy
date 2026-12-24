@@ -133,6 +133,7 @@ export const workspaceShellZh = {
   shellNavFieldRehearsal: '手机现场演练',
   shellNavSystemOverview: '系统说明与工具',
   shellNavSectionEvent: '活动导航',
+  shellNavEventOverview: '活动总览',
   shellNavTasks: '任务管理',
   shellNavChat: '聊天室',
   shellNavSettlement: '对照结算',

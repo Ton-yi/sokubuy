@@ -297,6 +297,7 @@ test('sidebar collapsed storage helpers round-trip and survive storage failures'
 
 test('event workspace sections include portal after reconciliation and hide topbar day switcher on portal view', () => {
   assert.deepEqual(EVENT_WORKSPACE_SECTIONS, [
+    'overview',
     'maps',
     'tasks',
     'reconciliation',
