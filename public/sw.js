@@ -19,8 +19,9 @@ const APP_SHELL_CACHE = 'sokubuy-app-shell-v1';
 const STATIC_ASSET_CACHE = 'sokubuy-static-assets-v1';
 const NAVIGATE_TIMEOUT_MS = 3500;
 const ASSET_PRECACHE_TIMEOUT_MS = 8000;
-const MAX_STATIC_ASSET_ENTRIES = 160;
+const MAX_STATIC_ASSET_ENTRIES = 240;
 const pushCache = 'stallrun-field-push-v1';
+const BYPASS_NAVIGATE_QUERY_KEYS = new Set(['code', 'error', 'error_code', 'error_description', 'token_hash', 'type', 'reset', 'state']);
 
 function canonicalShellUrl() {
   return new URL('/', self.location.origin).href;
@@ -46,11 +47,19 @@ function extractShellAssetPaths(html) {
   return [...paths];
 }
 
+function hasBypassNavigateQuery(url) {
+  if (!url.search) return false;
+  for (const key of url.searchParams.keys()) {
+    if (BYPASS_NAVIGATE_QUERY_KEYS.has(key)) return true;
+  }
+  return false;
+}
+
 function isAppShellNavigate(request, url) {
   return request.method === 'GET'
     && request.mode === 'navigate'
     && url.origin === self.location.origin
-    && !url.search
+    && !hasBypassNavigateQuery(url)
     && (url.pathname === '/' || url.pathname === '/index.html');
 }
 
@@ -114,16 +123,27 @@ async function cacheAppShellAtomically(shellUrl, htmlResponse, shellCache, asset
   try {
     const htmlText = await htmlResponse.clone().text();
     const assetPaths = extractShellAssetPaths(htmlText);
-    for (const path of assetPaths) {
-      const targetUrl = new URL(path, self.location.origin).href;
-      const existing = await assetCache.match(targetUrl);
-      if (existing) continue;
-      const assetRes = await fetchWithTimeout(new Request(targetUrl), ASSET_PRECACHE_TIMEOUT_MS).catch(() => null);
-      if (!isCacheableBasicResponse(assetRes) || isHtmlResponse(assetRes)) {
-        // Never commit a new HTML shell unless every entry /assets/* file it references is cached.
-        return false;
+    const concurrency = 6;
+    let allCached = true;
+    let cursor = 0;
+    async function worker() {
+      while (cursor < assetPaths.length && allCached) {
+        const path = assetPaths[cursor++];
+        const targetUrl = new URL(path, self.location.origin).href;
+        const existing = await safeMatchCache(assetCache, targetUrl);
+        if (existing) continue;
+        const assetRes = await fetchWithTimeout(new Request(targetUrl), ASSET_PRECACHE_TIMEOUT_MS).catch(() => null);
+        if (!isCacheableBasicResponse(assetRes) || isHtmlResponse(assetRes)) {
+          allCached = false;
+          return;
+        }
+        await putStaticAsset(assetCache, targetUrl, assetRes.clone());
       }
-      await putStaticAsset(assetCache, targetUrl, assetRes.clone());
+    }
+    await Promise.all(Array.from({ length: Math.min(concurrency, assetPaths.length) }, () => worker()));
+    if (!allCached) {
+      // Never commit a new HTML shell unless every entry /assets/* file it references is cached.
+      return false;
     }
     await shellCache.put(shellUrl, htmlResponse);
     return true;
@@ -174,10 +194,10 @@ async function safeOpenCache(name) {
   }
 }
 
-async function safeMatchCache(cache, key) {
+async function safeMatchCache(cache, key, options) {
   if (!cache) return undefined;
   try {
-    return await cache.match(key);
+    return await cache.match(key, options);
   } catch {
     return undefined;
   }
@@ -217,12 +237,13 @@ async function handleAppShellNavigate(request, event) {
 
 async function handleHashedAsset(request, event) {
   const cache = await safeOpenCache(STATIC_ASSET_CACHE);
-  const cached = await safeMatchCache(cache, request);
+  const cached = await safeMatchCache(cache, request)
+    ?? await safeMatchCache(cache, request.url, { ignoreVary: true });
   if (cached) return cached;
   const response = await fetch(request);
   // Guard against SPA HTML fallback being cached under a deleted /assets/*.js URL.
   if (cache && isCacheableBasicResponse(response) && !isHtmlResponse(response)) {
-    const work = putStaticAsset(cache, request, response.clone());
+    const work = putStaticAsset(cache, request.url, response.clone());
     if (event && typeof event.waitUntil === 'function') event.waitUntil(work);
     else void work;
   }

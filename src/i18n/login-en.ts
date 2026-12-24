@@ -102,4 +102,5 @@ export const loginEn: Record<LoginMessageKey, string> = {
   shellLoadingShowcase: 'Opening the overview…',
   shellLoadingWorkspace: 'Opening the workspace…',
   languageSwitcherAria: 'Display language',
+  openOfflineLastField: 'Open last field (offline)',
 };

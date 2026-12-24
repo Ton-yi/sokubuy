@@ -16,6 +16,8 @@ import FieldThumbnailHoverPreview from './components/FieldThumbnailHoverPreview.
 import { useLocale, type SupportedLocale } from './i18n/index.ts';
 import { captureInitialCleanRoute, parseCleanRoute, type CleanRoute } from './lib/clean-routes.ts';
 import { isUxLabHash, parseUxLabHash, parseUxLabStudio, resolveUxLabLandingTab } from './lib/ux-lab-route.ts';
+import { resolveOfflineLastFieldLocation, shouldAutoResumeLastFieldOffline } from './lib/field-last-location.ts';
+import { cloudConfig } from './lib/supabase.ts';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
@@ -191,22 +193,61 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   const [cleanRoute, setCleanRoute] = useState<CleanRoute | null>(() => (
     initialCleanRoute !== undefined ? initialCleanRoute : captureInitialCleanRoute()
   ));
-  const [page, setPage] = useState<Page>(() => pageFromHash(cleanRoute));
+  const [initialBoot] = useState<{ page: Page; fieldLocation: ReturnType<typeof parseFieldReminderLocation> }>(() => {
+    const basePage = pageFromHash(cleanRoute);
+    const parsedField = parseFieldReminderLocation(window.location.hash);
+    if (
+      !parsedField
+      && typeof navigator !== 'undefined'
+      && shouldAutoResumeLastFieldOffline({
+        pathname: window.location.pathname,
+        search: window.location.search,
+        hash: window.location.hash,
+        hasCleanRoute: Boolean(cleanRoute),
+        onLine: navigator.onLine !== false,
+      })
+    ) {
+      const offlineField = resolveOfflineLastFieldLocation({
+        projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local',
+        environment: cloudConfig.environment,
+      });
+      if (offlineField) {
+        try {
+          window.history.replaceState(window.history.state, '', formatFieldReminderLocation(offlineField));
+        } catch { /* ignore history restrictions */ }
+        return { page: 'field', fieldLocation: offlineField };
+      }
+    }
+    return { page: basePage, fieldLocation: parsedField };
+  });
+  const [page, setPage] = useState<Page>(() => initialBoot.page);
   const [portalHash, setPortalHash] = useState(() => page === 'portal' || page === 'intake' ? window.location.hash : '');
   const [uxLabHash, setUxLabHash] = useState(() => page === 'ux-lab' ? window.location.hash : '#ux-lab');
-  const [fieldLocation, setFieldLocation] = useState(() => parseFieldReminderLocation(window.location.hash));
+  const [fieldLocation, setFieldLocation] = useState(() => initialBoot.fieldLocation);
   const [taskLocation, setTaskLocation] = useState(() => taskManagementLocation(window.location.hash));
   const [viewHash, setViewHash] = useState(() => workspaceViewHash(page) ?? '#environment');
   const workspaceLocation = workspaceRoute(viewHash);
   const teamMapsTeamId = teamMapsLocation(viewHash);
-  const [lastFieldMap, setLastFieldMap] = useState(fieldLocation);
+  const [lastFieldMap, setLastFieldMap] = useState(initialBoot.fieldLocation);
+  const [workspaceMountedOnce, setWorkspaceMountedOnce] = useState(() => (
+    initialBoot.page === 'environment'
+    || initialBoot.page === 'maps'
+    || initialBoot.page === 'team-maps'
+    || initialBoot.page === 'map-editor'
+    || (initialBoot.page === 'task-management' && Boolean(taskManagementLocation(window.location.hash)))
+  ));
   const [selectedRef, setSelectedRef] = useState<string>();
   const [mapDraftLocked, setMapDraftLocked] = useState(false);
   const [navigationError, setNavigationError] = useState('');
   const fieldVisible = page === 'field' || page === 'fixture';
+  const workspaceVisible = page === 'environment' || page === 'maps' || page === 'team-maps' || page === 'map-editor';
+  const taskManagementVisible = page === 'task-management' && Boolean(taskLocation);
   useLayoutEffect(() => {
     if (fieldVisible) return blockFieldEdgeNavigation(document, navigator);
   }, [fieldVisible]);
+  useEffect(() => {
+    if (workspaceVisible || taskManagementVisible) setWorkspaceMountedOnce(true);
+  }, [workspaceVisible, taskManagementVisible]);
   useEffect(() => {
     function onHashChange() {
       const next = pageFromHash();
@@ -412,11 +453,10 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
     </RouteErrorBoundary>);
   }
 
-  const workspaceVisible = page === 'environment' || page === 'maps' || page === 'team-maps' || page === 'map-editor';
-  // Keep account input in memory while visiting an authorized activity map. This
-  // does not preserve a session or bypass the field page's own authorization.
-  const taskManagementVisible = page === 'task-management' && Boolean(taskLocation);
-  const retainWorkspace = workspaceVisible || taskManagementVisible || (page === 'field' && Boolean(fieldLocation));
+  // Keep account input in memory while visiting an authorized activity map ONLY if the
+  // workspace was already mounted earlier in this session — never cold-boot the heavy
+  // EnvironmentPage chunk hidden behind an offline #field cold start.
+  const retainWorkspace = workspaceVisible || taskManagementVisible || (workspaceMountedOnce && page === 'field' && Boolean(fieldLocation));
   let content: ReactNode;
   if (page === 'fixture') content = <RouteErrorBoundary resetKey="fixture">
     <Suspense fallback={<div role="status" style={{ padding: 24 }}>{shellCopy[locale].loadingFixture}</div>}>

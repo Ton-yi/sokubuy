@@ -34,6 +34,7 @@ import {
   purgeEventFieldOfflineCaches,
   readFieldOfflineReadCache,
   resolveOfflineColdStartIdentity,
+  saveLastFieldLocation,
   writeFieldOfflineReadCachePatch,
 } from '../lib/field-offline-read-cache.ts';
 import { loadEventDays, type EventDays } from '../lib/map-management.ts';
@@ -458,6 +459,10 @@ export default function EventFieldPage({ client: providedClient, location, prior
   }, [client, userId, teamId, eventId, mapId, mapRetry, isAccessLost]);
 
   const currentLoaded = userId && mapLoad?.userId === userId && mapLoad.teamId === teamId && mapLoad.eventId === eventId && mapLoad.mapId === mapId && 'activity' in mapLoad ? mapLoad : undefined;
+  useEffect(() => {
+    if (!userId || isAccessLost || !currentLoaded) return;
+    saveLastFieldLocation({ projectRef, userId, teamId, eventId, mapId });
+  }, [projectRef, userId, teamId, eventId, mapId, isAccessLost, currentLoaded]);
   const activeBackgroundRef = currentLoaded?.backgroundRef;
   const activeTemplateVersionId = currentLoaded?.activity.map.templateVersionId;
   const backgroundKey = userId && !isAccessLost && activeBackgroundRef && activeTemplateVersionId

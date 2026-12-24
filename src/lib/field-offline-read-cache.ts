@@ -14,6 +14,14 @@ import { groupFieldBoothTodos } from './field-booth-todos.ts';
 import type { BoothCompletionAttempt, BoothPurchaseAttempt } from './field-booth-outbox.ts';
 import type { PurchaseAttempt } from './field-purchase-recovery.ts';
 import { isNetworkOrTimeoutError } from './field-sync-watermarks.ts';
+import {
+  clearLastFieldLocation,
+  readPersistedSupabaseSessionUser,
+  saveLastFieldLocation,
+  type PersistedSessionUser,
+} from './field-last-location.ts';
+
+export { readPersistedSupabaseSessionUser, saveLastFieldLocation, type PersistedSessionUser };
 
 export type FieldOfflineReadScope = {
   projectRef: string;
@@ -323,6 +331,7 @@ export async function deleteFieldOfflineReadCacheScope(
 ): Promise<void> {
   if (!validScope(scope)) return;
   bumpPurgeGeneration(store);
+  clearLastFieldLocation({ projectRef: scope.projectRef, teamId: scope.teamId, eventId: scope.eventId });
   await store.delete(scopeRecordId(scope));
 }
 
@@ -333,8 +342,10 @@ export async function clearFieldOfflineReadCache(
   const keepUserId = options?.keepUserId;
   bumpPurgeGeneration(store);
   if (nonEmpty(keepUserId)) {
+    clearLastFieldLocation({ keepUserId });
     await store.deleteOtherUsers(keepUserId);
   } else {
+    clearLastFieldLocation();
     await store.clearAll();
   }
 }
@@ -358,59 +369,6 @@ export async function purgeEventFieldOfflineCaches(
       options?.geometryStore,
     ),
   ]);
-}
-
-export type PersistedSessionUser = { id: string; is_anonymous?: boolean };
-
-/**
- * Safely reads the persisted Supabase auth user from localStorage when an offline
- * cold start occurs after the short-lived access JWT has expired (causing supabase-js
- * `getSession()` to fail refreshing online). Returns null if the user signed out or
- * the persisted session record is absent/incomplete.
- */
-export function readPersistedSupabaseSessionUser(
-  options?: { storageKey?: string | null; projectRef?: string; environment?: string },
-): PersistedSessionUser | null {
-  if (typeof localStorage === 'undefined') return null;
-  const candidateKeys: string[] = [];
-  if (options?.storageKey) {
-    candidateKeys.push(options.storageKey);
-  } else if (options?.projectRef) {
-    if (options.environment) {
-      candidateKeys.push(`stallrun-${options.environment}-${options.projectRef}-auth`);
-    }
-    const suffix = `-${options.projectRef}-auth`;
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && key.startsWith('stallrun-') && key.endsWith(suffix) && !candidateKeys.includes(key)) {
-          candidateKeys.push(key);
-        }
-      }
-    } catch { /* ignore storage enumeration failures */ }
-  }
-  for (const key of candidateKeys) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as {
-        refresh_token?: unknown;
-        user?: { id?: unknown; is_anonymous?: unknown } | null;
-        currentSession?: {
-          refresh_token?: unknown;
-          user?: { id?: unknown; is_anonymous?: unknown } | null;
-        } | null;
-      } | null;
-      if (!parsed || typeof parsed !== 'object') continue;
-      const container = parsed.user ? parsed : parsed.currentSession;
-      if (!container || typeof container !== 'object') continue;
-      if (typeof container.refresh_token !== 'string' || !container.refresh_token.trim()) continue;
-      const user = container.user;
-      if (!user || typeof user.id !== 'string' || !user.id.trim()) continue;
-      return { id: user.id, is_anonymous: user.is_anonymous === true };
-    } catch { /* continue checking next key */ }
-  }
-  return null;
 }
 
 function isRetryableSessionError(error: unknown): boolean {

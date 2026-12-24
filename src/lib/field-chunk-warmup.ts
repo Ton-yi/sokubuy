@@ -100,20 +100,30 @@ function shellMatchesCurrentBuild(htmlAssetPaths: readonly string[], domEntryPat
 
 async function ensureAssetsCached(assetCache: Cache, paths: readonly string[]): Promise<boolean> {
   if (typeof location === 'undefined') return false;
-  for (const path of paths) {
-    const url = new URL(path, location.origin).href;
-    const hit = await assetCache.match(url);
-    if (hit) continue;
-    try {
-      const response = await fetch(url);
-      const ct = (response.headers.get('content-type') || '').toLowerCase();
-      if (!response.ok || ct.includes('text/html')) return false;
-      await assetCache.put(url, response.clone());
-    } catch {
-      return false;
+  const concurrency = 6;
+  let allOk = true;
+  let cursor = 0;
+  async function worker() {
+    while (cursor < paths.length) {
+      const path = paths[cursor++];
+      const url = new URL(path, location.origin).href;
+      try {
+        const hit = await assetCache.match(url);
+        if (hit) continue;
+        const response = await fetch(url);
+        const ct = (response.headers.get('content-type') || '').toLowerCase();
+        if (!response.ok || ct.includes('text/html')) {
+          allOk = false;
+          continue;
+        }
+        await assetCache.put(url, response.clone());
+      } catch {
+        allOk = false;
+      }
     }
   }
-  return true;
+  await Promise.all(Array.from({ length: Math.min(concurrency, paths.length) }, () => worker()));
+  return allOk;
 }
 
 export async function readFieldAppShellReadiness(): Promise<FieldAppShellReadiness> {
@@ -237,7 +247,9 @@ export function scheduleFieldLazyChunkWarmup(options?: {
   run?: () => Promise<unknown> | void;
 }): () => void {
   const delayMs = options?.delayMs ?? 1500;
-  const execute = options?.run ?? (() => warmFieldLazyChunks({ warmAppShell: false }));
+  // Also persist App Shell + loaded #field route chunks automatically on idle so offline
+  // reload works even if the runner never tapped the manual pre-battle prep button.
+  const execute = options?.run ?? (() => warmFieldLazyChunks({ warmAppShell: true }));
   let cancelled = false;
   let idleHandle: number | undefined;
 
