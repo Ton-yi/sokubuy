@@ -353,6 +353,7 @@ test('Command Tower UI modules stay compact, use OKLCH tokens only, and SSR-rend
   const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent' });
   try {
     const i18n = await server.ssrLoadModule('/src/i18n/index.ts');
+    const overviewMod = await server.ssrLoadModule('/src/components/command-tower/EventCommandOverview.tsx');
     const dailyMod = await server.ssrLoadModule('/src/components/command-tower/DailyOverviewPanel.tsx');
     const warMod = await server.ssrLoadModule('/src/components/command-tower/WarRoomPanel.tsx');
     const maps = [makeMap(MAP_E123, HALL_E123, '東1-3'), makeMap(MAP_W12, HALL_W12, '西1-2')];
@@ -371,6 +372,33 @@ test('Command Tower UI modules stay compact, use OKLCH tokens only, and SSR-rend
 
     for (const locale of ['zh-CN', 'ja', 'en'] as const) {
       i18n.setLocale(locale);
+      const overviewHtml = renderToStaticMarkup(createElement(overviewMod.default, {
+        client: {} as never,
+        userId: USER_ME,
+        teamId: 'team-1',
+        eventId: 'evt-1',
+        eventName: 'C109',
+        teamName: 'Matsu',
+        eventStatusLabel: 'Live',
+        canManageEvent: true,
+        selectedDay: '2026-12-30',
+        dayNumber: 1,
+        numberedDays: [{ date: '2026-12-30', number: 1 }],
+        openTime: '10:30',
+        closeTime: '16:30',
+        maps,
+        onSelectDay: () => {},
+        onOpenTasks: () => {},
+        onOpenReconciliation: () => {},
+        onOpenMaps: () => {},
+        onOpenSchedule: () => {},
+        onOpenPortal: () => {},
+        onOpenField: () => {},
+      }));
+      assert.ok(overviewHtml.includes('C109') && overviewHtml.includes('ct-daily'), `overview SSR (${locale}) should render daily panel`);
+      assert.ok(!overviewHtml.includes('ct-bar"><div class="ct-seg"'), `overview SSR (${locale}) must hide War Room switcher`);
+      assert.doesNotMatch(overviewHtml, /总指挥战情室|総指揮コックピット|War room/i);
+
       const dailyHtml = renderToStaticMarkup(createElement(dailyMod.DailyOverviewPanel, {
         eventName: 'C109',
         teamName: 'Matsu',

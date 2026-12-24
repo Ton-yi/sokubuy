@@ -9,17 +9,25 @@ import type { ReconciliationLine } from '../src/lib/field-reconciliation.ts';
 import {
   DEFAULT_RECONCILIATION_V2_KPI_SLOTS,
   DEFAULT_TASKS_V2_KPI_SLOTS,
+  addKpiSlot,
   buildClientReconciliationDeck,
   buildPortalUrlMapByCustomerKey,
   clampAllocationStep,
   classifyReconciliationLineGap,
   cycleCustomKpiSlot,
   evaluateAllocationProduct,
+  isKpiPanelPrefsCustomized,
+  kpiPanelPrefsStorageKey,
   kpiSlotsStorageKey,
   readCustomKpiSlots,
+  readKpiPanelPrefs,
+  removeKpiSlot,
+  reorderKpiSlots,
+  replaceKpiSlotInList,
   setCustomKpiSlot,
   summarizeReconciliationV2Kpis,
   writeCustomKpiSlots,
+  writeKpiPanelPrefs,
   type StorageLike,
 } from '../src/lib/reconciliation-workbench-v2.ts';
 import { summarizeReconciliationItems, reconciliationGroupItemFromLedgerLine } from '../src/lib/reconciliation-grouped-view.ts';
@@ -102,6 +110,41 @@ test('customizable KPI slots persist per account and surface, reject corrupt JSO
   const repaired = readCustomKpiSlots(storage, 'u-1', 'tasks');
   assert.equal(repaired.length, 4);
   assert.equal(new Set(repaired).size, 4);
+});
+
+test('v2 KPI panel preferences support variable 0..4 active slots, drag reorder, toggle, collapse, and v1 migration', () => {
+  const storage = memoryStorage();
+  // Inherits legacy v1 4-slot storage seamlessly when v2 key does not exist yet
+  writeCustomKpiSlots(storage, 'u-legacy', 'reconciliation', ['planned', 'actual', 'delta', 'copies']);
+  const migrated = readKpiPanelPrefs(storage, 'u-legacy', 'reconciliation');
+  assert.deepEqual(migrated, { slots: ['planned', 'actual', 'delta', 'copies'], collapsed: false });
+
+  // Reorder moves slot cleanly without mutating original
+  const reordered = reorderKpiSlots(migrated.slots, 0, 2);
+  assert.deepEqual(reordered, ['actual', 'delta', 'planned', 'copies']);
+
+  // Removing individual metrics works down to 0 slots; adding respects cap=4 & uniqueness
+  const removed = removeKpiSlot(reordered, 'delta');
+  assert.deepEqual(removed, ['actual', 'planned', 'copies']);
+  const replaced = replaceKpiSlotInList(removed, 1, 'copies', 'reconciliation');
+  assert.deepEqual(replaced, ['actual', 'copies', 'planned']);
+  const added = addKpiSlot(replaced, 'pending', 'reconciliation');
+  assert.deepEqual(added, ['actual', 'copies', 'planned', 'pending']);
+  assert.equal(addKpiSlot(added, 'delta', 'reconciliation').length, 4);
+
+  // Persists collapsed=true and empty slots=[] cleanly per account
+  assert.equal(writeKpiPanelPrefs(storage, 'u-3', 'reconciliation', { slots: [], collapsed: true }), true);
+  assert.deepEqual(readKpiPanelPrefs(storage, 'u-3', 'reconciliation'), { slots: [], collapsed: true });
+  assert.equal(isKpiPanelPrefsCustomized({ slots: [], collapsed: true }, 'reconciliation'), true);
+  assert.equal(
+    isKpiPanelPrefsCustomized({ slots: [...DEFAULT_RECONCILIATION_V2_KPI_SLOTS], collapsed: false }, 'reconciliation'),
+    false,
+  );
+  storage.setItem(kpiPanelPrefsStorageKey('u-3', 'reconciliation'), '{corrupt');
+  assert.deepEqual(readKpiPanelPrefs(storage, 'u-3', 'reconciliation'), {
+    slots: [...DEFAULT_RECONCILIATION_V2_KPI_SLOTS],
+    collapsed: false,
+  });
 });
 
 test('clampAllocationStep enforces zero floor, per-client demand cap, and bought-quantity total cap', () => {
@@ -254,6 +297,9 @@ test('Wave C4 structural guards: DesktopReconciliation sliced <= 420 lines, subm
   assert.ok(countLines('src/components/DesktopReconciliation.tsx') <= 420, 'DesktopReconciliation.tsx must be sliced <= 420 lines');
   for (const rel of [
     'src/components/reconciliation/ReconciliationKpiStrip.tsx',
+    'src/components/reconciliation/KpiSlotMenu.tsx',
+    'src/components/reconciliation/ReconciliationNavMenu.tsx',
+    'src/components/reconciliation/ClientSummaryStudioPage.tsx',
     'src/components/reconciliation/ShortageAllocationCard.tsx',
     'src/components/reconciliation/ClientSummaryFanDeck.tsx',
     'src/components/reconciliation/ReconciliationLedgerList.tsx',
@@ -267,9 +313,14 @@ test('Wave C4 structural guards: DesktopReconciliation sliced <= 420 lines, subm
     assert.ok(lines <= 400, `${rel} exceeded 400 lines (${lines})`);
   }
 
-  const css = readFileSync(resolve(root, 'src/components/reconciliation/reconciliation-v2.css'), 'utf8');
-  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, 'reconciliation-v2.css must not contain hex colors');
-  assert.doesNotMatch(css, /\brgba?\s*\(|\bhsla?\s*\(/i, 'reconciliation-v2.css must use OKLCH/tokens only');
+  for (const cssRel of [
+    'src/components/reconciliation/reconciliation-v2.css',
+    'src/components/reconciliation/client-summary-studio.css',
+  ]) {
+    const css = readFileSync(resolve(root, cssRel), 'utf8');
+    assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, `${cssRel} must not contain hex colors`);
+    assert.doesNotMatch(css, /\brgba?\s*\(|\bhsla?\s*\(/i, `${cssRel} must use OKLCH/tokens only`);
+  }
 });
 
 test('Wave C4 Studio 06 components render cleanly via Vite SSR in zh-CN, ja, and en', async t => {
@@ -284,6 +335,8 @@ test('Wave C4 Studio 06 components render cleanly via Vite SSR in zh-CN, ja, and
 
   const { setLocale } = await server.ssrLoadModule('/src/i18n/index.ts');
   const { ReconciliationKpiStrip } = await server.ssrLoadModule('/src/components/reconciliation/ReconciliationKpiStrip.tsx');
+  const { ReconciliationNavMenu } = await server.ssrLoadModule('/src/components/reconciliation/ReconciliationNavMenu.tsx');
+  const { ClientSummaryStudioPage } = await server.ssrLoadModule('/src/components/reconciliation/ClientSummaryStudioPage.tsx');
   const { ShortageAllocationCard } = await server.ssrLoadModule('/src/components/reconciliation/ShortageAllocationCard.tsx');
   const { ClientSummaryFanDeck } = await server.ssrLoadModule('/src/components/reconciliation/ClientSummaryFanDeck.tsx');
 
@@ -337,6 +390,41 @@ test('Wave C4 Studio 06 components render cleanly via Vite SSR in zh-CN, ja, and
           activeKeys: [...DEFAULT_RECONCILIATION_V2_KPI_SLOTS],
           options: DEFAULT_RECONCILIATION_V2_KPI_SLOTS.map(key => ({ key, label: key, value: '42' })),
           onSelectMetric() {},
+          onReorderMetrics() {},
+          onRemoveMetric() {},
+          onAddMetric() {},
+          onCollapsedChange() {},
+        }),
+        createElement(ReconciliationKpiStrip, {
+          ariaLabel: 'KPI collapsed',
+          activeKeys: [...DEFAULT_RECONCILIATION_V2_KPI_SLOTS],
+          options: DEFAULT_RECONCILIATION_V2_KPI_SLOTS.map(key => ({ key, label: key, value: '42' })),
+          collapsed: true,
+          onSelectMetric() {},
+          onCollapsedChange() {},
+        }),
+        createElement(ReconciliationNavMenu, {
+          active: true,
+          subTab: 'summary',
+          clientCount: deckCards.length,
+          onSelect() {},
+        }),
+        createElement(ClientSummaryStudioPage, {
+          scope: { client: {} as never, teamId: 'team', eventId: 'event', userId: 'u1' },
+          eventName: 'C109',
+          dayLabel: '2026-12-30',
+          theme: 'light',
+          loaded: true,
+          loading: false,
+          cards: deckCards,
+          baseScopedLines: [
+            makeLine({ requestId: 'r1', customerName: '小林', quantityRequested: 2, quantity: 2, actualMinor: '3000', recorderId: 'u-rec' }),
+            makeLine({ requestId: 'r2', customerName: '阿晴', quantityRequested: 2, quantity: 1, actualMinor: '1500', resultStatus: 'partial', recorderId: null }),
+          ],
+          tasks: [],
+          lineKind: () => 'identical',
+          onBackToLedger() {},
+          onOpenPortalLinks() {},
         }),
         createElement(ShortageAllocationCard, {
           receipts: [receipt],
@@ -357,11 +445,17 @@ test('Wave C4 Studio 06 components render cleanly via Vite SSR in zh-CN, ja, and
       ));
 
       assert.match(html, /rv2-kpi-strip/);
+      assert.match(html, /rv2-kpis-collapse/);
+      assert.match(html, /rv2-kpis-collapsed/);
+      assert.match(html, /rss-nav-popover/);
+      assert.match(html, /role="menuitemradio"/);
+      assert.match(html, /rss-studio/);
       assert.match(html, /rv2-alloc/);
       assert.match(html, /data-settled="true"/);
       assert.match(html, /rv2-fan-deck/);
       assert.match(html, /rv2-stamp/);
       assert.match(html, new RegExp(`https://skby\\.app/#portal=${token}`));
+      assert.doesNotMatch(html, /\bNaN\b|\bundefined\b/);
     }
   } finally {
     setLocale('zh-CN');

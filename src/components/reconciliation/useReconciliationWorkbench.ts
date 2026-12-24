@@ -10,16 +10,20 @@ import { FieldWriteRejectedError, withFieldRequestDeadline } from '../../lib/fie
 import { operationId } from '../../lib/id.ts';
 import { ledgerMoney, type ReconciliationLine } from '../../lib/field-reconciliation.ts';
 import {
-  DEFAULT_RECONCILIATION_V2_KPI_SLOTS,
+  addKpiSlot,
   buildClientReconciliationDeck,
   buildPortalUrlMapByCustomerKey,
   clampAllocationStep,
+  defaultKpiPanelPrefs,
   evaluateAllocationProduct,
-  readCustomKpiSlots,
-  setCustomKpiSlot,
+  isKpiPanelPrefsCustomized,
+  readKpiPanelPrefs,
+  removeKpiSlot,
+  reorderKpiSlots,
+  replaceKpiSlotInList,
   summarizeReconciliationV2Kpis,
-  writeCustomKpiSlots,
-  type ReconciliationV2KpiKey,
+  writeKpiPanelPrefs,
+  type KpiPanelPrefs,
 } from '../../lib/reconciliation-workbench-v2.ts';
 import { formatSignedYenDelta, type ReconciliationOverviewStats } from '../../lib/reconciliation-grouped-view.ts';
 import type { FormalReport } from '../../lib/field-formal-settlement.ts';
@@ -92,29 +96,47 @@ export function useReconciliationV2Data({
   const { r } = useReconciliationV2Copy();
   const { client, teamId, eventId, userId } = scope;
 
-  /* ---------- 1. Account-persisted customizable 4-slot KPI strip ---------- */
-  const [kpiSlots, setKpiSlots] = useState<ReconciliationV2KpiKey[]>(() =>
-    readCustomKpiSlots(getBrowserStorage(), userId, 'reconciliation'),
+  /* ---------- 1. Account-persisted customizable KPI panel (0..4 slots, drag reorder, collapse) ---------- */
+  const [kpiPrefs, setKpiPrefs] = useState<KpiPanelPrefs<'reconciliation'>>(() =>
+    readKpiPanelPrefs(getBrowserStorage(), userId, 'reconciliation'),
   );
   useEffect(() => {
-    setKpiSlots(readCustomKpiSlots(getBrowserStorage(), userId, 'reconciliation'));
+    setKpiPrefs(readKpiPanelPrefs(getBrowserStorage(), userId, 'reconciliation'));
   }, [userId]);
 
-  const isKpiCustomized = kpiSlots.some((key, i) => key !== DEFAULT_RECONCILIATION_V2_KPI_SLOTS[i]);
-
-  const handleSelectKpiSlot = useCallback((slotIndex: number, metricKey: string) => {
-    setKpiSlots(prev => {
-      const next = setCustomKpiSlot(prev, slotIndex, metricKey, 'reconciliation');
-      writeCustomKpiSlots(getBrowserStorage(), userId, 'reconciliation', next);
+  const updateKpiPrefs = useCallback((updater: (prev: KpiPanelPrefs<'reconciliation'>) => KpiPanelPrefs<'reconciliation'>) => {
+    setKpiPrefs(prev => {
+      const next = updater(prev);
+      writeKpiPanelPrefs(getBrowserStorage(), userId, 'reconciliation', next);
       return next;
     });
   }, [userId]);
 
+  const isKpiCustomized = isKpiPanelPrefsCustomized(kpiPrefs, 'reconciliation');
+
+  const handleSelectKpiSlot = useCallback((slotIndex: number, metricKey: string) => {
+    updateKpiPrefs(prev => ({ ...prev, slots: replaceKpiSlotInList(prev.slots, slotIndex, metricKey, 'reconciliation') }));
+  }, [updateKpiPrefs]);
+
+  const handleReorderKpiSlots = useCallback((fromIndex: number, toIndex: number) => {
+    updateKpiPrefs(prev => ({ ...prev, slots: reorderKpiSlots(prev.slots, fromIndex, toIndex) }));
+  }, [updateKpiPrefs]);
+
+  const handleRemoveKpiSlot = useCallback((metricKey: string) => {
+    updateKpiPrefs(prev => ({ ...prev, slots: removeKpiSlot(prev.slots, metricKey) }));
+  }, [updateKpiPrefs]);
+
+  const handleAddKpiSlot = useCallback((metricKey: string) => {
+    updateKpiPrefs(prev => ({ ...prev, collapsed: false, slots: addKpiSlot(prev.slots, metricKey, 'reconciliation') }));
+  }, [updateKpiPrefs]);
+
+  const handleCollapsedKpiChange = useCallback((collapsed: boolean) => {
+    updateKpiPrefs(prev => ({ ...prev, collapsed }));
+  }, [updateKpiPrefs]);
+
   const handleResetKpiSlots = useCallback(() => {
-    const defaults = [...DEFAULT_RECONCILIATION_V2_KPI_SLOTS];
-    setKpiSlots(defaults);
-    writeCustomKpiSlots(getBrowserStorage(), userId, 'reconciliation', defaults);
-  }, [userId]);
+    updateKpiPrefs(() => defaultKpiPanelPrefs('reconciliation'));
+  }, [updateKpiPrefs]);
 
   /* ---------- 2. Pinned live pending-allocation receipts & stepper state ---------- */
   const [receipts, setReceipts] = useState<BoothPurchaseAllocation[]>([]);
@@ -342,7 +364,16 @@ export function useReconciliationV2Data({
   }, [kpiSummary, loaded, r]);
 
   return {
-    kpiSlots, kpiOptions, isKpiCustomized, onSelectKpiSlot: handleSelectKpiSlot, onResetKpiSlots: handleResetKpiSlots,
+    kpiSlots: kpiPrefs.slots,
+    kpiCollapsed: kpiPrefs.collapsed,
+    kpiOptions,
+    isKpiCustomized,
+    onSelectKpiSlot: handleSelectKpiSlot,
+    onReorderKpiSlots: handleReorderKpiSlots,
+    onRemoveKpiSlot: handleRemoveKpiSlot,
+    onAddKpiSlot: handleAddKpiSlot,
+    onCollapsedKpiChange: handleCollapsedKpiChange,
+    onResetKpiSlots: handleResetKpiSlots,
     visibleReceipts, allocDrafts, savingReceiptId, allocErrors,
     onAllocationStep: handleAllocationStep, onSaveReceipt: handleSaveReceipt, clientDeck,
   };

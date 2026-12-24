@@ -1,4 +1,4 @@
-import { useId, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ArrowRight, ArrowUpRight, CalendarDays, Check, ListChecks, Map as MapIcon, MapPin, ReceiptText, Share2, type LucideIcon,
 } from 'lucide-react';
@@ -21,6 +21,8 @@ import {
 const BOOTH_PREVIEW_COUNT = 8;
 /** Above this count single ticks get too thin to see, so the bar turns solid. */
 const MAX_VISIBLE_TICKS = 48;
+/** Stands in for the count, so a translated sentence can be split around it and the figure set large. */
+const COUNT_SLOT = '\n';
 
 export interface DailyOverviewPanelProps {
   eventName: string;
@@ -111,9 +113,10 @@ function BoothRow({ booth, t, listSeparator, priority, onOpenTasks, onOpenField 
           {booth.hasDeferral ? <span className="ct-badge" data-tone="warn">{t('statusDeferral')}</span> : null}
         </p>
       </div>
-      <div className="ct-booth-side">
-        <span className="ct-booth-cash ct-mono">{completed ? t('statusDone') : cash}</span>
-        {/* The stretched button covers the whole row: the field when the booth is on a map, tasks otherwise. */}
+      <span className="ct-booth-cash ct-mono">{completed ? t('statusDone') : cash}</span>
+      <div className="ct-booth-acts">
+        {/* The stretched button also covers the row: the field when the booth is on a map, tasks otherwise.
+            On phones it stops above the buttons, so a near miss on one never triggers the other. */}
         <button type="button" className={mapId ? 'ct-btn ct-btn--sm ct-btn--ghost ct-above' : 'ct-btn ct-btn--sm ct-stretch'} aria-label={t('openTasksFor', { booth: boothCode })} onClick={openTasks}>
           <ListChecks size={15} aria-hidden="true" />{t('openTasks')}
         </button>
@@ -140,8 +143,9 @@ function BoothChecklist({ daily, t, separator, priorityOf, onOpenTasks, onOpenFi
   const mine = daily.scopeMode === 'mine';
   const done = total - left;
   const shown = expanded ? booths : booths.slice(0, BOOTH_PREVIEW_COUNT);
+  const [leftLead = '', leftTail = ''] = t('remainingOf', { n: COUNT_SLOT, total }).split(COUNT_SLOT);
   return (
-    <Section title={t(mine ? 'mineTitle' : 'dayTitle')} note={total > 0 ? t('remainingOf', { n: left, total }) : undefined}>
+    <Section title={t(mine ? 'mineTitle' : 'dayTitle')} note={total > 0 && left === 0 ? t('remainingOf', { n: left, total }) : undefined}>
       {total === 0 ? (
         <div className="ct-empty">
           <p>{t('dayEmpty')}</p>
@@ -150,11 +154,14 @@ function BoothChecklist({ daily, t, separator, priorityOf, onOpenTasks, onOpenFi
       ) : (
         <>
           {mine ? null : <p className="ct-scope">{t(daily.hasAnyAssignments ? 'scopeNotMine' : 'scopeNobody')}</p>}
-          <div className="ct-sum">
-            <TickBar total={total} parts={[['done', done]]} label={t('progressLabel', { total, done })} />
+          <div className="ct-sum" data-clear={left === 0 ? '' : undefined}>
             {left > 0 ? (
-              <p className="ct-sum-cash"><span>{t('cashLabel')}</span><b className="ct-mono">{formatJpy(daily.estimatedRemainingCashMinor)}</b></p>
-            ) : <p className="ct-sum-cash" data-clear="">{t('dayCleared')}</p>}
+              <>
+                <p className="ct-sum-fig">{leftLead.trim() ? <small>{leftLead}</small> : null}<span className="ct-mono"><b>{left}</b>{leftTail}</span></p>
+                <p className="ct-sum-fig ct-sum-cash"><small>{t('cashLabel')}</small><b className="ct-mono">{formatJpy(daily.estimatedRemainingCashMinor)}</b></p>
+              </>
+            ) : <p className="ct-sum-clear"><Check size={16} strokeWidth={3} aria-hidden="true" />{t('dayCleared')}</p>}
+            <TickBar total={total} parts={[['done', done]]} label={t('progressLabel', { total, done })} />
             {left > 0 && daily.unpricedRemainingItems > 0 ? <p className="ct-sum-note">{t('cashUnpriced', { n: daily.unpricedRemainingItems })}</p> : null}
           </div>
           <ul className="ct-booths">
@@ -183,6 +190,14 @@ export function DailyOverviewPanel({
   onSelectDay, onOpenTasks, onOpenReconciliation, onOpenMaps, onOpenSchedule, onOpenPortal, onOpenField,
 }: DailyOverviewPanelProps) {
   const { locale, t } = useCommandTowerI18n();
+  const daysRef = useRef<HTMLDivElement>(null);
+  // With many days the strip scrolls, so bring the current one into view. Only the strip moves, never the page.
+  useEffect(() => {
+    const strip = daysRef.current;
+    const active = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (strip && active) strip.scrollLeft = active.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2;
+  }, [selectedDay, numberedDays.length]);
+
   const priorityOf = (booth: CommandTowerDailyBooth) => (shouldShowPriority(priorityMode) ? {
     label: resolvePriorityLabel(booth.priority, { mode: priorityMode, style: priorityDisplayStyle, locale }),
     tone: resolvePriorityDisplayTier(booth.priority, priorityMode, priorityDisplayStyle, locale).tone,
@@ -203,17 +218,22 @@ export function DailyOverviewPanel({
         <header className="ct-daily-head">
           <div className="ct-daily-event">
             <h2>{eventName}</h2>
+            {/* Two pairs: a long team name moves status and hours down together, never one badge alone. */}
             <p>
-              <span>{teamName}</span>
-              {selectedDay && dayNumber > 0 ? <span className="ct-mono">{t('dayN', { n: dayNumber })}</span> : null}
-              <span className="ct-badge" data-tone="accent">{eventStatusLabel}</span>
-              {openTime && closeTime ? (
-                <span className="ct-badge ct-mono">{t('openHours', { open: formatHours(openTime), close: formatHours(closeTime) })}</span>
-              ) : null}
+              <span>
+                <span className="ct-daily-team">{teamName}</span>
+                {selectedDay && dayNumber > 0 ? <span className="ct-badge ct-mono">{t('dayN', { n: dayNumber })}</span> : null}
+              </span>
+              <span>
+                <span className="ct-badge" data-tone="accent">{eventStatusLabel}</span>
+                {openTime && closeTime ? (
+                  <span className="ct-badge ct-mono">{t('openHours', { open: formatHours(openTime), close: formatHours(closeTime) })}</span>
+                ) : null}
+              </span>
             </p>
           </div>
           {numberedDays.length > 0 ? (
-            <div className="ct-seg ct-days" role="group" aria-label={t('dayGroup')}>
+            <div ref={daysRef} className="ct-seg ct-days" role="group" aria-label={t('dayGroup')}>
               {numberedDays.map(({ date, number }) => (
                 <button key={date} type="button" aria-pressed={date === selectedDay} disabled={dayChangeDisabled} onClick={() => onSelectDay(date)}>
                   {t('dayN', { n: number })}<span className="ct-mono">{formatDayDate(date)}</span>
@@ -245,7 +265,8 @@ export function DailyOverviewPanel({
         {jumps.map(({ key, icon: Icon, title, hint, open }) => (
           <button key={key} type="button" className="ct-jump" onClick={() => open()}>
             <Icon size={18} aria-hidden="true" />
-            <span>{t(title)}<small>{t(hint)}</small></span>
+            <strong>{t(title)}</strong>
+            <small>{t(hint)}</small>
             <ArrowRight size={16} aria-hidden="true" />
           </button>
         ))}

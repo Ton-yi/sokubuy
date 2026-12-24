@@ -1,7 +1,7 @@
 /* Reconciliation Workbench v2 (Studio 06): KPI strip, shortage split, client fan deck, handoff bar. */
 
 /* ==================== Client tones ==================== */
-.rv2-chip, .rv2-card, .rv2-handoff, .rv2-avatar { --rv2-tone: var(--ui-accent); --rv2-tone-fg: oklch(0.99 0.004 90); }
+.rv2-chip, .rv2-card, .rv2-handoff { --rv2-tone: var(--ui-accent); --rv2-tone-fg: oklch(0.99 0.004 90); }
 :is(.rv2-chip, .rv2-card, .rv2-handoff, .rv2-avatar)[data-tone='pine'] { --rv2-tone: oklch(0.42 0.075 168); }
 :is(.rv2-chip, .rv2-card, .rv2-handoff, .rv2-avatar)[data-tone='sky'] { --rv2-tone: oklch(0.5 0.125 238); }
 :is(.rv2-chip, .rv2-card, .rv2-handoff, .rv2-avatar)[data-tone='terracotta'] { --rv2-tone: oklch(0.51 0.13 38); }
@@ -19,7 +19,7 @@
 
 .rv2-avatar {
   display: inline-grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 50%;
-  background: var(--rv2-tone); color: var(--rv2-tone-fg); font-size: 13px; font-style: normal; font-weight: 740; line-height: 1;
+  background: var(--rv2-tone, var(--ui-accent)); color: var(--rv2-tone-fg, oklch(0.99 0.004 90)); font-size: 13px; font-style: normal; font-weight: 740; line-height: 1;
 }
 
 /* ==================== Shared controls ==================== */
@@ -46,14 +46,26 @@
 .rv2-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ==================== KPI strip ==================== */
+.rv2-kpis { --rv2-glint: oklch(0.995 0.008 220 / 0.9); position: relative; min-width: 0; }
+[data-ui-resolved-mode='dark'] .rv2-kpis { --rv2-glint: oklch(0.93 0.03 220 / 0.3); }
 /* No overflow clipping here: the slot menus float out of the strip. */
 .rv2-kpi-strip {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); min-width: 0;
+  display: grid; grid-template-columns: repeat(var(--rv2-kpi-cols, 4), minmax(0, 1fr)); min-width: 0;
   border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-xl); background: var(--ui-surface-lowest);
 }
-.rv2-kpi { position: relative; display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 15px 18px 16px; }
+.rv2-kpi-strip[data-count='1'] { --rv2-kpi-cols: 1; }
+.rv2-kpi-strip[data-count='2'] { --rv2-kpi-cols: 2; }
+.rv2-kpi-strip[data-count='3'] { --rv2-kpi-cols: 3; }
+.rv2-kpi { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .rv2-kpi + .rv2-kpi { border-left: 1px solid var(--ui-border-hairline); }
 .rv2-kpi[data-open] { z-index: 30; }
+/* The face layers share one cell, so a rising metric covers the outgoing one without moving the layout. */
+.rv2-kpi-layer {
+  position: relative; grid-area: 1 / 1; display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 15px 18px 16px;
+  border-radius: calc(var(--ui-r-xl) - 1px); background: var(--ui-surface-lowest);
+  transition: translate var(--ui-dur-base) var(--ui-ease-spring), scale var(--ui-dur-base) var(--ui-ease-spring), box-shadow var(--ui-dur-base), background-color var(--ui-dur-fast);
+}
+.rv2-kpi-tools { grid-area: 1 / 1; height: 0; }
 .rv2-kpi-label { padding-right: 30px; color: var(--ui-ink-secondary); font-size: 13px; font-weight: 620; line-height: 1.4; }
 .rv2-kpi-value {
   color: var(--ui-ink); font-size: clamp(21px, 1.1vw + 13px, 28px); font-weight: 740; font-variant-numeric: tabular-nums;
@@ -61,48 +73,132 @@
 }
 .rv2-kpi-value[data-mono] { font-family: var(--ui-font-mono); letter-spacing: -0.03em; }
 .rv2-kpi-value > small { margin-left: 5px; color: var(--ui-ink-muted); font-family: var(--ui-font-sans); font-size: 13px; font-weight: 600; letter-spacing: 0; }
-.rv2-kpi[data-tone='ok'] > .rv2-kpi-value { color: var(--ui-ok-fg); }
-.rv2-kpi[data-tone='warn'] > .rv2-kpi-value { color: var(--ui-warn-fg); }
-.rv2-kpi[data-tone='danger'] > .rv2-kpi-value { color: var(--ui-danger-fg); }
-.rv2-kpi[data-tone='accent'] > .rv2-kpi-value { color: var(--ui-accent); }
+.rv2-kpi-layer[data-tone='ok'] > .rv2-kpi-value { color: var(--ui-ok-fg); }
+.rv2-kpi-layer[data-tone='warn'] > .rv2-kpi-value { color: var(--ui-warn-fg); }
+.rv2-kpi-layer[data-tone='danger'] > .rv2-kpi-value { color: var(--ui-danger-fg); }
+.rv2-kpi-layer[data-tone='accent'] > .rv2-kpi-value { color: var(--ui-accent); }
 .rv2-kpi-skeleton { display: inline-block; min-width: 3.2em; border-radius: 6px; background: var(--ui-surface-high); color: transparent; animation: rv2-pulse 1.3s ease-in-out infinite alternate; }
 .rv2-kpi-bar { height: 5px; margin-block: 3px 2px; overflow: hidden; border-radius: 999px; background: var(--ui-surface-high); }
-.rv2-kpis .rv2-kpi-bar { margin-block: 3px 2px; }
 .rv2-kpi-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--ui-accent); transition: width var(--ui-dur-slow) var(--ui-ease-spring); }
-.rv2-kpi[data-tone='ok'] .rv2-kpi-bar > span { background: var(--ui-ok-fg); }
-.rv2-kpi[data-tone='warn'] .rv2-kpi-bar > span { background: var(--ui-warn-fg); }
-.rv2-kpi[data-tone='danger'] .rv2-kpi-bar > span { background: var(--ui-danger-fg); }
+.rv2-kpi-layer[data-tone='ok'] > .rv2-kpi-bar > span { background: var(--ui-ok-fg); }
+.rv2-kpi-layer[data-tone='warn'] > .rv2-kpi-bar > span { background: var(--ui-warn-fg); }
+.rv2-kpi-layer[data-tone='danger'] > .rv2-kpi-bar > span { background: var(--ui-danger-fg); }
 .rv2-kpi-hint { color: var(--ui-ink-muted); font-size: 12.5px; line-height: 1.45; }
 
 .rv2-kpi-trigger {
   position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
   border: 0; border-radius: 10px; background: transparent; color: var(--ui-ink-muted); cursor: pointer;
-  transition: background-color var(--ui-dur-fast), color var(--ui-dur-fast);
+  transition: background-color var(--ui-dur-fast), color var(--ui-dur-fast), opacity var(--ui-dur-fast);
 }
 .rv2-kpi-trigger:is(:hover, [aria-expanded='true']) { background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
 
-/* Odd slots open to the right and even slots to the left, so a two-column phone never pushes a menu off screen. */
+/* ---- Long-press drag: only the face lifts, the slot stays behind as a dashed outline ---- */
+.rv2-kpi-strip[data-reordering] { cursor: grabbing; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.rv2-kpi[data-dragging] { z-index: 20; }
+.rv2-kpi[data-dragging]::before { content: ''; position: absolute; inset: 5px; border: 1px dashed var(--ui-border-strong); border-radius: calc(var(--ui-r-xl) - 6px); }
+.rv2-kpi[data-dragging] > .rv2-kpi-layer--next {
+  translate: var(--rv2-drag-x, 0px) var(--rv2-drag-y, 0px); scale: 1.02;
+  box-shadow: 0 0 0 1px var(--ui-accent-soft-border), 0 18px 34px -14px var(--ui-shadow-color-deep), 0 3px 9px var(--ui-shadow-color);
+  transition: scale var(--ui-dur-base) var(--ui-ease-spring), box-shadow var(--ui-dur-base);
+}
+.rv2-kpi[data-dragging] .rv2-kpi-trigger { opacity: 0; }
+.rv2-kpi[data-drop-target] > .rv2-kpi-layer--next { background: color-mix(in oklch, var(--ui-accent) 8%, var(--ui-surface-lowest)); box-shadow: inset 0 0 0 1.5px var(--ui-accent); }
+
+/* ---- Water-surface cover: clip line and crest share one curve, so the glint rides exactly on the waterline ---- */
+.rv2-kpi-layer--prev { pointer-events: none; animation: rv2-water-recede 560ms ease-out both; }
+.rv2-kpi-layer--next[data-water-enter] { isolation: isolate; animation: rv2-water-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.rv2-kpi-layer--next[data-water-enter] > * { animation: rv2-water-settle 560ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.rv2-kpi-layer--next[data-water-enter]::before, .rv2-kpi-layer--next[data-water-enter]::after {
+  content: ''; position: absolute; inset: 0; border-radius: 50% 50% 0 0 / 14px 14px 0 0; pointer-events: none;
+  animation: rv2-water-crest 560ms cubic-bezier(0.22, 1, 0.36, 1) both, rv2-water-dissolve 560ms linear both;
+}
+/* Tinted body of water, behind the text. */
+.rv2-kpi-layer--next[data-water-enter]::before {
+  z-index: -1;
+  background: linear-gradient(color-mix(in oklch, var(--ui-accent) 18%, var(--ui-surface-lowest)), color-mix(in oklch, var(--ui-accent) 6%, var(--ui-surface-lowest)) 64%, var(--ui-surface-lowest));
+}
+/* Meniscus: a hairline edge with light gathered just beneath it. */
+.rv2-kpi-layer--next[data-water-enter]::after {
+  border-top: 1.5px solid color-mix(in oklch, var(--ui-accent) 52%, var(--ui-surface-lowest));
+  background: linear-gradient(var(--rv2-glint), transparent 15px);
+}
+
+/* ---- Collapse pill and collapsed bar ---- */
+/* Sits on the bottom rim, clear of the corner triggers. */
+.rv2-kpis-collapse {
+  position: absolute; bottom: -9px; left: 50%; z-index: 4; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 9px 0 7px;
+  border: 1px solid var(--ui-border-hairline); border-radius: 999px; background: var(--ui-surface-lowest); color: var(--ui-ink-secondary);
+  font-size: 11.5px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; opacity: 0; pointer-events: none; transform: translate(-50%, -2px);
+  transition: opacity var(--ui-dur-base), transform var(--ui-dur-base) var(--ui-ease-spring), border-color var(--ui-dur-fast), color var(--ui-dur-fast);
+}
+.rv2-kpis:is(:hover, :has(:focus-visible)) > .rv2-kpis-collapse { opacity: 0.82; pointer-events: auto; transform: translate(-50%, 0); }
+.rv2-kpis > .rv2-kpis-collapse:is(:hover, :focus-visible) { border-color: var(--ui-border-strong); color: var(--ui-ink); opacity: 1; }
+.rv2-kpi-strip[data-reordering] ~ .rv2-kpis-collapse { opacity: 0; pointer-events: none; }
+.rv2-kpis-collapsed {
+  display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 30px; padding: 3px 12px;
+  border: 1px dashed var(--ui-border-subtle); border-radius: var(--ui-r-lg); background: transparent; color: var(--ui-ink-muted);
+  font-size: 12.5px; font-weight: 600; line-height: 1.4; cursor: pointer;
+  transition: background-color var(--ui-dur-fast), border-color var(--ui-dur-fast), color var(--ui-dur-fast);
+}
+.rv2-kpis-collapsed > svg { flex: none; }
+.rv2-kpis-collapsed > small { font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.rv2-kpis-collapsed:hover { border-color: var(--ui-border-strong); background: var(--ui-surface-low); color: var(--ui-ink-secondary); }
+
+/* ---- Slot menu ---- */
+/* Odd slots open to the right and even slots to the left, so a two-column phone never pushes a menu off screen.
+   On a card wider than the menu, an odd slot's menu slides over to sit under its trigger (304px menu + 8px inset). */
 .rv2-kpi-menu {
-  position: absolute; top: 44px; z-index: 30; width: min(272px, calc(100vw - 48px)); max-height: min(380px, 62vh); padding: 6px;
+  position: absolute; top: 44px; z-index: 30; width: min(304px, calc(100vw - 48px)); max-height: min(440px, 64vh); padding: 6px;
   overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-lg);
   background: var(--ui-surface-lowest); box-shadow: 0 14px 32px -8px var(--ui-shadow-color-deep), 0 2px 6px var(--ui-shadow-color);
   animation: rv2-menu-in var(--ui-dur-fast) var(--ui-ease-snappy);
 }
-.rv2-kpi:nth-child(odd) .rv2-kpi-menu { left: 8px; }
+.rv2-kpi:nth-child(odd) .rv2-kpi-menu { left: max(8px, calc(100% - 312px)); }
 .rv2-kpi:nth-child(even) .rv2-kpi-menu { right: 8px; }
-.rv2-kpis .rv2-kpi-menu-title { padding: 6px 10px 7px; color: var(--ui-ink-muted); font-size: 12.5px; font-weight: 600; }
-.rv2-kpi-menu > button {
-  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 6px 10px; border: 0; border-radius: 9px;
-  background: transparent; color: var(--ui-ink); font-size: 13.5px; font-weight: 560; text-align: left; cursor: pointer;
+.rv2-kpi-strip[data-count='3'] > .rv2-kpi:last-child .rv2-kpi-menu { left: auto; right: 8px; }
+.rv2-kpis .rv2-kpi-menu-title { padding: 6px 8px; color: var(--ui-ink-muted); font-size: 12.5px; font-weight: 600; line-height: 1.4; }
+.rv2-kpis .rv2-kpi-rows + .rv2-kpi-menu-title { margin-top: 7px; padding-top: 10px; border-top: 1px solid var(--ui-border-hairline); }
+.rv2-kpis .rv2-kpi-menu button:focus-visible { outline-offset: -2px; }
+.rv2-kpi-rows { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.rv2-kpi-row, .rv2-kpi-option { position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; padding-right: 3px; border-radius: 10px; color: var(--ui-ink); font-size: 13.5px; }
+.rv2-kpi-row[data-current] { background: var(--ui-accent-soft); box-shadow: inset 0 0 0 1px var(--ui-accent-soft-border); color: var(--ui-accent-soft-fg); }
+.rv2-kpi-row-body {
+  display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 38px; padding: 6px 8px; border: 0; border-radius: 10px;
+  background: transparent; color: inherit; font-size: inherit; font-weight: 560; line-height: 1.35; text-align: left;
 }
-.rv2-kpi-menu > button > svg { flex: none; }
-.rv2-kpi-menu > button > span { flex: 1; min-width: 0; }
-.rv2-kpi-menu > button > small { flex: none; max-width: 45%; overflow: hidden; color: var(--ui-ink-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-.rv2-kpi-menu > button:is(:hover, :focus-visible) { background: var(--ui-surface-base); }
-.rv2-kpis .rv2-kpi-menu > button:focus-visible { outline-offset: -2px; }
-.rv2-kpi-menu > [aria-checked='false'] > svg { visibility: hidden; }
-.rv2-kpi-menu > [aria-checked='true'] { color: var(--ui-accent); font-weight: 700; }
-.rv2-kpi-menu > .rv2-kpi-menu-reset { margin-top: 5px; border-top: 1px solid var(--ui-border-hairline); border-radius: 0 0 9px 9px; color: var(--ui-ink-secondary); }
+.rv2-kpi-grip + .rv2-kpi-row-body { padding-left: 3px; }
+.rv2-kpi-row-body > span { flex: 1; min-width: 0; }
+.rv2-kpi-row-body > small { flex: none; max-width: 45%; overflow: hidden; color: var(--ui-ink-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.rv2-kpi-row[data-current] > .rv2-kpi-row-body { font-weight: 700; }
+.rv2-kpi-row[data-current] > .rv2-kpi-row-body > small { color: inherit; font-weight: 600; }
+button.rv2-kpi-row-body { cursor: pointer; }
+.rv2-kpi-option > .rv2-kpi-row-body:is(:hover, :focus-visible), .rv2-kpi-row:not([data-current]) > button.rv2-kpi-row-body:is(:hover, :focus-visible) { background: var(--ui-surface-base); }
+.rv2-kpi-grip, .rv2-kpi-hide, .rv2-kpi-add {
+  display: grid; flex: none; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--ui-ink-muted); cursor: pointer;
+  transition: background-color var(--ui-dur-fast), color var(--ui-dur-fast);
+}
+/* The grip owns its touches, so the list never scrolls away from under a drag. */
+.rv2-kpi-grip { width: 28px; margin-left: 3px; cursor: grab; touch-action: none; }
+.rv2-kpi-grip:hover { color: var(--ui-ink); }
+.rv2-kpi-grip:active { cursor: grabbing; }
+.rv2-kpi-hide:is(:hover, :focus-visible) { background: var(--ui-surface-high); color: var(--ui-ink); }
+.rv2-kpi-add:is(:hover, :focus-visible) { background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+.rv2-kpi-row[data-dragging] {
+  z-index: 1; translate: 0 var(--rv2-row-y, 0px);
+  box-shadow: 0 0 0 1px var(--ui-accent-soft-border), 0 10px 20px -8px var(--ui-shadow-color-deep), 0 2px 5px var(--ui-shadow-color);
+}
+.rv2-kpi-row[data-dragging]:not([data-current]) { background: var(--ui-surface-lowest); }
+/* A 2px line centred in the 4px gap where the row will land. */
+.rv2-kpi-row[data-drop]::after { content: ''; position: absolute; inset-inline: 6px; height: 2px; border-radius: 999px; background: var(--ui-accent); pointer-events: none; }
+.rv2-kpi-row[data-drop='before']::after { top: -3px; }
+.rv2-kpi-row[data-drop='after']::after { bottom: -3px; }
+.rv2-kpi-menu-foot { margin-top: 7px; padding-top: 5px; border-top: 1px solid var(--ui-border-hairline); }
+.rv2-kpi-menu-reset {
+  display: flex; align-items: center; gap: 7px; width: 100%; min-height: 34px; padding: 4px 8px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--ui-ink-secondary); font-size: 13px; font-weight: 580; text-align: left; cursor: pointer;
+}
+.rv2-kpi-menu-reset > svg { flex: none; }
+.rv2-kpi-menu-reset:is(:hover, :focus-visible) { background: var(--ui-surface-base); color: var(--ui-ink); }
 
 /* ==================== Shortage split ==================== */
 .rv2-alloc {
@@ -209,6 +305,15 @@
 /* ==================== Motion ==================== */
 @keyframes rv2-pulse { from { opacity: 1; } to { opacity: 0.5; } }
 @keyframes rv2-menu-in { from { opacity: 0; transform: translateY(-5px); } }
+/* The waterline starts as a dome and flattens as it reaches the top edge. */
+@keyframes rv2-water-rise {
+  from { clip-path: inset(100% 0 0 0 round 50% 50% 0 0 / 14px 14px 0 0); }
+  to { clip-path: inset(0 0 0 0 round 0 0 0 0 / 0 0 0 0); }
+}
+@keyframes rv2-water-crest { from { transform: translateY(100%); } to { border-radius: 0; transform: translateY(0); } }
+@keyframes rv2-water-dissolve { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes rv2-water-settle { from { transform: translateY(10px); } }
+@keyframes rv2-water-recede { to { opacity: 0.35; transform: scale(0.985); } }
 @keyframes rv2-stamp-in { from { opacity: 0; transform: rotate(-15deg) scale(1.7); } 60% { opacity: 1; transform: rotate(-6deg) scale(0.95); } }
 
 /* ==================== Responsive ==================== */
@@ -216,12 +321,22 @@
   .rv2-alloc-row { grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr); }
 }
 @media (max-width: 1079.98px) {
-  .rv2-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rv2-kpi-strip[data-count] { --rv2-kpi-cols: 2; }
+  .rv2-kpi-strip[data-count='1'] { --rv2-kpi-cols: 1; }
   .rv2-kpi:nth-child(odd) { border-left: 0; }
   .rv2-kpi:nth-child(n + 3) { border-top: 1px solid var(--ui-border-hairline); }
+  /* A third card takes the whole second row instead of leaving an empty cell. */
+  .rv2-kpi-strip[data-count='3'] > .rv2-kpi:last-child { grid-column: 1 / -1; }
+}
+/* Without hover the pill stays faintly visible, with a finger-sized hit area around it. */
+@media (hover: none) {
+  .rv2-kpis > .rv2-kpis-collapse { opacity: 0.68; pointer-events: auto; transform: translate(-50%, 0); }
+  .rv2-kpis-collapse::after { content: ''; position: absolute; inset: -9px -8px; }
+  .rv2-kpis-collapsed { min-height: 36px; }
+  .rv2-kpi-grip, .rv2-kpi-hide, .rv2-kpi-add { width: 38px; height: 38px; }
 }
 @media (max-width: 719.98px) {
-  .rv2-kpi { padding: 12px 13px 13px; }
+  .rv2-kpi-layer { padding: 12px 13px 13px; }
   .rv2-kpi-trigger { top: 5px; right: 4px; }
   .rv2-alloc { padding: 13px 12px; }
   .rv2-alloc-actions > .rv2-btn, .rv2-handoff-actions > .rv2-btn { flex: 1 1 auto; min-height: 44px; }
@@ -231,5 +346,9 @@
 @media (prefers-reduced-motion: reduce) {
   .rv2-fan-deck { scroll-behavior: auto; }
   .rv2-kpi-skeleton, .rv2-kpi-menu, .rv2-stamp { animation: none; }
+  .rv2-kpi-layer--prev { display: none; }
+  .rv2-kpi-layer--next[data-water-enter], .rv2-kpi-layer--next[data-water-enter] > * { animation: none; }
+  .rv2-kpi-layer--next[data-water-enter]::before, .rv2-kpi-layer--next[data-water-enter]::after { display: none; }
+  .rv2-kpi-layer, .rv2-kpi[data-dragging] > .rv2-kpi-layer--next, .rv2-kpis-collapse, .rv2-kpis-collapsed, .rv2-kpi-grip, .rv2-kpi-hide, .rv2-kpi-add { transition: none; }
   .rv2-btn, .rv2-kpi-trigger, .rv2-kpi-bar > span, .rv2-alloc, .rv2-alloc-receipt, .rv2-stepper > button, .rv2-card { transition: none; }
 }

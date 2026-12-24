@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from 'react';
-import { ChevronRight, ImageDown, Link2, LockKeyhole, ReceiptText, RotateCcw, Search, TriangleAlert, X } from 'lucide-react';
+import { ChevronRight, ImageDown, LockKeyhole, ReceiptText, RotateCcw, Search, TriangleAlert, X } from 'lucide-react';
 import { ledgerMoney, type ReconciliationLine } from '../lib/field-reconciliation.ts';
 import {
   desktopPurchaseStatusFilters, desktopQueueKinds, type DesktopLedgerStatus, type DesktopPurchaseStatusFilter,
@@ -208,11 +208,9 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
             {pill.label} <b className="ui-mono">{loaded ? pill.value : '—'}</b>
           </button>)}
         </div>
-        <div className="mobile-recon-actions" data-portal={props.onOpenPortalLinks ? '' : undefined}>
+        <div className="mobile-recon-actions">
           <button type="button" className="field-rec-action" disabled={!props.canShare} aria-haspopup="dialog"
             onClick={props.onShareVisible}><ImageDown size={16} aria-hidden="true" />{t('recMobLongImageShort')}</button>
-          {props.onOpenPortalLinks && <button type="button" className="field-rec-action" aria-haspopup="dialog"
-            onClick={props.onOpenPortalLinks}><Link2 size={16} aria-hidden="true" />{t('recMobPortalLinksBtn')}</button>}
           <button type="button" className="field-rec-action field-rec-action--primary mobile-recon-settle" aria-haspopup="dialog"
             onClick={props.onOpenSettlement}>
             <ReceiptText size={16} aria-hidden="true" /><span>{t('recSettleByDayBtn')}</span>
