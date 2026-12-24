@@ -26,7 +26,8 @@ import { saveWorkspaceSelection, type TeamRow, type WorkspaceSelection } from '.
 import { resolveEventHours, validEventDates, type DayHours } from '../../lib/event-calendar.ts';
 import { activityLocationArguments, normalizeActivityLocations, type ActivityLocationsInput } from '../../lib/activity-locations.ts';
 import { mapRequestBearer } from '../../lib/map-request-auth.ts';
-import { normalizeAccessPassphrase } from '../../lib/access-passphrases.ts';
+import { normalizeAccessPassphrase, setAccessPassphraseSlot, updateEventSlug } from '../../lib/access-passphrases.ts';
+import { inspectSlugInput } from '../../lib/clean-routes.ts';
 import type { TeamMember } from '../../lib/team-members.ts';
 import { getLocale } from '../../i18n/index.ts';
 import { getWorkspaceTranslator } from '../../i18n/workspace.ts';
@@ -48,8 +49,10 @@ export type ActivityCreationContext = {
   canCreateEvent: boolean;
   roster: { key: string; members?: TeamMember[]; error?: string } | undefined;
   eventName: string;
+  eventSlug?: string;
   eventOfficialUrl?: string;
   eventPassphrase: string;
+  eventDayPassphrases?: Record<string, string>;
   eventDates: string[];
   eventHours: (DayHours | undefined)[];
   eventLocations: ActivityLocationsInput;
@@ -94,7 +97,7 @@ async function requestTeamEventCreation(client: SupabaseClient, attempt: EventAt
 
 export function createActivityCreationAction({
   client, user, busy, mutation, authVersion, mounted, verifiedUserId, retainedSelection, selectedTeam, canCreateEvent, roster,
-  eventName, eventOfficialUrl = '', eventPassphrase, eventDates, eventHours, eventLocations, eventMemberIds, newEventInitialStatus,
+  eventName, eventSlug = '', eventOfficialUrl = '', eventPassphrase, eventDayPassphrases = {}, eventDates, eventHours, eventLocations, eventMemberIds, newEventInitialStatus,
   newEventPriorityMode, newEventPortalDefaults, newEventBannerFile, newEventBannerCrop = null, clearDraftFields, setEventName, setEventPassphrase,
   setEventMemberIds, setPendingEvent, setPendingEventMinimized, setEventOpen, setEventCreating, setEventError,
   setEventMessage, setSelectionMessage, reloadRoster, reloadWorkspace, onOpenWorkspace,
@@ -251,6 +254,41 @@ export function createActivityCreationAction({
           }
         } catch {
           extraNotice += t('actCreateWarnBannerFailed');
+        }
+        if (!current()) return;
+      }
+      const slugCheck = inspectSlugInput(eventSlug);
+      if (slugCheck.status === 'valid' && slugCheck.normalized) {
+        try {
+          await updateEventSlug(client, userId, value.teamId, value.eventId, slugCheck.normalized, AbortSignal.timeout(30_000));
+        } catch {
+          // Optional post-create slug setup can be retried in activity settings without rolling back creation.
+        }
+        if (!current()) return;
+      }
+      const validDayCodes = (attempt.input.eventDays ?? []).filter(day => Boolean(day && eventDayPassphrases[day]?.trim()));
+      for (const day of validDayCodes) {
+        const rawCode = eventDayPassphrases[day]?.trim();
+        if (!rawCode) continue;
+        try {
+          const normalizedDayCode = normalizeAccessPassphrase(rawCode);
+          await setAccessPassphraseSlot(
+            client,
+            userId,
+            {
+              teamId: value.teamId,
+              eventId: value.eventId,
+              eventDay: day,
+              joinRole: 'member',
+              expectedRevision: 0,
+              enabled: true,
+              passphrase: normalizedDayCode,
+              operationId: operationId(),
+            },
+            AbortSignal.timeout(30_000),
+          );
+        } catch {
+          // Optional per-day passphrase slot can be updated in activity settings without blocking creation.
         }
         if (!current()) return;
       }

@@ -46,6 +46,7 @@ export interface ActivityCreatePanelProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   teamName?: string;
+  teamSlug?: string | null;
   client: SupabaseClient;
   userId: string;
   teamId: string;
@@ -55,6 +56,8 @@ export interface ActivityCreatePanelProps {
   pendingEvent: EventAttempt | null;
   eventName: string;
   onEventNameChange: (value: string) => void;
+  eventSlug?: string;
+  onEventSlugChange?: (value: string) => void;
   officialUrl?: string;
   onOfficialUrlChange?: (value: string) => void;
   /** Banner master (or legacy 16:9) staged for upload right after the activity is created. */
@@ -70,6 +73,8 @@ export interface ActivityCreatePanelProps {
   onPortalDefaultsChange: (value: ActivityInitialPortalDefaults) => void;
   passphrase: string;
   onPassphraseChange: (value: string) => void;
+  dayPassphrases?: Record<string, string>;
+  onDayPassphrasesChange?: (next: Record<string, string>) => void;
   dates: string[];
   onDatesChange: (dates: string[]) => void;
   hours: (DayHours | undefined)[];

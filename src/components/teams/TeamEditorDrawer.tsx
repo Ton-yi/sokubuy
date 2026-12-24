@@ -279,7 +279,7 @@ function TeamEditorSession({
             <TabsContent keepMounted value="basic" className="mt-0">
               <TeamBasicTab mode={mode} draft={draft} iconUrl={iconUrl} bannerUrl={bannerUrl} disabled={locked}
                 identityLocked={identityLocked} onPatch={patch} registerPasteHandler={pasteRegistrars.basic}
-                onPickBanner={mode === 'create' ? file => { void bannerIntake.pick(file); } : undefined}
+                onPickBanner={file => { void bannerIntake.pick(file); }}
                 onRecropBanner={() => { if (bannerUrl) bannerIntake.recrop(); }} bannerDecoding={decoding} bannerError={bannerIntake.error} />
             </TabsContent>
             <TabsContent keepMounted value="bio" className="mt-0">
