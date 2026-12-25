@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, u
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft, CalendarDays, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCheck,
-  FileSpreadsheet, FileUp, Link2, Lock, Plus, ReceiptText, RotateCw, Sparkles, TriangleAlert, UserRound, X,
+  Link2, Lock, Plus, ReceiptText, RotateCw, Sparkles, TriangleAlert, UserRound, X,
 } from 'lucide-react';
 import { DEFAULT_PRIORITY_DISPLAY_STYLE, type ResolvedPriorityDisplayStyle } from '../domain/priority.ts';
 import { createTaskRefreshCoordinator, isTaskCatalogVisible, subscribeTaskManagementChanges } from '../lib/booth-management.ts';
@@ -65,6 +65,7 @@ import TaskProductSummaryView from './task-management/TaskProductSummaryView.tsx
 import { TaskListViewModeToggle } from './task-management/TaskProductSummaryRowItem.tsx';
 import TaskGalleryView from './task-management/TaskGalleryView.tsx';
 import TaskBatchBar from './task-management/TaskBatchBar.tsx';
+import TaskToolbarMoreMenu from './task-management/TaskToolbarMoreMenu.tsx';
 import { useTaskInspectorPane } from './task-management/useTaskInspectorPane.ts';
 import { TASK_INSPECTOR_ID, TaskInspectorResizeHandle, TaskInspectorToggleButton, TaskInspectorTopBar } from './task-management/TaskInspectorChrome.tsx';
 import { ReconciliationNavMenu, type ReconciliationViewTab } from './reconciliation/ReconciliationNavMenu.tsx';
@@ -891,19 +892,10 @@ function ManagementWorkspace({
           </Button>
         </div>
         {page === 'tasks' && authorized && <div className="task-management-heading-actions">
-          {onOpenPortalLinks && <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-portal-btn" aria-label={t('tmCustomerShare')} title={t('tmCustomerShare')} onClick={requestOpenPortalLinks}>
-            <Link2 size={15} aria-hidden="true" /><span>{t('tmCustomerShare')}</span>
-          </Button>}
-          <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-excel-btn"
-            aria-label={t('tmExcelExportAria')} title={t('tmExcelExportTitle')} onClick={() => setExcelModal('export')}>
-            <FileSpreadsheet size={15} aria-hidden="true" /><span>{t('tmExcelExportBtn')}</span>
-          </Button>
-          <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-excel-btn"
-            aria-label={t('tmExcelImportAria')} title={t(writable ? 'tmExcelImportTitle' : 'tmCannotWriteTasks')}
-            disabled={!writable || !catalog} onClick={() => setExcelModal('import')}>
-            <FileUp size={15} aria-hidden="true" /><span>{t('tmExcelImportBtn')}</span>
-          </Button>
-          <Button variant={review ? 'tonal' : 'secondary'} size="sm" scene={viewport.scene} disabled={!review && !tasks.length}
+          <TaskToolbarMoreMenu scene={viewport.scene} isMobile={isMobile} writable={writable} hasCatalog={Boolean(catalog)}
+            onExportExcel={() => setExcelModal('export')} onImportExcel={() => setExcelModal('import')}
+            onOpenPortalLinks={onOpenPortalLinks ? requestOpenPortalLinks : undefined} />
+          <Button variant={review ? 'tonal' : 'ghost'} size="sm" scene={viewport.scene} disabled={!review && !tasks.length}
             onClick={toggleReview} aria-pressed={Boolean(review)} title={t(review ? 'tmReviewExitTitle' : 'tmReviewEnterTitle')}>
             <ClipboardCheck size={15} aria-hidden="true" />
             {t(isMobile ? 'tmReviewActiveBtn' : 'tmReviewEnterBtn')}

@@ -1,20 +1,67 @@
 import type { EventPriorityMode } from '../../domain/priority.ts';
-import { useId, useState, useMemo, useRef, useEffect, useCallback, type FormEvent } from 'react';
-import { Save } from 'lucide-react';
+import { useId, useState, useMemo, useRef, useEffect, useCallback, type FormEvent, type ReactNode } from 'react';
+import { ChevronDown, Eye, Save, ShieldCheck, Zap } from 'lucide-react';
 import { useTasksMessages } from '../../i18n/tasks.ts';
-import { type CustomerPortalEventSettings, type CustomerPortalProfile, type CustomerPortalAccessMode, type CustomerPortalFieldPolicy, type CustomerPortalNoticeInput, sameCustomerPortalChatPermissions, sameCustomerPortalFieldPolicy, sameCustomerPortalNotice, updateCustomerPortalEventSettings, CustomerPortalConflictError } from '../../lib/customer-portal.ts';
+import { type CustomerPortalEventSettings, type CustomerPortalProfile, type CustomerPortalAccessMode, type CustomerPortalFieldPolicy, type CustomerPortalNoticeInput, sameCustomerPortalChatPermissions, sameCustomerPortalFieldPolicy, sameCustomerPortalNotice, summarizePortalChatPermissions, summarizePortalFieldPolicy, updateCustomerPortalEventSettings, CustomerPortalConflictError } from '../../lib/customer-portal.ts';
 import { expiryDaysToState, type ExpiryDaysChoice, type EventSettingsPreservedPresetExpiry, type EventSettingsPendingExpiryConfirmation, profileExpiryMatchesEventSettings, tryResolveExpiryDays, sanitizeCrossEventNoticeImages, resolveEventSettingsProfileExpiry, eventSettingsExpiryConfirmationError, resolveExpiryDays } from '../../lib/customer-portal-settings.ts';
 import { type ProfileChange, PortalPolicyPresetBar } from '../PortalPolicyPresetBar.tsx';
 import { IntakeDefaultsEditor } from '../CustomerPortalIntakeManager.tsx';
 import { type CustomerPortalIntakeDefaults, normalizeIntakeDefaults, sameCustomerPortalIntakeDefaults, validateIntakeDefaultsInput } from '../../lib/customer-portal-intake-model.ts';
 import { operationId } from '../../lib/id.ts';
+import { PORTAL_SCENARIO_PRESETS, detectPortalScenarioPreset, resolvePortalScenarioPatch, type PortalScenarioPresetId } from '../../lib/portal-scenario-presets.ts';
 import type { TaskManagementScope } from '../../lib/task-management.ts';
 import { Button } from '../../ui/index.ts';
 import { cloneFieldPolicy, toNoticeInput, normalizeNoticeInput, errorMessage, validateNoticeInput, isTerminalManagerRejection, formatTime } from './model.ts';
 import { AccessControl, DefaultExpiryDaysControl } from './controls.tsx';
 import { policyForSubmit, FieldPolicyEditor } from './FieldPolicyEditor.tsx';
 import { useDraftNoticeImages, NoticeEditor } from './NoticeEditor.tsx';
-import { type RuleContext, activeGrants, getGroupTitles, daysSummary, ChatRoomEditor } from './rule-model.tsx';
+import { type RuleContext, accessSummary, activeGrants, daysSummary, realtimeSummary, ChatRoomEditor } from './rule-model.tsx';
+
+const SCENARIO_ICONS: Record<PortalScenarioPresetId, typeof Eye> = {
+  readonly_progress: Eye,
+  regular_self_service: Zap,
+  public_intake_review: ShieldCheck,
+};
+
+const VERIFICATION_LABEL_KEYS = {
+  none: 'cpiVerifyNone',
+  passcode: 'cpiVerifyPasscode',
+  qa: 'cpiVerifyQuestion',
+} as const;
+
+type DisclosureKey = 'basic' | 'fields' | 'notice' | 'chat' | 'presets' | 'intake';
+
+const ALL_COLLAPSED: Record<DisclosureKey, boolean> = {
+  basic: false,
+  fields: false,
+  notice: false,
+  chat: false,
+  presets: false,
+  intake: false,
+};
+
+function SettingsDisclosure({ id, title, summary, open, onToggle, children }: {
+  id: string;
+  title: string;
+  summary: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section className="portal-page__disclosure" data-open={open || undefined}>
+      <button type="button" className="portal-page__disclosure-trigger" aria-expanded={open} aria-controls={id} onClick={onToggle}>
+        <span className="portal-page__disclosure-text">
+          <strong>{title}</strong>
+          <small className="ui-num">{summary}</small>
+        </span>
+        <ChevronDown size={16} className="portal-page__disclosure-chevron" aria-hidden="true" />
+      </button>
+      {/* Hidden rather than unmounted: notice uploads and preset saves keep running while collapsed. */}
+      <div id={id} className="portal-page__disclosure-body" hidden={!open}>{children}</div>
+    </section>
+  );
+}
 
 export function EventSettingsPanel({
   scope,
@@ -52,8 +99,8 @@ export function EventSettingsPanel({
   onRefresh: () => void;
 }) {
   const { locale, t } = useTasksMessages();
-  const groupTitles = getGroupTitles(locale);
   const id = useId();
+  const [openSections, setOpenSections] = useState<Record<DisclosureKey, boolean>>(ALL_COLLAPSED);
   const [baseSettings, setBaseSettings] = useState<CustomerPortalEventSettings>(eventSettings);
   const initialExpiry = expiryDaysToState(eventSettings.defaultExpiryDays);
   const [accessMode, setAccessMode] = useState<CustomerPortalAccessMode>(eventSettings.defaultAccessMode);
@@ -216,6 +263,29 @@ export function EventSettingsPanel({
     attempt.current = undefined;
   };
 
+  const activeScenario = detectPortalScenarioPreset({
+    accessMode,
+    allowRealtimeImport: supportsStage8fControls ? allowRealtimeImport : true,
+    cutoffLocked: supportsStage8fControls ? cutoffLocked : false,
+  });
+
+  const applyScenario = (scenarioId: PortalScenarioPresetId) => {
+    const patch = resolvePortalScenarioPatch(scenarioId);
+    setAccessMode(patch.accessMode);
+    if (supportsStage8fControls) {
+      setAllowRealtimeImport(patch.allowRealtimeImport);
+      setCutoffLocked(patch.cutoffLocked);
+    }
+    setError('');
+    attempt.current = undefined;
+  };
+
+  const revealSection = (key: DisclosureKey) => setOpenSections(previous => ({ ...previous, [key]: true }));
+
+  useEffect(() => {
+    if (pendingExpiryConfirmation) setOpenSections(previous => ({ ...previous, basic: true }));
+  }, [pendingExpiryConfirmation]);
+
   useEffect(
     () => () => {
       request.current?.abort();
@@ -243,12 +313,14 @@ export function EventSettingsPanel({
       defaultExpiryDays = resolveExpiryDays(expiryChoice, customDays);
     } catch (cause) {
       setError(errorMessage(cause, t('cpeCheckDefaultDaysError')));
+      revealSection('basic');
       return;
     }
 
     const noticeErr = validateNoticeInput(normalizedNotice, locale);
     if (noticeErr) {
       setError(noticeErr);
+      revealSection('notice');
       return;
     }
 
@@ -257,6 +329,7 @@ export function EventSettingsPanel({
       const checked = validateIntakeDefaultsInput(intakeDefaults);
       if (!checked.ok) {
         setError(checked.error);
+        revealSection('intake');
         return;
       }
       validatedIntake = checked.value;
@@ -326,6 +399,21 @@ export function EventSettingsPanel({
       if (!controller.signal.aborted) setSaving(false);
     }
   }
+
+  const disclosureProps = (key: DisclosureKey) => ({
+    id: `${id}-section-${key}`,
+    open: openSections[key],
+    onToggle: () => setOpenSections(previous => ({ ...previous, [key]: !previous[key] })),
+  });
+  const basicSummary = [
+    accessSummary(accessMode, locale),
+    daysSummary(resolvedDays === 'invalid' ? baseSettings.defaultExpiryDays : resolvedDays, locale),
+    supportsStage8fControls && realtimeSummary(allowRealtimeImport, cutoffLocked, locale),
+  ].filter(Boolean).join(' · ');
+  const intakeSummary = [
+    `${t('cpiMaxClaimsLabel')} ${intakeDefaults.maxClaims > 0 ? intakeDefaults.maxClaims : '∞'}`,
+    t(VERIFICATION_LABEL_KEYS[intakeDefaults.verificationMode]),
+  ].join(' · ');
 
   return (
     <form className="portal-page__settings-card portal-page__form" onSubmit={submit} noValidate>
@@ -403,48 +491,39 @@ export function EventSettingsPanel({
       )}
 
       <div className="portal-page__settings-body">
-        <PortalPolicyPresetBar scope={scope} profiles={profiles} mode="event" scopeKind="existing_customer"
-          selectedId={loadedPreset?.profileId ?? sourceProfileId} loadedPreset={loadedPreset}
-          accessMode={accessMode}
-          defaultExpiryDays={preservedPresetExpiry ? null : (resolvedDays === 'invalid' ? undefined : resolvedDays)}
-          expiryMode={preservedPresetExpiry ? preservedPresetExpiry.mode : (resolvedDays === 'invalid' ? undefined : resolvedDays === null ? 'never' : 'days')}
-          expiryExactAt={preservedPresetExpiry ? preservedPresetExpiry.exactAt : null}
-          supportsPortalV050Controls={supportsPortalV050Controls}
-          defaultChatPermissions={defaultChatGrantList} supportsStage8mControls={supportsStage8mControls}
-          policy={policyForSubmit(fieldPolicy, supportsPriorityControls)} notice={normalizedNotice}
-          allowRealtimeImport={allowRealtimeImport} cutoffLocked={cutoffLocked}
-          supportsStage8fControls={supportsStage8fControls}
-          showProductQuickPresets={showProductQuickPresets}
-          supportsProductQuickPresets={supportsProductQuickPresets}
-          intakeDefaults={intakeDefaults} supportsPublicIntake={supportsPublicIntake}
-          disabled={busy || (!preservedPresetExpiry && resolvedDays === 'invalid')} onChange={onProfileChange}
-          onRefresh={onRefresh} onBusyChange={setPresetBusy}
-          onSelect={profile => {
-            if (profile) applyProfileToForm(profile);
-            else {
-              setLoadedPreset(null);
-              setPreservedPresetExpiry(null);
-              setPendingExpiryConfirmation(null);
-              setSourceProfileId(null);
-              setSourceProfileName(null);
-            }
-          }}
-          onTrack={profile => {
-            uploads.commit(profile?.notice.images);
-            setLoadedPreset(profile);
-            if (!profile) {
-              setPreservedPresetExpiry(null);
-              setPendingExpiryConfirmation(null);
-            }
-            setSourceProfileId(profile?.profileId ?? null);
-            setSourceProfileName(profile?.name ?? null);
-          }} />
-        <div className="portal-page__settings-groups">
-          <section className="portal-page__flat-section" data-group="basic">
-            <div className="portal-page__flat-section-head">
-              <h3>{groupTitles.access}</h3>
-              <span className="portal-page__flat-section-kicker">{t('cpeNewLinkDefaultsHeading')}</span>
-            </div>
+        <section className="portal-page__scenario-section" aria-labelledby={`${id}-scenario`}>
+          <div className="portal-page__scenario-head">
+            <h3 id={`${id}-scenario`}>{t('cpeScenarioHeading')}</h3>
+            <p className="portal-page__hint">{t('cpeScenarioSub')}</p>
+          </div>
+          <div className="portal-page__scenario-grid">
+            {PORTAL_SCENARIO_PRESETS.map(preset => {
+              const Icon = SCENARIO_ICONS[preset.id];
+              const active = activeScenario === preset.id;
+              const scenarioDisabled = busy || (!supportsStage8fControls && preset.id === 'public_intake_review');
+              return (
+                <button key={preset.id} type="button" className="portal-page__scenario-card"
+                  data-active={active || undefined} aria-pressed={active} disabled={scenarioDisabled}
+                  onClick={() => applyScenario(preset.id)}>
+                  <span className="portal-page__scenario-card-top">
+                    <Icon size={17} aria-hidden="true" />
+                    <span className="portal-page__scenario-badge">
+                      {active ? t('cpeScenarioAppliedBadge') : t(preset.badgeKey)}
+                    </span>
+                  </span>
+                  <strong>{t(preset.titleKey)}</strong>
+                  <small>{t(preset.descKey)}</small>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        <div className="portal-page__advanced-group">
+          <h3 className="portal-page__advanced-heading">{t('cpeAdvancedSectionHeading')}</h3>
+          {/* Invalid days or pending preset expiry confirmation disable Save, so the explaining controls stay visible. */}
+          <SettingsDisclosure {...disclosureProps('basic')} open={openSections.basic || resolvedDays === 'invalid' || Boolean(pendingExpiryConfirmation)}
+            title={t('cpeDisclosureBasicTitle')} summary={basicSummary}>
             <div className="portal-page__access-fields">
               <AccessControl
                 value={accessMode}
@@ -524,9 +603,6 @@ export function EventSettingsPanel({
                 </div>
               </div>
             )}
-          </section>
-          <section className="portal-page__flat-section">
-            <div className="portal-page__flat-section-head"><h3>{groupTitles.realtime}</h3></div>
             {supportsStage8fControls ? (
               <div className="portal-page__inline-switches" role="group" aria-label={t('cpeRealtimeCutoffHeading')}>
                 <label
@@ -572,9 +648,10 @@ export function EventSettingsPanel({
                 </label>
               </div>
             ) : <small className="portal-page__hint">{t('cpeServerNoRealtimeCutoff')}</small>}
-          </section>
-          <section className="portal-page__flat-section">
-            <div className="portal-page__flat-section-head"><h3>{groupTitles.fields}</h3></div>
+          </SettingsDisclosure>
+
+          <SettingsDisclosure {...disclosureProps('fields')} title={t('cpeDisclosureFieldsTitle')}
+            summary={summarizePortalFieldPolicy(fieldPolicy, eventPriorityMode, { showProductQuickPresets })}>
             <FieldPolicyEditor
               value={fieldPolicy}
               onChange={setFieldPolicy}
@@ -587,35 +664,81 @@ export function EventSettingsPanel({
               eventPriorityMode={eventPriorityMode}
               supportsPriorityControls={supportsPriorityControls}
             />
-          </section>
-          <div className="portal-page__settings-secondary">
-            <section className="portal-page__flat-section">
-              <div className="portal-page__flat-section-head"><h3>{groupTitles.notice}</h3></div>
-              <NoticeEditor scope={scope} uploads={uploads} onUploadingChange={setUploading}
-                value={notice}
-                onChange={setNotice}
-                version={baseSettings.notice.version}
-                idPrefix={`${id}-event-notice`}
-                disabled={busy}
-              />
-            </section>
-            <section className="portal-page__flat-section">
-              <div className="portal-page__flat-section-head"><h3>{groupTitles.chat}</h3></div>
-              {!supportsStage8mControls && <small className="portal-page__hint">{t('cpePerLinkChatOnlyHint')}</small>}
-              <ChatRoomEditor chatRooms={chatRooms} grants={defaultChatGrantList} onChange={setChatGrants}
-                disabled={busy || !supportsStage8mControls} />
-            </section>
-          </div>
+          </SettingsDisclosure>
+
+          <SettingsDisclosure {...disclosureProps('notice')} title={t('cpeDisclosureNoticeTitle')}
+            summary={notice.enabled
+              ? t('cpeNoticeSummaryOn', { title: notice.title.trim() || t('cplNoticeOnBadge') })
+              : t('cpeNoticeSummaryOff')}>
+            <NoticeEditor scope={scope} uploads={uploads} onUploadingChange={setUploading}
+              value={notice}
+              onChange={setNotice}
+              version={baseSettings.notice.version}
+              idPrefix={`${id}-event-notice`}
+              disabled={busy}
+            />
+          </SettingsDisclosure>
+
+          <SettingsDisclosure {...disclosureProps('chat')} title={t('cpeDisclosureChatTitle')}
+            summary={defaultChatGrantList.length > 0
+              ? summarizePortalChatPermissions(defaultChatGrantList, chatRooms)
+              : t('cpeChatSummaryEmpty')}>
+            {!supportsStage8mControls && <small className="portal-page__hint">{t('cpePerLinkChatOnlyHint')}</small>}
+            <ChatRoomEditor chatRooms={chatRooms} grants={defaultChatGrantList} onChange={setChatGrants}
+              disabled={busy || !supportsStage8mControls} />
+          </SettingsDisclosure>
+
+          <SettingsDisclosure {...disclosureProps('presets')} title={t('cpeDisclosurePresetsTitle')}
+            summary={sourceProfileName
+              ? t('cpePresetsSummaryLinked', { name: sourceProfileName, count: profiles.length })
+              : t('cpePresetsSummary', { count: profiles.length })}>
+            <PortalPolicyPresetBar scope={scope} profiles={profiles} mode="event" scopeKind="existing_customer"
+              selectedId={loadedPreset?.profileId ?? sourceProfileId} loadedPreset={loadedPreset}
+              accessMode={accessMode}
+              defaultExpiryDays={preservedPresetExpiry ? null : (resolvedDays === 'invalid' ? undefined : resolvedDays)}
+              expiryMode={preservedPresetExpiry ? preservedPresetExpiry.mode : (resolvedDays === 'invalid' ? undefined : resolvedDays === null ? 'never' : 'days')}
+              expiryExactAt={preservedPresetExpiry ? preservedPresetExpiry.exactAt : null}
+              supportsPortalV050Controls={supportsPortalV050Controls}
+              defaultChatPermissions={defaultChatGrantList} supportsStage8mControls={supportsStage8mControls}
+              policy={policyForSubmit(fieldPolicy, supportsPriorityControls)} notice={normalizedNotice}
+              allowRealtimeImport={allowRealtimeImport} cutoffLocked={cutoffLocked}
+              supportsStage8fControls={supportsStage8fControls}
+              showProductQuickPresets={showProductQuickPresets}
+              supportsProductQuickPresets={supportsProductQuickPresets}
+              intakeDefaults={intakeDefaults} supportsPublicIntake={supportsPublicIntake}
+              disabled={busy || (!preservedPresetExpiry && resolvedDays === 'invalid')} onChange={onProfileChange}
+              onRefresh={onRefresh} onBusyChange={setPresetBusy}
+              onSelect={profile => {
+                if (profile) applyProfileToForm(profile);
+                else {
+                  setLoadedPreset(null);
+                  setPreservedPresetExpiry(null);
+                  setPendingExpiryConfirmation(null);
+                  setSourceProfileId(null);
+                  setSourceProfileName(null);
+                }
+              }}
+              onTrack={profile => {
+                uploads.commit(profile?.notice.images);
+                setLoadedPreset(profile);
+                if (!profile) {
+                  setPreservedPresetExpiry(null);
+                  setPendingExpiryConfirmation(null);
+                }
+                setSourceProfileId(profile?.profileId ?? null);
+                setSourceProfileName(profile?.name ?? null);
+              }} />
+          </SettingsDisclosure>
+
           {supportsPublicIntake && (
-            <section className="portal-page__flat-section">
-              <div className="portal-page__flat-section-head"><h3>{t('cpeIntakeDefaultHeading')}</h3></div>
+            <SettingsDisclosure {...disclosureProps('intake')} title={t('cpeDisclosureIntakeTitle')} summary={intakeSummary}>
               <IntakeDefaultsEditor
                 value={intakeDefaults}
                 onChange={setIntakeDefaults}
                 disabled={busy}
                 compact
               />
-            </section>
+            </SettingsDisclosure>
           )}
         </div>
       </div>

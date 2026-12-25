@@ -1,22 +1,24 @@
 import type { EventPriorityMode, ResolvedPriorityDisplayStyle } from '../domain/priority.ts';
 import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, ExternalLink, Eye, EyeOff, Link2, ListTodo, MoreHorizontal, Plus, ReceiptText, RotateCw, Search, SlidersHorizontal, Tag, Trash2, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Check, Copy, ExternalLink, Eye, EyeOff, History, ListTodo, MoreHorizontal, Plus, ReceiptText, RotateCw, Search, Settings, SlidersHorizontal, Tag, Trash2, X } from 'lucide-react';
 import { useTasksMessages } from '../i18n/tasks.ts';
-import { createCustomerPortalLink, CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError, loadCustomerPortalLinks, portalEventKindLabel, revokeCustomerPortalLink, summarizePortalFieldPolicy, type CustomerPortalCustomerRow, type CustomerPortalLinkSummary, type CustomerPortalLinksResponse, summarizePortalChatPermissions, type CustomerPortalProfile, type CustomerPortalTypedIntakeLinkSummary } from '../lib/customer-portal.ts';
+import { createCustomerPortalLink, CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError, loadCustomerPortalLinks, portalEventKindLabel, revokeCustomerPortalLink, type CustomerPortalCustomerRow, type CustomerPortalLinkSummary, type CustomerPortalLinksResponse, type CustomerPortalProfile, type CustomerPortalTypedIntakeLinkSummary } from '../lib/customer-portal.ts';
 import { buildCustomerPortalIntakeUrl } from '../lib/customer-portal-intake.ts';
 import type { ProfileChange } from './PortalPolicyPresetBar.tsx';
 import { CustomerPortalIntakeManager } from './CustomerPortalIntakeManager.tsx';
 import { normalizeCustomerName } from '../lib/customer-selection-memory.ts';
 import type { TaskManagementScope } from '../lib/task-management.ts';
-import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, SegmentedControl, SegmentedControlItem, Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/index.ts';
+import { Button, Dialog, DialogCompactHeader, DialogContent, DialogScrollBody, DialogTitle, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
 import './customer-portal-links.css';
-import { getAccessLabels, errorMessage, DAY_MS, formatTime, readPortalLinkToken, FIELD_TEMPORARY_SOURCE, buildPortalUrlSafe, displayCustomerName, copyTextToClipboard, isTerminalManagerRejection, DEFAULT_EVENT_SETTINGS, buildPortalListRows, isExpiringWithinDays, matchesPortalRow, getEventStatusLabels, eventDetailSummary, type NormalCustomerEntry, type ConfirmTarget, type ConfirmOutcome, type PageTab, type StatusFilter, type FeedbackBanner, type PortalListRow } from './customer-portal-links/model.ts';
+import { getAccessLabels, errorMessage, formatTime, readPortalLinkToken, FIELD_TEMPORARY_SOURCE, buildPortalUrlSafe, displayCustomerName, copyTextToClipboard, isTerminalManagerRejection, DEFAULT_EVENT_SETTINGS, buildPortalListRows, isExpiringWithinDays, matchesPortalRow, getEventStatusLabels, eventDetailSummary, type NormalCustomerEntry, type ConfirmTarget, type ConfirmOutcome, type StatusFilter, type FeedbackBanner, type PortalListRow } from './customer-portal-links/model.ts';
 import { LinkOverrideBadges } from './customer-portal-links/controls.tsx';
-import { accessSummary, realtimeSummary, daysSummary, type LinkEditorProps } from './customer-portal-links/rule-model.tsx';
+import type { LinkEditorProps } from './customer-portal-links/rule-model.tsx';
 import { GenerateDialog } from './customer-portal-links/GenerateDialog.tsx';
 import { RenameCustomerDialog, ConfirmDialog, SettingsDialog, EditIntakeDialog } from './customer-portal-links/dialogs.tsx';
 import { EventSettingsPanel } from './customer-portal-links/EventSettingsPanel.tsx';
+import { PortalIntakeHubCard } from './customer-portal-links/PortalIntakeHubCard.tsx';
 export { parseIntakeChildExpiryDays, initialIntakeFormRules, applyProfileToIntakeFormRules, isIntakeFormPureInherit, buildIntakeSubmitPayload } from './customer-portal-links/intake-rules.ts';
 export type { IntakeFormRules } from './customer-portal-links/intake-rules.ts';
 export { policyForSubmit, FieldPolicyEditor } from './customer-portal-links/FieldPolicyEditor.tsx';
@@ -34,15 +36,50 @@ export type CustomerPortalLinksPageProps = {
   onOpenReconciliation?: () => void;
 };
 
-/** Primary identity status shown next to the customer name (layer 1 of the link card). */
 type PortalRowStatus = 'editable' | 'read_only' | 'expired' | 'expiring' | 'none' | 'legacy' | 'orphan' | 'muted';
+type PortalDrawerId = 'settings' | 'intake' | 'audit';
 
-function PortalStatusBadge({ status, children }: { status: PortalRowStatus; children: ReactNode }) {
+const intakeCopyKey = (intakeId: string) => `banner:intake:${intakeId}`;
+
+function countLinkOverrides(link: CustomerPortalLinkSummary): number {
+  return [
+    link.fieldPolicyOverride != null,
+    link.noticeOverride != null,
+    link.allowRealtimeImportOverride != null,
+    link.cutoffLocked,
+    link.chatPermissionsOverride,
+  ].filter(Boolean).length;
+}
+
+function PortalStatusBadge({ status, title, children }: { status: PortalRowStatus; title?: string; children: ReactNode }) {
   return (
-    <span className="portal-page__status-badge" data-status={status}>
+    <span className="portal-page__status-badge" data-status={status} title={title}>
       <i className="portal-page__status-dot" aria-hidden="true" />
       {children}
     </span>
+  );
+}
+
+/** Right-hand drawer on desktop, near-fullscreen sheet on phones. */
+function PortalDrawer({ open, title, feedback, onClose, children }: {
+  open: boolean;
+  title: string;
+  feedback: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useTasksMessages();
+  return (
+    <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
+      <DialogContent size="lg" scene="crisp" scrollable showClose closeLabel={t('cplCloseDrawerBtn')}
+        className="portal-page__drawer-content">
+        <DialogCompactHeader>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogCompactHeader>
+        {open && feedback && <div className="portal-page__drawer-feedback">{feedback}</div>}
+        <DialogScrollBody>{children}</DialogScrollBody>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -67,7 +104,6 @@ export default function CustomerPortalLinksPage({
   const [data, setData] = useState<CustomerPortalLinksResponse>();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [tab, setTab] = useState<PageTab>('list');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
@@ -75,7 +111,7 @@ export default function CustomerPortalLinksPage({
   const [expandedLinkIds, setExpandedLinkIds] = useState<Set<string>>(() => new Set());
   const [highlightedLinkId, setHighlightedLinkId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [copyFailedKey, setCopyFailedKey] = useState<string | null>(null);
+  const [copyFailure, setCopyFailure] = useState<{ key: string; linkId: string | null } | null>(null);
 
   const [generateOpen, setGenerateOpen] = useState(false);
   const [generateInitialSource, setGenerateInitialSource] = useState<'existing' | 'new' | 'intake' | undefined>();
@@ -87,8 +123,18 @@ export default function CustomerPortalLinksPage({
   const [banner, setBanner] = useState<FeedbackBanner | null>(null);
   const [conflictNotice, setConflictNotice] = useState('');
 
-  // Stage 8E-3 settings & profiles UI state
+  const [drawer, setDrawer] = useState<PortalDrawerId | null>(null);
+  const settingsDrawerOpen = drawer === 'settings';
+  const intakeDrawerOpen = drawer === 'intake';
+  const auditDrawerOpen = drawer === 'audit';
   const [settingsDirty, setSettingsDirty] = useState(false);
+  // Dialogs unmount on close, which would drop unsaved rules and delete freshly uploaded notice images.
+  // The settings panel therefore lives in its own host node that moves into the drawer while it is open.
+  const [settingsHost] = useState(() => (typeof document === 'undefined' ? null : document.createElement('div')));
+  const attachSettingsHost = useCallback((slot: HTMLDivElement | null) => {
+    if (slot && settingsHost) slot.appendChild(settingsHost);
+  }, [settingsHost]);
+
   const listRequest = useRef<AbortController>(undefined);
   const mutation = useRef<AbortController>(undefined);
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -125,6 +171,7 @@ export default function CustomerPortalLinksPage({
           setExpandedLinkIds(new Set());
           setHighlightedLinkId(null);
           setBanner(null);
+          setDrawer(null);
         }
         setLoadError(errorMessage(cause, t('cplLoadError')));
       }
@@ -151,6 +198,7 @@ export default function CustomerPortalLinksPage({
         !confirm &&
         !editing &&
         !editingIntake &&
+        !drawer &&
         !settingsDirty
       ) {
         void refresh();
@@ -162,7 +210,19 @@ export default function CustomerPortalLinksPage({
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onFocus);
     };
-  }, [refresh, generateOpen, renaming, confirm, editing, editingIntake, settingsDirty]);
+  }, [refresh, generateOpen, renaming, confirm, editing, editingIntake, drawer, settingsDirty]);
+
+  // The fallback URL only mounts once copying has failed, so select it after that render commits.
+  useEffect(() => {
+    if (!copyFailure) return;
+    const codeEl = copyFailure.linkId ? codeRefs.current.get(copyFailure.linkId) : bannerCodeRef.current;
+    if (!codeEl) return;
+    const range = document.createRange();
+    range.selectNodeContents(codeEl);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }, [copyFailure]);
 
   const eventSettings = data?.eventSettings ?? DEFAULT_EVENT_SETTINGS;
   const profiles = data?.profiles ?? [];
@@ -220,15 +280,10 @@ export default function CustomerPortalLinksPage({
 
   const counts = useMemo(() => {
     let activeCount = 0;
-    let editableActiveCount = 0;
-    let readOnlyActiveCount = 0;
     let expiredCount = 0;
-    let expiringSoonCount = 0;
     let unlinkedCount = 0;
-    let linkedCustomerCount = 0;
     let legacyCount = 0;
     let orphanCount = 0;
-
     for (const row of allRows) {
       if (row.variant === 'orphan') {
         orphanCount += 1;
@@ -238,49 +293,12 @@ export default function CustomerPortalLinksPage({
         unlinkedCount += 1;
         continue;
       }
-      linkedCustomerCount += 1;
       if (row.variant === 'legacy') legacyCount += 1;
-      if (row.link.status === 'active') {
-        activeCount += 1;
-        if (row.link.accessMode === 'editable') editableActiveCount += 1;
-        else readOnlyActiveCount += 1;
-        if (isExpiringWithinDays(row.link.expiresAt)) expiringSoonCount += 1;
-      } else if (row.link.status === 'expired') {
-        expiredCount += 1;
-      }
+      if (row.link.status === 'active') activeCount += 1;
+      else if (row.link.status === 'expired') expiredCount += 1;
     }
-
-    const totalCustomerCount = eligibleCustomers.length;
-    const coveragePercent = totalCustomerCount > 0 ? Math.round((linkedCustomerCount / totalCustomerCount) * 100) : 0;
-    const totalTaskCount = eligibleCustomers.reduce((sum, customer) => sum + customer.taskCount, 0);
-    const recordedTaskCount = eligibleCustomers.reduce((sum, customer) => sum + customer.recordedCount, 0);
-    const taskPercent = totalTaskCount > 0 ? Math.round((recordedTaskCount / totalTaskCount) * 100) : 0;
-
-    const sevenDaysAgo = Date.now() - 7 * DAY_MS;
-    const recentCustomerEvents = (data?.recentEvents ?? []).filter(
-      event => event.actorKind === 'customer_portal' && Date.parse(event.occurredAt) >= sevenDaysAgo,
-    );
-    const recentUniqueCustomers = new Set(recentCustomerEvents.map(event => event.customerId)).size;
-
-    return {
-      activeCount,
-      editableActiveCount,
-      readOnlyActiveCount,
-      expiredCount,
-      expiringSoonCount,
-      unlinkedCount,
-      linkedCustomerCount,
-      totalCustomerCount,
-      coveragePercent,
-      legacyCount,
-      orphanCount,
-      totalTaskCount,
-      recordedTaskCount,
-      taskPercent,
-      recentCustomerEventsCount: recentCustomerEvents.length,
-      recentUniqueCustomers,
-    };
-  }, [allRows, eligibleCustomers, data]);
+    return { activeCount, expiredCount, unlinkedCount, legacyCount, orphanCount };
+  }, [allRows]);
 
   // Reset dynamic filter tab if its rows disappear (e.g., after revoking the last orphan link or rotating the last legacy link)
   useEffect(() => {
@@ -327,21 +345,22 @@ export default function CustomerPortalLinksPage({
   const hasActiveFilters = Boolean(searchQuery.trim() || statusFilter !== 'all');
   const resolvedEventStatus = eventStatus ?? data?.eventStatus;
 
-  function toggleExpanded(linkId: string) {
+  function setUrlRevealed(linkId: string, revealed: boolean) {
     setExpandedLinkIds(previous => {
       const next = new Set(previous);
-      if (next.has(linkId)) next.delete(linkId);
-      else next.add(linkId);
+      if (revealed) next.add(linkId);
+      else next.delete(linkId);
       return next;
     });
+    if (!revealed) setCopyFailure(current => (current?.linkId === linkId ? null : current));
   }
 
-  async function handleCopyUrl(copyId: string, linkId: string | null, url: string | null) {
+  async function handleCopyUrl(copyId: string, linkId: string | null, url: string | null, fallbackBanner?: FeedbackBanner) {
     if (!url) return;
     const ok = await copyTextToClipboard(url);
     if (copyTimer.current) clearTimeout(copyTimer.current);
     if (ok) {
-      setCopyFailedKey(null);
+      setCopyFailure(null);
       setCopiedKey(copyId);
       copyTimer.current = setTimeout(() => {
         setCopiedKey(current => (current === copyId ? null : current));
@@ -349,28 +368,22 @@ export default function CustomerPortalLinksPage({
       return;
     }
     setCopiedKey(null);
-    setCopyFailedKey(copyId);
-    if (!linkId) {
-      window.requestAnimationFrame(() => {
-        const codeEl = bannerCodeRef.current;
-        if (!codeEl) return;
-        const selection = window.getSelection();
-        const range = document.createRange();
-        range.selectNodeContents(codeEl);
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-      });
-      return;
-    }
-    setExpandedLinkIds(previous => new Set(previous).add(linkId));
-    window.requestAnimationFrame(() => {
-      const codeEl = codeRefs.current.get(linkId);
-      if (!codeEl) return;
-      const selection = window.getSelection();
-      const range = document.createRange();
-      range.selectNodeContents(codeEl);
-      selection?.removeAllRanges();
-      selection?.addRange(range);
+    if (fallbackBanner) setBanner(fallbackBanner);
+    setCopyFailure({ key: copyId, linkId });
+  }
+
+  function intakeLabel(link: CustomerPortalTypedIntakeLinkSummary) {
+    return link.label || t('cplIntakeDefaultLabel', { hint: link.tokenHint });
+  }
+
+  function copyIntakeUrl(link: CustomerPortalTypedIntakeLinkSummary, url: string) {
+    const copyKey = intakeCopyKey(link.intakeId);
+    void handleCopyUrl(copyKey, null, url, {
+      tone: 'info',
+      message: intakeLabel(link),
+      copyUrl: url,
+      copyKey,
+      copyLabel: t('cplCopyMotherLink'),
     });
   }
 
@@ -378,6 +391,7 @@ export default function CustomerPortalLinksPage({
     setConflictNotice('');
     setPreselectCustomerId(customerId);
     setGenerateInitialSource(initialSource);
+    setDrawer(null);
     setGenerateOpen(true);
   }
 
@@ -423,15 +437,9 @@ export default function CustomerPortalLinksPage({
       ];
       return { ...previous, customers, links };
     });
-    setExpandedLinkIds(previous => {
-      const next = new Set(previous);
-      if (revokedOldLinkId) next.delete(revokedOldLinkId);
-      next.add(link.linkId);
-      return next;
-    });
+    if (revokedOldLinkId) setUrlRevealed(revokedOldLinkId, false);
     setHighlightedLinkId(link.linkId);
     setConflictNotice('');
-    setTab('list');
     setSearchQuery('');
     setStatusFilter('all');
     const customerLabel = displayCustomerName(link.customerName, locale);
@@ -519,12 +527,7 @@ export default function CustomerPortalLinksPage({
         delete next[target.link.linkId];
         return next;
       });
-      setExpandedLinkIds(previous => {
-        if (!previous.has(target.link.linkId)) return previous;
-        const next = new Set(previous);
-        next.delete(target.link.linkId);
-        return next;
-      });
+      setUrlRevealed(target.link.linkId, false);
       if (highlightedLinkId === target.link.linkId) setHighlightedLinkId(null);
       setConflictNotice('');
       setBanner({
@@ -552,62 +555,9 @@ export default function CustomerPortalLinksPage({
     }
   }
 
-  return (
-    <PriorityDisplayStyleProvider mode={eventPriorityMode} style={data?.priorityDisplayStyle ?? eventPriorityDisplayStyle}>
-    <section
-      data-ui-root=""
-      data-ui-scene="crisp"
-      className="portal-page"
-      aria-label={t('cplWorkspaceAria')}
-    >
-      {/* A. Unified Workspace Page Header */}
-      <header className="portal-page__header">
-        <div className="portal-page__header-lead">
-          <div className="portal-page__eyebrow-row">
-            <p className="portal-page__eyebrow">{eventName}</p>
-            {resolvedEventStatus && (
-              <span className="portal-page__event-pill" data-status={resolvedEventStatus}>
-                {eventStatusLabels[resolvedEventStatus] ?? resolvedEventStatus}
-              </span>
-            )}
-          </div>
-          <h1>{t('cplPageTitle')}</h1>
-          <p className="portal-page__subtitle">
-            {t('cplPageSubtitle')}
-          </p>
-        </div>
-
-        <div className="portal-page__header-actions">
-          {onOpenTasks && (
-            <Button variant="ghost" size="sm" scene="crisp" onClick={onOpenTasks}>
-              <ListTodo size={14} aria-hidden="true" />
-              {t('cplBtnTaskManage')}
-            </Button>
-          )}
-          {onOpenReconciliation && (
-            <Button variant="ghost" size="sm" scene="crisp" onClick={onOpenReconciliation}>
-              <ReceiptText size={14} aria-hidden="true" />
-              {t('cplBtnReconcile')}
-            </Button>
-          )}
-          <Button variant="secondary" size="sm" scene="crisp" loading={loading} onClick={() => void refresh()}>
-            <RotateCw size={14} aria-hidden="true" />
-            {t('commonRefresh')}
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            scene="crisp"
-            disabled={!data}
-            onClick={() => openGenerateDialog(undefined, tab === 'intake' && supportsPublicIntake ? 'intake' : undefined)}
-          >
-            <Plus size={15} aria-hidden="true" />
-            {t('cplBtnNewLink')}
-          </Button>
-        </div>
-      </header>
-
-      {/* Alerts & Feedback Banners */}
+  // Alerts and banners show in exactly one place: inside the open drawer, otherwise on the page.
+  const feedback = (loadError || conflictNotice || banner) ? (
+    <>
       {loadError && (
         <div className="portal-page__error portal-page__error-row" role="alert">
           <span>{loadError}</span>
@@ -630,7 +580,7 @@ export default function CustomerPortalLinksPage({
         <div className="portal-page__banner" data-tone={banner.tone} role="status">
           <div className="portal-page__banner-main">
             <span className="portal-page__banner-text">{banner.message}</span>
-            {banner.copyUrl && banner.copyKey && copyFailedKey === banner.copyKey && (
+            {banner.copyUrl && banner.copyKey && copyFailure?.key === banner.copyKey && (
               <div className="portal-page__banner-fallback">
                 <code ref={bannerCodeRef} className="portal-page__url-code ui-mono" tabIndex={0}>
                   {banner.copyUrl}
@@ -686,130 +636,323 @@ export default function CustomerPortalLinksPage({
           </div>
         </div>
       )}
+    </>
+  ) : null;
 
-      {/* B. 4-Card KPI Summary Strip */}
-      {data && (
-        <dl className="portal-page__kpi-grid" aria-label={t('cplOverviewAria')}>
-          <div className="portal-page__kpi-card">
-            <dt>
-              <span>{t('cplActiveLinksHeading')}</span>
-              <span className="portal-page__kpi-tag" data-warn={counts.expiringSoonCount > 0 || undefined}>
-                <i className="portal-page__kpi-dot" aria-hidden="true" />
-                {counts.expiringSoonCount > 0 ? t('cplExpiringSoonCount', { count: counts.expiringSoonCount }) : t('cplCrossDayCommon')}
-              </span>
-            </dt>
-            <dd className="ui-num">
-              <strong>{counts.activeCount}</strong>
-              <span>{t('cplValidCountUnit')}</span>
-            </dd>
-            <small className="ui-num">
-              {t('cplEditableReadonlyMeta', { editable: counts.editableActiveCount, readonly: counts.readOnlyActiveCount })}
-              {counts.expiredCount > 0 ? t('cplExpiredMetaSuffix', { count: counts.expiredCount }) : ''}
-            </small>
-          </div>
+  // Action hierarchy: one highlighted primary per row, link settings as an icon, everything else in the menu.
+  function renderRowActions(row: PortalListRow, urlRevealed: boolean) {
+    if (row.variant === 'orphan') {
+      return (
+        <Button variant="danger" size="sm" scene="crisp"
+          onClick={() => {
+            setConflictNotice('');
+            setConfirm({ kind: 'revoke', link: row.link, isOrphan: true });
+          }}>
+          <Trash2 size={14} aria-hidden="true" />{t('cplRevokeLinkBtn')}
+        </Button>
+      );
+    }
 
-          <div className="portal-page__kpi-card">
-            <dt>
-              <span>{t('cplCustomerCoverageHeading')}</span>
-              <span className="ui-num">{counts.coveragePercent}%</span>
-            </dt>
-            <dd className="ui-num">
-              <strong>{counts.linkedCustomerCount}</strong>
-              <span>/ {counts.totalCustomerCount} {t('cplCustomersUnit')}</span>
-            </dd>
-            <div className="portal-page__kpi-bar" aria-hidden="true">
-              <span style={{ width: `${counts.coveragePercent}%` }} />
-            </div>
-            <small className="ui-num">
-              {t('cplPendingGenerateMeta', { count: counts.unlinkedCount })}
-              {counts.legacyCount > 0 ? t('cplLegacyRotateSuffix', { count: counts.legacyCount }) : ''}
-            </small>
-          </div>
+    const { customer } = row;
+    if (row.variant === 'none') {
+      return (
+        <>
+          <Button variant="tonal" size="sm" scene="crisp" className="portal-page__primary-action"
+            onClick={() => openGenerateDialog(customer.customerId)}>
+            <Plus size={14} aria-hidden="true" />{t('cplGenerateLinkBtn')}
+          </Button>
+          {eventCustomerIds.has(customer.customerId) && (
+            <Menu>
+              <MenuTrigger className="portal-page__menu-trigger" aria-label={t('cplMoreCustomerActionsAria')}>
+                <MoreHorizontal size={16} aria-hidden="true" />
+              </MenuTrigger>
+              <MenuContent scene="crisp" align="end">
+                <MenuItem onClick={() => setRenaming(customer)}><Tag size={14} aria-hidden="true" />{t('cplRenameMergeBtn')}</MenuItem>
+              </MenuContent>
+            </Menu>
+          )}
+        </>
+      );
+    }
 
-          <div className="portal-page__kpi-card">
-            <dt>
-              <span>{t('cplLinkedDemandsHeading')}</span>
-              <span className="ui-num">{t('cplRecordedPercent', { pct: counts.taskPercent })}</span>
-            </dt>
-            <dd className="ui-num">
-              <strong>{counts.totalTaskCount}</strong>
-              <span>{t('cplDemandsUnit')}</span>
-            </dd>
-            <div className="portal-page__kpi-bar" aria-hidden="true">
-              <span style={{ width: `${counts.taskPercent}%` }} />
-            </div>
-            <small className="ui-num">
-              {t('cplRecordedPendingMeta', { recorded: counts.recordedTaskCount, pending: Math.max(0, counts.totalTaskCount - counts.recordedTaskCount) })}
-            </small>
-          </div>
-
-          <div className="portal-page__kpi-card">
-            <dt>
-              <span>{t('cplRecentActivityHeading')}</span>
-              <span>{t('cplRecent7dSubtitle')}</span>
-            </dt>
-            <dd className="ui-num">
-              <strong>{counts.recentCustomerEventsCount}</strong>
-              <span>{t('cplRecentEventsUnit')}</span>
-            </dd>
-            <small className="ui-num">
-              {t('cplActiveCustomersAuditMeta', { customers: counts.recentUniqueCustomers, logs: data.recentEvents.length })}
-            </small>
-          </div>
-        </dl>
-      )}
-
-      {/* C. Sub-Navigation Tabs + Toolbar + Lists + Default Settings */}
-      <Tabs value={tab} onValueChange={value => setTab(value as PageTab)} scene="crisp" className="portal-page__tabs">
-        <div className="portal-page__subnav-row">
-          <TabsList variant="underline" aria-label={t('cplViewSwitchAria')}>
-            <TabsTrigger value="list">
-              {t('cplTabLinks')}
-              {data && <span className="portal-page__tab-badge ui-num">{allRows.length}</span>}
-            </TabsTrigger>
-            {data?.supportsPublicIntake && (
-              <TabsTrigger value="intake">
-                {t('cplTabIntake')}
-                <span className="portal-page__tab-badge ui-num">
-                  {(data.intakeLinks ?? []).filter(l => l.status !== 'revoked').length}
-                </span>
-                {(data.intakeLinks ?? []).some(l => l.status === 'full' || l.status === 'visit_limit_reached') && (
-                  <span className="portal-page__tab-dot" aria-label={t('cplIntakeCappedTitle')} />
-                )}
-              </TabsTrigger>
+    const { link } = row;
+    const fullUrl = row.variant === 'hasToken' ? row.fullUrl : null;
+    const copyKey = `row:${link.linkId}`;
+    const copied = copiedKey === copyKey;
+    return (
+      <>
+        {row.variant === 'legacy' ? (
+          <Button variant="tonal" size="sm" scene="crisp" className="portal-page__primary-action"
+            onClick={() => setConfirm({ kind: 'rotate', link })}>
+            <RotateCw size={14} aria-hidden="true" />{t('cplRegenerateBtn')}
+          </Button>
+        ) : (
+          <Button variant="tonal" size="sm" scene="crisp" disabled={!fullUrl}
+            className={copied ? 'portal-page__primary-action portal-page__copy-btn--ok' : 'portal-page__primary-action'}
+            onClick={() => void handleCopyUrl(copyKey, link.linkId, fullUrl)}>
+            {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+            {copied ? t('commonCopied') : t('cplCopyLink')}
+          </Button>
+        )}
+        <Button variant="ghost" size="icon" scene="crisp" className="size-8 portal-page__icon-action"
+          aria-label={t('cplAdjustSettingsBtn')} title={t('cplAdjustSettingsBtn')} onClick={() => openSettings(link)}>
+          <SlidersHorizontal size={15} aria-hidden="true" />
+        </Button>
+        <Menu>
+          <MenuTrigger className="portal-page__menu-trigger" aria-label={t('cplMoreActionsPrefix') + customer.customerName}>
+            <MoreHorizontal size={16} aria-hidden="true" />
+          </MenuTrigger>
+          <MenuContent scene="crisp" align="end">
+            {fullUrl && (
+              <MenuItem onClick={() => window.open(fullUrl, '_blank', 'noopener,noreferrer')}>
+                <ExternalLink size={14} aria-hidden="true" />{t('cplOpenPreviewBtn')}
+              </MenuItem>
             )}
-            <TabsTrigger value="history">
-              {t('cplTabAudit')}
-              {Boolean(data?.recentEvents.length) && (
-                <span className="portal-page__tab-badge ui-num">{data!.recentEvents.length}</span>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="settings">
-              {t('cplTabSettings')}
-              {settingsDirty && <span className="portal-page__tab-dot" aria-label={t('cplUnsavedDotTitle')} />}
-            </TabsTrigger>
-          </TabsList>
+            {row.variant === 'hasToken' && (
+              <MenuItem onClick={() => setUrlRevealed(link.linkId, !urlRevealed)}>
+                {urlRevealed ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                {t(urlRevealed ? 'cplHideFullUrlMenu' : 'cplViewFullUrlMenu')}
+              </MenuItem>
+            )}
+            <MenuItem onClick={() => openSettings(link)}>
+              <SlidersHorizontal size={14} aria-hidden="true" />{t('cplEditLinkMenu')}
+            </MenuItem>
+            <MenuItem onClick={() => setRenaming(customer)}><Tag size={14} aria-hidden="true" />{t('cplRenameMergeBtn')}</MenuItem>
+            <MenuSeparator />
+            {row.variant === 'hasToken' && (
+              <MenuItem onClick={() => setConfirm({ kind: 'rotate', link })}>
+                <RotateCw size={14} aria-hidden="true" />{t('cplRegenerateLinkBtn')}
+              </MenuItem>
+            )}
+            <MenuItem tone="danger" onClick={() => setConfirm({ kind: 'revoke', link })}>
+              <Trash2 size={14} aria-hidden="true" />{t('cplRevokeLinkBtn')}
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      </>
+    );
+  }
+
+  function renderRowBadges(row: PortalListRow, expiringSoon: boolean, linkMeta: string) {
+    if (row.variant === 'none') return <PortalStatusBadge status="none">{t('cplNotGeneratedBadge')}</PortalStatusBadge>;
+    const { link } = row;
+    const expiredBadge = <PortalStatusBadge status="expired" title={linkMeta}>{t('cplExpiredBadge')}</PortalStatusBadge>;
+    if (row.variant === 'orphan') {
+      return (
+        <>
+          <PortalStatusBadge status="orphan" title={t('cplWalkinUnsupportedHint')}>{t('cplLegacyWalkinHeading')}</PortalStatusBadge>
+          {link.status === 'expired' && expiredBadge}
+        </>
+      );
+    }
+    const overrideCount = countLinkOverrides(link);
+    return (
+      <>
+        {link.status === 'expired' ? expiredBadge : (
+          <PortalStatusBadge status={link.accessMode === 'editable' ? 'editable' : 'read_only'} title={linkMeta}>
+            {accessLabels[link.accessMode]}
+          </PortalStatusBadge>
+        )}
+        {expiringSoon && <PortalStatusBadge status="expiring" title={linkMeta}>{t('cplExpiringSoonBadge')}</PortalStatusBadge>}
+        {row.variant === 'legacy' && (
+          <PortalStatusBadge status="legacy" title={t('cplLegacyNoCipherHint')}>{t('cplLegacyUpdateBadge')}</PortalStatusBadge>
+        )}
+        {/* Rare, but they need attention at a glance: same-named customers and locked recovery PINs. */}
+        {link.customerIdentity?.hasCollision && (
+          <span className="portal-page__badge" data-tone="warn"
+            title={t('cprDuplicateSuffixTitle', { suffix: link.customerIdentity.nameSuffix ?? '' })}>
+            {t('cprDuplicateSuffixBadge', { suffix: link.customerIdentity.nameSuffix ?? '' })}
+          </span>
+        )}
+        {link.recoveryPinLocked && (
+          <span className="portal-page__badge" data-tone="warn" title={t('cprPinLockedTitle')}>{t('cprPinLockedBadge')}</span>
+        )}
+        {overrideCount > 0 && (
+          <span className="portal-page__badge ui-num" data-tone="override">{t('cprCustomizedCountBadge', { count: overrideCount })}</span>
+        )}
+      </>
+    );
+  }
+
+  function renderRow(row: PortalListRow) {
+    const { link } = row;
+    const customer = row.variant === 'orphan' ? null : row.customer;
+    const name = displayCustomerName(customer?.customerName ?? link?.customerName, locale);
+    const expiringSoon = link?.status === 'active' && isExpiringWithinDays(link.expiresAt);
+    const expiryText = link?.expiresAt ? t('cplValidUntil', { time: formatTime(link.expiresAt, locale) }) : t('cplNoExpiry');
+    const accessText = link?.lastAccessedAt ? t('cplLastAccessed', { time: formatTime(link.lastAccessedAt, locale) }) : t('cplNeverAccessed');
+    const copyFailed = Boolean(link && copyFailure?.linkId === link.linkId);
+    const urlRevealed = Boolean(link && (copyFailed || expandedLinkIds.has(link.linkId)));
+    return (
+      <li
+        key={row.key}
+        className="portal-page__item portal-page__row-compact"
+        data-compact="true"
+        data-variant={row.variant}
+        data-state={link?.status}
+        data-access={link?.accessMode}
+        data-expiring={expiringSoon || undefined}
+        data-highlighted={(link && highlightedLinkId === link.linkId) || undefined}
+      >
+        <div className="portal-page__item-head">
+          <div className="portal-page__item-main">
+            <strong>{name}</strong>
+            {customer && (
+              <span className="portal-page__demand-pill ui-num">
+                {customer.taskCount === 0
+                  ? t('cplNoDemandsInEvent')
+                  : t('cplCustomerDemandProgress', { tasks: customer.taskCount, recorded: customer.recordedCount })}
+              </span>
+            )}
+            {renderRowBadges(row, expiringSoon, `${expiryText} · ${accessText}`)}
+          </div>
+          <div className="portal-page__item-actions">{renderRowActions(row, urlRevealed)}</div>
         </div>
 
-        <TabsContent value="list" className="portal-page__tab-panel">
-          {data && <div className="portal-page__event-preset-ribbon" data-tone={eventSettings.configured && !settingsDirty ? 'synced' : 'dirty'}>
-            <strong className="portal-page__event-preset-ribbon-title">{t('cplEventDefaultBadge')}</strong>
-            <span className="portal-page__event-preset-ribbon-summary">{[
-              accessSummary(eventSettings.defaultAccessMode, locale), daysSummary(eventSettings.defaultExpiryDays, locale),
-              supportsStage8fControls && realtimeSummary(eventSettings.allowRealtimeImport, eventSettings.cutoffLocked, locale),
-              summarizePortalFieldPolicy(eventSettings.fieldPolicy, effectiveEventPriorityMode, { showProductQuickPresets: eventSettings.showProductQuickPresets }), eventSettings.notice.enabled ? t('cplNoticeOnBadge') : t('cplNoticeOffBadge'),
-            ].filter(Boolean).join(' · ')}</span>
-            {data.chatRooms.length > 0 && <span className="portal-page__event-preset-ribbon-chat">{t('cplChatPrefix')}{summarizePortalChatPermissions(eventSettings.defaultChatPermissions, data.chatRooms)}</span>}
-            <button type="button" className="portal-page__event-preset-ribbon-jump" onClick={() => setTab('settings')}>{t('cplEditDefaultRulesLink')}</button>
-          </div>}
-          {!data && loading ? (
-            <div className="portal-page__surface portal-page__empty" role="status">
-              {t('cplLoadingLinks')}
+        {(row.variant === 'orphan' || row.variant === 'legacy') && (
+          <p className="portal-page__orphan-note">
+            {row.variant === 'orphan' ? t('cplWalkinUnsupportedHint') : t('cplLegacyNoCipherHint')}
+          </p>
+        )}
+
+        {row.variant === 'hasToken' && urlRevealed && (
+          <div className="portal-page__url-reveal">
+            <div className="portal-page__url-reveal-row">
+              <code
+                ref={el => {
+                  if (el) codeRefs.current.set(row.link.linkId, el);
+                  else codeRefs.current.delete(row.link.linkId);
+                }}
+                className="portal-page__url-code ui-mono"
+                tabIndex={0}
+                aria-label={t('cplShareLinkInputAria', { name })}
+              >
+                {row.fullUrl ?? `#portal=${row.token}`}
+              </code>
+              <Button variant="ghost" size="sm" scene="crisp" onClick={() => setUrlRevealed(row.link.linkId, false)}>
+                <EyeOff size={14} aria-hidden="true" />{t('cplHideFullUrlMenu')}
+              </Button>
             </div>
-          ) : !data ? null : allRows.length === 0 ? (
+            {copyFailed && <p className="portal-page__copy-hint" role="status">{t('cplManualCopyRowHint')}</p>}
+            <div className="portal-page__item-meta ui-num">
+              <span>{expiryText}</span>
+              <span>{accessText}</span>
+              {row.link.lastEditedAt && <span>{t('cplLastUpdatedPrefix')} {formatTime(row.link.lastEditedAt, locale)}</span>}
+            </div>
+            <div className="portal-page__item-tags">
+              <LinkOverrideBadges link={row.link} chatRooms={data?.chatRooms ?? []}
+                supportsStage8fControls={supportsStage8fControls} eventPriorityMode={effectiveEventPriorityMode} />
+            </div>
+          </div>
+        )}
+      </li>
+    );
+  }
+
+  return (
+    <PriorityDisplayStyleProvider mode={eventPriorityMode} style={data?.priorityDisplayStyle ?? eventPriorityDisplayStyle}>
+    <section
+      data-ui-root=""
+      data-ui-scene="crisp"
+      className="portal-page"
+      aria-label={t('cplWorkspaceAria')}
+    >
+      <header className="portal-page__header">
+        <div className="portal-page__header-lead">
+          <div className="portal-page__eyebrow-row">
+            <p className="portal-page__eyebrow">{eventName}</p>
+            {resolvedEventStatus && (
+              <span className="portal-page__event-pill" data-status={resolvedEventStatus}>
+                {eventStatusLabels[resolvedEventStatus] ?? resolvedEventStatus}
+              </span>
+            )}
+          </div>
+          <h1>{t('cplPageTitle')}</h1>
+        </div>
+
+        <div className="portal-page__header-actions">
+          {onOpenTasks && (
+            <Button variant="ghost" size="sm" scene="crisp" onClick={onOpenTasks}>
+              <ListTodo size={14} aria-hidden="true" />
+              {t('cplBtnTaskManage')}
+            </Button>
+          )}
+          {onOpenReconciliation && (
+            <Button variant="ghost" size="sm" scene="crisp" onClick={onOpenReconciliation}>
+              <ReceiptText size={14} aria-hidden="true" />
+              {t('cplBtnReconcile')}
+            </Button>
+          )}
+          <Button variant="secondary" size="sm" scene="crisp" loading={loading} onClick={() => void refresh()}>
+            <RotateCw size={14} aria-hidden="true" />
+            {t('commonRefresh')}
+          </Button>
+          <Button variant="primary" size="sm" scene="crisp" disabled={!data} onClick={() => openGenerateDialog()}>
+            <Plus size={15} aria-hidden="true" />
+            {t('cplBtnNewLink')}
+          </Button>
+        </div>
+      </header>
+
+      {!drawer && feedback}
+
+      <div className="portal-page__status-bar" role="group" aria-label={t('cplStatusBarAria')}>
+        <div className="portal-page__status-pills ui-num">
+          {data ? (
+            <>
+              <span className="portal-page__status-pill">{t('cplStatusActiveLinks', { count: counts.activeCount })}</span>
+              <span className="portal-page__status-pill">{t('cplStatusPendingCustomers', { count: counts.unlinkedCount })}</span>
+              {supportsStage8fControls && (
+                <span className="portal-page__status-pill" data-tone={eventSettings.cutoffLocked ? 'warn' : 'ok'}>
+                  {eventSettings.cutoffLocked ? t('cplStatusCutoffLocked') : t('cplStatusCutoffOpen')}
+                </span>
+              )}
+            </>
+          ) : (
+            <span className="portal-page__status-pill">{t('cplTabLinks')}</span>
+          )}
+        </div>
+        <div className="portal-page__status-actions">
+          <Button variant="ghost" size="sm" scene="crisp" disabled={!data} title={t('cplTabAudit')} aria-haspopup="dialog" onClick={() => setDrawer('audit')}>
+            <History size={14} aria-hidden="true" />
+            {t('cplOpenAuditBtn')}
+            {Boolean(data?.recentEvents.length) && (
+              <span className="portal-page__tab-badge ui-num">{data!.recentEvents.length}</span>
+            )}
+          </Button>
+          <Button variant="ghost" size="sm" scene="crisp" disabled={!data} aria-haspopup="dialog" onClick={() => setDrawer('settings')}>
+            <Settings size={14} aria-hidden="true" />
+            {t('cplOpenSettingsBtn')}
+            {settingsDirty && <span className="portal-page__tab-dot" role="img" aria-label={t('cplUnsavedDotTitle')} />}
+          </Button>
+        </div>
+      </div>
+
+      {!data && loading && (
+        <div className="portal-page__surface portal-page__empty" role="status" aria-label={t('cplTabLinks')}>
+          {t('cplLoadingLinks')}
+        </div>
+      )}
+
+      {data && (
+        <div className="portal-page__list-region" aria-label={t('cplTabLinks')}>
+
+          {data.supportsPublicIntake && (
+            <PortalIntakeHubCard
+              intakeLinks={data.intakeLinks ?? []}
+              eventEndsAt={eventEndsAt}
+              eventClosed={eventClosedForIntake}
+              isCopied={intakeId => copiedKey === intakeCopyKey(intakeId)}
+              onCopy={copyIntakeUrl}
+              onOpenManage={() => setDrawer('intake')}
+              onCreateIntake={() => openGenerateDialog(undefined, 'intake')}
+            />
+          )}
+
+          {allRows.length === 0 ? (
             <div className="portal-page__surface portal-page__empty">
               <p>{t('cplEmptyLinks')}</p>
-              <Button variant="primary" size="sm" scene="crisp" onClick={() => openGenerateDialog()}>
+              <Button variant="tonal" size="sm" scene="crisp" onClick={() => openGenerateDialog()}>
                 <Plus size={14} aria-hidden="true" />
                 {t('cplBtnNewLink')}
               </Button>
@@ -880,249 +1023,12 @@ export default function CustomerPortalLinksPage({
                   )}
                 </div>
               ) : (
-                <ul className="portal-page__list" role="list">
-                  {displayedRows.map(row => {
-                    if (row.variant === 'orphan') {
-                      const { link } = row;
-                      return (
-                        <li key={row.key} className="portal-page__item" data-variant="orphan" data-state={link.status}>
-                          <div className="portal-page__item-head">
-                            <div className="portal-page__item-main">
-                              <div className="portal-page__item-title">
-                                <strong>{displayCustomerName(link.customerName, locale)}</strong>
-                                <PortalStatusBadge status="orphan">{t('cplLegacyWalkinHeading')}</PortalStatusBadge>
-                                {link.status === 'expired' && (
-                                  <PortalStatusBadge status="muted">{t('cplExpiredBadge')}</PortalStatusBadge>
-                                )}
-                              </div>
-                              <div className="portal-page__item-meta ui-num">
-                                <span className="ui-mono">#portal=····{link.tokenHint}</span>
-                                <span>{link.expiresAt ? t('cplValidUntil', { time: formatTime(link.expiresAt, locale) }) : t('cplNoExpiry')}</span>
-                                <span>{link.lastAccessedAt ? t('cplLastAccessed', { time: formatTime(link.lastAccessedAt, locale) }) : t('cplNeverAccessed')}</span>
-                              </div>
-                              <p className="portal-page__orphan-note">
-                                {t('cplWalkinUnsupportedHint')}
-                              </p>
-                            </div>
-                            <div className="portal-page__item-actions">
-                              <Button
-                                variant="danger"
-                                size="sm"
-                                scene="crisp"
-                                onClick={() => {
-                                  setConflictNotice('');
-                                  setConfirm({ kind: 'revoke', link, isOrphan: true });
-                                }}
-                              >
-                                <Trash2 size={14} aria-hidden="true" />
-                                {t('cplRevokeLinkBtn')}
-                              </Button>
-                            </div>
-                          </div>
-                        </li>
-                      );
-                    }
-
-                    if (row.variant === 'none') {
-                      const { customer } = row;
-                      return (
-                        <li key={row.key} className="portal-page__item" data-variant="none">
-                          <div className="portal-page__item-head">
-                            <div className="portal-page__item-main">
-                              <div className="portal-page__item-title">
-                                <strong>{displayCustomerName(customer.customerName, locale)}</strong>
-                                <PortalStatusBadge status="none">{t('cplNotGeneratedBadge')}</PortalStatusBadge>
-                              </div>
-                              <div className="portal-page__item-meta ui-num">
-                                <span>
-                                  {customer.taskCount === 0
-                                    ? t('cplTeamCustomerNoDemand')
-                                    : t('cplCustomerDemandProgress', { tasks: customer.taskCount, recorded: customer.recordedCount })}
-                                </span>
-                              </div>
-                            </div>
-                            <div className="portal-page__item-actions">
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                scene="crisp"
-                                onClick={() => openGenerateDialog(customer.customerId)}
-                              >
-                                <Plus size={14} aria-hidden="true" />
-                                {t('cplGenerateLinkBtn')}
-                              </Button>
-                              {eventCustomerIds.has(customer.customerId) && <Menu>
-                                <MenuTrigger className="portal-page__menu-trigger" aria-label={t('cplMoreCustomerActionsAria')}><MoreHorizontal size={16} aria-hidden="true" /></MenuTrigger>
-                                <MenuContent scene="crisp" align="end"><MenuItem onClick={() => setRenaming(customer)}>{t('cplRenameMergeBtn')}</MenuItem></MenuContent>
-                              </Menu>}
-                            </div>
-                          </div>
-                        </li>
-                      );
-                    }
-
-                    const { customer, link } = row;
-                    const isHighlighted = highlightedLinkId === link.linkId;
-                    const isExpired = link.status === 'expired';
-                    const expiringSoon = link.status === 'active' && isExpiringWithinDays(link.expiresAt);
-
-                    const rowCopyKey = `row:${link.linkId}`;
-                    const isCopied = copiedKey === rowCopyKey;
-                    // Action hierarchy: one primary (copy, or regenerate for legacy links), settings as the
-                    // secondary helper, and low-frequency / destructive actions tucked into the overflow menu.
-                    const rowActions = <div className="portal-page__item-actions">
-                      {row.variant === 'legacy'
-                        ? <Button variant="tonal" size="sm" scene="crisp" className="portal-page__primary-action"
-                            onClick={() => setConfirm({ kind: 'rotate', link })}>
-                            <RotateCw size={14} aria-hidden="true" />{t('cplRegenerateBtn')}
-                          </Button>
-                        : <Button variant="tonal" size="sm" scene="crisp" disabled={!row.fullUrl}
-                            className={isCopied ? 'portal-page__primary-action portal-page__copy-btn--ok' : 'portal-page__primary-action'}
-                            onClick={() => void handleCopyUrl(rowCopyKey, link.linkId, row.fullUrl)}>
-                            {isCopied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                            {isCopied ? t('commonCopied') : t('cplCopyLink')}
-                          </Button>}
-                      <Button variant="secondary" size="sm" scene="crisp" onClick={() => openSettings(link)}>
-                        <SlidersHorizontal size={14} aria-hidden="true" />{t('cplAdjustSettingsBtn')}
-                      </Button>
-                      <Menu>
-                        <MenuTrigger className="portal-page__menu-trigger" aria-label={t('cplMoreActionsPrefix') + customer.customerName}><MoreHorizontal size={16} aria-hidden="true" /></MenuTrigger>
-                        <MenuContent scene="crisp" align="end">
-                          {row.variant === 'hasToken' && row.fullUrl && <MenuItem onClick={() => window.open(row.fullUrl!, '_blank', 'noopener,noreferrer')}>
-                            <ExternalLink size={14} />{t('cplOpenPreviewBtn')}</MenuItem>}
-                          <MenuItem onClick={() => setRenaming(customer)}><Tag size={14} />{t('cplRenameMergeBtn')}</MenuItem>
-                          <MenuSeparator />
-                          <MenuItem onClick={() => setConfirm({ kind: 'rotate', link })}>{t('cplRegenerateLinkBtn')}</MenuItem>
-                          <MenuItem tone="danger" onClick={() => setConfirm({ kind: 'revoke', link })}>{t('cplRevokeLinkBtn')}</MenuItem>
-                        </MenuContent>
-                      </Menu>
-                    </div>;
-
-                    // Layer 1: name + primary status. Layer 2: structured meta. Layer 3: override tags.
-                    const rowMain = <div className="portal-page__item-main">
-                      <div className="portal-page__item-title">
-                        <strong>{displayCustomerName(customer.customerName, locale)}</strong>
-                        {isExpired ? (
-                          <>
-                            <PortalStatusBadge status="expired">{t('cplExpiredBadge')}</PortalStatusBadge>
-                            <PortalStatusBadge status="muted">{accessLabels[link.accessMode]}</PortalStatusBadge>
-                          </>
-                        ) : (
-                          <PortalStatusBadge status={link.accessMode === 'editable' ? 'editable' : 'read_only'}>
-                            {accessLabels[link.accessMode]}
-                          </PortalStatusBadge>
-                        )}
-                        {expiringSoon && <PortalStatusBadge status="expiring">{t('cplExpiringSoonBadge')}</PortalStatusBadge>}
-                        {row.variant === 'legacy' && <PortalStatusBadge status="legacy">{t('cplLegacyUpdateBadge')}</PortalStatusBadge>}
-                      </div>
-                      <div className="portal-page__item-meta ui-num">
-                        <span>
-                          {customer.taskCount === 0
-                            ? t('cplNoDemandsInEvent')
-                            : t('cplCustomerDemandProgress', { tasks: customer.taskCount, recorded: customer.recordedCount })}
-                        </span>
-                        <span data-warn={expiringSoon || isExpired || undefined}>
-                          {link.expiresAt ? t('cplValidUntil', { time: formatTime(link.expiresAt, locale) }) : t('cplNoExpiry')}
-                        </span>
-                        <span>{link.lastAccessedAt ? t('cplLastAccessed', { time: formatTime(link.lastAccessedAt, locale) }) : t('cplNeverAccessed')}</span>
-                        {link.lastEditedAt && <span>{t('cplLastUpdatedPrefix')} {formatTime(link.lastEditedAt, locale)}</span>}
-                      </div>
-                      <div className="portal-page__item-tags"><LinkOverrideBadges link={link} chatRooms={data.chatRooms} supportsStage8fControls={supportsStage8fControls} eventPriorityMode={effectiveEventPriorityMode} /></div>
-                    </div>;
-
-                    if (row.variant === 'legacy') {
-                      return (
-                        <li
-                          key={row.key}
-                          className="portal-page__item"
-                          data-variant="legacy"
-                          data-state={link.status}
-                          data-access={link.accessMode}
-                          data-expiring={expiringSoon || undefined}
-                          data-highlighted={isHighlighted || undefined}
-                        >
-                          <div className="portal-page__item-head">
-                            {rowMain}
-                            {rowActions}
-                          </div>
-
-                          <div className="portal-page__legacy-strip">
-                            <div className="portal-page__legacy-text">
-                              <code className="portal-page__tail-pill ui-mono">#portal=····{link.tokenHint}</code>
-                              <span>{t('cplLegacyNoCipherHint')}</span>
-                            </div>
-                          </div>
-                        </li>
-                      );
-                    }
-
-                    // Variant 1: `hasToken` — Anytime View & 1-Click Copy!
-                    const isExpanded = expandedLinkIds.has(link.linkId);
-                    const isCopyFailed = copyFailedKey === rowCopyKey;
-
-                    return (
-                      <li
-                        key={row.key}
-                        className="portal-page__item"
-                        data-variant="hasToken"
-                        data-state={link.status}
-                        data-access={link.accessMode}
-                        data-expiring={expiringSoon || undefined}
-                        data-highlighted={isHighlighted || undefined}
-                      >
-                        <div className="portal-page__item-head">
-                          {rowMain}
-                          {rowActions}
-                        </div>
-
-                        <div className="portal-page__url-bar" data-expanded={isExpanded || undefined}>
-                          <Link2 size={13} className="portal-page__url-icon" aria-hidden="true" />
-                          <code
-                            ref={el => {
-                              if (el) codeRefs.current.set(link.linkId, el);
-                              else codeRefs.current.delete(link.linkId);
-                            }}
-                            className="portal-page__url-code ui-mono"
-                            tabIndex={isExpanded ? 0 : undefined}
-                            aria-label={t('cplShareLinkInputAria', { name: displayCustomerName(customer.customerName, locale) })}
-                          >
-                            {isExpanded
-                              ? (row.fullUrl ?? `#portal=${row.token}`)
-                              : `#portal=····${link.tokenHint}`}
-                          </code>
-
-                          <div className="portal-page__url-actions">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              scene="crisp"
-                              aria-expanded={isExpanded}
-                              onClick={() => toggleExpanded(link.linkId)}
-                            >
-                              {isExpanded ? (
-                                <EyeOff size={14} aria-hidden="true" />
-                              ) : (
-                                <Eye size={14} aria-hidden="true" />
-                              )}
-                              {isExpanded ? t('cplHideFullLink') : t('cplShowFullLink')}
-                            </Button>
-                          </div>
-                        </div>
-
-                        {isCopyFailed && (
-                          <p className="portal-page__copy-hint" role="status">
-                            {t('cplManualCopyRowHint')}
-                          </p>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
+                <ul className="portal-page__list" role="list">{displayedRows.map(renderRow)}</ul>
               )}
             </>
           )}
 
-          {data && revokedLinks.length > 0 && (
+          {revokedLinks.length > 0 && (
             <details className="portal-page__revoked">
               <summary>
                 {t('cplRevokedHistoryTitle', { count: revokedLinks.length })}
@@ -1145,98 +1051,99 @@ export default function CustomerPortalLinksPage({
               </ul>
             </details>
           )}
-        </TabsContent>
+        </div>
+      )}
 
-        {data?.supportsPublicIntake && (
-          <TabsContent value="intake" className="portal-page__tab-panel">
-            <CustomerPortalIntakeManager
-              scope={stableScope}
-              eventPriorityMode={effectiveEventPriorityMode}
-              eventStatus={data.eventStatus}
-              eventEndsAt={eventEndsAt}
-              chatRooms={data.chatRooms}
-              intakeLinks={data.intakeLinks ?? []}
-              onCreateIntake={() => openGenerateDialog(undefined, 'intake')}
-              onEditIntake={link => { setConflictNotice(''); setEditingIntake(link); }}
-              onChanged={noticeBanner => {
-                if (noticeBanner) {
-                  setBanner({
-                    tone: noticeBanner.tone === 'warn' ? 'info' : 'ok',
-                    message: noticeBanner.text,
-                  });
-                }
-                void refresh();
-              }}
-            />
-          </TabsContent>
+      {/* Drawers */}
+      <PortalDrawer open={settingsDrawerOpen} title={t('cplSettingsDrawerTitle')} feedback={feedback} onClose={() => setDrawer(null)}>
+        <div ref={attachSettingsHost} className="portal-page__drawer-settings" />
+      </PortalDrawer>
+      {data && settingsHost && createPortal(
+        <EventSettingsPanel
+          scope={stableScope}
+          eventSettings={eventSettings}
+          profiles={teamProfiles}
+          supportsPortalV050Controls={supportsPortalV050Controls}
+          supportsStage8fControls={supportsStage8fControls} supportsStage8mControls={supportsStage8mControls}
+          supportsPriorityControls={supportsPriorityControls}
+          supportsProductQuickPresets={supportsProductQuickPresets}
+          supportsPublicIntake={supportsPublicIntake}
+          chatRooms={data.chatRooms}
+          eventPriorityMode={effectiveEventPriorityMode}
+          eventEndsAt={eventEndsAt}
+          onProfileChange={onProfileChange}
+          onDirtyChange={setSettingsDirty}
+          onRefresh={() => void refresh()}
+          onSaved={saved => {
+            setData(previous => (previous ? { ...previous, eventSettings: saved } : previous));
+            setConflictNotice('');
+            setBanner({
+              tone: 'ok',
+              message: t('cplSavedDefaultRulesNotice'),
+            });
+            void refresh();
+          }}
+        />,
+        settingsHost,
+      )}
+
+      <PortalDrawer open={intakeDrawerOpen} title={t('cplIntakeDrawerTitle')} feedback={feedback} onClose={() => setDrawer(null)}>
+        {data && (
+          <CustomerPortalIntakeManager
+            scope={stableScope}
+            eventPriorityMode={effectiveEventPriorityMode}
+            eventStatus={data.eventStatus}
+            eventEndsAt={eventEndsAt}
+            chatRooms={data.chatRooms}
+            intakeLinks={data.intakeLinks ?? []}
+            onCreateIntake={() => openGenerateDialog(undefined, 'intake')}
+            onEditIntake={link => {
+              setConflictNotice('');
+              setDrawer(null);
+              setEditingIntake(link);
+            }}
+            onChanged={noticeBanner => {
+              if (noticeBanner) {
+                setBanner({
+                  tone: noticeBanner.tone === 'warn' ? 'info' : 'ok',
+                  message: noticeBanner.text,
+                });
+              }
+              void refresh();
+            }}
+          />
         )}
+      </PortalDrawer>
 
-        <TabsContent value="history" className="portal-page__tab-panel">
-          {!data?.recentEvents.length ? (
-            <div className="portal-page__surface portal-page__empty">
-              <p>{loading && !data ? t('cplLoadingAudit') : t('cplEmptyAudit')}</p>
-            </div>
-          ) : (
-            <ol className="portal-page__history">
-              {data.recentEvents.map(event => {
-                const summary = eventDetailSummary(event, locale);
-                return (
-                  <li key={event.id}>
-                    <div className="portal-page__history-line">
-                      <strong>{portalEventKindLabel(event.eventKind)}</strong>
-                      <span className="portal-page__actor" data-actor={event.actorKind}>
-                        {event.actorKind === 'manager' ? t('cplActorHostTeam') : t('cplActorCustomer')}
-                      </span>
-                      <span className="portal-page__history-customer">{displayCustomerName(event.customerName, locale)}</span>
-                    </div>
-                    <div className="portal-page__history-meta ui-num">
-                      <span>{formatTime(event.occurredAt, locale)}</span>
-                      {event.actorName && <span>{event.actorName}</span>}
-                      {summary && <span>{summary}</span>}
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </TabsContent>
-
-        <TabsContent value="settings" keepMounted className="portal-page__tab-panel">
-          {!data && loading ? (
-            <div className="portal-page__surface portal-page__empty" role="status">
-              {t('cplLoadingSettings')}
-            </div>
-          ) : !data ? null : (
-            <div className="portal-page__settings-stack">
-              <EventSettingsPanel
-                scope={stableScope}
-                eventSettings={eventSettings}
-                profiles={teamProfiles}
-                supportsPortalV050Controls={supportsPortalV050Controls}
-                supportsStage8fControls={supportsStage8fControls} supportsStage8mControls={supportsStage8mControls}
-                supportsPriorityControls={supportsPriorityControls}
-                supportsProductQuickPresets={supportsProductQuickPresets}
-                supportsPublicIntake={Boolean(data.supportsPublicIntake)}
-                chatRooms={data.chatRooms}
-                eventPriorityMode={effectiveEventPriorityMode}
-                eventEndsAt={data.eventEndsAt ?? null}
-                onProfileChange={onProfileChange}
-                onDirtyChange={setSettingsDirty}
-                onRefresh={() => void refresh()}
-                onSaved={saved => {
-                  setData(previous => (previous ? { ...previous, eventSettings: saved } : previous));
-                  setConflictNotice('');
-                  setBanner({
-                    tone: 'ok',
-                    message: t('cplSavedDefaultRulesNotice'),
-                  });
-                  void refresh();
-                }}
-              />
-            </div>
-          )}
-        </TabsContent>
-      </Tabs>
+      <PortalDrawer open={auditDrawerOpen} title={t('cplAuditDrawerTitle')} feedback={feedback} onClose={() => setDrawer(null)}>
+        {!data?.recentEvents.length ? (
+          <div className="portal-page__empty">
+            <p>{t('cplEmptyAudit')}</p>
+          </div>
+        ) : (
+          <ol className="portal-page__history">
+            {data.recentEvents.map(event => {
+              const summary = eventDetailSummary(event, locale);
+              return (
+                <li key={event.id}>
+                  <div className="portal-page__history-line">
+                    <strong>{portalEventKindLabel(event.eventKind)}</strong>
+                    <span className="portal-page__actor" data-actor={event.actorKind}>
+                      {event.actorKind === 'manager' ? t('cplActorHostTeam') : t('cplActorCustomer')}
+                    </span>
+                    <span className="portal-page__history-customer">{displayCustomerName(event.customerName, locale)}</span>
+                  </div>
+                  <div className="portal-page__history-meta ui-num">
+                    <span>{formatTime(event.occurredAt, locale)}</span>
+                    {event.actorName && <span>{event.actorName}</span>}
+                    {summary && <span>{summary}</span>}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </PortalDrawer>
 
       {/* Dialogs */}
       {renaming && <RenameCustomerDialog key={`${teamId}/${eventId}/${renaming.customerId}`} scope={stableScope}
@@ -1278,7 +1185,6 @@ export default function CustomerPortalLinksPage({
           setGenerateOpen(false);
           setGenerateInitialSource(undefined);
           setPreselectCustomerId(undefined);
-          setTab('intake');
           let copyUrl: string | undefined;
           try {
             copyUrl = buildCustomerPortalIntakeUrl(window.location.origin, window.location.pathname, token);
@@ -1287,9 +1193,9 @@ export default function CustomerPortalLinksPage({
           }
           setBanner({
             tone: 'ok',
-            message: t('cplCreatedIntakeNotice', { label: intakeLink.label || t('cplIntakeDefaultLabel', { hint: intakeLink.tokenHint }) }),
+            message: t('cplCreatedIntakeNotice', { label: intakeLabel(intakeLink) }),
             copyUrl,
-            copyKey: 'banner:intake:' + intakeLink.intakeId,
+            copyKey: intakeCopyKey(intakeLink.intakeId),
             copyLabel: t('cplCopyMotherLink'),
           });
           void refresh();
@@ -1318,20 +1224,25 @@ export default function CustomerPortalLinksPage({
         }}
       />}
 
+      {/* Only reachable from the intake drawer, so closing or saving returns there. */}
       {editingIntake && data && (
         <EditIntakeDialog
           key={editingIntake.intakeId + '/' + editingIntake.revision}
           context={editorContext}
           link={editingIntake}
           latest={(data.intakeLinks ?? []).find(item => item.intakeId === editingIntake.intakeId)}
-          onClose={() => setEditingIntake(null)}
+          onClose={() => {
+            setEditingIntake(null);
+            setDrawer('intake');
+          }}
           onReload={setEditingIntake}
           onSaved={updated => {
             setEditingIntake(null);
+            setDrawer('intake');
             setConflictNotice('');
             setBanner({
               tone: 'ok',
-              message: t('cplUpdatedIntakeNotice', { label: updated.label || t('cplIntakeDefaultLabel', { hint: updated.tokenHint }) }),
+              message: t('cplUpdatedIntakeNotice', { label: intakeLabel(updated) }),
             });
             void refresh();
           }}
