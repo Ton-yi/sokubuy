@@ -565,7 +565,7 @@
   .tm-booth[data-current] > header, .tm-task[data-current] { background: var(--ui-accent-soft); }
   .tm-task[data-current] { box-shadow: inset 3px 0 0 var(--ui-accent); }
   .tm-check { flex: 0 0 44px; height: 44px; justify-content: center; -webkit-tap-highlight-color: transparent; }
-  .tm-check input[type='checkbox'] { width: 20px; height: 20px; accent-color: var(--ui-accent); }
+  .tm-check input[type='checkbox'] { --ui-checkbox-size: 20px; }
   .tm-task-body { align-self: stretch; display: grid; align-content: center; gap: 4px; padding-block: 8px; padding-inline: 0 6px; }
   .tm-item-line { justify-content: space-between; align-items: start; gap: 8px; }
   .tm-item-line strong {
@@ -619,7 +619,7 @@
     font-size: .64rem;
     -webkit-tap-highlight-color: transparent;
   }
-  .tm-confirm input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--ui-ok-fg); }
+  .tm-confirm input[type='checkbox'] { --ui-checkbox-size: 20px; --ui-checkbox-accent: var(--ui-ok-fg); }
   .tm-confirm[data-confirmed] { color: var(--ui-ok-fg); font-weight: 600; }
 
   /* ---------- 浮动拇指条 ---------- */
