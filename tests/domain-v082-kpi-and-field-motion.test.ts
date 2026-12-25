@@ -50,3 +50,21 @@ test('v0.8.2 #field tactile animations (pull-down search, todo complete, confirm
   const sheetCss = readFileSync('src/components/field-page.css', 'utf8');
   assert.match(sheetCss, /data-sheet-motion=['"]dragging['"]/, 'Sheet pull-down drag should refine grip/depth damping feedback');
 });
+
+test('v0.8.2 #field completion suppresses online sync flash, previews checkbox immediately, and uses concise Japanese copy', () => {
+  const boothActions = readFileSync('src/components/live-field/boothPurchaseActions.tsx', 'utf8');
+  assert.doesNotMatch(boothActions, /syncInProgress/, 'Healthy online booth completions must not flash syncInProgress on cards');
+  assert.match(boothActions, /syncPendingShort/, 'Offline or failed writes must still show syncPendingShort');
+  assert.match(boothActions, /syncCompletionReview/, 'Rejected completions must still show syncCompletionReview');
+
+  const workspace = readFileSync('src/components/live-field/FieldWorkspace.tsx', 'utf8');
+  assert.match(workspace, /queueHasAttention\s*\|\|\s*\(tab === 'tasks' && draftCount > 0\)/, 'Top sync banner must not pop in for healthy online writes');
+
+  const taskCard = readFileSync('src/components/LiveFieldTaskCard.tsx', 'utf8');
+  assert.match(taskCard, /onPendingTap:/, 'Checkbox gesture must preview completion immediately while double-tap window is open');
+  assert.match(taskCard, /onPendingTapCancel:/, 'Checkbox gesture must cancel uncommitted preview if double-tap supersedes');
+  assert.match(taskCard, /optimisticStatus/, 'Task card must track optimistic completion status until real status catches up');
+
+  const jaCore = readFileSync('src/i18n/field-core-ja.ts', 'utf8');
+  assert.match(jaCore, /noticeBoothPurchaseRecorded:\s*'購入結果を記録しました'/, 'Japanese recorded notice must omit redundant スペースの prefix');
+});

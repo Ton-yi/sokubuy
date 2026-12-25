@@ -154,7 +154,7 @@ export const fieldCoreJa: Record<keyof FieldCoreMessages, string> = {
   toastDismissImageFailed: '画像送信の通知を閉じる',
   noticeBoothRemoved: 'スペースは現在のリストから外れました。',
   noticeTaskAdjustmentSaved: 'タスクの変更を保存しました。',
-  noticeBoothPurchaseRecorded: 'スペースの購入結果を記録しました',
+  noticeBoothPurchaseRecorded: '購入結果を記録しました',
   noticeProductImagesSaved: '頒布物画像を保存しました',
   noticeAssignSaved: '担当を保存しました',
   noticeAddedToShared: '共有ToDoに追加しました',

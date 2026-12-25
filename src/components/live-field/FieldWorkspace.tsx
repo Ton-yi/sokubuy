@@ -132,7 +132,7 @@ export function renderFieldWorkspace(
     comparisonFocus, comparisonFocusId, changeComparisonFilters, comparisonShareRows,
   } = model.comparison;
   const {
-    errors, capture, recoveryRows, boothEntries, syncLabel, selectedBoothCount, combinedDemand,
+    errors, capture, draftCount, syncLabel, selectedBoothCount, combinedDemand,
     commentSearchError, visibleBooths, priorityMode, selectedDayFrozen, displayedProgress, deferredReminder,
     dismissReminder, activeNav, todoSortRouteOptions, effectiveTodoSortRoute, appliedLiveRoute, mentions,
     taskNotification, mention, mapProgress, routeProgress: routeProgressMap,
@@ -182,7 +182,7 @@ export function renderFieldWorkspace(
         {tab !== 'map' && (tab === 'chat' ? pageStatus && <button type="button" className="live-field-status-bar" title={pageStatus}
           onClick={event => openSheet({ kind: 'status' }, event.currentTarget)}><span role="status">{pageStatus}</span> · {t('statusViewDetails')}</button>
           : <>{pageFeedback}{!sheet && errors}{!sheet && capture}</>)}
-        {tab !== 'map' && (queueHasAttention || (tab === 'tasks' && (recoveryRows.length > 0 || boothEntries.length > 0))) && purchaseSyncButton}
+        {tab !== 'map' && (queueHasAttention || (tab === 'tasks' && draftCount > 0)) && purchaseSyncButton}
         <section className="live-field-map-panel" aria-label={t('panelMapAria')} hidden={tab !== 'map'}>
           {renderMapViewport()}
           <div className="live-field-map-overlay" inert={mapControlsHidden}>

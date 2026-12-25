@@ -242,10 +242,13 @@ export function createBoothPurchaseActions(
     const deferredLabel = late ? tokyoDeferralTime.format(new Date(late.dueAt)) + (due ? ` · ${t('deferredDueSuffix')}` : '') : undefined;
     const groupAttempt = boothQueue.entries.get(group.id);
     const completionAttempt = boothQueue.completions.get(group.id);
-    const purchaseSyncLabel = completionAttempt ? completionAttempt.rejected ? t('syncCompletionReview') : online && !completionAttempt.error ? t('syncInProgress') : t('syncPendingShort')
-      : groupAttempt ? groupAttempt.rejected ? t('syncPurchaseReview') : online && !groupAttempt.error ? t('syncInProgress') : t('syncPendingShort') : local.some(item => item?.rejected) ? t('syncPurchaseReview')
-      : local.some(item => item?.pending && (!online || item.pending.error)) ? t('syncPendingShort')
-      : local.some(item => item?.pending) ? t('syncInProgress') : undefined;
+    // A healthy online write stays silent. Only offline, failed or conflicting records get a label.
+    const purchaseSyncLabel = completionAttempt?.rejected ? t('syncCompletionReview')
+      : completionAttempt && (!online || completionAttempt.error) ? t('syncPendingShort')
+      : groupAttempt?.rejected ? t('syncPurchaseReview')
+      : groupAttempt && (!online || groupAttempt.error) ? t('syncPendingShort')
+      : local.some(item => item?.rejected) ? t('syncPurchaseReview')
+      : local.some(item => item?.pending && (!online || item.pending.error)) ? t('syncPendingShort') : undefined;
     const provisionalLabel = visibleRows.some(item => states.get(item.taskId)?.provisional === 'partial') ? t('provisionalPartial')
       : visibleRows.some(item => states.get(item.taskId)?.provisional === 'unavailable') ? t('provisionalUnavailable') : undefined;
     const priority = priorityMode === 'off' ? undefined : highestPriority(visibleRows.map(row => row.priority));
@@ -254,6 +257,13 @@ export function createBoothPurchaseActions(
       ? [...new Set(taskIds.flatMap(id => states.get(id)?.assigneeIds ?? []))]
       : [];
     const assigneeLabel = assignees.map(id => memberNames.get(id) ?? t('memberFallbackName')).join('、');
+    const disableCompletePreview = Boolean(
+      completionAttempt?.rejected
+      || groupAttempt
+      || accessLost
+      || visibleRows.some(item => !canSavePurchase(states.get(item.taskId)))
+      || (status === 'recorded' && local.some(item => item?.pending)),
+    );
     return <LiveFieldTaskCard assigneeLabel={assigneeLabel} key={group.id} task={fullGroup.task} tasks={fullGroup.rows} states={states} summary={summary} status={status}
       priority={priority} provisionalLabel={provisionalLabel}
       gestureVersion={taskIds.map(id => id + ':' + (states.get(id)?.version ?? '')).join('/')}
@@ -276,7 +286,8 @@ export function createBoothPurchaseActions(
         else openBoothImage(group, image, target);
       }}
       deferPanel={deferralPanel(fullGroup.task)}
-      deferredLabel={deferredLabel} purchaseSyncLabel={purchaseSyncLabel} busy={busy || batchBusy} />;
+      deferredLabel={deferredLabel} purchaseSyncLabel={purchaseSyncLabel}
+      disableCompletePreview={disableCompletePreview} busy={busy || batchBusy} />;
   }
   return {
     quickBoothPurchase, groupAction, setBoothCompletion, stepInlineQuantity, storeBoothPurchase, card,
