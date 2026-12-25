@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
-import { ArrowRight, ArrowUpDown, Building2, CalendarDays, ChevronRight, Copy, Eye, FilePlus2, FolderOpen, Globe, ImagePlus, Layers3, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { ArrowRight, ArrowUpDown, Building2, CalendarDays, ChevronRight, Copy, Eye, FilePlus2, FolderOpen, Globe, ImagePlus, Layers3, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react';
 import { evaluateActivityLocationRemovalClick, getActivityLocationRemovalGuard, type activityRemovalDirectory, type ActivityLocationRemoval } from '../lib/activity-map-venues.ts';
 import { draftBoothCount, draftCellCount, type CloudMapDraft } from '../lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices, type EventMapHallConfiguration, type UnapplyActivityMapResult } from '../lib/map-management.ts';
@@ -170,6 +170,7 @@ export type MapManagementProps = {
     options?: { assignUnassignedToHall?: boolean },
   ) => Promise<CloudMapDraft>;
   onOpenMarketplace?: () => void;
+  onOpenAiStudio?: (selectedHall?: HallRow) => void;
   onPublishTemplateToMarketplace?: (template: CloudMapDraft) => void;
   publishedMarketplaceDraftIds?: ReadonlySet<string>;
   onBusyChange?: (busy: boolean) => void;
@@ -208,7 +209,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   onUnapplyActivityMap, onReorderActivityLocations,
   onRemoveActivityVenue, onRemoveActivityHall, onRemoveActivityTemplate, onPreviewReplacement, onLoadReplacementDiff, lastParsedImport, onPinLegacyReplacement, onViewActivityMap, onEditActivityMap, onSaveActivityMapToLibrary, onLoadDraftFile,
   onImportTemplate, onImportTemplateFile, onAssignTemplateHall, onCreatePickerVenue, onApplyTemplateMultiDay, onSyncActivityMapDays, onPrepareActivityTemplate,
-  onOpenMarketplace, onPublishTemplateToMarketplace, publishedMarketplaceDraftIds, onBusyChange, onDialogOpenChange }: MapManagementProps) {
+  onOpenMarketplace, onOpenAiStudio, onPublishTemplateToMarketplace, publishedMarketplaceDraftIds, onBusyChange, onDialogOpenChange }: MapManagementProps) {
   const { t, locale } = useMapsMessages();
   const errorMessage = (failure: unknown) => failure instanceof Error ? failure.message : t('mgmtActionError');
   const [tab, setTab] = useState(initialTab);
@@ -1527,6 +1528,9 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
           <div className="map-management-actions map-ux-actions">
             {onOpenMarketplace && <button className="map-management-button is-quiet" type="button" disabled={blocked}
               title={t('mktOpenButtonTitle')} onClick={onOpenMarketplace}><Globe size={15} aria-hidden="true" />{t('mktOpenButton')}</button>}
+            {!activityView && canEdit && onOpenAiStudio && <button className="map-management-button is-quiet" type="button" disabled={mutationDisabled}
+              title={t('aiMapOpenButtonTitle')} onClick={() => onOpenAiStudio(showUnassigned ? undefined : selectedHall)}>
+              <Sparkles size={15} aria-hidden="true" />{t('aiMapOpenButton')}</button>}
             {!activityView && canEdit && onImportTemplate && <button className="map-management-button is-quiet map-management-import" type="button"
               disabled={mutationDisabled} title={t('mgmtImportTitle')}
               onClick={() => { if (!mutationDisabled) onImportTemplate(showUnassigned ? undefined : selectedHall); }}>
