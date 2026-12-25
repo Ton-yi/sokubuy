@@ -48,6 +48,7 @@ import {
 } from '../ui/index.ts';
 import { useWorkspaceMessages } from '../i18n/workspace.ts';
 import LanguageSwitcher from './LanguageSwitcher.tsx';
+import { CopilotSidebarTrigger } from './copilot/CopilotEntryControls.tsx';
 import './workspace-shell.css';
 
 export type WorkspaceShellNavItem = {
@@ -132,6 +133,12 @@ export type WorkspaceShellProps = {
   secondaryNavLabel?: string;
   secondaryNavItems?: readonly WorkspaceShellNavItem[];
   bottomNavItem?: WorkspaceShellNavItem;
+  copilotSidebarTrigger?: {
+    open: boolean;
+    desktopPinned: boolean;
+    disabled?: boolean;
+    onOpen: () => void;
+  };
   user?: {
     name: string;
     subtitle: string;
@@ -149,6 +156,7 @@ export type WorkspaceShellProps = {
   topbarExtra?: ReactNode;
   wide?: boolean;
   alertMessage?: string;
+  floatingOverlay?: ReactNode;
   children: ReactNode;
 };
 
@@ -221,6 +229,7 @@ export default function WorkspaceShell({
   secondaryNavLabel,
   secondaryNavItems,
   bottomNavItem,
+  copilotSidebarTrigger,
   user,
   versionLabel,
   breadcrumbs,
@@ -228,6 +237,7 @@ export default function WorkspaceShell({
   topbarExtra,
   wide = false,
   alertMessage,
+  floatingOverlay,
   children,
 }: WorkspaceShellProps) {
   const { t } = useWorkspaceMessages();
@@ -1137,6 +1147,20 @@ export default function WorkspaceShell({
           </div>
         )}
 
+        {/* AI Copilot Sidebar Row: always shown in mobile drawer; on desktop shown only when pinned to sidebar */}
+        {copilotSidebarTrigger && (
+          <CopilotSidebarTrigger
+            open={copilotSidebarTrigger.open}
+            desktopPinned={copilotSidebarTrigger.desktopPinned}
+            disabled={copilotSidebarTrigger.disabled || navigationLocked}
+            onOpen={() => {
+              if (copilotSidebarTrigger.disabled || navigationLocked) return;
+              closeMobileNav();
+              copilotSidebarTrigger.onOpen();
+            }}
+          />
+        )}
+
         {/* Sidebar Footer: User Chip + Compact AppearanceSwitcher + Version */}
         <div className="ws-sidebar-foot">
           {user ? (
@@ -1378,6 +1402,7 @@ export default function WorkspaceShell({
             <div className="ws-body-content">{children}</div>
           </main>
         </div>
+        {floatingOverlay}
       </div>
     </div>
   );

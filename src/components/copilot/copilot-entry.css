@@ -1,0 +1,157 @@
+/* ==========================================================================
+   AI Copilot entry points
+   Desktop: a quiet corner button, or a sidebar row when the user pins it there.
+   Below 860px: the sidebar row only.
+   ========================================================================== */
+
+/* ---- Floating trigger ------------------------------------------------------- */
+.copilot-floating-trigger {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 44;
+  display: grid;
+  /* The icon column sits at the anchored edge, so it stays put while the label opens. */
+  grid-template-columns: 0fr 34px;
+  align-items: center;
+  height: 36px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 18px;
+  background: var(--ui-surface-glass-strong);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 1px 2px var(--ui-shadow-color), 0 8px 20px -12px var(--ui-shadow-color-deep);
+  color: var(--ui-ink-muted);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: grid-template-columns var(--ui-dur-slow) var(--ui-ease-spring),
+    bottom var(--ui-dur-slow) var(--ui-ease-spring),
+    opacity var(--ui-dur-base) ease,
+    color var(--ui-dur-fast) ease,
+    border-color var(--ui-dur-fast) ease;
+}
+
+.copilot-floating-trigger__icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+}
+
+.copilot-floating-trigger__reveal {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity var(--ui-dur-base) ease;
+}
+.copilot-floating-trigger__reveal > * { flex: none; }
+
+.copilot-floating-trigger__label {
+  margin-inline-start: 14px;
+  font-weight: 550;
+  line-height: 20px;
+}
+
+.copilot-floating-trigger kbd {
+  padding: 3px 5px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: 5px;
+  color: var(--ui-ink-muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.copilot-floating-trigger:focus-visible {
+  grid-template-columns: 1fr 34px;
+  border-color: var(--ui-border-strong);
+  color: var(--ui-ink);
+}
+.copilot-floating-trigger:focus-visible .copilot-floating-trigger__reveal { opacity: 1; }
+
+@media (hover: hover) {
+  .copilot-floating-trigger:hover {
+    grid-template-columns: 1fr 34px;
+    border-color: var(--ui-border-strong);
+    color: var(--ui-ink);
+  }
+  .copilot-floating-trigger:hover .copilot-floating-trigger__reveal { opacity: 1; }
+}
+
+.copilot-floating-trigger:active { background: var(--ui-surface-base); }
+
+/* Faded rather than removed: the drawer returns focus here when it closes. */
+.copilot-floating-trigger[data-drawer-open] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Lift above bottom bars and toasts; step aside for surfaces that fill the screen. */
+body:has(.map-org-toast, .task-management-batch-dock, [data-copilot-avoid]) .copilot-floating-trigger { bottom: 84px; }
+body:has(.map-editor-page-root, .field-bottom-nav, .rec-share) .copilot-floating-trigger { display: none !important; }
+
+/* ---- Sidebar row --------------------------------------------------------------
+   Looks come from .ws-nav-item. These rules only keep the row next to the footer:
+   exactly one element in the bottom group may carry the auto margin.
+   ----------------------------------------------------------------------------- */
+.ws-shell .ws-sidebar > .ws-nav-item.ws-copilot-sidebar-btn { flex-shrink: 0; margin-top: auto; }
+.ws-shell .ws-sidebar > .ws-sidebar-bottom-entry + .ws-nav-item.ws-copilot-sidebar-btn { margin-top: 0; }
+.ws-copilot-sidebar-btn + .ws-sidebar-foot { margin-top: 0; }
+
+.ws-copilot-sidebar-btn[aria-expanded='true'] {
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink);
+}
+
+@media (min-width: 860px) {
+  .ws-copilot-sidebar-btn[data-desktop-pinned='true'] { display: flex; }
+  .ws-copilot-sidebar-btn[data-desktop-pinned='false'] { display: none; }
+  /* A hidden row hands the auto margin back to whoever held it before. */
+  .ws-copilot-sidebar-btn[data-desktop-pinned='false'] + .ws-sidebar-foot { margin-top: auto; }
+  .ws-sidebar-bottom-entry + .ws-copilot-sidebar-btn[data-desktop-pinned='false'] + .ws-sidebar-foot { margin-top: 0; }
+}
+
+@media (max-width: 859px) {
+  .copilot-floating-trigger { display: none !important; }
+  .ws-copilot-sidebar-btn { display: flex; }
+}
+
+/* ---- Drawer failed to load ---------------------------------------------------- */
+.copilot-load-error {
+  position: fixed;
+  right: 20px;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  z-index: 98;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(420px, calc(100vw - 40px));
+  padding: 6px 6px 6px 16px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-lg);
+  background: var(--ui-surface-lowest);
+  box-shadow: var(--ui-popup-shadow);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.copilot-load-error > span { flex: 1 1 auto; min-width: 0; margin-inline-end: 6px; }
+.copilot-load-error > button {
+  flex: none;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--ui-r-sm);
+  color: var(--ui-ink-secondary);
+  font-weight: 550;
+  cursor: pointer;
+}
+.copilot-load-error > button:hover { background: var(--ui-surface-high); color: var(--ui-ink); }
+
+@media (prefers-reduced-motion: reduce) {
+  .copilot-floating-trigger, .copilot-floating-trigger__reveal { transition: none; }
+}
