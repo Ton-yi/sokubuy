@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ComponentProps, type CSSProper
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowLeft, CheckCircle2, Globe, Plus, RotateCcw, Search, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useMapsMessages } from '../../i18n/maps.ts';
-import { draftCellCount, type CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
+import type { CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
 import { fieldMapCanvasSize } from '../../lib/field-map-camera.ts';
 import {
   MARKETPLACE_SERIES_TAGS, importMarketplaceMapToTeam, listMapMarketplace, listMyTeamMarketplaceMaps, unpublishMarketplaceMap,
@@ -10,10 +10,9 @@ import {
 } from '../../lib/map-marketplace.ts';
 import { MapGeometryPreview } from '../MapGeometryPreview.tsx';
 import TemplateVenuePicker, { type TemplateLocation } from '../TemplateVenuePicker.tsx';
-import {
-  MARKETPLACE_SERIES_LABEL, MarketplaceListingCard, MarketplaceSharePicker, fetchMarketplaceBgUrl, fetchMarketplaceDetail,
-  getCachedMarketplaceBgUrl, getCachedMarketplaceDetail, setCachedMarketplaceBgUrl,
-} from './MarketplaceCardThumb.tsx';
+import { MARKETPLACE_SERIES_LABEL, MarketplaceListingCard, fetchMarketplaceBgUrl, fetchMarketplaceDetail, getCachedMarketplaceBgUrl,
+  getCachedMarketplaceDetail, setCachedMarketplaceBgUrl } from './MarketplaceCardThumb.tsx';
+import MarketplaceSharePicker from './MarketplaceSharePicker.tsx';
 import './map-marketplace.css';
 import './map-marketplace-v081.css';
 
@@ -22,6 +21,10 @@ type Venue = NonNullable<PickerProps['venues']>[number];
 type HallRow = NonNullable<PickerProps['halls']>[number];
 
 export type MapMarketplaceModalProps = {
+  /** Renders inline as a map workspace tab instead of opening a modal dialog. */
+  embedded?: boolean;
+  /** The host raises this after sharing elsewhere, so an open browse list is read again. */
+  catalogVersion?: number;
   client: SupabaseClient;
   userId: string;
   teamId: string;
@@ -45,6 +48,7 @@ export type MapMarketplaceModalProps = {
   onCreateHall?: (venue: Pick<Venue, 'id' | 'name'>, name: string) => Promise<HallRow>;
   onImported: (draft: CloudMapDraft) => Promise<void> | void;
   onCatalogChanged?: () => void;
+  onBusyChange?: (busy: boolean) => void;
   onClose: () => void;
 };
 
@@ -155,7 +159,7 @@ function MarketplaceMapCanvas({ client, userId, detail }: { client: SupabaseClie
 
 export default function MapMarketplaceModal({ client, userId, teamId, canImport, initialSearch, venues, halls, scope, canPublish = false, teamDrafts,
   teamListings, defaultLocation = null, inActivityContext = false, onRequestPublish, onApplyImported, onCreateVenue, onCreateHall,
-  onImported, onCatalogChanged, onClose }: MapMarketplaceModalProps) {
+  onImported, onCatalogChanged, onBusyChange, onClose, embedded = false, catalogVersion = 0 }: MapMarketplaceModalProps) {
   const { t } = useMapsMessages();
   const headingId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -184,8 +188,7 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
   const [failure, setFailure] = useState<{ kind: 'import' | 'unpublish'; text: string } | null>(null);
   const [notice, setNotice] = useState('');
 
-  const shareable = Boolean(canPublish && onRequestPublish);
-  const canApply = Boolean(inActivityContext && onApplyImported);
+  const shareable = Boolean(canPublish && onRequestPublish), canApply = Boolean(inActivityContext && onApplyImported);
   const selectedId = selected?.id ?? null, selectedVersion = selected?.version ?? 1;
   const shown = detail ?? selected;
   const exploring = tab === 'explore';
@@ -228,6 +231,7 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
     }).catch(() => { if (!signal.aborted) setListState('error'); });
     return () => controller.abort();
   }, [client, userId, request]);
+  useEffect(() => { if (catalogVersion) setRequest(previous => ({ ...previous, offset: 0 })); }, [catalogVersion]);
 
   useEffect(() => {
     if (hostListsMine) return;
@@ -247,16 +251,15 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
       if (!entries.some(entry => entry.isIntersecting)) return;
       observer.disconnect();
       setRequest(previous => ({ ...previous, offset: list.next }));
-    }, { root: resultsRef.current, rootMargin: '240px' });
+    }, { root: embedded ? null : resultsRef.current, rootMargin: '240px' });
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMore, screen, list.next]);
+  }, [hasMore, screen, list.next, embedded]);
 
   // A thumbnail that already loaded this version opens at once; otherwise the running request is joined.
   useEffect(() => {
     const cached = selectedId ? getCachedMarketplaceDetail(userId, selectedId, selectedVersion) : undefined;
-    setDetail(cached ?? null);
-    setDetailFailed(false);
+    setDetail(cached ?? null); setDetailFailed(false);
     if (!selectedId || cached) return;
     let active = true;
     void fetchMarketplaceDetail(client, userId, selectedId, selectedVersion)
@@ -269,7 +272,7 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
     setLocation(item ? defaultLocation : null);
   }
   function openTab(next: 'explore' | 'mine') {
-    setNotice(''); setTab(next);
+    openListing(null); setSharePickerOpen(false); setTab(next);
     if (next === 'mine') setMineAttempt(attempt => attempt + 1);
   }
 
@@ -278,7 +281,7 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
     if (busy || actionRef.current) return false;
     const controller = new AbortController();
     const { signal } = controller;
-    actionRef.current = controller; setBusy(kind); setFailure(null);
+    actionRef.current = controller; setBusy(kind); setFailure(null); onBusyChange?.(true);
     try {
       await action(signal);
       return !signal.aborted;
@@ -289,6 +292,7 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
     } finally {
       if (actionRef.current === controller) actionRef.current = null;
       if (!signal.aborted) setBusy(null);
+      onBusyChange?.(false);
     }
   }
 
@@ -318,22 +322,12 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
 
   const shareButton = shareable && <button type="button" className="map-marketplace-quiet mkt-v081-share" disabled={busy !== null}
     onClick={() => { openListing(null); setSharePickerOpen(true); }}><Plus size={16} aria-hidden="true" />{t('mktShareOursBtn')}</button>;
-  return <dialog ref={dialogRef} className="map-marketplace-dialog" aria-labelledby={headingId}
-    onCancel={event => { if (event.target !== event.currentTarget) return; event.preventDefault(); if (!busy) onClose(); }}
-    onClose={() => { if (dialogRef.current && !dialogRef.current.open) onClose(); }}>
-    <header className="map-marketplace-header">
-      <span className="map-marketplace-mark"><Globe size={20} aria-hidden="true" /></span>
-      <div><h2 id={headingId}>{t('mktModalTitle')}</h2><p>{t('mktModalSubtitle')}</p></div>
-      {screen !== 'share' && shareButton}
-      <button type="button" className="map-marketplace-close" aria-label={t('mktClose')} disabled={busy !== null} onClick={onClose}><X size={18} aria-hidden="true" /></button>
-    </header>
-    {screen === 'share' ? <MarketplaceSharePicker drafts={teamDrafts?.filter(draft => draftCellCount(draft) > 0 && draft.revision > 0 && !draft.eventId && !('localOnly' in draft && draft.localOnly)) ?? []}
+  const tabs = <div className="mkt-v081-tabs" role="group" aria-label={t('mktModalTitle')}>{(['explore', 'mine'] as const).map(id => <button key={id} type="button"
+    aria-pressed={screen !== 'share' && tab === id} disabled={busy !== null} onClick={() => openTab(id)}>{id === 'explore' ? t('mktTabExplore') : t('mktTabMine', { count: mine?.length ?? '…' })}</button>)}</div>;
+  const content = screen === 'share' ? <MarketplaceSharePicker drafts={teamDrafts ?? []} venues={venues} halls={halls} preferredLocation={defaultLocation}
       publishedByDraftId={new Map(mine?.flatMap(item => item.sourceDraftId ? [[item.sourceDraftId, item] as const] : []))}
       onBack={() => setSharePickerOpen(false)} onPick={draft => { setSharePickerOpen(false); onRequestPublish?.(draft); }} /> : screen !== 'detail' ? <>
-      <div className="mkt-v081-tabs" role="group" aria-label={t('mktModalTitle')}>
-        <button type="button" aria-pressed={exploring} onClick={() => openTab('explore')}>{t('mktTabExplore')}</button>
-        <button type="button" aria-pressed={!exploring} onClick={() => openTab('mine')}>{t('mktTabMine', { count: mine?.length ?? '…' })}</button>
-      </div>
+      {!embedded && tabs}
       {exploring && <div className="map-marketplace-toolbar">
         <label className="map-marketplace-search"><Search size={16} aria-hidden="true" />
           <input type="search" value={query} placeholder={t('mktSearchPlaceholder')} aria-label={t('mktSearchAria')} onChange={event => { setNotice(''); setQuery(event.currentTarget.value); }} /></label>
@@ -343,7 +337,7 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
       </div>}
       <div key={tab} ref={resultsRef} className="map-marketplace-results">
         {notice && <p className="map-marketplace-notice" role="status">{notice}</p>}
-        {rows.length > 0 && <ul className="map-marketplace-grid">{rows.map(item => <MarketplaceListingCard key={item.id} client={client} userId={userId} listing={item} scrollRoot={resultsRef}
+        {rows.length > 0 && <ul className="map-marketplace-grid">{rows.map(item => <MarketplaceListingCard key={item.id} client={client} userId={userId} listing={item} scrollRoot={embedded ? undefined : resultsRef}
           localDraft={exploring ? undefined : teamDrafts?.find(draft => draft.id === item.sourceDraftId)}
           onOpen={() => openListing(item)} onUpdateShare={shareable ? onRequestPublish : undefined} />)}</ul>}
         {loading && <p className="map-marketplace-state" role="status">{t('mktLoading')}</p>}
@@ -385,6 +379,20 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
       </div> : detailFailed ? <div className="map-marketplace-state" role="alert"><p>{t('mktDetailError')}</p>
         <button type="button" className="map-marketplace-quiet" onClick={() => setDetailAttempt(attempt => attempt + 1)}>{t('mktRetry')}</button></div>
         : <p className="map-marketplace-state" role="status">{t('mktDetailLoading')}</p>}
-    </>}
-  </dialog>;
+    </>;
+  if (embedded) return <section className="map-marketplace-embedded" aria-label={t('mktModalTitle')}>
+    <div className="mkt-embedded-bar">{tabs}
+      {(screen === 'detail' || screen === 'share') && <button type="button" className="mkt-embedded-back" disabled={busy !== null} onClick={onClose}><ArrowLeft size={14} aria-hidden="true" />{t('mktBackToWorkspace')}</button>}
+      {screen !== 'share' && shareButton}</div>
+    {content}</section>;
+  return <dialog ref={dialogRef} className="map-marketplace-dialog" aria-labelledby={headingId}
+    onCancel={event => { if (event.target !== event.currentTarget) return; event.preventDefault(); if (!busy) onClose(); }}
+    onClose={() => { if (dialogRef.current && !dialogRef.current.open) onClose(); }}>
+    <header className="map-marketplace-header">
+      <span className="map-marketplace-mark"><Globe size={20} aria-hidden="true" /></span>
+      <div><h2 id={headingId}>{t('mktModalTitle')}</h2><p>{t('mktModalSubtitle')}</p></div>
+      {screen !== 'share' && shareButton}
+      <button type="button" className="map-marketplace-close" aria-label={t('mktClose')} disabled={busy !== null} onClick={onClose}><X size={18} aria-hidden="true" /></button>
+    </header>
+    {content}</dialog>;
 }

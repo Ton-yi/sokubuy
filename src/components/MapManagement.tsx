@@ -148,6 +148,10 @@ export type MapManagementProps = {
     sourceDay?: string | null) => Promise<MultiDayActivitySyncResult>;
   onPrepareActivityTemplate?: (template: CloudMapDraft, hall: HallRow, options?: { assignUnassignedToHall?: boolean }) => Promise<CloudMapDraft>;
   onOpenMarketplace?: (initialSearch?: string, hall?: HallRow) => void;
+  /** The marketplace is a page of this workspace: the header tab reports the hall in view, the host renders the panel. */
+  marketplaceActive?: boolean;
+  onMarketplaceActiveChange?: (active: boolean, hall?: HallRow) => void;
+  renderMarketplacePanel?: (onBusyChange: (busy: boolean) => void) => ReactNode;
   onOpenAiStudio?: (selectedHall?: HallRow, initialFile?: File) => void;
   /** Team owner / admin only; falls back to `canEdit` when omitted. */
   canPublishToMarketplace?: boolean;
@@ -217,7 +221,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   onUnapplyActivityMap, onReorderActivityLocations,
   onRemoveActivityVenue, onRemoveActivityHall, onRemoveActivityTemplate, onPreviewReplacement, onLoadReplacementDiff, onPinLegacyReplacement, onViewActivityMap, onEditActivityMap, onSaveActivityMapToLibrary, onLoadDraftFile,
   onImportTemplateFile, onAssignTemplateHall, onCreatePickerVenue, onApplyTemplateMultiDay, onSyncActivityMapDays, onPrepareActivityTemplate,
-  onOpenMarketplace, onOpenAiStudio, canPublishToMarketplace = canEdit, onPublishTemplateToMarketplace, publishedMarketplaceDraftIds, onExportTemplate,
+  onOpenMarketplace, marketplaceActive = false, onMarketplaceActiveChange, renderMarketplacePanel, onOpenAiStudio, canPublishToMarketplace = canEdit, onPublishTemplateToMarketplace, publishedMarketplaceDraftIds, onExportTemplate,
   hallBackgroundsByHallId, loadingHallBackgroundsId, onEnsureHallBackgrounds, onCreateTemplateFromBackground, archivedDraftIds, onArchiveTemplate,
   pinnedDraftIds, onTogglePinTemplate, onSetTemplateSeries, orgByDraftId, onUpdateTemplateOrg, activeEventTemplateIds,
   batchOrganizeActive, onToggleBatchOrganize, onBusyChange, onDialogOpenChange }: MapManagementProps) {
@@ -274,6 +278,10 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   const actionInFlight = useRef(false);
   const mounted = useRef(true);
   const venueAttempt = useRef<VenueInput | undefined>(undefined);
+  const marketplaceOpen = Boolean(marketplaceActive && renderMarketplacePanel);
+  const headerRef = useRef<HTMLElement>(null);
+  // On a phone the hall toolbar sits far below the tabs, so opening the marketplace from there brings its top back into view.
+  useEffect(() => { if (marketplaceOpen) headerRef.current?.scrollIntoView({ block: 'nearest' }); }, [marketplaceOpen]);
   const headingId = useId();
   const venueRemovalHintId = useId();
   const hallRemovalHintId = useId();
@@ -1407,24 +1415,32 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   };
 
   return <section className="map-management" aria-labelledby={headingId} aria-busy={loading || pending || auxiliaryPending}>
-    <header className="map-management-header">
+    <header ref={headerRef} className="map-management-header">
       <div className="map-management-brand"><Layers3 size={21} aria-hidden="true" /><div><h2 id={headingId}>{activityView ? t('mgmtWorkspaceHeading') : t('mgmtTeamHeading')}</h2>
         <p>{activityView && activity ? activity.name : t('mgmtTeamBrand', { teamName })}</p>
       </div></div>
-      {activityView && activity && (multiDayActivity
+      {!marketplaceOpen && activityView && activity && (multiDayActivity
         ? renderMapDaySwitch({ days: activityDays, activeDay: activity.day, disabled: dayDisabled, onChange: chooseDay, t })
         : <span className="map-management-muted map-management-day-static">
         <CalendarDays size={14} aria-hidden="true" />{activity.day ? t('mgmtDayTitle', { dayNumber: activity.dayNumber, date: activity.day }) : `${t('mgmtDayShort', { dayNumber: activity.dayNumber })}${t('mgmtDayPendingSuffix')}`}
       </span>)}
-      {!activityOnly && activity && <nav className="map-management-tabs" aria-label={t('mgmtTabsAria')}>
-        <button type="button" aria-current={activeTab === 'venues' ? 'page' : undefined} disabled={blocked} onClick={() => chooseTab('venues')}><Building2 size={16} />{t('mgmtTabVenues')}</button>
-        <button type="button" aria-current={activeTab === 'activity' ? 'page' : undefined} disabled={blocked} onClick={() => chooseTab('activity')}><MapIcon size={16} />{t('mgmtTabActivity')}</button>
+      {((!activityOnly && activity) || renderMarketplacePanel) && <nav className="map-management-tabs" aria-label={t('mgmtTabsAria')}>
+        {!activityOnly && activity ? <>
+          <button type="button" aria-current={!marketplaceOpen && activeTab === 'venues' ? 'page' : undefined} disabled={blocked}
+            onClick={() => { chooseTab('venues'); onMarketplaceActiveChange?.(false); }}><Building2 size={16} />{t('mgmtTabVenues')}</button>
+          <button type="button" aria-current={!marketplaceOpen && activeTab === 'activity' ? 'page' : undefined} disabled={blocked}
+            onClick={() => { chooseTab('activity'); onMarketplaceActiveChange?.(false); }}><MapIcon size={16} />{t('mgmtTabActivity')}</button>
+        </> : <button type="button" aria-current={!marketplaceOpen ? 'page' : undefined} disabled={blocked} onClick={() => onMarketplaceActiveChange?.(false)}>
+          <MapIcon size={16} aria-hidden="true" />{activityView ? t('mgmtTabActivity') : t('mgmtTabTeamLibrary')}</button>}
+        {renderMarketplacePanel && <button type="button" aria-current={marketplaceOpen ? 'page' : undefined} disabled={blocked}
+          onClick={() => { if (!marketplaceOpen) { setSaveToLibrarySession(undefined); setRemovalFeedback(null); setActionError(''); onMarketplaceActiveChange?.(true, targetHall); } }}>
+          <Globe size={16} aria-hidden="true" />{t('mktOpenButton')}</button>}
       </nav>}
     </header>
     {error && <div className="map-management-feedback"><p className="map-management-error" role="alert">{error}</p>{onRetry && <button className="map-management-link" type="button" disabled={blocked} onClick={() => void act(onRetry)}><RefreshCw size={14} />{t('mgmtRetryLoad')}</button>}</div>}
-    {loading && <p className="map-management-feedback map-management-muted" role="status">{t('mgmtLoadingCatalog')}</p>}
+    {loading && !marketplaceOpen && <p className="map-management-feedback map-management-muted" role="status">{t('mgmtLoadingCatalog')}</p>}
     {!modal && !org.seriesDialogTemplates && !org.batchMoveIds && localError && <div className="map-management-feedback">{localError}</div>}
-    {matrix && <MapCrossDayMatrix matrix={matrix} days={activityDays} activeHallId={selectedHall?.id}
+    {!marketplaceOpen && matrix && <MapCrossDayMatrix matrix={matrix} days={activityDays} activeHallId={selectedHall?.id}
       activeDay={activity?.day ?? activityDays[0].date} disabled={dayDisabled}
       onSelectCell={(day, id) => { if (!dayDisabled) focusMatrixCell(day, id); }}
       onQuickApplyCell={canEditActivity ? (day, id) => {
@@ -1470,8 +1486,8 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
         }
         openModal({ kind: 'pick-template', hall, targetDay: day });
       } : undefined} />}
-    {!canEdit && activeTab === 'venues' && !activityOnly && <p className="map-management-permission">{t('mgmtReadOnlyNote')}</p>}
-    <div className="map-management-columns">
+    {!marketplaceOpen && !canEdit && activeTab === 'venues' && !activityOnly && <p className="map-management-permission">{t('mgmtReadOnlyNote')}</p>}
+    {marketplaceOpen ? renderMarketplacePanel?.(setAuxiliaryBusy) : <div className="map-management-columns">
       <aside className="map-management-column map-management-venues" aria-label={t('mgmtVenuesAria')}>
         <div className="map-management-column-heading">
           <h3>{t('selectorVenue')} <span>{shownVenues.length}</span></h3>
@@ -1649,7 +1665,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
           </div>}
         </div>
       </main>
-    </div>
+    </div>}
     <SetSeriesDialog open={Boolean(org.seriesDialogTemplates?.length)} templates={org.seriesDialogTemplates ?? []}
       initialSeries={org.initialSeriesForDialog} blocked={blocked} error={actionError} onSave={org.saveSeriesForDialog}
       onClose={() => { setActionError(''); org.setSeriesDialogTemplates(null); }} />

@@ -127,10 +127,10 @@
   border-color: var(--ui-accent);
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
-.map-marketplace-dialog .map-marketplace-search input,
-.map-marketplace-dialog .map-marketplace-search input:hover,
-.map-marketplace-dialog .map-marketplace-search input:focus,
-.map-marketplace-dialog .map-marketplace-search input:focus-visible {
+:is(.map-marketplace-dialog, .map-marketplace-embedded) .map-marketplace-search input,
+:is(.map-marketplace-dialog, .map-marketplace-embedded) .map-marketplace-search input:hover,
+:is(.map-marketplace-dialog, .map-marketplace-embedded) .map-marketplace-search input:focus,
+:is(.map-marketplace-dialog, .map-marketplace-embedded) .map-marketplace-search input:focus-visible {
   flex: 1;
   width: auto;
   min-width: 0;
@@ -343,7 +343,7 @@
   .map-marketplace-subhead-text { flex: 1 0 100%; order: 3; }
   .map-marketplace-subhead > .is-danger { margin-left: auto; }
   .map-marketplace-field-row { grid-template-columns: minmax(0, 1fr); }
-  .map-marketplace-dialog .map-marketplace-search input, .map-marketplace-field > :is(input, textarea) { font-size: 16px; }
+  :is(.map-marketplace-dialog, .map-marketplace-embedded) .map-marketplace-search input, .map-marketplace-field > :is(input, textarea) { font-size: 16px; }
   .map-marketplace-primary, .map-marketplace-quiet, .map-marketplace-segments button { min-height: 44px; }
   .map-marketplace-close, .map-marketplace-zoom button { width: 44px; height: 44px; }
 }

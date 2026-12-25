@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { ArrowLeft } from 'lucide-react';
 import { useMapsMessages } from '../../i18n/maps.ts';
-import { draftBoothCount, type CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
+import type { CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
 import { fieldMapCanvasSize } from '../../lib/field-map-camera.ts';
 import { getMapMarketplaceDetail, type MarketplaceListingDetail, type MarketplaceListingSummary } from '../../lib/map-marketplace.ts';
 import { mapRequestBearer } from '../../lib/map-request-auth.ts';
@@ -181,29 +180,4 @@ export function MarketplaceListingCard({ localDraft, onOpen, onUpdateShare, ...t
       <button type="button" className={behind && onUpdateShare ? 'map-marketplace-quiet' : 'map-marketplace-primary'} onClick={onOpen}>{t('mktPreviewAction')}</button>
     </div>
   </li>;
-}
-
-export function MarketplaceSharePicker({ drafts, publishedByDraftId, onPick, onBack }: {
-  drafts: readonly CloudMapDraft[]; publishedByDraftId: ReadonlyMap<string, MarketplaceListingSummary>;
-  onPick: (draft: CloudMapDraft) => void; onBack: () => void;
-}) {
-  const { t } = useMapsMessages();
-  return <>
-    <div className="map-marketplace-subhead">
-      <button type="button" className="map-marketplace-quiet" autoFocus onClick={onBack}><ArrowLeft size={16} aria-hidden="true" />{t('mktBackToList')}</button>
-      <div className="map-marketplace-subhead-text"><h3>{t('mktSharePickerTitle')}</h3><p className="map-marketplace-hint">{t('mktSharePickerSubtitle')}</p></div>
-    </div>
-    <div className="map-marketplace-results">
-      {drafts.length === 0 && <p className="map-marketplace-state">{t('mktSharePickerEmpty')}</p>}
-      <ul className="mkt-v081-picker">{drafts.map(draft => {
-        const listing = publishedByDraftId.get(draft.id);
-        return <li key={draft.id}>
-          <div><strong>{draft.file.name}</strong><p className="map-marketplace-meta">{draft.location && <span>{`${draft.location.venueName} · ${draft.location.hallName}`}</span>}
-            <span>{t('mktBoothsCount', { count: draftBoothCount(draft) })}</span></p></div>
-          {listing && <span className="map-marketplace-pill is-accent">{t('mktSharePickerPublishedTag', { version: listing.version })}</span>}
-          <button type="button" className={listing ? 'map-marketplace-quiet' : 'map-marketplace-primary'} onClick={() => onPick(draft)}>{t(listing ? 'mktSharePickerUpdateBtn' : 'mktSharePickerSelectBtn')}</button>
-        </li>;
-      })}</ul>
-    </div>
-  </>;
 }
