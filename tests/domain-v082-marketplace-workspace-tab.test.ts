@@ -7,6 +7,11 @@ import {
   isDraftEligibleForMarketplaceShare,
   SHARE_PICKER_UNASSIGNED_ID,
 } from '../src/lib/map-share-picker.ts';
+import {
+  decodeMarketplaceListResponse,
+  mergeMarketplaceSeriesTags,
+  normalizeMarketplaceSeriesTag,
+} from '../src/lib/map-marketplace.ts';
 import { mapsZh, mapsJa, mapsEn } from '../src/i18n/maps.ts';
 
 function makeDraft(overrides: Partial<CloudMapDraft> & { id: string; name: string }): CloudMapDraft {
@@ -92,4 +97,61 @@ test('v0.8.2 Map Marketplace integrates cleanly as inline workspace tab with 3-l
 
   const workbench = readFileSync('src/components/MapDraftWorkbench.tsx', 'utf8');
   assert.match(workbench, /embedded/, 'MapDraftWorkbench must mount MapMarketplaceModal in embedded tab mode');
+  assert.match(workbench, /setTimeout\(\(\) => setNotice\(''\),\s*4000\)/, 'MapDraftWorkbench must auto-dismiss publish/import notices');
+  assert.match(management, /!renderMarketplacePanel && onOpenMarketplace/, 'MapManagement must hide duplicate toolbar marketplace button when tab is present');
+  assert.match(modal, /MarketplaceSeriesFilterMenu/, 'MapMarketplaceModal must use list-style series filter menu');
+
+  const publishDialog = readFileSync('src/components/map-workbench/PublishMapMarketplaceDialog.tsx', 'utf8');
+  assert.match(publishDialog, /mktSeriesCustomAddBtn/, 'PublishMapMarketplaceDialog must support adding custom series tags');
+});
+
+test('v0.8.2 custom marketplace series tags normalize, dedupe, decode, and provide trilingual labels', () => {
+  assert.equal(normalizeMarketplaceSeriesTag(' COMIKET '), 'comiket');
+  assert.equal(normalizeMarketplaceSeriesTag('  博麗神社\u3000\u00A0例大祭  '), '博麗神社 例大祭');
+  assert.equal(normalizeMarketplaceSeriesTag('CP31'), 'CP31');
+  assert.equal(normalizeMarketplaceSeriesTag('all'), null);
+  assert.equal(normalizeMarketplaceSeriesTag('ALL'), null);
+  assert.equal(normalizeMarketplaceSeriesTag('  \u00A0\u200B\uFEFF '), null);
+  assert.equal(normalizeMarketplaceSeriesTag('Bad\nTag'), null);
+  assert.equal(normalizeMarketplaceSeriesTag('Bad\u0085Tag'), null);
+  assert.equal(normalizeMarketplaceSeriesTag('A'.repeat(41)), null);
+
+  assert.deepEqual(
+    mergeMarketplaceSeriesTags(['CP31', '例大祭', 'comiket'], ['cp31', 'M3-2026春', 'other']),
+    ['comiket', 'comitia', 'CP31', '例大祭', 'M3-2026春', 'other'],
+  );
+
+  const decoded = decodeMarketplaceListResponse({
+    items: [{
+      id: '11111111-1111-4111-8111-111111111111',
+      publisherTeamName: 'Team A',
+      title: 'Reitaisai Hall',
+      description: '',
+      venueName: 'Tokyo Big Sight',
+      hallName: 'East 4-6',
+      seriesTag: '博麗神社 例大祭',
+      boothCount: 42,
+      mapBoothHyphenated: true,
+      version: 1,
+      importsCount: 3,
+      status: 'published',
+      createdAt: '2026-12-25T10:00:00Z',
+      updatedAt: '2026-12-25T10:00:00Z',
+      canUnpublish: true,
+    }],
+    totalCount: 1,
+    limit: 24,
+    offset: 0,
+    seriesTags: ['comiket', '博麗神社 例大祭', 'CP31'],
+  });
+  assert.equal(decoded.items[0].seriesTag, '博麗神社 例大祭');
+  assert.deepEqual(decoded.seriesTags, ['comiket', 'comitia', '博麗神社 例大祭', 'CP31', 'other']);
+
+  for (const key of [
+    'mktSeriesFilterLabel', 'mktSeriesFilterAria', 'mktSeriesCustomAddBtn',
+    'mktSeriesCustomPlaceholder', 'mktSeriesCustomConfirm', 'mktSeriesCustomInvalid',
+    'mktSeriesSearchPlaceholder', 'mktSeriesEmptyMatch',
+  ] as const) {
+    assert.ok(mapsZh[key] && mapsJa[key] && mapsEn[key], `missing trilingual maps key ${key}`);
+  }
 });

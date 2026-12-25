@@ -11,4 +11,12 @@ export const mapsV082En: Record<keyof typeof mapsV082Zh, string> = {
   mktShareAction: 'Share map',
   mktShareUpdateAction: 'Update share',
   mktBackToWorkspace: 'Back to maps',
+  mktSeriesFilterLabel: 'Series',
+  mktSeriesFilterAria: 'Filter by event series',
+  mktSeriesCustomAddBtn: 'Custom series',
+  mktSeriesCustomPlaceholder: 'Series name (e.g. Reitaisai, M3)',
+  mktSeriesCustomConfirm: 'Add',
+  mktSeriesCustomInvalid: 'Enter 1–40 characters (cannot be "all")',
+  mktSeriesSearchPlaceholder: 'Filter series…',
+  mktSeriesEmptyMatch: 'No matching series',
 };

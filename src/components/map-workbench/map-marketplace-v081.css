@@ -93,6 +93,102 @@
 :is(.map-marketplace-dialog, .map-marketplace-embedded) .mkt-v081-tabs button:focus-visible { outline-offset: -3px; }
 .mkt-v081-tabs + .map-marketplace-results { padding-top: 16px; }
 
+/* Series filter: a select on the search field's box. The panel opens towards the search field, because
+   .map-management clips whatever passes its right edge. Two classes outrank `.map-management button`. */
+.mkt-series-filter { position: relative; flex: none; min-width: 0; max-width: 100%; margin-left: auto; }
+.mkt-series-filter .mkt-series-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 280px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-card-bg);
+  color: var(--ui-ink-muted);
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+  transition: background-color var(--ui-dur-fast) ease, border-color var(--ui-dur-fast) ease, box-shadow var(--ui-dur-fast) ease;
+}
+.mkt-series-trigger > :is(svg, span) { flex: none; }
+.mkt-series-trigger > strong { flex: 1; min-width: 0; overflow: hidden; color: var(--ui-ink); font-weight: 650; text-overflow: ellipsis; }
+.mkt-series-chevron { transition: transform var(--ui-dur-fast) ease; }
+.mkt-series-trigger[aria-expanded='true'] > .mkt-series-chevron { transform: rotate(180deg); }
+.mkt-series-filter .mkt-series-trigger:hover:not(:disabled) { border-color: var(--ui-border-strong); }
+.mkt-series-filter .mkt-series-trigger[data-filtered] { border-color: var(--ui-accent-soft-border); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+.mkt-series-trigger[data-filtered] > strong { color: var(--ui-accent-soft-fg); }
+.mkt-series-filter .mkt-series-trigger[aria-expanded='true'] { border-color: var(--ui-accent); box-shadow: 0 0 0 3px var(--ui-accent-ring); }
+.mkt-series-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: max(100%, 200px);
+  max-width: min(280px, calc(100vw - 40px));
+  padding: 6px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  box-shadow: 0 16px 40px -12px var(--ui-shadow-color-deep), 0 2px 8px var(--ui-shadow-color);
+  animation: mkt-series-enter var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+@keyframes mkt-series-enter { from { opacity: 0; transform: translateY(-4px); } }
+.mkt-series-search {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  color: var(--ui-ink-muted);
+}
+.mkt-series-search > svg { flex: none; }
+.mkt-series-search:focus-within { border-color: var(--ui-accent); }
+.mkt-series-popover .mkt-series-search > input {
+  flex: 1;
+  width: 0;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.mkt-series-list { display: grid; gap: 2px; max-height: min(300px, 48dvh); overflow-y: auto; overscroll-behavior: contain; }
+.mkt-series-list .mkt-series-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--ui-r-sm);
+  background: transparent;
+  color: var(--ui-ink);
+  font-size: 13.5px;
+  line-height: 1.45;
+  text-align: left;
+}
+.mkt-series-option > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mkt-series-option > svg { flex: none; }
+.mkt-series-list .mkt-series-option:hover { background: var(--ui-surface-low); }
+.mkt-series-list .mkt-series-option[aria-selected='true'] { background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); font-weight: 650; }
+.mkt-series-list .mkt-series-option:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; box-shadow: none; }
+.mkt-series-popover > .mkt-series-empty { margin: 0; padding: 14px 10px; color: var(--ui-ink-muted); font-size: 13px; line-height: 1.5; text-align: center; }
+
 /* Preview frames: the stage is contain-fitted through container units, so image and booths share one box. */
 .mkt-v081-thumb,
 .mkt-pub-preview {
@@ -299,6 +395,35 @@ dialog.map-marketplace-publish {
 .mkt-pub-location > span { flex: none; color: var(--ui-ink-muted); font-size: 12px; }
 .mkt-pub-location > strong { flex: 1; min-width: 0; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
 .mkt-pub-location > button { min-height: 32px; padding: 0 12px; }
+/* Series chips; the 3px inset keeps focus rings clear of the scroll clip once many series are in use. */
+.mkt-pub-series-list { display: flex; flex-wrap: wrap; gap: 8px; max-height: 220px; margin: -3px; padding: 3px; overflow-y: auto; }
+.mkt-pub-series-list:focus { outline: 0; }
+.mkt-pub-series-list :is(.mkt-pub-series-chip, .mkt-pub-series-add) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 5px 14px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-card-bg);
+  color: var(--ui-ink-secondary);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+  text-align: left;
+  overflow-wrap: anywhere;
+  transition: background-color var(--ui-dur-fast) ease, border-color var(--ui-dur-fast) ease, color var(--ui-dur-fast) ease;
+}
+.mkt-pub-series-list > :is(.mkt-pub-series-chip, .mkt-pub-series-add):hover:not(:disabled, [aria-pressed='true']) { border-color: var(--ui-border-strong); color: var(--ui-ink); }
+.mkt-pub-series-list .mkt-pub-series-chip[aria-pressed='true'] { border-color: var(--ui-accent); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); font-weight: 650; }
+.mkt-pub-series-list .mkt-pub-series-add { border-style: dashed; border-color: var(--ui-border-strong); background: transparent; color: var(--ui-ink-muted); }
+.mkt-pub-custom-series { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.mkt-pub-custom-series > input { flex: 1 1 180px; width: 0; height: 40px; font-size: 14px; font-weight: 400; }
+.mkt-pub-custom-series > input[aria-invalid='true'] { border-color: var(--ui-danger-fg); }
+.mkt-pub-custom-series > .map-marketplace-quiet { min-height: 40px; }
+.mkt-pub-custom-series > .mkt-pub-custom-error { flex: 1 0 100%; color: var(--ui-danger-fg); font-size: 12.5px; font-weight: 500; line-height: 1.5; }
 .mkt-pub-toggle {
   display: flex;
   flex-direction: row;
@@ -343,6 +468,10 @@ dialog.map-marketplace-publish {
 }
 @media (pointer: coarse) {
   .mkt-embedded-bar .mkt-embedded-back { min-height: 44px; }
+  .mkt-series-filter .mkt-series-trigger, .mkt-series-list .mkt-series-option { min-height: 44px; }
+  .mkt-pub-series-list :is(.mkt-pub-series-chip, .mkt-pub-series-add) { min-height: 44px; }
+  .mkt-series-popover .mkt-series-search > input { height: 42px; font-size: 16px; }
+  .mkt-pub-custom-series > input { height: 44px; font-size: 16px; }
 }
 @media (max-width: 768px) {
   .mkt-embedded-bar { padding: 0 14px; }
@@ -357,7 +486,18 @@ dialog.map-marketplace-publish {
   .mkt-pub-location > button { min-height: 44px; }
   .mkt-pub-toggle { min-height: 44px; }
 }
+/* Search takes the first row; the series select and the result count share the second. */
+@media (max-width: 680px) {
+  .map-marketplace-toolbar > .map-marketplace-search { flex-basis: 100%; }
+  .mkt-series-filter { flex: 1 1 0; margin-left: 0; }
+  .mkt-series-filter .mkt-series-trigger { max-width: none; }
+  .mkt-series-filter > .mkt-series-popover { right: auto; left: 0; width: 100%; min-width: min(280px, calc(100vw - 72px)); max-width: none; }
+  /* Room for the open list when a filter leaves few results; .map-management clips below its own height. */
+  .map-marketplace-embedded { min-height: 620px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .mkt-v081-tabs button, .mkt-share-column .mkt-share-row { transition: none; }
+  .mkt-series-filter .mkt-series-trigger, .mkt-series-chevron, .mkt-pub-series-list :is(.mkt-pub-series-chip, .mkt-pub-series-add) { transition: none; }
+  .mkt-series-popover { animation: none; }
   [aria-busy='true'] > .mkt-v081-thumb-state { animation: none; }
 }

@@ -9,4 +9,12 @@ export const mapsV082Zh = {
   mktShareAction: '分享地图',
   mktShareUpdateAction: '更新分享',
   mktBackToWorkspace: '返回地图列表',
+  mktSeriesFilterLabel: '展会系列',
+  mktSeriesFilterAria: '按展会系列筛选',
+  mktSeriesCustomAddBtn: '自定义系列',
+  mktSeriesCustomPlaceholder: '输入系列名（如 例大祭、CP31）',
+  mktSeriesCustomConfirm: '添加',
+  mktSeriesCustomInvalid: '请输入 1–40 个字符的系列名（不能为 all）',
+  mktSeriesSearchPlaceholder: '筛选系列…',
+  mktSeriesEmptyMatch: '没有匹配的系列',
 } as const;

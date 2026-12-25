@@ -1598,7 +1598,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
               <MapPin size={12} aria-hidden="true" />{selectedVenueDetails.address.trim()}</p>}
           </div>
           <div className="map-management-actions map-ux-actions">
-            {onOpenMarketplace && <button className="map-management-button is-quiet" type="button" disabled={blocked}
+            {!renderMarketplacePanel && onOpenMarketplace && <button className="map-management-button is-quiet" type="button" disabled={blocked}
               title={t('mktOpenButtonTitle')} onClick={() => onOpenMarketplace(targetHall?.name, targetHall)}><Globe size={15} aria-hidden="true" />{t('mktOpenButton')}</button>}
             <AddMapEntryMenu variant="popover" {...addMapProps} />
             <MoreMenu ariaLabel={t('hallMoreMenuAria')} variant="secondary" size="sm" scene="crisp" align="end" disabled={blocked} items={[

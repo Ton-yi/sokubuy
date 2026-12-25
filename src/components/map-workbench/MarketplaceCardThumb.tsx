@@ -14,6 +14,17 @@ const SIGNED_URL_SECONDS = 300;
 const tokyoDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' });
 export const MARKETPLACE_SERIES_LABEL = { all: 'mktSeriesAll', comiket: 'mktSeriesComiket', comitia: 'mktSeriesComitia', other: 'mktSeriesOther' } as const;
 
+/** Built-in tags are translated; a team's own series name is shown the way it was entered. */
+export function formatMarketplaceSeriesLabel(tag: string, t: ReturnType<typeof useMapsMessages>['t']): string {
+  switch (tag) {
+    case 'all': return t(MARKETPLACE_SERIES_LABEL.all);
+    case 'comiket': return t(MARKETPLACE_SERIES_LABEL.comiket);
+    case 'comitia': return t(MARKETPLACE_SERIES_LABEL.comitia);
+    case 'other': return t(MARKETPLACE_SERIES_LABEL.other);
+    default: return tag;
+  }
+}
+
 const details = new Map<string, MarketplaceListingDetail>();
 const pendingDetails = new Map<string, Promise<MarketplaceListingDetail>>();
 const backgroundUrls = new Map<string, { url: string | null; expiresAt: number }>();
@@ -168,7 +179,7 @@ export function MarketplaceListingCard({ localDraft, onOpen, onUpdateShare, ...t
   return <li className="map-marketplace-card">
     <MarketplaceCardThumb key={detailKey(thumb.userId, listing.id, listing.version)} {...thumb} />
     <div className="map-marketplace-card-title"><h3>{listing.title}</h3><span className="map-marketplace-pill">{t('mktVersionBadge', { version: listing.version })}</span>
-      <span className="map-marketplace-pill is-accent">{t(MARKETPLACE_SERIES_LABEL[listing.seriesTag])}</span></div>
+      <span className="map-marketplace-pill is-accent">{formatMarketplaceSeriesLabel(listing.seriesTag, t)}</span></div>
     {behind && <span className="mkt-v081-update-badge">{t('mktMineHasUpdatesBadge')}</span>}
     {place && <p className="map-marketplace-place">{place}</p>}
     <p className="map-marketplace-team">{t('mktByTeam', { team: listing.publisherTeamName })}{date && ` · ${t('mktUpdatedDateLabel', { date })}`}</p>

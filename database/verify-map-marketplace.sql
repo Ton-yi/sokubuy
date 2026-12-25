@@ -34,6 +34,7 @@ declare
   org_res jsonb;
   my_team_res jsonb;
   no_bg_listing_id uuid;
+  v_custom_tag text := 'Verify-' || left(team_a::text, 8);
   img_hash_a text := repeat('a', 64);
   img_hash_b text := repeat('b', 64);
   img_path_a text := team_a::text || '/' || team_a::text || '/template/' || img_hash_a;
@@ -580,6 +581,93 @@ begin
   if jsonb_array_length(my_team_res->'items') <> 1
     or (my_team_res#>>'{items,0,canUnpublish}')::boolean is not true then
     raise exception 'Expected canUnpublish=true for owner_a in list_my_team_marketplace_maps: %', my_team_res;
+  end if;
+
+  -- 19. v0.8.2 Custom marketplace series tags: publish, normalize, filter case-insensitively, expose seriesTags, reject invalid
+  begin
+    perform public.publish_team_map_to_marketplace(team_a, draft_a_second, 'Bad All Tag', '', '', '', 'ALL', false);
+    raise exception 'Series tag "ALL" must be rejected';
+  exception when sqlstate '22023' then null;
+  end;
+  begin
+    perform public.publish_team_map_to_marketplace(team_a, draft_a_second, 'Blank Tag', '', '', '', '   ', false);
+    raise exception 'Whitespace-only series tag must be rejected';
+  exception when sqlstate '22023' then null;
+  end;
+  begin
+    perform public.publish_team_map_to_marketplace(team_a, draft_a_second, 'NBSP Only Tag', '', '', '', U&'\00A0\200B\FEFF', false);
+    raise exception 'Unicode-whitespace-only series tag must be rejected';
+  exception when sqlstate '22023' then null;
+  end;
+  begin
+    perform public.publish_team_map_to_marketplace(team_a, draft_a_second, 'Too Long Tag', '', '', '', repeat('A', 41), false);
+    raise exception 'Overlong series tag (>40 chars) must be rejected';
+  exception when sqlstate '22023' then null;
+  end;
+  begin
+    perform public.publish_team_map_to_marketplace(team_a, draft_a_second, 'Control Char Tag', '', '', '', E'Bad\nTag', false);
+    raise exception 'Control characters in series tag must be rejected';
+  exception when sqlstate '22023' then null;
+  end;
+  begin
+    perform public.publish_team_map_to_marketplace(team_a, draft_a_second, 'C1 Control Tag', '', '', '', U&'Bad\0085Tag', false);
+    raise exception 'C1 control characters in series tag must be rejected';
+  exception when sqlstate '22023' then null;
+  end;
+
+  -- Built-in tag canonicalization (' COMIKET ' -> 'comiket')
+  res := public.publish_team_map_to_marketplace(
+    team_a, draft_a_second, 'Canonical Builtin Check', '', '', '', ' COMIKET ', false
+  );
+  if res->>'seriesTag' <> 'comiket' then
+    raise exception 'Built-in tag COMIKET must canonicalize to comiket, got: %', res->>'seriesTag';
+  end if;
+
+  -- Publish custom series tag with extra spaces + fullwidth space + NBSP -> normalized cleanly
+  res := public.publish_team_map_to_marketplace(
+    team_a, draft_a_second, 'Reitaisai East 4-6', 'Touhou custom tag test', 'Tokyo Big Sight', 'East 4-6', U&'  博麗神社\3000\00A0例大祭  ', false
+  );
+  if res->>'seriesTag' <> '博麗神社 例大祭' then
+    raise exception 'Expected normalized custom seriesTag, got: %', res->>'seriesTag';
+  end if;
+
+  -- Publish isolated per-run custom tag whose title/venue/hall do NOT contain v_custom_tag
+  res := public.publish_team_map_to_marketplace(
+    team_a, draft_a_second, 'Neutral Hall Layout', 'Isolated tag test', 'Venue X', 'Hall Y', '  ' || v_custom_tag || '  ', false
+  );
+  if res->>'seriesTag' <> v_custom_tag then
+    raise exception 'Expected trimmed custom tag %, got: %', v_custom_tag, res->>'seriesTag';
+  end if;
+
+  -- Member B filters case-insensitively by lower(v_custom_tag) and receives distinct seriesTags list
+  perform set_config('request.jwt.claim.sub', member_b::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', member_b, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  res := public.list_map_marketplace('', lower(v_custom_tag), 20, 0);
+  if jsonb_array_length(res->'items') <> 1 or (res#>>'{items,0,id}')::uuid <> no_bg_listing_id then
+    raise exception 'Case-insensitive custom series_tag filter failed: %', res;
+  end if;
+  if not exists (select 1 from jsonb_array_elements_text(res->'seriesTags') t(val) where t.val = v_custom_tag) then
+    raise exception 'Expected list_map_marketplace seriesTags to include published custom tag %: %', v_custom_tag, res->'seriesTags';
+  end if;
+  -- Search query matches custom series_tag even though title/venue/hall do not contain it
+  res := public.list_map_marketplace(lower(v_custom_tag), 'all', 20, 0);
+  if jsonb_array_length(res->'items') <> 1 or (res#>>'{items,0,id}')::uuid <> no_bg_listing_id then
+    raise exception 'Search query should match custom series_tag independently of title: %', res;
+  end if;
+  -- Invalid filter control char rejected cleanly
+  begin
+    perform public.list_map_marketplace('', E'cp\n31', 20, 0);
+    raise exception 'Control char in series filter must be rejected';
+  exception when sqlstate '22023' then null;
+  end;
+
+  -- Unpublishing listing removes its custom tag from seriesTags
+  perform set_config('request.jwt.claim.sub', owner_a::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', owner_a, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  perform public.unpublish_marketplace_map(no_bg_listing_id);
+  res := public.list_map_marketplace('', 'all', 20, 0);
+  if exists (select 1 from jsonb_array_elements_text(res->'seriesTags') t(val) where t.val = v_custom_tag) then
+    raise exception 'Unpublished custom series tag leaked into seriesTags: %', res->'seriesTags';
   end if;
 
   execute 'reset role';

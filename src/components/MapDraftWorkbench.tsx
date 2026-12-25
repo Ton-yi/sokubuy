@@ -143,6 +143,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const [lastParsedImport, setLastParsedImport] = useState<ParsedTemplatePackageSummary | null>(null);
   const pendingImportLocationRef = useRef<TemplateLocation | null>(null);
   const [marketplaceTab, setMarketplaceTab] = useState<{ active: boolean; initialSearch?: string; hall?: HallRow; catalogVersion?: number } | null>(null);
+  const [marketSeriesTags, setMarketSeriesTags] = useState<string[]>([]);
   const [crossStepImport, setCrossStepImport] = useState<{ draft: CloudMapDraft; hall: HallRow; eventId: string } | null>(null);
   const [aiStudioSession, setAiStudioSession] = useState<{ hall: HallRow | null; initialFile?: File } | null>(null);
   const [publishTarget, setPublishTarget] = useState<CloudMapDraft | null>(null);
@@ -328,6 +329,12 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     setNotice(message);
     setNoticeId(id => id + 1);
   }
+
+  useEffect(() => {
+    if (!notice || workspaceOpen) return;
+    const timer = window.setTimeout(() => setNotice(''), 4000);
+    return () => window.clearTimeout(timer);
+  }, [notice, noticeId, workspaceOpen]);
 
   function applyLocation() {
     if (!edit || busy || editingCell || !createLocation) return;
@@ -1053,6 +1060,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         }
       }}
       onCatalogChanged={() => setMarketplaceSyncTick(tick => tick + 1)}
+      onSeriesTagsChange={setMarketSeriesTags}
       onBusyChange={onBusyChange} onClose={() => setMarketplaceTab(null)}
     /></Suspense>;
 
@@ -1147,6 +1155,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       key={`${teamId}:${publishTarget.id}`}
       client={client} userId={userId} teamId={teamId} template={publishTarget}
       existingListing={teamMarketplaceListings.get(publishTarget.id) ?? null}
+      availableSeriesTags={[...marketSeriesTags, ...[...teamMarketplaceListings.values()].map(item => item.seriesTag)]}
       onChanged={listing => {
         const targetDraftId = publishTarget.id;
         marketplaceMutationEpoch.current += 1;

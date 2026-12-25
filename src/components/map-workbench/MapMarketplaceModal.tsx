@@ -5,13 +5,14 @@ import { useMapsMessages } from '../../i18n/maps.ts';
 import type { CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
 import { fieldMapCanvasSize } from '../../lib/field-map-camera.ts';
 import {
-  MARKETPLACE_SERIES_TAGS, importMarketplaceMapToTeam, listMapMarketplace, listMyTeamMarketplaceMaps, unpublishMarketplaceMap,
+  importMarketplaceMapToTeam, listMapMarketplace, listMyTeamMarketplaceMaps, mergeMarketplaceSeriesTags, unpublishMarketplaceMap,
   type MarketplaceListingDetail, type MarketplaceListingSummary, type MarketplaceSeriesFilter,
 } from '../../lib/map-marketplace.ts';
 import { MapGeometryPreview } from '../MapGeometryPreview.tsx';
 import TemplateVenuePicker, { type TemplateLocation } from '../TemplateVenuePicker.tsx';
-import { MARKETPLACE_SERIES_LABEL, MarketplaceListingCard, fetchMarketplaceBgUrl, fetchMarketplaceDetail, getCachedMarketplaceBgUrl,
+import { MarketplaceListingCard, fetchMarketplaceBgUrl, fetchMarketplaceDetail, getCachedMarketplaceBgUrl,
   getCachedMarketplaceDetail, setCachedMarketplaceBgUrl } from './MarketplaceCardThumb.tsx';
+import MarketplaceSeriesFilterMenu from './MarketplaceSeriesFilterMenu.tsx';
 import MarketplaceSharePicker from './MarketplaceSharePicker.tsx';
 import './map-marketplace.css';
 import './map-marketplace-v081.css';
@@ -48,6 +49,8 @@ export type MapMarketplaceModalProps = {
   onCreateHall?: (venue: Pick<Venue, 'id' | 'name'>, name: string) => Promise<HallRow>;
   onImported: (draft: CloudMapDraft) => Promise<void> | void;
   onCatalogChanged?: () => void;
+  /** Every series in use, for the host's publish dialog to offer. */
+  onSeriesTagsChange?: (tags: string[]) => void;
   onBusyChange?: (busy: boolean) => void;
   onClose: () => void;
 };
@@ -56,7 +59,7 @@ type ListRequest = { search: string; series: MarketplaceSeriesFilter; offset: nu
 type ListPage = { items: MarketplaceListingSummary[]; total: number; next: number };
 type View = { scale: number; x: number; y: number };
 
-const PAGE_SIZE = 24, SEARCH_DEBOUNCE_MS = 220;
+const PAGE_SIZE = 24, SEARCH_DEBOUNCE_MS = 220, NOTICE_MS = 4000;
 const ZOOM_MIN = 0.5, ZOOM_MAX = 4, ZOOM_STEP = 0.25, WHEEL_THRESHOLD = 50;
 const HOME_VIEW: View = { scale: 1, x: 0, y: 0 };
 
@@ -129,9 +132,7 @@ function MarketplaceMapCanvas({ client, userId, detail }: { client: SupabaseClie
     const x = drag.x + event.clientX - drag.startX, y = drag.y + event.clientY - drag.startY;
     setView(previous => clampView({ scale: previous.scale, x, y }, viewportRef.current, canvasRatio));
   }
-  function endDrag(event: ReactPointerEvent<HTMLDivElement>) {
-    if (dragRef.current?.id === event.pointerId) dragRef.current = null;
-  }
+  const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => { if (dragRef.current?.id === event.pointerId) dragRef.current = null; };
 
   const showImage = Boolean(imageUrl) && !imageFailed;
   const stageStyle = { aspectRatio: `${canvas.width} / ${canvas.height}`, '--mkt-stage-ratio': canvas.width / canvas.height } as CSSProperties;
@@ -159,7 +160,7 @@ function MarketplaceMapCanvas({ client, userId, detail }: { client: SupabaseClie
 
 export default function MapMarketplaceModal({ client, userId, teamId, canImport, initialSearch, venues, halls, scope, canPublish = false, teamDrafts,
   teamListings, defaultLocation = null, inActivityContext = false, onRequestPublish, onApplyImported, onCreateVenue, onCreateHall,
-  onImported, onCatalogChanged, onBusyChange, onClose, embedded = false, catalogVersion = 0 }: MapMarketplaceModalProps) {
+  onImported, onCatalogChanged, onSeriesTagsChange, onBusyChange, onClose, embedded = false, catalogVersion = 0 }: MapMarketplaceModalProps) {
   const { t } = useMapsMessages();
   const headingId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -171,6 +172,7 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
   const [request, setRequest] = useState<ListRequest>({ search: trimmedInitial, series: 'all', offset: 0 });
   const [list, setList] = useState<ListPage>({ items: [], total: 0, next: 0 });
   const [listState, setListState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [discoveredSeriesTags, setDiscoveredSeriesTags] = useState<string[]>([]);
   const [tab, setTab] = useState<'explore' | 'mine'>('explore');
   const [fetchedMine, setFetchedMine] = useState<readonly MarketplaceListingSummary[] | null>(null);
   const [mineFailed, setMineFailed] = useState(false);
@@ -190,11 +192,11 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
 
   const shareable = Boolean(canPublish && onRequestPublish), canApply = Boolean(inActivityContext && onApplyImported);
   const selectedId = selected?.id ?? null, selectedVersion = selected?.version ?? 1;
-  const shown = detail ?? selected;
-  const exploring = tab === 'explore';
+  const shown = detail ?? selected, exploring = tab === 'explore';
   const screen = sharePickerOpen && shareable ? 'share' : selected ? 'detail' : tab;
   const hostListsMine = teamListings !== undefined;
   const mine = teamListings ?? fetchedMine;
+  const seriesOptions = mergeMarketplaceSeriesTags(discoveredSeriesTags, mine?.map(item => item.seriesTag), [request.series]);
   const hasMore = listState === 'ready' && list.next < list.total;
   const showItems = request.offset > 0 || listState === 'ready';
   // A listing updated from this dialog is newer in the team's own list than in the page read earlier.
@@ -214,10 +216,12 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
     return () => clearTimeout(timer);
   }, [query]);
 
+  useEffect(() => { if (notice) { const timer = setTimeout(() => setNotice(''), NOTICE_MS); return () => clearTimeout(timer); } }, [notice]);
+  // Compared by content: the host's listings are a new array on every render, so identity would loop.
+  useEffect(() => { if (discoveredSeriesTags.length) onSeriesTagsChange?.(seriesOptions); }, [discoveredSeriesTags.length > 0, seriesOptions.join('\n')]);
+
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    const { search, series, offset } = request;
+    const controller = new AbortController(), { signal } = controller, { search, series, offset } = request;
     setListState('loading');
     void listMapMarketplace(client, userId, { search, seriesTag: series, limit: PAGE_SIZE, offset }, signal).then(page => {
       if (signal.aborted) return;
@@ -227,7 +231,7 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
         return { items: [...kept, ...page.items.filter(item => !known.has(item.id))], total: page.totalCount,
           next: page.items.length ? offset + page.items.length : page.totalCount };
       });
-      setListState('ready');
+      setListState('ready'); setDiscoveredSeriesTags(page.seriesTags);
     }).catch(() => { if (!signal.aborted) setListState('error'); });
     return () => controller.abort();
   }, [client, userId, request]);
@@ -235,8 +239,7 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
 
   useEffect(() => {
     if (hostListsMine) return;
-    const controller = new AbortController();
-    const { signal } = controller;
+    const controller = new AbortController(), { signal } = controller;
     setMineFailed(false);
     void listMyTeamMarketplaceMaps(client, userId, teamId, signal).then(items => { if (!signal.aborted) setFetchedMine(items); })
       .catch(() => { if (!signal.aborted) setMineFailed(true); });
@@ -279,8 +282,7 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
   /** One server action at a time; answers false when it failed or the dialog has gone. */
   async function run(kind: 'import' | 'unpublish', action: (signal: AbortSignal) => Promise<unknown>): Promise<boolean> {
     if (busy || actionRef.current) return false;
-    const controller = new AbortController();
-    const { signal } = controller;
+    const controller = new AbortController(), { signal } = controller;
     actionRef.current = controller; setBusy(kind); setFailure(null); onBusyChange?.(true);
     try {
       await action(signal);
@@ -297,13 +299,11 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
   }
 
   async function unpublish() {
-    if (!detail) return;
-    const { id } = detail;
-    if (!await run('unpublish', signal => unpublishMarketplaceMap(client, userId, id, signal))) return;
+    const id = detail?.id;
+    if (!id || !await run('unpublish', signal => unpublishMarketplaceMap(client, userId, id, signal))) return;
     setFetchedMine(current => current?.filter(item => item.id !== id) ?? null);
     setListState('loading'); setRequest(previous => ({ ...previous, offset: 0 }));
-    openListing(null); setNotice(t('mktUnpublishedNotice'));
-    onCatalogChanged?.();
+    openListing(null); setNotice(t('mktUnpublishedNotice')); onCatalogChanged?.();
   }
 
   async function importListing() {
@@ -331,8 +331,8 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
       {exploring && <div className="map-marketplace-toolbar">
         <label className="map-marketplace-search"><Search size={16} aria-hidden="true" />
           <input type="search" value={query} placeholder={t('mktSearchPlaceholder')} aria-label={t('mktSearchAria')} onChange={event => { setNotice(''); setQuery(event.currentTarget.value); }} /></label>
-        <div className="map-marketplace-segments" role="group" aria-label={t('mktPublishSeriesLabel')}>{MARKETPLACE_SERIES_TAGS.map(tag => <button key={tag} type="button" aria-pressed={request.series === tag}
-          onClick={() => { setNotice(''); setRequest(previous => previous.series === tag ? previous : { ...previous, series: tag, offset: 0 }); }}>{t(MARKETPLACE_SERIES_LABEL[tag])}</button>)}</div>
+        <MarketplaceSeriesFilterMenu value={request.series} tags={seriesOptions} disabled={busy !== null}
+          onChange={tag => { setNotice(''); setRequest(previous => previous.series === tag ? previous : { ...previous, series: tag, offset: 0 }); }} />
         {showItems && <span className="map-marketplace-pill">{t('mktTotalCount', { count: list.total })}</span>}
       </div>}
       <div key={tab} ref={resultsRef} className="map-marketplace-results">
