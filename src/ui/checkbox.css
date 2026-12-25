@@ -1,0 +1,125 @@
+/* ==========================================================================
+   Unified checkbox (same look as Overview's `.ct-check`)
+   Imported into `@layer ui-components` by `src/styles/ui-foundation.css`.
+
+   - Toggle switches must carry role="switch": they are never matched here.
+   - Size, margin and position are normal declarations, so any component rule
+     wins (including invisible overlay inputs such as `.portal-page__toggle`).
+   - Paint is `!important` on purpose. Many component sheets style every
+     `input` as a text field; native checkboxes ignored that, but with
+     `appearance: none` it would hide the box or its checked state.
+   - Restyle through `--ui-checkbox-size | -radius | -accent | -fg`, set on the
+     input itself.
+   ========================================================================== */
+
+:where(input[type='checkbox']):not([role='switch']) {
+  --ui-checkbox-size: 18px;
+  --ui-checkbox-radius: 6px;
+  --ui-checkbox-accent: var(--ui-accent);
+  --ui-checkbox-fg: var(--ui-accent-fg);
+
+  /* State-driven; not meant to be set by components. */
+  --ui-checkbox-line: var(--ui-border-strong);
+  --ui-checkbox-fill: var(--ui-surface-lowest);
+  --ui-checkbox-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  flex: none;
+  inline-size: var(--ui-checkbox-size);
+  block-size: var(--ui-checkbox-size);
+  aspect-ratio: 1; /* keeps the box square where a component sets `width: auto` */
+  margin: 0;
+  padding: 0 !important;
+  border: 1.5px solid var(--ui-checkbox-line) !important;
+  /* The cap stops 14-15px boxes from rounding into radio buttons. */
+  border-radius: min(var(--ui-checkbox-radius), 33.4%) !important;
+  background: var(--ui-checkbox-fill) !important;
+  box-shadow: none;
+  vertical-align: middle;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-spring),
+    border-color var(--ui-dur-fast) var(--ui-ease-spring),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-spring);
+}
+
+/* The mark is a mask so its colour follows the token: near-white in light
+   mode, dark ink in dark mode. */
+:where(input[type='checkbox']):not([role='switch'])::before {
+  content: '';
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  background-color: var(--ui-checkbox-fg);
+  -webkit-mask: var(--ui-checkbox-mark) center / contain no-repeat;
+  mask: var(--ui-checkbox-mark) center / contain no-repeat;
+  opacity: 0;
+  scale: 0.5;
+}
+
+@media (hover: hover) {
+  :where(input[type='checkbox']):not([role='switch']):hover:where(:not(:disabled, :checked, :indeterminate)) {
+    --ui-checkbox-line: color-mix(in oklch, var(--ui-checkbox-accent) 45%, var(--ui-border-strong));
+  }
+}
+
+/* Press feedback tints the box instead of scaling it, so the hit area never
+   shrinks under the finger. */
+:where(input[type='checkbox']):not([role='switch']):active:where(:not(:disabled, :checked, :indeterminate)) {
+  --ui-checkbox-line: var(--ui-checkbox-accent);
+  --ui-checkbox-fill: color-mix(in oklch, var(--ui-checkbox-accent) 14%, var(--ui-surface-lowest));
+}
+
+:where(input[type='checkbox']):not([role='switch']):is(:checked, :indeterminate) {
+  --ui-checkbox-line: var(--ui-checkbox-accent);
+  --ui-checkbox-fill: var(--ui-checkbox-accent);
+}
+
+:where(input[type='checkbox']):not([role='switch']):indeterminate {
+  --ui-checkbox-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round'%3E%3Cpath d='M6 12h12'/%3E%3C/svg%3E");
+}
+
+/* Transition only on the way in; unchecking clears the mark at once. */
+:where(input[type='checkbox']):not([role='switch']):is(:checked, :indeterminate)::before {
+  opacity: 1;
+  scale: 1;
+  transition:
+    opacity var(--ui-dur-fast) var(--ui-ease-spring),
+    scale var(--ui-dur-fast) var(--ui-ease-spring);
+}
+
+:where(input[type='checkbox']):not([role='switch']):is(:checked, :indeterminate):active:where(:not(:disabled))::before {
+  scale: 0.84;
+}
+
+:where(input[type='checkbox']):not([role='switch']):focus-visible {
+  --ui-checkbox-line: var(--ui-checkbox-accent);
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px var(--ui-accent-ring) !important;
+}
+
+:where(input[type='checkbox']):not([role='switch']):disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(input[type='checkbox']):not([role='switch']),
+  :where(input[type='checkbox']):not([role='switch']):is(:checked, :indeterminate)::before {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  :where(input[type='checkbox']):not([role='switch']) {
+    -webkit-appearance: auto;
+    appearance: auto;
+  }
+
+  :where(input[type='checkbox']):not([role='switch'])::before {
+    content: none;
+  }
+}

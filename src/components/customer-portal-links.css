@@ -1277,6 +1277,11 @@
   background-color: var(--ui-accent-fg);
 }
 
+.portal-page__toggle input:focus-visible + .portal-page__toggle-track {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
 .portal-page__policy-rows {
   display: grid;
   border: 1px solid var(--ui-border-subtle);

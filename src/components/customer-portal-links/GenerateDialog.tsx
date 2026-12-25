@@ -1,5 +1,5 @@
 import { useId, useMemo, useState, useRef, useEffect } from 'react';
-import { Search, X, Link2 } from 'lucide-react';
+import { ChevronDown, Search, X, Link2 } from 'lucide-react';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import { type CustomerPortalLinkSummary, type CustomerPortalTypedIntakeLinkSummary, createCustomerPortalLink, CustomerPortalConflictError, loadCustomerPortalLinks, summarizePortalFieldPolicy, summarizePortalChatPermissions } from '../../lib/customer-portal.ts';
 import { createCustomerPortalIntakeLink } from '../../lib/customer-portal-intake.ts';
@@ -12,6 +12,8 @@ import { type LinkEditorProps, initialRules, useLinkAttempt, rulePayload, ruleEx
 import { LinkRuleEditor } from './LinkRuleEditor.tsx';
 import { type IntakeFormRules, initialIntakeFormRules, buildIntakeSubmitPayload } from './intake-rules.ts';
 import { IntakeRuleEditor } from './IntakeRuleEditor.tsx';
+import { countLinkRuleOverrides, formatEffectiveLinkSummary, formatGlobalDefaultsSummary } from './defaults-summary.ts';
+import './portal-quick-create.css';
 
 export function portalNameForMatch(name: string) {
   return normalizeCustomerName(name).replace(/\s+/gu, ' ');
@@ -28,12 +30,16 @@ export function findMatchingCustomers(entries: readonly NormalCustomerEntry[], n
 }
 
 export function GenerateDialog({ context, onClose, entries, preselectCustomerId, onCreated, onCopied, issuedTokens,
-  onDuplicateWithoutToken, initialSource, onIntakeCreated }: {
+  onDuplicateWithoutToken, initialSource, initialNewName, initialCustomizeOpen, autoSubmitDuplicateCheck, onIntakeCreated }: {
   context: LinkEditorProps; onClose: () => void; entries: readonly NormalCustomerEntry[]; preselectCustomerId?: string;
   onCreated: (token: string | null, link: CustomerPortalLinkSummary, oldId?: string, partial?: string) => void;
   onCopied: (link: CustomerPortalLinkSummary) => void; issuedTokens: Readonly<Record<string, string>>;
   onDuplicateWithoutToken: () => void;
   initialSource?: 'existing' | 'new' | 'intake';
+  initialNewName?: string;
+  initialCustomizeOpen?: boolean;
+  /** Opens the duplicate confirmation for `initialNewName` right away instead of waiting for a submit. */
+  autoSubmitDuplicateCheck?: boolean;
   onIntakeCreated?: (intakeLink: CustomerPortalTypedIntakeLinkSummary, token: string) => void;
 }) {
   const { locale, t } = useTasksMessages();
@@ -53,8 +59,10 @@ export function GenerateDialog({ context, onClose, entries, preselectCustomerId,
       : (eligible[0]?.customer.customerId ?? ''),
   );
   const [pickerQuery, setPickerQuery] = useState('');
-  const [newName, setNewName] = useState('');
+  const [newName, setNewName] = useState(initialNewName ?? '');
   const [rules, setRules] = useState(() => initialRules(context));
+  const [customizeOpen, setCustomizeOpen] = useState(Boolean(initialCustomizeOpen));
+  const [editorRound, setEditorRound] = useState(0);
   const [intakeRules, setIntakeRules] = useState<IntakeFormRules>(() => initialIntakeFormRules(context));
   const intakeAttemptRef = useRef<{ key: string; id: string } | null>(null);
   const [matches, setMatches] = useState<NormalCustomerEntry[]>([]);
@@ -95,6 +103,30 @@ export function GenerateDialog({ context, onClose, entries, preselectCustomerId,
     const nextId = selectableFilteredEntries[0]?.customer.customerId ?? '';
     if (customerId !== nextId) setCustomerId(nextId);
   }, [source, selectableFilteredEntries, customerId]);
+
+  // A duplicate reported by the server only shows up in `entries` after the page refreshes, so the check
+  // stays pending until it finds a match, the name changes or the form is submitted.
+  const duplicateCheckPending = useRef(Boolean(autoSubmitDuplicateCheck && initialNewName));
+  useEffect(() => {
+    if (!duplicateCheckPending.current || source !== 'new') return;
+    const duplicates = findMatchingCustomers(entries, newName);
+    if (!duplicates.length) return;
+    duplicateCheckPending.current = false;
+    setMatches(duplicates);
+  }, [entries, newName, source]);
+
+  const overrideCount = countLinkRuleOverrides(rules, context);
+  const defaultsLine = overrideCount > 0
+    ? formatEffectiveLinkSummary(rules, context, locale)
+    : formatGlobalDefaultsSummary(context, locale);
+
+  function resetToDefaults() {
+    linkUploads.retain();
+    setRules(initialRules(context));
+    // Remounts an open editor, which otherwise keeps showing the preset that was just cleared.
+    setEditorRound(round => round + 1);
+    setError('');
+  }
 
   function returnToName() {
     setMatches([]);
@@ -140,6 +172,7 @@ export function GenerateDialog({ context, onClose, entries, preselectCustomerId,
 
   async function submit(target?: NormalCustomerEntry) {
     if (busy || submitting.current) return;
+    duplicateCheckPending.current = false;
     setError('');
     if (source === 'intake') return submitIntake();
     const name = normalizeCustomerName(newName);
@@ -155,7 +188,7 @@ export function GenerateDialog({ context, onClose, entries, preselectCustomerId,
     }
     const payload = rulePayload(rules, context);
     const noticeError = payload.noticeOverride && validateNoticeInput(payload.noticeOverride, locale);
-    if (noticeError) { setMatches([]); setError(noticeError); return; }
+    if (noticeError) { setMatches([]); setCustomizeOpen(true); setError(noticeError); return; }
     const existingId = target?.customer.customerId ?? (source === 'existing' ? customerId : null);
     const rotate = target?.link;
     const key = JSON.stringify([existingId ?? name, rotate?.linkId, rotate?.revision, payload, rules.expiry,
@@ -341,6 +374,7 @@ export function GenerateDialog({ context, onClose, entries, preselectCustomerId,
                   maxLength={80}
                   placeholder={t('cpgCustomerNamePlaceholder')}
                   onChange={event => {
+                    duplicateCheckPending.current = false;
                     setNewName(event.currentTarget.value);
                     setError('');
                   }}
@@ -368,9 +402,32 @@ export function GenerateDialog({ context, onClose, entries, preselectCustomerId,
                 )}
               </>
             ) : (
-              <LinkRuleEditor context={context} rules={rules} setRules={setRules} uploads={linkUploads} busy={busy}
-                scopeKind={source === 'existing' ? 'existing_customer' : 'new_customer'}
-                onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
+              <>
+                <div className="portal-page__defaults-card" data-customized={overrideCount > 0 || undefined}>
+                  <div className="portal-page__defaults-text ui-num">
+                    <strong>{overrideCount > 0 ? t('cpgCustomizedSummaryTitle', { count: overrideCount }) : t('cpgDefaultsSummaryTitle')}</strong>
+                    <small>{defaultsLine}</small>
+                  </div>
+                  <div className="portal-page__defaults-actions">
+                    {overrideCount > 0 && (
+                      <Button variant="ghost" size="sm" scene="crisp" disabled={busy} onClick={resetToDefaults}>
+                        {t('cpgResetToDefaultsBtn')}
+                      </Button>
+                    )}
+                    {/* Locked while busy: collapsing unmounts the editor and would abort a running upload. */}
+                    <Button variant="secondary" size="sm" scene="crisp" className="portal-page__defaults-toggle"
+                      disabled={busy} aria-expanded={customizeOpen} onClick={() => setCustomizeOpen(open => !open)}>
+                      {t(customizeOpen ? 'cpgToggleCustomClose' : 'cpgToggleCustomOpen')}
+                      <ChevronDown size={14} aria-hidden="true" />
+                    </Button>
+                  </div>
+                </div>
+                {customizeOpen && (
+                  <LinkRuleEditor key={editorRound} context={context} rules={rules} setRules={setRules} uploads={linkUploads} busy={busy}
+                    scopeKind={source === 'existing' ? 'existing_customer' : 'new_customer'}
+                    onUploadingChange={setUploading} onPresetBusyChange={setPresetBusy} />
+                )}
+              </>
             )}
 
             {error && (

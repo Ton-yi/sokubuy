@@ -22,6 +22,7 @@
 
 @import "../styles.css" layer(legacy);
 @import "./tokens.css" layer(ui-tokens);
+@import "../ui/checkbox.css" layer(ui-components);
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
 

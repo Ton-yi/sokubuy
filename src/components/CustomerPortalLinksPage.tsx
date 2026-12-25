@@ -19,6 +19,7 @@ import { GenerateDialog } from './customer-portal-links/GenerateDialog.tsx';
 import { RenameCustomerDialog, ConfirmDialog, SettingsDialog, EditIntakeDialog } from './customer-portal-links/dialogs.tsx';
 import { EventSettingsPanel } from './customer-portal-links/EventSettingsPanel.tsx';
 import { PortalIntakeHubCard } from './customer-portal-links/PortalIntakeHubCard.tsx';
+import { PortalQuickCreateBar } from './customer-portal-links/PortalQuickCreateBar.tsx';
 export { parseIntakeChildExpiryDays, initialIntakeFormRules, applyProfileToIntakeFormRules, isIntakeFormPureInherit, buildIntakeSubmitPayload } from './customer-portal-links/intake-rules.ts';
 export type { IntakeFormRules } from './customer-portal-links/intake-rules.ts';
 export { policyForSubmit, FieldPolicyEditor } from './customer-portal-links/FieldPolicyEditor.tsx';
@@ -116,6 +117,9 @@ export default function CustomerPortalLinksPage({
   const [generateOpen, setGenerateOpen] = useState(false);
   const [generateInitialSource, setGenerateInitialSource] = useState<'existing' | 'new' | 'intake' | undefined>();
   const [preselectCustomerId, setPreselectCustomerId] = useState<string>();
+  const [generateInitialName, setGenerateInitialName] = useState<string>();
+  const [generateCustomizeOpen, setGenerateCustomizeOpen] = useState(false);
+  const [generateCheckDuplicate, setGenerateCheckDuplicate] = useState(false);
   const [renaming, setRenaming] = useState<CustomerPortalCustomerRow | null>(null);
   const [confirm, setConfirm] = useState<ConfirmTarget | null>(null);
   const [editing, setEditing] = useState<CustomerPortalLinkSummary | null>(null);
@@ -387,12 +391,28 @@ export default function CustomerPortalLinksPage({
     });
   }
 
-  function openGenerateDialog(customerId?: string, initialSource?: 'existing' | 'new' | 'intake') {
+  function openGenerateDialog(
+    customerId?: string,
+    initialSource?: 'existing' | 'new' | 'intake',
+    opts?: { initialNewName?: string; initialCustomizeOpen?: boolean; checkDuplicate?: boolean },
+  ) {
     setConflictNotice('');
     setPreselectCustomerId(customerId);
     setGenerateInitialSource(initialSource);
+    setGenerateInitialName(opts?.initialNewName);
+    setGenerateCustomizeOpen(Boolean(opts?.initialCustomizeOpen));
+    setGenerateCheckDuplicate(Boolean(opts?.checkDuplicate));
     setDrawer(null);
     setGenerateOpen(true);
+  }
+
+  function closeGenerateDialog() {
+    setGenerateOpen(false);
+    setGenerateInitialSource(undefined);
+    setPreselectCustomerId(undefined);
+    setGenerateInitialName(undefined);
+    setGenerateCustomizeOpen(false);
+    setGenerateCheckDuplicate(false);
   }
 
   function recordIssuedLink(
@@ -452,6 +472,23 @@ export default function CustomerPortalLinksPage({
       customerName: customerLabel,
     });
     void refresh();
+  }
+
+  function handleQuickCreated(token: string | null, link: CustomerPortalLinkSummary, copied: boolean, partial?: string) {
+    recordIssuedLink(token, link, false);
+    if (partial) {
+      setBanner({ tone: 'info', linkId: link.linkId, message: partial });
+      return;
+    }
+    // Without a token there is no copy button to point at, so the generic notice from recordIssuedLink stays.
+    if (!token) return;
+    const customerName = displayCustomerName(link.customerName, locale);
+    setBanner({
+      tone: 'ok',
+      linkId: link.linkId,
+      customerName,
+      message: t(copied ? 'cplQuickCreateCopiedToast' : 'cplQuickCreateCreatedToast', { name: customerName }),
+    });
   }
 
   const eventStartsAt: string | null = data?.eventStartsAt ?? null;
@@ -982,6 +1019,14 @@ export default function CustomerPortalLinksPage({
             />
           )}
 
+          <PortalQuickCreateBar
+            context={editorContext}
+            entries={normalEntries}
+            onOpenCustomDialog={name => openGenerateDialog(undefined, 'new', { initialNewName: name, initialCustomizeOpen: true })}
+            onDuplicateName={name => openGenerateDialog(undefined, 'new', { initialNewName: name, checkDuplicate: true })}
+            onCreated={handleQuickCreated}
+          />
+
           {allRows.length === 0 ? (
             <div className="portal-page__surface portal-page__empty">
               <p>{t('emptyPortalValue')}</p>
@@ -1200,23 +1245,22 @@ export default function CustomerPortalLinksPage({
       {generateOpen && data && <GenerateDialog context={editorContext} entries={normalEntries} issuedTokens={issuedTokensByLinkId}
         preselectCustomerId={preselectCustomerId}
         initialSource={generateInitialSource}
-        onClose={() => { setGenerateOpen(false); setGenerateInitialSource(undefined); }}
+        initialNewName={generateInitialName}
+        initialCustomizeOpen={generateCustomizeOpen}
+        autoSubmitDuplicateCheck={generateCheckDuplicate}
+        onClose={closeGenerateDialog}
         onCopied={link => {
-          setGenerateOpen(false);
-          setGenerateInitialSource(undefined);
+          closeGenerateDialog();
           setBanner({ tone: 'ok', linkId: link.linkId, message: t('cplCopiedExistingNotice', { name: link.customerName }) });
           void refresh();
         }}
         onCreated={(token, link, oldId, partial) => {
-          setGenerateOpen(false);
-          setGenerateInitialSource(undefined);
+          closeGenerateDialog();
           recordIssuedLink(token, link, Boolean(oldId), oldId);
           if (partial) setBanner({ tone: 'info', linkId: link.linkId, message: partial });
         }}
         onDuplicateWithoutToken={() => {
-          setGenerateOpen(false);
-          setGenerateInitialSource(undefined);
-          setPreselectCustomerId(undefined);
+          closeGenerateDialog();
           setBanner({
             tone: 'info',
             message: t('cplCreatedAlreadyNotice'),
@@ -1224,9 +1268,7 @@ export default function CustomerPortalLinksPage({
           void refresh();
         }}
         onIntakeCreated={(intakeLink, token) => {
-          setGenerateOpen(false);
-          setGenerateInitialSource(undefined);
-          setPreselectCustomerId(undefined);
+          closeGenerateDialog();
           let copyUrl: string | undefined;
           try {
             copyUrl = buildCustomerPortalIntakeUrl(window.location.origin, window.location.pathname, token);

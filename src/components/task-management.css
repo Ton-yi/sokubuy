@@ -1247,12 +1247,9 @@
 }
 
 .task-management input[type='checkbox'] {
-  inline-size: 16px;
-  block-size: 16px;
-  margin: 0;
-  flex: none;
-  accent-color: var(--ui-accent);
-  cursor: pointer;
+  --ui-checkbox-size: 18px;
+  inline-size: var(--ui-checkbox-size);
+  block-size: var(--ui-checkbox-size);
 }
 
 .task-management-confirm {
@@ -1273,8 +1270,8 @@
 }
 
 .task-management-confirm input[type='checkbox'] {
-  inline-size: 18px;
-  block-size: 18px;
+  --ui-checkbox-size: 20px;
+  --ui-checkbox-accent: var(--ui-ok-fg);
 }
 
 .task-management-confirm input:checked + span {
