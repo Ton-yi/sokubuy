@@ -13,6 +13,7 @@ import {
   type CommandTowerViewMode,
 } from '../../lib/command-tower-model.ts';
 import type { EventMapRow } from '../../lib/event-maps.ts';
+import { loadEventMapConfigurationSummaries, type EventMapHallConfiguration } from '../../lib/map-management.ts';
 import { useCommandTowerI18n } from './command-tower-i18n.ts';
 import { DailyOverviewPanel } from './DailyOverviewPanel.tsx';
 import { useCommandTowerData, type UseCommandTowerDataResult } from './useCommandTowerData.ts';
@@ -109,7 +110,27 @@ function CommandOverview({
   const canSwitchView = SHOW_WAR_ROOM_ENTRY && canManageEvent;
   const mode: CommandTowerViewMode = canSwitchView ? savedMode : 'overview';
   const busy = data.loading || data.refreshing;
-  const mapsCount = selectedDay === null ? maps.length : maps.filter(map => (map.event_day ?? null) === selectedDay).length;
+  const dayMaps = selectedDay === null ? maps : maps.filter(map => (map.event_day ?? null) === selectedDay);
+  const mapsCount = dayMaps.length;
+  const mapHallCount = new Set(dayMaps.map(map => map.hall?.id).filter(Boolean)).size;
+  const [configuredHalls, setConfiguredHalls] = useState<readonly EventMapHallConfiguration[]>([]);
+  useEffect(() => {
+    if (mapHallCount > 0) return;
+    const controller = new AbortController();
+    void loadEventMapConfigurationSummaries(
+      client,
+      { userId, teamId, eventId, localScope: `${userId}:${teamId}:${eventId}` },
+      controller.signal,
+    )
+      .then(rows => { if (!controller.signal.aborted) setConfiguredHalls(rows); })
+      .catch(() => { /* Advisory readiness check; mapsCount still governs map readiness. */ });
+    return () => controller.abort();
+  }, [client, eventId, mapHallCount, teamId, userId]);
+  const configuredDayHallsCount = new Set(
+    (selectedDay === null ? configuredHalls : configuredHalls.filter(row => (row.eventDay ?? null) === selectedDay))
+      .map(row => row.hall.id),
+  ).size;
+  const hallsCount = Math.max(mapHallCount, configuredDayHallsCount);
 
   const refresh = () => { if (!busy) data.refresh(); };
   const switchMode = (next: CommandTowerViewMode) => {
@@ -166,7 +187,7 @@ function CommandOverview({
           closeTime={closeTime}
           dayChangeDisabled={dayChangeDisabled}
           mapsCount={mapsCount}
-          hallsCount={new Set(maps.map(map => map.hall?.id).filter(Boolean)).size}
+          hallsCount={hallsCount}
           hasCompletedHistory={hasCompletedHistory}
           snapshot={view.snapshot ?? data.snapshot}
           dataState={view.snapshot ? 'ready' : view.error ? 'unavailable' : 'loading'}

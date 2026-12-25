@@ -131,6 +131,7 @@ export default function TemplateVenuePicker({ scope, value, onChange, disabled, 
   const savedLegacyLocation = cloudCatalogue && value && (!cloudVenueOptions.has(value.venueId) || !cloudHallOptions.has(value.hallId));
 
   function selectHall(id: string) {
+    autoPickedRef.current = true;
     const hall = visibleHalls.find(row => row.id === id);
     if (!venue) return;
     setVenueId(venue.id);
