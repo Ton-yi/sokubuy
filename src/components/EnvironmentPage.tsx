@@ -127,6 +127,7 @@ import './environment-page.css';
 const TaskManagementPage = lazy(() => import('./TaskManagementPage.tsx'));
 const CustomerPortalLinksPage = lazy(() => import('./CustomerPortalLinksPage.tsx'));
 const PlatformSuperAdminPanel = lazy(() => import('./PlatformSuperAdminPanel.tsx'));
+const PlatformSuspendedGate = lazy(() => import('./platform-admin/PlatformSuspendedGate.tsx').then(m => ({ default: m.PlatformSuspendedGate })));
 // Heavy panels that only some scopes / roles open: keep them out of the workspace entry chunk.
 const TeamVenueWorkspace = lazy(() => import('./TeamVenueWorkspace.tsx'));
 const CloudDemandImport = lazy(() => import('./CloudDemandImport.tsx'));
@@ -187,6 +188,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [readError, setReadError] = useState('');
+  const [platformSuspension, setPlatformSuspension] = useState<{ reason: string } | null>(null);
   const [reload, setReload] = useState(0);
   const [teamCreateOpen, setTeamCreateOpen] = useState(false);
   const [teamEditor, setTeamEditor] = useState<TeamEditorRequest | null>(null);
@@ -286,6 +288,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       if (!current()) return;
       setTeams(workspace.teams);
       setEvents(workspace.events);
+      setPlatformSuspension(workspace.platformSuspended ? { reason: workspace.suspendReason ?? '' } : null);
       setReadError('');
       if (cloudConfig.status !== 'configured') return;
       let candidate: WorkspaceSelection | null = null;
@@ -349,6 +352,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           setUser(null);
           setIsPlatformSuperAdmin(false);
           setSuperAdminOpen(false);
+          setPlatformSuspension(null);
           return;
         }
         setError('');
@@ -409,7 +413,10 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         }
         verifiedUserId.current = confirmed?.id ?? null;
         setUser(confirmed);
-        if (!confirmed) return;
+        if (!confirmed) {
+          setPlatformSuspension(null);
+          return;
+        }
         lastDirectoryCheck = performance.now();
         await readDirectory(confirmed.id, current, request.signal);
       } catch (cause) {
@@ -961,7 +968,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   }, [onEventField, onOpenWorkspace, setDaySelectionForEvent]);
 
   useEffect(() => {
-    if (!cleanRoute || cleanRoute.kind !== 'workspace' || !user || !client || loading || readError) return;
+    if (!cleanRoute || cleanRoute.kind !== 'workspace' || !user || !client || loading || readError || platformSuspension) return;
     const key = `${user.id}:${cleanRoute.teamKey}:${cleanRoute.eventKey ?? ''}:${cleanRoute.openField ? 'field' : 'ws'}`;
     if (resolvedCleanWorkspaceRef.current === key) return;
     const controller = new AbortController();
@@ -1443,6 +1450,21 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           </>
           : content}
       </WorkspaceShell>
+    );
+  }
+
+  if (platformSuspension) {
+    return (
+      <main data-ui-root="" data-ui-scene="crisp" className="environment-page" style={{ padding: '48px 16px' }}>
+        <Suspense fallback={<p className="environment-loading" role="status">{t('envCheckingAccountAndEvent')}</p>}>
+          <PlatformSuspendedGate
+            reason={platformSuspension.reason}
+            busy={submitting || loading}
+            onRefresh={refreshWorkspace}
+            onSignOut={() => { void signOut(); }}
+          />
+        </Suspense>
+      </main>
     );
   }
 

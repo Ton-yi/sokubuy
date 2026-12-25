@@ -89,7 +89,15 @@ export function authorizeWorkspaceSelection(value: WorkspaceSelection | null, te
   return { teamId: value.teamId, eventId: events.some(event => event.id === value.eventId && event.team_id === value.teamId) ? value.eventId : null };
 }
 // Event-only participants need a navigation label, not access to the team's assets.
-export function workspaceFromAccessSpaces(spaces: MyAccessSpaces): { teams: TeamRow[]; events: EventRow[] } {
+export function workspaceFromAccessSpaces(spaces: MyAccessSpaces): {
+  teams: TeamRow[];
+  events: EventRow[];
+  platformSuspended?: boolean;
+  suspendReason?: string;
+} {
+  if (spaces.platformSuspended) {
+    return { teams: [], events: [], platformSuspended: true, suspendReason: spaces.suspendReason ?? '' };
+  }
   const teams: TeamRow[] = spaces.teams.map(({ isMine, canManage, ...team }) => ({
     ...team, ...(team.bannerCrop ? { bannerCrop: cloneDualAspectBannerCrop(team.bannerCrop) } : {}),
   }));
@@ -125,6 +133,11 @@ export function workspaceFromAccessSpaces(spaces: MyAccessSpaces): { teams: Team
     role: activity.role, isGuest: activity.isGuest,
     privacy: activity.privacy, canViewMemberProfiles: activity.canViewMemberProfiles })) };
 }
-export async function loadAuthorizedWorkspace(client: SupabaseClient, userId: string, signal?: AbortSignal): Promise<{ teams: TeamRow[]; events: EventRow[] }> {
+export async function loadAuthorizedWorkspace(client: SupabaseClient, userId: string, signal?: AbortSignal): Promise<{
+  teams: TeamRow[];
+  events: EventRow[];
+  platformSuspended?: boolean;
+  suspendReason?: string;
+}> {
   return workspaceFromAccessSpaces(await loadMyAccessSpaces(client, userId, signal));
 }

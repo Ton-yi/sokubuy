@@ -38,6 +38,9 @@ import { workspaceAccessEn } from './workspace-access-en.ts';
 import { workspaceMembersZh } from './workspace-members-zh.ts';
 import { workspaceMembersJa } from './workspace-members-ja.ts';
 import { workspaceMembersEn } from './workspace-members-en.ts';
+import { workspaceAdminUsersZh } from './workspace-admin-users-zh.ts';
+import { workspaceAdminUsersJa } from './workspace-admin-users-ja.ts';
+import { workspaceAdminUsersEn } from './workspace-admin-users-en.ts';
 
 export const workspaceZh = {
   ...workspaceShellZh,
@@ -50,6 +53,7 @@ export const workspaceZh = {
   ...workspaceManageZh,
   ...workspaceAccessZh,
   ...workspaceMembersZh,
+  ...workspaceAdminUsersZh,
 } as const;
 
 export type WorkspaceMessages = typeof workspaceZh;
@@ -67,6 +71,7 @@ export const workspaceJa: Record<WorkspaceMessageKey, string> = {
   ...workspaceManageJa,
   ...workspaceAccessJa,
   ...workspaceMembersJa,
+  ...workspaceAdminUsersJa,
 };
 
 export const workspaceEn: Record<WorkspaceMessageKey, string> = {
@@ -80,6 +85,7 @@ export const workspaceEn: Record<WorkspaceMessageKey, string> = {
   ...workspaceManageEn,
   ...workspaceAccessEn,
   ...workspaceMembersEn,
+  ...workspaceAdminUsersEn,
 };
 
 const translateWorkspace = createScopedTranslator(workspaceZh, { ja: workspaceJa, en: workspaceEn });

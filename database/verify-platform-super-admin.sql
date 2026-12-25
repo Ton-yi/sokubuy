@@ -39,13 +39,14 @@ begin
     select bool_and(c.relrowsecurity)
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'private'
-      and c.relname in ('platform_super_admins', 'platform_ai_settings', 'team_ai_quotas')
-  ), 'RLS must be enabled on all private AI governance tables';
+      and c.relname in ('platform_super_admins', 'platform_ai_settings', 'team_ai_quotas', 'platform_user_governance')
+  ), 'RLS must be enabled on all private AI & user governance tables';
 
   for f in select * from (values
     ('private.platform_super_admins'),
     ('private.platform_ai_settings'),
-    ('private.team_ai_quotas')
+    ('private.team_ai_quotas'),
+    ('private.platform_user_governance')
   ) as tbls(tbl) loop
     assert not has_table_privilege('anon', f.tbl, 'select')
       and not has_table_privilege('anon', f.tbl, 'insert')
@@ -74,7 +75,12 @@ begin
     ('public.platform_admin_list_team_ai_quotas(text,integer,integer)', true, 's', false, true, false),
     ('public.platform_admin_update_team_ai_quota(uuid,integer,boolean,text[],boolean,integer)', true, 'v', false, true, false),
     ('public.tweet_ai_get_platform_settings()', true, 's', false, false, true),
-    ('public.tweet_ai_check_platform_super_admin(uuid)', true, 's', false, false, true)
+    ('public.tweet_ai_check_platform_super_admin(uuid)', true, 's', false, false, true),
+    ('private.is_current_user_platform_suspended()', true, 's', false, false, false),
+    ('private.is_platform_super_admin_user(uuid)', false, 's', false, false, false),
+    ('public.platform_admin_list_users(text,text,integer,integer)', true, 's', false, true, false),
+    ('public.platform_admin_get_user_detail(uuid)', true, 's', false, true, false),
+    ('public.platform_admin_update_user_governance(uuid,integer,boolean,text,text)', true, 'v', false, true, false)
   ) as funcs(signature, definer, volatility, allow_anon, allow_authenticated, allow_service_role) loop
     assert (
       select p.prosecdef = f.definer
@@ -579,6 +585,164 @@ begin
   assert (select bool_and(not has_table_privilege(r, 'private.platform_ai_governance_audit', p))
     from unnest(array['anon','authenticated','service_role']) r,
          unnest(array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE']) p);
+end $$;
+
+-- 3. Wave E2: Platform Super Admin User Directory & Account Governance Verification
+do $$
+declare
+  super_a uuid := gen_random_uuid();
+  super_b uuid := gen_random_uuid();
+  normal_u uuid := gen_random_uuid();
+  dormant_u uuid := gen_random_uuid();
+  decoy_u uuid := gen_random_uuid();
+  anon_u uuid := gen_random_uuid();
+  t_owned uuid := gen_random_uuid();
+  ev_owned uuid := gen_random_uuid();
+  tag text := 'E2UserGov_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 8);
+  res jsonb;
+  detail jsonb;
+  updated jsonb;
+  spaces jsonb;
+begin
+  insert into auth.users(id, is_anonymous, email, raw_user_meta_data, raw_app_meta_data, created_at, last_sign_in_at) values
+    (super_a, false, lower(tag) || '_sa@example.com', jsonb_build_object('display_name', tag || ' SuperA'), '{"provider":"google"}'::jsonb, now() - interval '30 days', now() - interval '1 hour'),
+    (super_b, false, lower(tag) || '_sb@example.com', jsonb_build_object('display_name', tag || ' SuperB'), '{"provider":"email"}'::jsonb, now() - interval '20 days', now() - interval '2 days'),
+    (normal_u, false, lower(tag) || '_norm@example.com', jsonb_build_object('display_name', tag || ' Alice_100%'), '{"provider":"google"}'::jsonb, now() - interval '15 days', now() - interval '3 hours'),
+    (decoy_u, false, lower(tag) || '_decoy@example.com', jsonb_build_object('display_name', tag || ' AliceX100Z'), '{"provider":"email"}'::jsonb, now() - interval '10 days', now() - interval '5 days'),
+    (dormant_u, false, lower(tag) || '_old@example.com', jsonb_build_object('display_name', tag || ' Dormant'), '{"provider":"email"}'::jsonb, now() - interval '60 days', now() - interval '20 days'),
+    (anon_u, true, null, '{}'::jsonb, '{}'::jsonb, now(), now());
+
+  insert into private.platform_super_admins(user_id, note) values
+    (super_a, 'E2 verify super A'),
+    (super_b, 'E2 verify super B');
+
+  insert into public.teams(id, name, created_by) values (t_owned, tag || ' Team', normal_u);
+  insert into public.team_members(team_id, user_id, role, membership_kind, status, display_name) values
+    (t_owned, normal_u, 'owner', 'member', 'active', 'Alice Owner');
+  insert into public.events(team_id, id, name, status, membership_mode, starts_at) values
+    (t_owned, ev_owned, tag || ' Event', 'active', 'selected', now() + interval '5 days');
+  insert into public.event_members(team_id, event_id, user_id, role, status) values
+    (t_owned, ev_owned, normal_u, 'lead', 'active');
+
+  -- Non-super-admin (anon & normal authenticated) rejected with 42501
+  set local role anon;
+  perform pg_temp.set_actor(null);
+  perform pg_temp.expect_err('select public.platform_admin_list_users(null, ''all'', 20, 0)', '42501');
+  perform pg_temp.expect_err(format('select public.platform_admin_get_user_detail(%L)', normal_u), '42501');
+  perform pg_temp.expect_err(format('select public.platform_admin_update_user_governance(%L, 0, true, ''bad'', ''note'')', normal_u), '42501');
+  perform pg_temp.expect_err('select * from private.platform_user_governance', '42501');
+
+  reset role;
+  set local role authenticated;
+  perform pg_temp.set_actor(normal_u);
+  perform pg_temp.expect_err('select public.platform_admin_list_users(null, ''all'', 20, 0)', '42501');
+  perform pg_temp.expect_err(format('select public.platform_admin_get_user_detail(%L)', normal_u), '42501');
+  perform pg_temp.expect_err(format('select public.platform_admin_update_user_governance(%L, 0, true, ''bad'', ''note'')', normal_u), '42501');
+  perform pg_temp.expect_err('select * from private.platform_user_governance', '42501');
+
+  -- Normal user can load workspace before suspension
+  spaces := public.list_my_access_spaces();
+  assert coalesce((spaces->>'platformSuspended')::boolean, false) = false;
+  assert jsonb_array_length(spaces->'teams') = 1, 'Normal user should see their team before suspension';
+
+  -- Super admin lists users, searches with wildcard escaping, checks stats & pagination
+  perform pg_temp.set_actor(super_a);
+  res := public.platform_admin_list_users(tag, 'all', 2, 0);
+  assert (res->>'total')::integer = 5, 'Must exclude anonymous user and match 5 tagged users, got: ' || res::text;
+  assert jsonb_array_length(res->'items') = 2, 'Pagination limit=2 must return 2 rows';
+  assert (res#>>'{stats,totalUsers}')::integer >= 4;
+  assert (res#>>'{stats,activeLast7Days}')::integer >= 3;
+  assert (res#>>'{stats,superAdminUsers}')::integer >= 2;
+
+  -- Literal % search escaping
+  res := public.platform_admin_list_users('Alice_100%', 'all', 20, 0);
+  assert (res->>'total')::integer = 1 and (res#>>'{items,0,userId}')::uuid = normal_u,
+    'Wildcard-escaped search must match Alice_100% only: ' || res::text;
+  assert (res#>>'{items,0,ownedTeamCount}')::integer = 1
+    and (res#>>'{items,0,joinedTeamCount}')::integer = 1
+    and (res#>>'{items,0,eventCount}')::integer = 1
+    and (res#>>'{items,0,authProvider}') = 'google';
+
+  -- Invalid filter rejected with 22023
+  perform pg_temp.expect_err('select public.platform_admin_list_users(null, ''bogus'', 20, 0)', '22023');
+
+  -- Detail RPC returns teams & recent events
+  detail := public.platform_admin_get_user_detail(normal_u);
+  assert (detail->>'userId')::uuid = normal_u
+    and (detail->>'email') = lower(tag) || '_norm@example.com'
+    and jsonb_array_length(detail->'teams') = 1
+    and (detail#>>'{teams,0,teamId}')::uuid = t_owned
+    and (detail#>>'{teams,0,role}') = 'owner'
+    and jsonb_array_length(detail->'recentEvents') = 1
+    and (detail#>>'{recentEvents,0,eventId}')::uuid = ev_owned,
+    'Detail payload mismatch: ' || detail::text;
+
+  -- Anti-self-lock & peer super-admin protection (42501)
+  perform pg_temp.expect_err(
+    format('select public.platform_admin_update_user_governance(%L, 0, true, ''self lock'', '''')', super_a),
+    '42501'
+  );
+  perform pg_temp.expect_err(
+    format('select public.platform_admin_update_user_governance(%L, 0, true, ''peer lock'', '''')', super_b),
+    '42501'
+  );
+
+  -- Admin note update on peer super admin with is_suspended=false IS allowed
+  updated := public.platform_admin_update_user_governance(super_b, 0, false, '', 'Trusted ops peer');
+  assert (updated->>'version')::integer = 1 and (updated->>'isSuspended')::boolean = false and (updated->>'adminNote') = 'Trusted ops peer';
+
+  -- Suspend normal user (version 0 -> 1)
+  updated := public.platform_admin_update_user_governance(normal_u, 0, true, 'Abusive requests', 'Flagged by ops');
+  assert (updated->>'version')::integer = 1
+    and (updated->>'isSuspended')::boolean = true
+    and (updated->>'suspendReason') = 'Abusive requests'
+    and (updated->>'adminNote') = 'Flagged by ops';
+
+  -- PT409 optimistic lock conflict on stale expected_version=0
+  perform pg_temp.expect_err(
+    format('select public.platform_admin_update_user_governance(%L, 0, false, '''', ''stale'')', normal_u),
+    'PT409'
+  );
+
+  -- Suspended filter returns normal_u and stats reflect suspended count
+  res := public.platform_admin_list_users(tag, 'suspended', 20, 0);
+  assert (res->>'total')::integer = 1 and (res#>>'{items,0,userId}')::uuid = normal_u;
+  assert (res#>>'{stats,suspendedUsers}')::integer >= 1;
+
+  -- Switch to suspended user: list_my_access_spaces reports platformSuspended=true with empty workspaces, and mutations fail 42501
+  perform pg_temp.set_actor(normal_u);
+  spaces := public.list_my_access_spaces();
+  assert (spaces->>'platformSuspended')::boolean = true
+    and (spaces->>'suspendReason') = 'Abusive requests'
+    and jsonb_array_length(spaces->'teams') = 0
+    and jsonb_array_length(spaces->'events') = 0,
+    'Suspended user workspace must be blocked cleanly: ' || spaces::text;
+
+  perform pg_temp.expect_err(
+    format('select public.create_team_event(%L, %L, ''Blocked Event'')', gen_random_uuid(), t_owned),
+    '42501'
+  );
+  perform pg_temp.expect_err(
+    format('select public.create_team_and_event(%L, ''Blocked Team'', ''Blocked Event'', ''Alice'')', gen_random_uuid()),
+    '42501'
+  );
+
+  -- Super admin restores normal user (version 1 -> 2)
+  perform pg_temp.set_actor(super_a);
+  updated := public.platform_admin_update_user_governance(normal_u, 1, false, '', 'Cleared after review');
+  assert (updated->>'version')::integer = 2
+    and (updated->>'isSuspended')::boolean = false
+    and (updated->>'suspendReason') = ''
+    and (updated->>'adminNote') = 'Cleared after review';
+
+  -- Restored user immediately regains workspace access and can create an event
+  perform pg_temp.set_actor(normal_u);
+  spaces := public.list_my_access_spaces();
+  assert coalesce((spaces->>'platformSuspended')::boolean, false) = false
+    and jsonb_array_length(spaces->'teams') = 1;
+  assert (public.create_team_event(gen_random_uuid(), t_owned, 'Restored Event')->>'teamId')::uuid = t_owned;
+
+  reset role;
 end $$;
 
 select 'platform super admin verification passed' as verification;

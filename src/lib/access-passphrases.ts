@@ -96,7 +96,12 @@ export type AccessEventSpace = Partial<EventPreferences> & { priorityMode?: Even
   privacy: OutsiderPrivacy; canViewMemberProfiles: boolean; bannerPath?: string | null;
   bannerCrop?: DualAspectBannerCrop | null; officialUrl?: string | null; joinedAt?: string | null;
   days?: string[]; venueNames?: string[]; hallCount?: number; taskCount?: number };
-export type MyAccessSpaces = { teams: AccessTeamSpace[]; events: AccessEventSpace[] };
+export type MyAccessSpaces = {
+  teams: AccessTeamSpace[];
+  events: AccessEventSpace[];
+  platformSuspended?: boolean;
+  suspendReason?: string;
+};
 export type AccessSettingsInput = { teamId: string; eventId: string | null; expectedRevision: number; enabled: boolean;
   passphrase: string | null; joinRole: JoinRole; operationId: string };
 export type JoinPassphraseInput = { kind: 'team' | 'event'; passphrase: string; displayName: string; operationId: string };
@@ -594,7 +599,11 @@ export function parseMyAccessSpaces(data: unknown): MyAccessSpaces {
   if (new Set(teams.map(row => row.id)).size !== teams.length || new Set(events.map(row => row.id)).size !== events.length) {
     throw new AccessPassphraseError('invalid_response', '团队与活动清单出现重复资料，请重新读取。', { operation });
   }
-  return { teams, events };
+  const platformSuspended = result.platformSuspended === true;
+  const suspendReason = typeof result.suspendReason === 'string' ? result.suspendReason : '';
+  return platformSuspended
+    ? { teams: [], events: [], platformSuspended: true, suspendReason }
+    : { teams, events };
 }
 export async function joinByPassphrase(client: SupabaseClient, userId: string, input: JoinPassphraseInput, signal?: AbortSignal): Promise<JoinAccessResult> {
   const operation = 'join_by_passphrase';
