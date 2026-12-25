@@ -17,6 +17,7 @@ import type { MovedBoothReplacementDiff, ParsedTemplatePackageSummary } from '..
 import { operationId } from '../lib/id.ts';
 import type { SaveActivityMapToLibrarySource } from '../lib/map-library-decouple.ts';
 import { partitionTeamVenues, readPinnedVenueIds, togglePinnedVenueId } from '../lib/team-venue-pins.ts';
+import type { MapTemplateOrgPatch, MapTemplateOrgRecord } from '../lib/map-template-org.ts';
 import type { Venue, VenueInput } from '../lib/venues.ts';
 import {
   mapsActivityCopyApplyLabel, mapsActivityDraftLabel, mapsActivityIndependentLabel, mapsActivityUnsyncedLabel,
@@ -42,6 +43,9 @@ import {
 } from './map-workbench/MapManagementPrimitives.tsx';
 import SortableLocationRow from './map-workbench/SortableLocationRow.tsx';
 import TeamVenueFilterBar, { TeamVenueList } from './map-workbench/TeamVenueFilterBar.tsx';
+import MapTemplateSeriesView from './map-workbench/MapTemplateSeriesView.tsx';
+import { BatchMoveHallDialog, OrgUndoToast, SetSeriesDialog } from './map-workbench/MapOrgDialogs.tsx';
+import { useMapManagementOrg } from './map-workbench/useMapManagementOrg.ts';
 import type { ApplyTemplateWithPreferencesInput, ApplyTemplateWithPreferencesResult } from './map-workbench/mapLifecycleActions.ts';
 import './map-management.css';
 import './map-template-ux-refine.css';
@@ -160,6 +164,9 @@ export type MapManagementProps = {
   pinnedDraftIds?: ReadonlySet<string>;
   onTogglePinTemplate?: (template: CloudMapDraft) => void | Promise<void>;
   onSetTemplateSeries?: (template: CloudMapDraft) => void;
+  orgByDraftId?: Readonly<Record<string, MapTemplateOrgRecord | undefined>>;
+  onUpdateTemplateOrg?: (draftIds: readonly string[], patch: MapTemplateOrgPatch) => Promise<void>;
+  activeEventTemplateIds?: ReadonlySet<string>;
   batchOrganizeActive?: boolean;
   onToggleBatchOrganize?: () => void;
   onBusyChange?: (busy: boolean) => void;
@@ -212,7 +219,8 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   onImportTemplateFile, onAssignTemplateHall, onCreatePickerVenue, onApplyTemplateMultiDay, onSyncActivityMapDays, onPrepareActivityTemplate,
   onOpenMarketplace, onOpenAiStudio, canPublishToMarketplace = canEdit, onPublishTemplateToMarketplace, publishedMarketplaceDraftIds, onExportTemplate,
   hallBackgroundsByHallId, loadingHallBackgroundsId, onEnsureHallBackgrounds, onCreateTemplateFromBackground, archivedDraftIds, onArchiveTemplate,
-  pinnedDraftIds, onTogglePinTemplate, onSetTemplateSeries, batchOrganizeActive, onToggleBatchOrganize, onBusyChange, onDialogOpenChange }: MapManagementProps) {
+  pinnedDraftIds, onTogglePinTemplate, onSetTemplateSeries, orgByDraftId, onUpdateTemplateOrg, activeEventTemplateIds,
+  batchOrganizeActive, onToggleBatchOrganize, onBusyChange, onDialogOpenChange }: MapManagementProps) {
   const { t, locale } = useMapsMessages();
   const errorMessage = (failure: unknown) => failure instanceof Error ? failure.message : t('mgmtActionError');
   const [tab, setTab] = useState(initialTab);
@@ -256,9 +264,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   const autoCheckedReplacement = useRef<string | undefined>(undefined);
   const [pending, setPending] = useState(false);
   const [inspectingFile, setInspectingFile] = useState<string>();
-  const [localArchivedIds, setLocalArchivedIds] = useState<Set<string>>(() => new Set());
   const [showArchived, setShowArchived] = useState(false);
-  const effectiveArchivedIds = archivedDraftIds ?? localArchivedIds;
   const dragDepthRef = useRef(0);
   const [mainDropOver, setMainDropOver] = useState(false);
   const [dropHallId, setDropHallId] = useState<string>();
@@ -311,10 +317,23 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     return result;
   }, [appliedActivityTemplates, activity?.day, selectedHall, selectedConfiguration, activityMapDrafts]);
   const targetHall = showUnassigned ? undefined : selectedHall;
+  const org = useMapManagementOrg({
+    templates, venues, halls, venueSearch, hallKey: showUnassigned ? '__unassigned__' : (selectedHall?.id ?? ''),
+    orgByDraftId, onUpdateTemplateOrg, onArchiveTemplate, onTogglePinTemplate, onAssignTemplateHall,
+    archivedDraftIds, pinnedDraftIds, canEdit, act, t,
+  });
+  const effectiveArchivedIds = org.effectiveArchivedIds;
+  const effectivePinnedIds = org.effectivePinnedIds;
+  const effectiveBatchMode = batchOrganizeActive ?? org.batchMode;
+  const effectiveActiveEventTemplateIds = useMemo(() => {
+    const ids = new Set<string>(activeEventTemplateIds ?? []);
+    for (const use of appliedActivityTemplates) ids.add(use.template.id);
+    return ids;
+  }, [activeEventTemplateIds, appliedActivityTemplates]);
   const viewTemplates = showUnassigned ? unassignedTemplates : templates.filter(template => selectedHall && template.hallId === selectedHall.id);
   const archivedInViewCount = viewTemplates.filter(template => effectiveArchivedIds.has(template.id)).length;
   const displayedTemplates = viewTemplates.filter(template => activityView || showArchived || !effectiveArchivedIds.has(template.id))
-    .sort((left, right) => Number(pinnedDraftIds?.has(right.id) ?? false) - Number(pinnedDraftIds?.has(left.id) ?? false));
+    .sort((left, right) => Number(effectivePinnedIds.has(right.id)) - Number(effectivePinnedIds.has(left.id)));
   // Templates can be dropped on any hall while sorting the inbox, so that view lists every hall instead of one venue's.
   const canDropTemplates = !activityView && canEdit && Boolean(onAssignTemplateHall);
   const hallRows = !showUnassigned ? venueHalls : canDropTemplates ? venues.flatMap(venue => halls.filter(hall => hall.venue_id === venue.id)) : [];
@@ -446,8 +465,10 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
       setSaveToLibrarySession(undefined);
     }
   }, [saveToLibrarySession, activeSaveToLibrarySource]);
-  useEffect(() => { onDialogOpenChange?.(Boolean(modal || activeSaveToLibrarySource)); return () => onDialogOpenChange?.(false); },
-    [Boolean(modal || activeSaveToLibrarySource), onDialogOpenChange]);
+  useEffect(() => {
+    onDialogOpenChange?.(Boolean(modal || activeSaveToLibrarySource || org.seriesDialogTemplates || org.batchMoveIds));
+    return () => onDialogOpenChange?.(false);
+  }, [Boolean(modal || activeSaveToLibrarySource || org.seriesDialogTemplates || org.batchMoveIds), onDialogOpenChange]);
 
   async function act(action: () => void | Promise<unknown>, after?: () => void) {
     if (blocked || actionInFlight.current) return;
@@ -678,12 +699,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   }
 
   function toggleArchive(template: CloudMapDraft, nextArchived: boolean): void | Promise<void> {
-    if (onArchiveTemplate) return onArchiveTemplate(template, nextArchived);
-    setLocalArchivedIds(current => {
-      const next = new Set(current);
-      if (nextArchived) next.add(template.id); else next.delete(template.id);
-      return next;
-    });
+    return org.archiveDrafts([template.id], nextArchived);
   }
 
   function importMapFile(file: File) {
@@ -1031,7 +1047,8 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
       const assignable = canAssignTemplate(template);
       const needsHall = assignable && templateUnassigned;
       const inferred = needsHall ? inferHallForTemplate(template.file.name, halls) : undefined;
-      const archived = effectiveArchivedIds.has(template.id), pinned = Boolean(pinnedDraftIds?.has(template.id));
+      const archived = effectiveArchivedIds.has(template.id), pinned = effectivePinnedIds.has(template.id);
+      const canOrganizeTemplate = canEdit && template.revision > 0 && !isLocalOnly(template);
       const edit = () => void act(() => onEditTemplate(template));
       const openAssign = () => openModal({ kind: 'assign-hall', template });
       const assignIcon = <MapPin size={14} aria-hidden="true" />;
@@ -1046,10 +1063,10 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
           event.dataTransfer.setData(TEMPLATE_DRAG_TYPE, template.id);
         }} onDragEnd={() => setDropHallId(undefined)}
         moreItems={[
-          { id: 'pin', group: 'common', label: t(pinned ? 'cardUnpinAction' : 'cardPinAction'), icon: <Pin size={15} />, hidden: !onTogglePinTemplate,
-            onSelect: () => void act(() => onTogglePinTemplate?.(template)) },
-          { id: 'series', group: 'common', label: t('cardSetSeriesAction'), icon: <Tag size={15} />, hidden: !onSetTemplateSeries,
-            onSelect: () => onSetTemplateSeries?.(template) },
+          { id: 'pin', group: 'common', label: t(pinned ? 'cardUnpinAction' : 'cardPinAction'), icon: <Pin size={15} />, hidden: !canOrganizeTemplate && !onTogglePinTemplate,
+            onSelect: () => void act(() => org.togglePinDraft(template)) },
+          { id: 'series', group: 'common', label: t('cardSetSeriesAction'), icon: <Tag size={15} />, hidden: !canOrganizeTemplate && !onSetTemplateSeries,
+            onSelect: () => { if (onSetTemplateSeries) onSetTemplateSeries(template); else { setActionError(''); org.setSeriesDialogTemplates([template]); } } },
           { id: 'edit', group: 'common', label: t('cardEditAction'), icon: <Pencil size={15} />, hidden: !needsHall, onSelect: edit },
           // Also offered next to a suggested hall, so a wrong suggestion can be overridden.
           { id: 'move-hall', group: 'organize', label: t(needsHall ? 'mgmtAssignToHall' : 'cardMoveHallAction'), icon: <MapPin size={15} />,
@@ -1422,7 +1439,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     </header>
     {error && <div className="map-management-feedback"><p className="map-management-error" role="alert">{error}</p>{onRetry && <button className="map-management-link" type="button" disabled={blocked} onClick={() => void act(onRetry)}><RefreshCw size={14} />{t('mgmtRetryLoad')}</button>}</div>}
     {loading && <p className="map-management-feedback map-management-muted" role="status">{t('mgmtLoadingCatalog')}</p>}
-    {!modal && localError && <div className="map-management-feedback">{localError}</div>}
+    {!modal && !org.seriesDialogTemplates && !org.batchMoveIds && localError && <div className="map-management-feedback">{localError}</div>}
     {matrix && <MapCrossDayMatrix matrix={matrix} days={activityDays} activeHallId={selectedHall?.id}
       activeDay={activity?.day ?? activityDays[0].date} disabled={dayDisabled}
       onSelectCell={(day, id) => { if (!dayDisabled) focusMatrixCell(day, id); }}
@@ -1493,7 +1510,14 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
           <TeamVenueList groups={teamVenueGroups} halls={shownHalls} query={venueSearch} selectedId={showUnassigned ? undefined : selectedVenue?.id}
             disabled={blocked} pinnedOpen={pinnedGroupOpen} othersOpen={othersGroupOpen} onPinnedOpenChange={setPinnedGroupOpen}
             onOthersOpenChange={setOthersGroupOpen} onSelect={chooseVenue} onTogglePin={handleTogglePinVenue}
-            renderRowActions={(venue, isPinned) => renderVenueRowMenu(venue, isPinned)} />
+            renderRowActions={(venue, isPinned) => renderVenueRowMenu(venue, isPinned)}
+            matchedTemplates={org.matchedTemplates}
+            onSelectMatchedTemplate={match => {
+              if (match.venueId && match.hallId) { setVenueId(match.venueId); chooseHall(match.hallId); }
+              else { setUnassigned(true); setRemovalFeedback(null); }
+              const full = templates.find(item => item.id === match.template.id);
+              if (full && effectiveArchivedIds.has(full.id)) setShowArchived(true);
+            }} />
         </> : <div className="map-management-navigation-list">{shownVenues.map((venue, index) => renderLocationRow('venue', venue, index,
           shownVenues.map(item => item.id), selectedVenue?.id === venue.id, <>
             <Building2 size={17} />
@@ -1584,8 +1608,9 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
             <MoreMenu ariaLabel={t('hallMoreMenuAria')} variant="secondary" size="sm" scene="crisp" align="end" disabled={blocked} items={[
               { id: 'hall-bg-library', group: 'organize', label: t('hallBgLibraryMenu'), icon: <ImageIcon size={15} />, hidden: !targetHall || !renderBackgroundLibrary,
                 onSelect: () => targetHall && openModal({ kind: 'bg-library', hall: targetHall }) },
-              { id: 'batch-organize', group: 'organize', label: t('hallBatchOrganizeMenu'), icon: <ListChecks size={15} />, checked: Boolean(batchOrganizeActive),
-                hidden: activityView || !onToggleBatchOrganize, onSelect: () => onToggleBatchOrganize?.() },
+              { id: 'batch-organize', group: 'organize', label: t('hallBatchOrganizeMenu'), icon: <ListChecks size={15} />, checked: effectiveBatchMode,
+                hidden: activityView || !canEdit || showUnassigned || viewTemplates.length === 0,
+                onSelect: () => { if (onToggleBatchOrganize) onToggleBatchOrganize(); else org.toggleBatchMode(); } },
               { id: 'show-archived', group: 'organize', icon: <Archive size={15} />, checked: showArchived, hidden: activityView,
                 label: archivedInViewCount > 0 ? t('hallShowArchivedCount', { count: archivedInViewCount }) : t('hallShowArchivedMenu'),
                 onSelect: () => setShowArchived(value => !value) },
@@ -1615,6 +1640,21 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
             extraTemplatesSection={extraCount ? renderExtraTemplateChoices(selectedHall, extraChoices) : undefined}
             extraTemplatesCount={extraCount} onTabChange={() => setRemovalFeedback(null)} renderTemplate={renderTemplate} />;
         })()
+          : !activityView && !showUnassigned && viewTemplates.length > 0 ? (
+            <MapTemplateSeriesView
+              hallKey={selectedHall?.id ?? ''} templates={viewTemplates} orgByDraftId={org.effectiveOrgByDraftId}
+              showArchived={showArchived} onShowArchivedChange={setShowArchived}
+              batchMode={effectiveBatchMode} selectedIds={org.selectedIds}
+              onToggleSelect={org.toggleSelect} onSelectAllActive={org.selectAllActive}
+              onClearSelection={org.clearSelection} onExitBatch={onToggleBatchOrganize ?? org.exitBatch}
+              onBatchSetSeries={ids => { setActionError(''); org.setSeriesDialogTemplates(viewTemplates.filter(item => ids.includes(item.id))); }}
+              onBatchMoveHall={ids => { setActionError(''); org.setBatchMoveIds(ids); }}
+              onBatchArchive={ids => void act(() => org.archiveDrafts(ids, true))}
+              activeEventTemplateIds={effectiveActiveEventTemplateIds}
+              onArchiveGroup={ids => void act(() => org.archiveDrafts(ids, true))}
+              canEdit={canEdit} blocked={blocked} renderCard={template => renderTemplate(template)}
+            />
+          )
           : displayedTemplates.length ? <div className="map-management-template-grid">{displayedTemplates.map(template => renderTemplate(template))}</div>
           : !loading && <div className="map-management-empty">
             <MapIcon size={28} /><strong>{showUnassigned ? t('mgmtEmptyNoUnassigned') : selectedHall ? t('mgmtEmptyNoHallTemplates')
@@ -1635,6 +1675,14 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
         </div>
       </main>
     </div>
+    <SetSeriesDialog open={Boolean(org.seriesDialogTemplates?.length)} templates={org.seriesDialogTemplates ?? []}
+      initialSeries={org.initialSeriesForDialog} blocked={blocked} error={actionError} onSave={org.saveSeriesForDialog}
+      onClose={() => { setActionError(''); org.setSeriesDialogTemplates(null); }} />
+    <BatchMoveHallDialog open={Boolean(org.batchMoveIds?.length)} scope={teamId ? `team:${teamId}` : 'map-org-batch-move'}
+      count={org.batchMoveIds?.length ?? 0} venues={venues} halls={halls} blocked={blocked} error={actionError}
+      onCreateVenue={onCreatePickerVenue} onCreateHall={onCreateHall} onSubmit={org.submitBatchMoveHall}
+      onClose={() => { setActionError(''); org.setBatchMoveIds(null); }} />
+    {org.undoToast && <OrgUndoToast message={org.undoToast.message} onUndo={org.undoToast.undo} onDismiss={org.dismissUndoToast} />}
     {modal && <Dialog title={confirmation?.title ?? (modal.kind === 'venue-chat' ? t('mgmtVenueChat')
       : modal.kind === 'pick-venue' ? t('dlgPickVenueTitle') : modal.kind === 'pick-hall' ? t('dlgPickHallTitle') : modal.kind === 'pick-template' ? t('dlgPickTemplateTitle')
       : modal.kind === 'venue' ? modal.venue ? t('dlgEditVenueTitle') : t('mgmtAddVenueAria')

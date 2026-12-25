@@ -1,0 +1,226 @@
+/* Marketplace v0.8.1: tabs, card thumbnails, share picker, import result and the two-column publish dialog.
+   Loaded after map-marketplace.css. OKLCH and --ui-* tokens only. */
+
+/* The shared booth geometry reads --mm-* tokens, which are only defined inside map management. */
+.map-marketplace-dialog,
+.map-marketplace-publish {
+  --mm-panel: var(--ui-surface-lowest);
+  --mm-surface: var(--ui-surface-low);
+  --mm-soft: var(--ui-accent-soft);
+  --mm-accent: var(--ui-accent);
+  --mm-accent-soft: var(--ui-accent-soft);
+  --mm-line: var(--ui-border-subtle);
+  --mm-ink: var(--ui-ink);
+  --mm-muted: var(--ui-ink-muted);
+}
+
+/* Header action and tabs */
+.map-marketplace-quiet.mkt-v081-share {
+  border-color: var(--ui-accent-soft-border);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+.mkt-v081-tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+.mkt-v081-tabs button {
+  min-height: 44px;
+  margin-bottom: -1px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--ui-dur-fast) ease, border-color var(--ui-dur-fast) ease;
+}
+.mkt-v081-tabs button:hover { color: var(--ui-ink); }
+.mkt-v081-tabs button[aria-pressed='true'] { border-bottom-color: var(--ui-accent); color: var(--ui-ink); }
+.map-marketplace-dialog .mkt-v081-tabs button:focus-visible { outline-offset: -3px; }
+.mkt-v081-tabs + .map-marketplace-results { padding-top: 16px; }
+
+/* Preview frames: the stage is contain-fitted through container units, so image and booths share one box. */
+.mkt-v081-thumb,
+.mkt-pub-preview {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--ui-surface-low);
+  aspect-ratio: 16 / 10;
+  container-type: size;
+}
+.map-marketplace-card > .mkt-v081-thumb {
+  align-self: stretch;
+  margin: -16px -16px 6px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  border-radius: calc(var(--ui-r-lg) - 1px) calc(var(--ui-r-lg) - 1px) 0 0;
+}
+.mkt-v081-stage {
+  position: relative;
+  width: min(96cqw, calc(96cqh * var(--mkt-stage-ratio, 1)));
+  background: var(--ui-surface-lowest);
+}
+.mkt-v081-stage > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+}
+.mkt-v081-stage .map-management-geometry {
+  position: absolute;
+  inset: 0;
+  display: block;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.mkt-v081-stage .map-management-booth { stroke-width: 0.6; }
+.mkt-v081-stage.has-bg .map-management-canvas { fill: transparent; }
+.mkt-v081-stage.has-bg .map-management-booth {
+  fill: oklch(0.62 0.16 250 / 0.28);
+  stroke: oklch(0.42 0.16 250 / 0.9);
+}
+.mkt-v081-thumb-state { padding: 0 16px; color: var(--ui-ink-muted); font-size: 12px; line-height: 1.5; text-align: center; }
+[aria-busy='true'] > .mkt-v081-thumb-state { animation: mkt-v081-breathe 1.6s ease-in-out infinite; }
+.map-marketplace-pill.mkt-v081-thumb-pill {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-glass-strong);
+}
+@keyframes mkt-v081-breathe { 50% { opacity: 0.45; } }
+
+/* Shared by us */
+.mkt-v081-update-badge {
+  align-self: flex-start;
+  padding: 3px 10px;
+  border: 1px solid var(--ui-warn-border);
+  border-radius: 999px;
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+.map-marketplace-state > strong { color: var(--ui-ink); font-size: 15px; font-weight: 650; }
+
+/* Share picker */
+.map-marketplace-dialog .mkt-v081-picker { display: grid; margin: 0; padding: 0; list-style: none; }
+.mkt-v081-picker > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+}
+.mkt-v081-picker > li:last-child { border-bottom: 0; }
+.mkt-v081-picker > li > div { display: grid; flex: 1 1 200px; gap: 2px; min-width: 0; }
+.mkt-v081-picker strong { font-size: 14px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+
+/* Import result, shown in place of the import form */
+.mkt-v081-done {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px 16px;
+  border: 1px solid var(--ui-ok-border);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-ok-bg);
+  text-align: center;
+}
+.mkt-v081-done > svg { color: var(--ui-ok-fg); }
+.mkt-v081-done > h4 { margin-bottom: 4px; color: var(--ui-ok-fg); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+
+/* Publish dialog */
+dialog.map-marketplace-publish { width: min(940px, 94vw); max-height: min(90dvh, 820px); }
+.mkt-pub-layout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; gap: 24px; }
+.mkt-pub-preview-col { position: sticky; top: 0; display: grid; gap: 12px; min-width: 0; }
+.mkt-pub-form-col { display: grid; gap: 16px; min-width: 0; }
+.mkt-pub-preview-col > h3 { font-size: 13px; font-weight: 650; letter-spacing: 0; line-height: 1.5; }
+.mkt-pub-preview { box-sizing: border-box; width: 100%; border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-md); }
+.mkt-pub-facts { display: flex; flex-wrap: wrap; gap: 6px; }
+.mkt-pub-facts .map-marketplace-pill { flex: 0 1 auto; white-space: normal; }
+.mkt-pub-diff[data-changed='true'] { background: var(--ui-warn-bg); color: var(--ui-warn-fg); }
+.mkt-pub-samples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--ui-ink-muted); font-size: 12px; line-height: 1.5; }
+.mkt-pub-samples code {
+  padding: 2px 8px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-surface-low);
+  color: var(--ui-ink);
+  font-family: var(--ui-font-mono);
+  font-size: 12px;
+}
+.mkt-pub-location {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  font-size: 13.5px;
+}
+.mkt-pub-location > span { flex: none; color: var(--ui-ink-muted); font-size: 12px; }
+.mkt-pub-location > strong { flex: 1; min-width: 0; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+.mkt-pub-location > button { min-height: 32px; padding: 0 12px; }
+.mkt-pub-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  cursor: pointer;
+}
+.mkt-pub-toggle:has(input:disabled) { cursor: not-allowed; }
+.mkt-pub-toggle > input[type='checkbox'] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 1px 0 0;
+  padding: 0;
+  accent-color: var(--ui-accent);
+}
+.mkt-pub-toggle > span { display: grid; gap: 3px; min-width: 0; }
+.mkt-pub-toggle strong { color: var(--ui-ink); font-size: 13.5px; font-weight: 600; line-height: 1.5; }
+.mkt-pub-toggle small { color: var(--ui-ink-muted); font-size: 12px; font-weight: 400; line-height: 1.55; }
+.mkt-pub-privacy { display: grid; gap: 6px; padding: 12px 14px; border-radius: var(--ui-r-md); background: var(--ui-surface-low); }
+.mkt-pub-privacy > h3 { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 650; letter-spacing: 0; line-height: 1.5; }
+.mkt-pub-privacy > h3 > svg { color: var(--ui-accent); }
+.mkt-pub-privacy > p { color: var(--ui-ink-secondary); font-size: 12.5px; line-height: 1.6; }
+
+@media (max-width: 768px) {
+  .mkt-v081-tabs { padding: 0 14px; }
+  .mkt-v081-tabs button { flex: 1; }
+  .map-marketplace-dialog .map-marketplace-header { gap: 8px; }
+  .map-marketplace-dialog .map-marketplace-header :is(.map-marketplace-mark, p) { display: none; }
+  .mkt-pub-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .mkt-pub-preview-col { position: static; }
+  .mkt-pub-preview { max-height: 34dvh; }
+  .mkt-pub-location > button { min-height: 44px; }
+  .mkt-pub-toggle { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mkt-v081-tabs button { transition: none; }
+  [aria-busy='true'] > .mkt-v081-thumb-state { animation: none; }
+}

@@ -1,0 +1,234 @@
+/* Template organizing: series sections, batch bar, cross-venue matches, organize dialogs and undo toast.
+   Colours come from --ui-* tokens only. Selectors carry two classes to outrank
+   `.map-management button` / `.map-management-dialog button`, whatever the load order. */
+
+/* `overflow: hidden` would make the panel its own scrollport and stop the bar from sticking to the page. */
+.map-management:has(.map-org-batch-bar) { overflow: clip; }
+
+.map-org-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
+
+/* ---- Batch bar ----------------------------------------------------------- */
+.map-org-view .map-org-batch-bar {
+  position: sticky;
+  top: 8px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  box-shadow: var(--ui-card-shadow-hover);
+}
+
+.map-org-batch-selection,
+.map-org-batch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+
+.map-org-batch-selection { flex: 1 1 auto; }
+
+.map-org-batch-selection > strong {
+  margin-right: 4px;
+  color: var(--ui-accent-soft-fg);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---- Sections ------------------------------------------------------------ */
+.map-org-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+.map-org-section-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.map-org-section-head > h4 { flex: 1 1 auto; min-width: 0; }
+
+.map-org-view .map-org-section-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 8px;
+  border-radius: var(--ui-r-sm);
+  background-color: transparent;
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: normal;
+  text-align: left;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-org-view button.map-org-section-label:hover { background-color: var(--ui-surface-low); }
+
+.map-org-section-label > svg { color: var(--ui-ink-muted); transition: transform var(--ui-dur-fast) var(--ui-ease-snappy); }
+.map-org-section-label[aria-expanded='false'] > svg { transform: rotate(-90deg); }
+.map-org-section-title { min-width: 0; overflow-wrap: anywhere; }
+
+.map-org-section-count {
+  flex: none;
+  padding: 0 7px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.map-org-section-count.is-selected {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.map-org-section[data-tone='archived'] { padding-top: 12px; border-top: 1px solid var(--ui-border-hairline); }
+.map-org-view [data-tone='archived'] .map-org-section-label { color: var(--ui-ink-muted); }
+
+.map-org-view .map-org-archive-suggest {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px dashed var(--ui-border-strong);
+  border-radius: var(--ui-r-pill);
+  background-color: transparent;
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-org-view .map-org-archive-suggest:hover:not(:disabled) {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+/* ---- Selectable cards ---------------------------------------------------- */
+.map-org-selectable-card { position: relative; display: grid; min-width: 0; border-radius: var(--ui-r-md); }
+.map-org-selectable-card[data-selected] { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+
+.map-org-view .map-org-select {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  gap: 0;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-glass-strong);
+  box-shadow: 0 1px 3px var(--ui-shadow-color);
+  cursor: pointer;
+}
+
+.map-org-view .map-org-select:hover,
+.map-org-selectable-card[data-selected] .map-org-select { border-color: var(--ui-accent); }
+
+.map-org-view .map-org-select > input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--ui-accent);
+  box-shadow: none;
+  cursor: inherit;
+}
+
+.map-org-view .map-org-select:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
+
+/* ---- Cross-venue template matches ---------------------------------------- */
+.map-org-cross-search {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 12px;
+  padding: 9px 8px 8px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-low);
+}
+
+.map-org-cross-search > p { padding: 0 4px; color: var(--ui-ink-secondary); font-size: 11px; font-weight: 600; line-height: 1.5; }
+.map-org-match-groups { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
+.map-org-match-group { display: grid; gap: 2px; min-width: 0; }
+.map-org-match-group > small { padding: 0 4px; color: var(--ui-ink-muted); font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+
+.map-org-cross-search .map-org-match {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: var(--ui-r-xs);
+  background-color: transparent;
+  color: var(--ui-ink);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.map-org-match > svg { color: var(--ui-ink-muted); }
+.map-org-match > span { min-width: 0; overflow-wrap: anywhere; }
+.map-org-cross-search .map-org-match:hover:not(:disabled) { background-color: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+
+/* ---- Dialogs ------------------------------------------------------------- */
+@media (min-width: 520px) { .map-management-dialog:has(.map-org-dialog) { width: min(500px, calc(100vw - 36px)); } }
+
+.map-org-dialog { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+.map-org-dialog .template-venue-picker { margin: 0; }
+.map-org-dialog .map-org-dialog-desc { color: var(--ui-ink-muted); font-size: 12px; line-height: 1.7; }
+.map-org-dialog .map-org-clear { margin-right: auto; }
+.map-org-series-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.map-org-dialog .map-org-series-chip { min-height: 32px; padding: 4px 12px; border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-pill); background-color: var(--ui-surface-low); color: var(--ui-ink-secondary); font-size: 12px; font-weight: 500; }
+.map-org-dialog .map-org-series-chip:is(:hover:not(:disabled), [aria-pressed='true']) { border-color: var(--ui-accent-soft-border); background-color: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+
+/* ---- Undo toast ---------------------------------------------------------- */
+.map-org-toast { position: fixed; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); left: 50%; z-index: 60; display: flex; align-items: center; gap: 6px; box-sizing: border-box; width: max-content; max-width: min(520px, calc(100vw - 24px)); padding: 6px 6px 6px 16px; border: 1px solid var(--ui-popup-border-color); border-radius: var(--ui-r-lg); background-color: var(--ui-surface-lowest); box-shadow: var(--ui-popup-shadow); color: var(--ui-ink); font-size: 13px; line-height: 1.5; translate: -50% 0; animation: map-org-toast-in var(--ui-dur-base) var(--ui-ease-snappy); }
+.map-org-toast > span { flex: 1 1 auto; min-width: 0; margin-right: 6px; overflow-wrap: anywhere; }
+.map-org-toast > button { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; padding: 0 12px; border-radius: var(--ui-r-sm); background-color: transparent; color: var(--ui-ink-muted); }
+.map-org-toast > .map-org-toast-undo { background-color: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); font-weight: 600; white-space: nowrap; }
+.map-org-toast > .map-org-toast-close { padding: 0; }
+.map-org-toast > button:hover { background-color: var(--ui-accent-soft-hover); color: var(--ui-accent-soft-fg); }
+@keyframes map-org-toast-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* ---- Focus, touch and motion --------------------------------------------- */
+:is(.map-org-view, .map-org-cross-search, .map-org-dialog, .map-org-toast) button:focus-visible,
+.map-org-view .map-org-select:has(input:focus-visible) { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+
+@media (max-width: 859px), (pointer: coarse) {
+  .map-org-view .map-org-section-label, .map-org-view .map-org-archive-suggest, .map-org-batch-bar .map-management-button,
+  .map-org-cross-search .map-org-match, .map-org-dialog .map-org-series-chip, .map-org-toast > button { min-height: 44px; }
+  .map-org-view .map-org-select { width: 44px; height: 44px; }
+  .map-org-toast > button { min-width: 44px; }
+  .map-management-form.map-org-dialog input { font-size: 16px; }
+}
+
+/* Phones: selection and exit share the first row, the three actions split the second one evenly. */
+@media (max-width: 859px) {
+  .map-org-view .map-org-batch-bar { gap: 8px; padding: 8px; }
+  .map-org-batch-selection { flex: 1 1 0; }
+  .map-org-batch-actions { display: grid; flex: 1 1 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); order: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-org-toast { animation: none; }
+  .map-org-section-label > svg, .map-org-view :is(.map-org-section-label, .map-org-archive-suggest) { transition: none; }
+}
