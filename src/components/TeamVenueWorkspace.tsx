@@ -23,9 +23,11 @@ type Props = {
 };
 
 export default function TeamVenueWorkspace({ client, userId, team, activity, activityDay, activityView, scope, disabled, onBusyChange, onVenueFormOpen, onMapOpen, onMapLock, mapWorkspace, onMapWorkspaceChange, appliedMapId, onMapApplied }: Props) {
+  const canPublishToMarketplace = (team.role === 'owner' || team.role === 'admin') && team.membershipKind !== 'event_guest';
   return <MapDraftWorkbench scope={scope} teamName={team.name}
     client={client} userId={userId} teamId={team.id} eventId={activity?.id} eventName={activity?.name} activityDayContext={activityDay}
     activityView={activityView} mapBoothHyphenated={activity?.mapBoothHyphenated} allowLocalVenue={false}
+    canPublishToMarketplace={canPublishToMarketplace}
     workspaceOpen={mapWorkspace} onWorkspaceChange={onMapWorkspaceChange} entryDisabled={disabled}
     appliedMapId={appliedMapId} onOpenChange={onMapOpen} onEditLockChange={onMapLock} onMapApplied={onMapApplied}
     onManagementBusyChange={onBusyChange} onManagementDialogChange={onVenueFormOpen} />;

@@ -248,6 +248,19 @@ button.map-ws-location-pill:focus-visible { outline: 2px solid var(--ui-accent);
   color: var(--ui-accent-fg);
   background-color: var(--ui-accent);
 }
+.map-ws .map-ws-save.is-primary {
+  min-width: 68px;
+  color: var(--ui-accent-fg);
+  background-color: var(--ui-accent);
+}
+.map-ws .map-ws-save.is-primary:hover:not(:disabled) {
+  background-color: var(--ui-accent-hover);
+}
+.map-ws .map-ws-save.is-up-to-date {
+  color: var(--ui-ok-fg);
+  background-color: var(--ui-ok-bg);
+  cursor: default;
+}
 .map-ws .map-ws-apply:hover:not(:disabled) { background-color: var(--ui-accent-hover); }
 .map-ws .map-ws-apply:disabled {
   color: var(--ui-ink-muted);

@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
-import { ArrowRight, Eye, LayoutGrid, Pencil, RefreshCw, Trash2, X } from 'lucide-react';
+import { useEffect, useId, useRef, type DragEvent, type ReactNode } from 'react';
+import { Archive, ArrowRight, LayoutGrid, Pencil, Pin, RefreshCw, Trash2, X } from 'lucide-react';
 import { draftBoothCount, type CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
 import { useMapsMessages } from '../../i18n/maps.ts';
+import { MoreMenu, type MoreMenuItem } from '../../ui/index.ts';
 import { LazyMapGeometryPreview } from '../MapGeometryPreview.tsx';
 
 export type DeleteAction = { label: string; shortLabel?: string; onClick: () => void };
@@ -71,7 +72,8 @@ export function CatalogueOption({ name, detail, icon, action, disabled, onSelect
   </div>;
 }
 
-export function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel, deleteAction, inlineAction, apply, summary, uses, usesStale, update, extras, singleRowActions, onLoadDraftFile }: {
+export function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, editLabel, deleteAction, inlineAction, apply, summary, uses, usesStale, update, extras, singleRowActions, onLoadDraftFile,
+  moreItems, moreAriaLabel, archived, pinned, draggable, onDragStart, onDragEnd }: {
   template: CloudMapDraft; blocked: boolean; canEdit: boolean; onPreview: () => void; onEdit?: () => void; editLabel?: string;
   deleteAction?: DeleteAction;
   inlineAction?: ReactNode;
@@ -83,6 +85,18 @@ export function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, ed
   extras?: readonly TemplateCardExtra[];
   singleRowActions?: boolean;
   onLoadDraftFile?: (draft: CloudMapDraft, signal: AbortSignal) => Promise<CloudMapDraft>;
+  /**
+   * Switches the toolbar to one primary button plus the ⋯ menu. The button is the first available of
+   * `update.primary`, `apply`, a primary extra, the lead extra, then edit. No other action prop renders
+   * in this mode, so list the remaining actions here.
+   */
+  moreItems?: readonly MoreMenuItem[];
+  moreAriaLabel?: string;
+  archived?: boolean;
+  pinned?: boolean;
+  draggable?: boolean;
+  onDragStart?: (event: DragEvent<HTMLElement>) => void;
+  onDragEnd?: () => void;
 }) {
   const { t } = useMapsMessages();
   const compact = Boolean(singleRowActions && apply);
@@ -92,28 +106,44 @@ export function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, ed
   const editable = Boolean(onEdit && canEdit);
   const editIsCta = editable && !apply && !primaryExtras.length && !leadExtra;
   const editText = editLabel ?? t('mgmtEditTemplate');
-  return <article className={`map-management-template${update ? ' has-update' : ''}${update?.activitySync ? ' has-activity-sync' : ''}`}>
+  const primaryExtra = primaryExtras[0] ?? leadExtra;
+  const menuCta: (TemplateCardExtra & { soft?: string }) | undefined = !moreItems ? undefined
+    : update?.primary ?? (apply ? { ...apply, icon: <ArrowRight size={14} aria-hidden="true" /> }
+      : primaryExtra ? { ...primaryExtra, soft: primaryExtra === leadExtra ? 'is-lead' : undefined }
+        : editable && onEdit ? { label: editText, shortLabel: t('mgmtEditShort'), icon: <Pencil size={13} aria-hidden="true" />, onClick: onEdit, soft: 'is-edit' }
+          : undefined);
+  const hasToolbar = moreItems ? Boolean(menuCta) || moreItems.some(item => !item.hidden)
+    : Boolean(editable || extras?.length || deleteAction || inlineAction || apply);
+  return <article className={`map-management-template${update ? ' has-update' : ''}${update?.activitySync ? ' has-activity-sync' : ''}`}
+    data-archived={archived || undefined} data-pinned={pinned || undefined}
+    draggable={draggable && !blocked ? true : undefined} onDragStart={onDragStart} onDragEnd={onDragEnd}>
     {update && <div className={`map-management-template-update${update.activitySync ? ' is-activity-sync' : ''}`} role="status">
       <RefreshCw size={14} aria-hidden="true" />
       <span><strong>{update.heading}</strong><small>{update.detail}</small></span>
-      {update.primary && <button type="button" className="map-management-button is-primary" disabled={blocked} onClick={update.primary.onClick}>
+      {update.primary && !moreItems && <button type="button" className="map-management-button is-primary" disabled={blocked} onClick={update.primary.onClick}>
         {update.primary.icon}{update.primary.label}</button>}
     </div>}
     <button type="button" className="map-management-template-preview" disabled={blocked} onClick={onPreview} aria-label={t('mgmtPreviewAria', { name: template.file.name })}>
       <LazyMapGeometryPreview draft={template} onLoadDraftFile={onLoadDraftFile} />
       <span className="map-management-template-copy"><strong>{template.file.name}</strong>
         <span className="map-management-template-meta">
+          {pinned && <span className="map-management-meta-chip is-pinned" aria-hidden="true"><Pin size={11} /></span>}
           <span className="map-management-meta-chip"><LayoutGrid size={11} aria-hidden="true" />{t('mgmtBoothCount', { count: draftBoothCount(template) })}</span>
           <span className="map-management-meta-chip is-revision">{summary ?? t('mgmtRevision', { revision: template.revision })}</span>
+          {archived && <span className="map-management-meta-chip is-archived"><Archive size={11} aria-hidden="true" />{t('cardArchivedBadge')}</span>}
         </span>
         {uses && <small className={`map-management-template-live${usesStale ? ' is-stale' : ''}`}>{uses}</small>}
       </span>
     </button>
-    <div className={`map-management-template-actions${compact ? ' is-single-row' : ''} map-ux-actions map-card-toolbar`}>
-      <button type="button" className="map-management-icon map-management-template-preview-icon" data-tool="icon" disabled={blocked}
-        onClick={onPreview} aria-label={t('mgmtPreviewAria', { name: template.file.name })} title={t('mgmtPreviewTitle')}>
-        <Eye size={15} aria-hidden="true" />
-      </button>
+    {hasToolbar && <div className={`map-management-template-actions${compact ? ' is-single-row' : ''} map-ux-actions map-card-toolbar`}>
+      {moreItems ? <>
+        {menuCta && <button type="button" data-tool="cta" disabled={blocked} aria-label={menuCta.label} title={menuCta.label} onClick={menuCta.onClick}
+          className={menuCta.soft ? `map-management-link ${menuCta.soft}` : 'map-management-button is-primary map-management-card-primary'}>
+          {menuCta.icon}<span className="map-card-cta-text">{menuCta.shortLabel ?? menuCta.label}</span>
+        </button>}
+        <MoreMenu ariaLabel={moreAriaLabel ?? t('cardMoreMenuAria', { name: template.file.name })} items={moreItems} disabled={blocked}
+          scene="crisp" size="sm" variant="ghost" align="end" stopPropagation triggerClassName="size-[var(--mmx-tool,32px)] p-0" />
+      </> : <>
       {editable && !editIsCta && <button type="button" className="map-management-link is-edit" data-tool="icon" disabled={blocked}
         aria-label={editText} title={editText} onClick={onEdit}>
         <Pencil size={14} aria-hidden="true" />
@@ -142,6 +172,7 @@ export function TemplateCard({ template, blocked, canEdit, onPreview, onEdit, ed
         aria-label={apply.label} title={apply.label} onClick={apply.onClick}>
         <ArrowRight size={14} aria-hidden="true" /><span className="map-card-cta-text">{apply.shortLabel ?? apply.label}</span>
       </button>}
-    </div>
+      </>}
+    </div>}
   </article>;
 }

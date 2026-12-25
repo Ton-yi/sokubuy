@@ -461,11 +461,11 @@ test('Gate 2 & Gate 3 SSR: location capsule in editor shell, card assign/change 
       templates: [assignedTemplate],
       canEdit: true,
       onEditTemplate() {},
-      onImportTemplate() {},
+      onImportTemplateFile: async () => {},
       onAssignTemplateHall: async () => assignedTemplate,
     }));
-    assert.match(teamHtml, /导入模板/);
-    assert.match(teamHtml, /更改展厅/);
+    assert.match(teamHtml, /添加地图/);
+    assert.match(teamHtml, /aria-label="模板 東１２３ 攤位圖 的更多操作"/);
 
     // 3. Gate 3: Activity view with single venue & single hall MUST render 0 permanent blocking hints on initial render!
     const day1Map = {

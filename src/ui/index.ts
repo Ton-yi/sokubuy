@@ -32,6 +32,7 @@ export {
   type MenuContentProps,
   type MenuItemProps,
 } from './Menu.tsx';
+export { MoreMenu, type MoreMenuGroup, type MoreMenuItem, type MoreMenuProps } from './MoreMenu.tsx';
 export {
   Dialog,
   DialogBody,

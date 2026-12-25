@@ -545,8 +545,7 @@ test('Stage 8E-2 CustomerPortalLinksPage classifies 4 row variants, excludes fie
     assert.match(ssrMarkup, /data-ui-scene="crisp"/);
     assert.match(ssrMarkup, /C107 冬季场/);
     assert.match(ssrMarkup, /<h1>客户分享<\/h1>/);
-    assert.match(ssrMarkup, /任务管理/);
-    assert.match(ssrMarkup, /对照结算/);
+    assert.match(ssrMarkup, /aria-label="客户分享页更多操作"/);
     assert.match(ssrMarkup, /新增分享链接/);
     assert.match(ssrMarkup, /链接管理/);
     assert.match(ssrMarkup, /访问与变更记录/);

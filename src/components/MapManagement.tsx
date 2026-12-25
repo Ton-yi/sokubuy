@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
-import { ArrowRight, ArrowUpDown, Building2, CalendarDays, ChevronRight, Copy, Eye, FilePlus2, FolderOpen, Globe, ImagePlus, Layers3, Map as MapIcon, MapPin, MessageCircle, Pencil, Plus, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react';
+import {
+  Archive, ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, Building2, CalendarDays, ChevronRight, Copy, Download, Eye, FolderOpen, Globe, Image as ImageIcon,
+  Inbox, Layers3, ListChecks, Map as MapIcon, MapPin, MessageCircle, Pencil, Pin, Plus, RefreshCw, Tag, Trash2, Upload,
+} from 'lucide-react';
 import { evaluateActivityLocationRemovalClick, getActivityLocationRemovalGuard, type activityRemovalDirectory, type ActivityLocationRemoval } from '../lib/activity-map-venues.ts';
-import { draftBoothCount, draftCellCount, type CloudMapDraft } from '../lib/cloud-map-drafts.ts';
+import { draftBoothCount, draftCellCount, type CloudMapDraft, type HallMapBackground } from '../lib/cloud-map-drafts.ts';
 import { activityMapTemplateChoices, type EventMapHallConfiguration, type UnapplyActivityMapResult } from '../lib/map-management.ts';
 import { computeReorderedIds, moveLocationId, type PerDayApplyOverride } from '../lib/map-lifecycle-preferences.ts';
 import { buildActivityCrossDayMatrix } from '../lib/map-matrix-view.ts';
@@ -20,22 +23,20 @@ import {
   mapsConfirmApplyLabel, mapsConfirmCopyApplyLabel, mapsEventDayLabel, mapsFormatCoverageLabel, mapsLiveMapLabel,
   mapsRemovalGuardReason, mapsRemovalPrompt, mapsTeamTemplateLabel, useMapsMessages, type MapsTranslator,
 } from '../i18n/maps.ts';
+import { MoreMenu, type MoreMenuItem } from '../ui/index.ts';
 import ActivityMapTemplateTabs, { type ActivityTemplateRenderContext } from './ActivityMapTemplateTabs.tsx';
 import { LazyMapGeometryPreview, MapGeometryPreview } from './MapGeometryPreview.tsx';
 import TeamLibrarySaveModePanel, { type SaveActivityMapToLibraryRequest } from './TeamLibrarySaveModePanel.tsx';
 import TemplateVenuePicker, { type TemplateLocation } from './TemplateVenuePicker.tsx';
-import InlineUnapplyMapButton from './map-workbench/InlineUnapplyMapButton.tsx';
+import AddMapEntryMenu, { type AddMapEntryMenuProps } from './map-workbench/AddMapEntryMenu.tsx';
 import MapApplyPreferencesPanel from './map-workbench/MapApplyPreferencesPanel.tsx';
 import MapCrossDayMatrix, { renderMapDaySwitch } from './map-workbench/MapCrossDayMatrix.tsx';
-import MapTemplateDropZone from './map-workbench/MapTemplateDropZone.tsx';
 import MapReplacementStatusCard from './map-workbench/MapReplacementStatusCard.tsx';
 import {
   CatalogueOption,
-  DeleteButton,
   Dialog,
   RemovalFeedback,
   TemplateCard,
-  type DeleteAction,
   type RevisionUpdate,
   type TemplateCardExtra,
 } from './map-workbench/MapManagementPrimitives.tsx';
@@ -122,57 +123,45 @@ export type MapManagementProps = {
   onApplyTemplate?: (template: CloudMapDraft, hall: HallRow, replacement?: { map: EventMapRow; preview: MapReplacementPreview }) => Promise<void>;
   onApplyTemplateWithPreferences?: (input: ApplyTemplateWithPreferencesInput) => Promise<ApplyTemplateWithPreferencesResult>;
   onUnapplyTemplate?: (hall: HallRow) => Promise<void>;
-  onUnapplyActivityMap?: (
-    hall: HallRow,
-    eventDays: readonly (string | null)[],
-    options?: { confirmUnmapTasks?: boolean; expectedTaskCount?: number },
-  ) => Promise<UnapplyActivityMapResult>;
-  onReorderActivityLocations?: (input: {
-    kind: 'venue' | 'hall';
-    orderedIds: readonly string[];
-    venueId?: string | null;
-  }) => Promise<void>;
+  onUnapplyActivityMap?: (hall: HallRow, eventDays: readonly (string | null)[],
+    options?: { confirmUnmapTasks?: boolean; expectedTaskCount?: number }) => Promise<UnapplyActivityMapResult>;
+  onReorderActivityLocations?: (input: { kind: 'venue' | 'hall'; orderedIds: readonly string[]; venueId?: string | null }) => Promise<void>;
   onPreviewReplacement?: (template: CloudMapDraft, map: EventMapRow, options?: { boothHyphenated?: boolean }) => Promise<MapReplacementPreview>;
   onLoadReplacementDiff?: (template: CloudMapDraft, map: EventMapRow, options?: { boothHyphenated?: boolean }, signal?: AbortSignal) => Promise<MovedBoothReplacementDiff[]>;
   lastParsedImport?: ParsedTemplatePackageSummary | null;
   onPinLegacyReplacement?: (template: CloudMapDraft) => Promise<void>;
   onViewActivityMap?: (map: EventMapRow) => void | Promise<void>;
-  onEditActivityMap?: (target: {
-    hall: HallRow;
-    eventDay: string | null;
-    draft?: CloudMapDraft;
-    published?: EventMapRow;
-  }) => void | Promise<void>;
-  onSaveActivityMapToLibrary?: (
-    request: SaveActivityMapToLibraryRequest,
-    onProgress: (stage: 'bridging_image' | 'saving') => void,
-  ) => Promise<CloudMapDraft>;
+  onEditActivityMap?: (target: { hall: HallRow; eventDay: string | null; draft?: CloudMapDraft; published?: EventMapRow }) => void | Promise<void>;
+  onSaveActivityMapToLibrary?: (request: SaveActivityMapToLibraryRequest, onProgress: (stage: 'bridging_image' | 'saving') => void) => Promise<CloudMapDraft>;
   onLoadDraftFile?: (draft: CloudMapDraft, signal: AbortSignal) => Promise<CloudMapDraft>;
   onImportTemplate?: (selectedHall?: HallRow) => void;
   onImportTemplateFile?: (file: File, selectedHall?: HallRow) => void | Promise<void>;
   onAssignTemplateHall?: (template: CloudMapDraft, location: TemplateLocation) => Promise<CloudMapDraft>;
   onCreatePickerVenue?: (name: string) => Promise<Pick<Venue, 'id' | 'name'>>;
-  onApplyTemplateMultiDay?: (
-    template: CloudMapDraft,
-    hall: HallRow,
-    targetDays: readonly NumberedEventDay[],
-    options?: { assignUnassignedToHall?: boolean },
-  ) => Promise<MultiDayTeamApplyResult>;
-  onSyncActivityMapDays?: (
-    sourceDraft: CloudMapDraft,
-    hall: HallRow,
-    targetDays: readonly NumberedEventDay[],
-    sourceDay?: string | null,
-  ) => Promise<MultiDayActivitySyncResult>;
-  onPrepareActivityTemplate?: (
-    template: CloudMapDraft,
-    hall: HallRow,
-    options?: { assignUnassignedToHall?: boolean },
-  ) => Promise<CloudMapDraft>;
-  onOpenMarketplace?: () => void;
-  onOpenAiStudio?: (selectedHall?: HallRow) => void;
+  onApplyTemplateMultiDay?: (template: CloudMapDraft, hall: HallRow, targetDays: readonly NumberedEventDay[],
+    options?: { assignUnassignedToHall?: boolean }) => Promise<MultiDayTeamApplyResult>;
+  onSyncActivityMapDays?: (sourceDraft: CloudMapDraft, hall: HallRow, targetDays: readonly NumberedEventDay[],
+    sourceDay?: string | null) => Promise<MultiDayActivitySyncResult>;
+  onPrepareActivityTemplate?: (template: CloudMapDraft, hall: HallRow, options?: { assignUnassignedToHall?: boolean }) => Promise<CloudMapDraft>;
+  onOpenMarketplace?: (initialSearch?: string) => void;
+  onOpenAiStudio?: (selectedHall?: HallRow, initialFile?: File) => void;
+  /** Team owner / admin only; falls back to `canEdit` when omitted. */
+  canPublishToMarketplace?: boolean;
   onPublishTemplateToMarketplace?: (template: CloudMapDraft) => void;
   publishedMarketplaceDraftIds?: ReadonlySet<string>;
+  onExportTemplate?: (template: CloudMapDraft) => void | Promise<void>;
+  hallBackgroundsByHallId?: Readonly<Record<string, readonly HallMapBackground[]>>;
+  loadingHallBackgroundsId?: string | null;
+  onEnsureHallBackgrounds?: (hall: HallRow) => void;
+  onCreateTemplateFromBackground?: (hall: HallRow, bg: HallMapBackground) => void;
+  /** Without these two, archiving only lasts for this session. */
+  archivedDraftIds?: ReadonlySet<string>;
+  onArchiveTemplate?: (template: CloudMapDraft, archived: boolean) => void | Promise<void>;
+  pinnedDraftIds?: ReadonlySet<string>;
+  onTogglePinTemplate?: (template: CloudMapDraft) => void | Promise<void>;
+  onSetTemplateSeries?: (template: CloudMapDraft) => void;
+  batchOrganizeActive?: boolean;
+  onToggleBatchOrganize?: () => void;
   onBusyChange?: (busy: boolean) => void;
   onDialogOpenChange?: (open: boolean) => void;
 };
@@ -189,6 +178,8 @@ type ModalState = PickerModal
   | { kind: 'assign-hall'; template: CloudMapDraft }
   | { kind: 'sync-days'; template: CloudMapDraft; hall: HallRow; sourceDay: string | null; sourceDayNumber?: number; publishedMap?: EventMapRow }
   | { kind: 'unapply'; hall: HallRow; draft: CloudMapDraft; dayNumber: number; day: string | null }
+  | { kind: 'unapply-activity-map'; hall: HallRow; eventDay: string | null; dayLabel: string; mapName: string; activeTaskCount?: number }
+  | { kind: 'bg-library'; hall: HallRow }
   | { kind: 'delete-template'; template: CloudMapDraft; picker?: PickerModal }
   | { kind: 'delete-venue'; venue: VenueLabel; picker?: PickerModal }
   | { kind: 'delete-hall'; hall: HallRow; picker?: PickerModal }
@@ -196,10 +187,20 @@ type ModalState = PickerModal
   | { kind: 'remove-activity-venue'; venue: VenueLabel; taskCount?: number }
   | { kind: 'remove-activity-hall'; hall: HallRow; taskCount?: number; eventDay: string | null };
 
-type Confirmation = { title: string; summary: string; label: string; execute?: () => Promise<void | ActivityLocationRemoval> };
+type Confirmation = { title: string; summary: string; label: string; execute?: () => Promise<void | ActivityLocationRemoval | UnapplyActivityMapResult> };
 
 const blankVenue = { name: '', address: '', description: '' };
+const TEMPLATE_DRAG_TYPE = 'application/x-sokubuy-template-id';
 const templateKey = (template: CloudMapDraft) => `${template.id}:${template.revision}`;
+const isLocalOnly = (template: CloudMapDraft) => 'localOnly' in template && Boolean(template.localOnly);
+const foldName = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+/** Longest hall name found inside the template name. A tie, or a one-character name, is too ambiguous to suggest. */
+function inferHallForTemplate(name: string, halls: readonly HallRow[]): HallRow | undefined {
+  const target = foldName(name);
+  const matches = halls.map(hall => ({ hall, key: foldName(hall.name) })).filter(({ key }) => key.length > 1 && target.includes(key))
+    .sort((left, right) => right.key.length - left.key.length);
+  return matches[0]?.key.length === matches[1]?.key.length ? undefined : matches[0].hall;
+}
 const hallStatus = (t: MapsTranslator, row?: MapManagementActivityHall) => row?.published ? t('mgmtHallStatusApplied') : row?.draft ? t('mgmtHallStatusDraft') : undefined;
 
 export default function MapManagement({ teamId, teamName, venues, halls, templates, appliedActivityTemplates = [],
@@ -207,9 +208,11 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   canEdit = false, canEditActivity = canEdit, activityOnly = false, initialTab = 'venues', onRetry, onCreateVenue, onEditVenue, onCreateHall, onEditHall,
   onAttachVenue, onAttachHall, onCreateTemplate, onEditTemplate, onDeleteVenue, onDeleteHall, onDeleteTemplate, onOpenActivityDraft, onApplyTemplate, onApplyTemplateWithPreferences, onUnapplyTemplate,
   onUnapplyActivityMap, onReorderActivityLocations,
-  onRemoveActivityVenue, onRemoveActivityHall, onRemoveActivityTemplate, onPreviewReplacement, onLoadReplacementDiff, lastParsedImport, onPinLegacyReplacement, onViewActivityMap, onEditActivityMap, onSaveActivityMapToLibrary, onLoadDraftFile,
-  onImportTemplate, onImportTemplateFile, onAssignTemplateHall, onCreatePickerVenue, onApplyTemplateMultiDay, onSyncActivityMapDays, onPrepareActivityTemplate,
-  onOpenMarketplace, onOpenAiStudio, onPublishTemplateToMarketplace, publishedMarketplaceDraftIds, onBusyChange, onDialogOpenChange }: MapManagementProps) {
+  onRemoveActivityVenue, onRemoveActivityHall, onRemoveActivityTemplate, onPreviewReplacement, onLoadReplacementDiff, onPinLegacyReplacement, onViewActivityMap, onEditActivityMap, onSaveActivityMapToLibrary, onLoadDraftFile,
+  onImportTemplateFile, onAssignTemplateHall, onCreatePickerVenue, onApplyTemplateMultiDay, onSyncActivityMapDays, onPrepareActivityTemplate,
+  onOpenMarketplace, onOpenAiStudio, canPublishToMarketplace = canEdit, onPublishTemplateToMarketplace, publishedMarketplaceDraftIds, onExportTemplate,
+  hallBackgroundsByHallId, loadingHallBackgroundsId, onEnsureHallBackgrounds, onCreateTemplateFromBackground, archivedDraftIds, onArchiveTemplate,
+  pinnedDraftIds, onTogglePinTemplate, onSetTemplateSeries, batchOrganizeActive, onToggleBatchOrganize, onBusyChange, onDialogOpenChange }: MapManagementProps) {
   const { t, locale } = useMapsMessages();
   const errorMessage = (failure: unknown) => failure instanceof Error ? failure.message : t('mgmtActionError');
   const [tab, setTab] = useState(initialTab);
@@ -225,12 +228,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   const teamVenueGroups = useMemo(() => partitionTeamVenues({ venues, halls, templates, pinnedIds: pinnedVenueIds, query: venueSearch }),
     [venues, halls, templates, pinnedVenueIds, venueSearch]);
   const [modal, setModal] = useState<ModalState>();
-  const [saveToLibrarySession, setSaveToLibrarySession] = useState<{
-    source: SaveActivityMapToLibrarySource;
-    activityId?: string;
-    eventDay: string | null;
-    dayNumber?: number;
-  }>();
+  const [saveToLibrarySession, setSaveToLibrarySession] = useState<{ source: SaveActivityMapToLibrarySource; activityId?: string; eventDay: string | null; dayNumber?: number }>();
   const [venueInput, setVenueInput] = useState(blankVenue);
   const [attachScope, setAttachScope] = useState<'current' | 'all'>('current');
   const [hallName, setHallName] = useState('');
@@ -242,7 +240,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   useEffect(() => {
     setRemovalFeedback(null);
     setModal(current => current?.kind === 'pick-hall' || current?.kind === 'remove-activity-hall' ||
-      current?.kind === 'sync-days' || (current?.kind === 'hall' && current.attachToActivity) ? undefined : current);
+      current?.kind === 'unapply-activity-map' || current?.kind === 'sync-days' || (current?.kind === 'hall' && current.attachToActivity) ? undefined : current);
   }, [activity?.id, activity?.day]);
   const [assignLocation, setAssignLocation] = useState<TemplateLocation | null>(null);
   const [applyDaySelection, setApplyDaySelection] = useState<readonly string[]>([]);
@@ -258,6 +256,12 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   const autoCheckedReplacement = useRef<string | undefined>(undefined);
   const [pending, setPending] = useState(false);
   const [inspectingFile, setInspectingFile] = useState<string>();
+  const [localArchivedIds, setLocalArchivedIds] = useState<Set<string>>(() => new Set());
+  const [showArchived, setShowArchived] = useState(false);
+  const effectiveArchivedIds = archivedDraftIds ?? localArchivedIds;
+  const dragDepthRef = useRef(0);
+  const [mainDropOver, setMainDropOver] = useState(false);
+  const [dropHallId, setDropHallId] = useState<string>();
   const [auxiliaryPending, setAuxiliaryPending] = useState(false);
   const [saveModeSubmitting, setSaveModeSubmitting] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -306,7 +310,14 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     }
     return result;
   }, [appliedActivityTemplates, activity?.day, selectedHall, selectedConfiguration, activityMapDrafts]);
-  const displayedTemplates = showUnassigned ? unassignedTemplates : templates.filter(template => selectedHall && template.hallId === selectedHall.id);
+  const targetHall = showUnassigned ? undefined : selectedHall;
+  const viewTemplates = showUnassigned ? unassignedTemplates : templates.filter(template => selectedHall && template.hallId === selectedHall.id);
+  const archivedInViewCount = viewTemplates.filter(template => effectiveArchivedIds.has(template.id)).length;
+  const displayedTemplates = viewTemplates.filter(template => activityView || showArchived || !effectiveArchivedIds.has(template.id))
+    .sort((left, right) => Number(pinnedDraftIds?.has(right.id) ?? false) - Number(pinnedDraftIds?.has(left.id) ?? false));
+  // Templates can be dropped on any hall while sorting the inbox, so that view lists every hall instead of one venue's.
+  const canDropTemplates = !activityView && canEdit && Boolean(onAssignTemplateHall);
+  const hallRows = !showUnassigned ? venueHalls : canDropTemplates ? venues.flatMap(venue => halls.filter(hall => hall.venue_id === venue.id)) : [];
   const hallChoices = modal?.kind === 'pick-hall' ? halls.filter(hall => hall.venue_id === modal.venue.id) : [];
   const pickTemplateChoices = modal?.kind === 'pick-template' ? activityMapTemplateChoices(templates, halls, modal.hall.id) : undefined;
   const templateChoices = pickTemplateChoices?.matching ?? [];
@@ -416,12 +427,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     onBusyChange?.(saving);
   }, [onBusyChange]);
   const openSaveToLibrary = useCallback((source: SaveActivityMapToLibrarySource) => {
-    setSaveToLibrarySession({
-      source,
-      activityId: activity?.id,
-      eventDay: activity?.day ?? null,
-      dayNumber: activity?.dayNumber,
-    });
+    setSaveToLibrarySession({ source, activityId: activity?.id, eventDay: activity?.day ?? null, dayNumber: activity?.dayNumber });
   }, [activity?.id, activity?.day, activity?.dayNumber]);
   const activeSaveToLibrarySource = saveToLibrarySession && activityView && selectedHall &&
     saveToLibrarySession.source.hall.id === selectedHall.id &&
@@ -510,9 +516,12 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   }
   function closeModal() { if (!blocked) { resetReplacementCheck(); setMultiDayConflicts(undefined); setModal(returnPicker); setActionError(''); } }
 
-  /** Runs the booth-match preview for the open apply modal. Strictly read-only; results for a closed or switched modal are discarded. */
-  function checkReplacement() {
-    if (modal?.kind !== 'apply' || !applyMap || !replacementKey || !onPreviewReplacement || blocked || actionInFlight.current) return;
+  /**
+   * Runs the booth-match preview for the open apply modal; results for a closed or switched modal are discarded.
+   * Read-only unless `pinLegacyFirst` is set, which first saves the missing source revision of an older template.
+   */
+  function checkReplacement(pinLegacyFirst = false) {
+    if (modal?.kind !== 'apply' || !applyMap || !replacementKey || !onPreviewReplacement || (pinLegacyFirst && !onPinLegacyReplacement) || blocked || actionInFlight.current) return;
     const key = replacementKey, template = modal.template, map = applyMap;
     const previewOptions = applyWithPreferencesActive ? { boothHyphenated: applyBoothHyphenated } : undefined;
     const request = ++replacementRequest.current;
@@ -523,39 +532,16 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     setReplacementNeedsPinKey(undefined);
     void act(async () => {
       try {
+        if (pinLegacyFirst) await onPinLegacyReplacement?.(template);
         const preview = await onPreviewReplacement(template, map, previewOptions);
         if (current()) setReplacementResult({ key, preview });
       } catch (failure) {
-        if (current()) {
-          if (failure instanceof MapReplacementSourceMissingError && !template.eventId && onPinLegacyReplacement) {
-            setReplacementNeedsPinKey(key);
-            throw new Error(t('dlgLegacyUpgradeNeeded'));
-          }
-          throw failure;
+        if (!current()) return;
+        if (!pinLegacyFirst && failure instanceof MapReplacementSourceMissingError && !template.eventId && onPinLegacyReplacement) {
+          setReplacementNeedsPinKey(key);
+          throw new Error(t('dlgLegacyUpgradeNeeded'));
         }
-      } finally {
-        if (current()) setReplacementChecking(undefined);
-      }
-    });
-  }
-
-  function pinLegacyAndCheckReplacement() {
-    if (modal?.kind !== 'apply' || !applyMap || !replacementKey || !onPinLegacyReplacement || !onPreviewReplacement || blocked || actionInFlight.current) return;
-    const key = replacementKey, template = modal.template, map = applyMap;
-    const previewOptions = applyWithPreferencesActive ? { boothHyphenated: applyBoothHyphenated } : undefined;
-    const request = ++replacementRequest.current;
-    const current = () => mounted.current && replacementRequest.current === request;
-    setMultiDayConflicts(undefined);
-    setReplacementResult(undefined);
-    setReplacementChecking(key);
-    setReplacementNeedsPinKey(undefined);
-    void act(async () => {
-      try {
-        await onPinLegacyReplacement(template);
-        const preview = await onPreviewReplacement(template, map, previewOptions);
-        if (current()) setReplacementResult({ key, preview });
-      } catch (failure) {
-        if (current()) throw failure;
+        throw failure;
       } finally {
         if (current()) setReplacementChecking(undefined);
       }
@@ -594,6 +580,8 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     const verdict = evaluateActivityLocationRemovalClick('venue', activity.removalDirectory, venue.id);
     if (!guard.allowed || verdict.action === 'block') {
       const reason = mapsRemovalGuardReason(t, locale, verdict.action === 'block' ? verdict.reason : guard.reason, 'venue');
+      // The row menu also works on rows that are not selected; the notice only shows under the selected one.
+      if (selectedVenue?.id !== venue.id) chooseVenue(venue.id);
       setRemovalFeedback({ kind: 'venue', id: venue.id, reason });
       return;
     }
@@ -608,6 +596,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     const verdict = evaluateActivityLocationRemovalClick('hall', activity.removalDirectory, hall.id);
     if (!anotherDayRetainsHall && (!guard.allowed || verdict.action === 'block')) {
       const reason = mapsRemovalGuardReason(t, locale, verdict.action === 'block' ? verdict.reason : guard.reason, 'hall');
+      if (selectedHall?.id !== hall.id) chooseHall(hall.id);
       setRemovalFeedback({ kind: 'hall', id: hall.id, reason });
       return;
     }
@@ -656,6 +645,81 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     }, () => setModal(undefined));
   }
 
+  /** One-step assignment for the suggested hall and for cards dropped on a hall row. The view stays put so more cards can follow. */
+  function assignTemplateToHall(template: CloudMapDraft, hall: HallRow) {
+    const venue = venues.find(row => row.id === hall.venue_id);
+    if (!venue || !canAssignTemplate(template) || template.hallId === hall.id) return;
+    void act(() => onAssignTemplateHall?.(template, { venueId: venue.id, venueName: venue.name, hallId: hall.id, hallName: hall.name }));
+  }
+  function canAssignTemplate(template: CloudMapDraft) {
+    return canEdit && Boolean(onAssignTemplateHall) && template.revision > 0 && !template.eventId && !isLocalOnly(template);
+  }
+  function hallDropProps(hall: HallRow) {
+    if (!canDropTemplates) return {};
+    return {
+      'data-template-drop': dropHallId === hall.id || undefined,
+      onDragOver: (event: DragEvent<HTMLDivElement>) => {
+        if (blocked || !event.dataTransfer.types.includes(TEMPLATE_DRAG_TYPE)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        if (dropHallId !== hall.id) setDropHallId(hall.id);
+      },
+      onDragLeave: (event: DragEvent<HTMLDivElement>) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropHallId(undefined);
+      },
+      onDrop: (event: DragEvent<HTMLDivElement>) => {
+        setDropHallId(undefined);
+        const template = templates.find(row => row.id === event.dataTransfer.getData(TEMPLATE_DRAG_TYPE));
+        if (!template) return;
+        event.preventDefault();
+        assignTemplateToHall(template, hall);
+      },
+    };
+  }
+
+  function toggleArchive(template: CloudMapDraft, nextArchived: boolean): void | Promise<void> {
+    if (onArchiveTemplate) return onArchiveTemplate(template, nextArchived);
+    setLocalArchivedIds(current => {
+      const next = new Set(current);
+      if (nextArchived) next.add(template.id); else next.delete(template.id);
+      return next;
+    });
+  }
+
+  function importMapFile(file: File) {
+    if (!onImportTemplateFile) return;
+    void act(async () => {
+      setInspectingFile(file.name);
+      try { await onImportTemplateFile(file, targetHall); }
+      finally { if (mounted.current) setInspectingFile(undefined); }
+    });
+  }
+
+  /** Whole-column file drop. Dragging a card by its thumbnail can also report `Files`, so card drags are ruled out by their own type. */
+  const canAcceptFileDrop = !activityView && canEdit && !blocked && !activeSaveToLibrarySource && Boolean(onImportTemplateFile || onOpenAiStudio);
+  const carriesFiles = (event: DragEvent<HTMLElement>) => canAcceptFileDrop
+    && Array.from(event.dataTransfer.types).includes('Files') && !event.dataTransfer.types.includes(TEMPLATE_DRAG_TYPE);
+  function resetFileDrag() { dragDepthRef.current = 0; setMainDropOver(false); }
+  useEffect(() => {
+    if (!canAcceptFileDrop) { dragDepthRef.current = 0; setMainDropOver(false); }
+  }, [canAcceptFileDrop]);
+  useEffect(() => {
+    if (!mainDropOver) return;
+    const clear = () => { dragDepthRef.current = 0; setMainDropOver(false); };
+    window.addEventListener('dragend', clear);
+    window.addEventListener('drop', clear);
+    return () => { window.removeEventListener('dragend', clear); window.removeEventListener('drop', clear); };
+  }, [mainDropOver]);
+  function dropFile(event: DragEvent<HTMLElement>) {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    const file = event.dataTransfer.files[0];
+    if (!file || blocked) return;
+    if ((/\.(zip|json)$/i.test(file.name) || file.type === 'application/zip' || file.type === 'application/json') && onImportTemplateFile) importMapFile(file);
+    else if ((/^image\/(png|jpeg|webp)$/.test(file.type) || /\.(png|jpe?g|webp)$/i.test(file.name)) && onOpenAiStudio) onOpenAiStudio(targetHall, file);
+    else setActionError(t('hallGlobalDropInvalid'));
+  }
+
   /** Wave 6 atomic apply with direct display-name + booth-separator preferences (single or multi-day). */
   function submitApplyWithPreferences() {
     if (modal?.kind !== 'apply' || !onApplyTemplateWithPreferences) return;
@@ -670,11 +734,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     setMultiDayConflicts(undefined);
     void act(async () => {
       const result = await onApplyTemplateWithPreferences({
-        template,
-        hall,
-        targetDays,
-        uniformName,
-        uniformHyphenated: applyBoothHyphenated,
+        template, hall, targetDays, uniformName, uniformHyphenated: applyBoothHyphenated,
         perDayOverrides: targetDays.length > 1 ? applyDayOverrides : undefined,
         assignUnassignedToHall: sourceOrigin === 'unassigned' ? assignUnassignedToHall : undefined,
       });
@@ -820,9 +880,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     if (!activity) return;
     const targetEntry = targetDay ? activityDays.find(entry => entry.date === targetDay) : undefined;
     openModal({
-      kind: 'apply',
-      template,
-      hall,
+      kind: 'apply', template, hall,
       day: targetEntry ? targetEntry.date : (activity.day ?? null),
       dayNumber: targetEntry ? targetEntry.number : activity.dayNumber,
       ...(targetEntry ? { initialDays: [targetEntry.date] } : {}),
@@ -841,10 +899,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
 
   function openSaveToLibraryForActivityDraft(draft: CloudMapDraft, eventDay = activity?.day ?? null, dayLabel = currentDayLabel) {
     if (!selectedHall || !onSaveActivityMapToLibrary) return;
-    openSaveToLibrary({
-      kind: 'activity_draft', draft, hall: selectedHall, venueName: selectedVenue?.name,
-      eventDay, dayLabel,
-    });
+    openSaveToLibrary({ kind: 'activity_draft', draft, hall: selectedHall, venueName: selectedVenue?.name, eventDay, dayLabel });
   }
 
   function openSaveToLibraryForPublishedMap(map: EventMapRow, template: CloudMapDraft, dayLabel = currentDayLabel) {
@@ -859,12 +914,112 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     });
   }
 
+  const toolbarMenu = (name: string, items: MoreMenuItem[]) => <MoreMenu ariaLabel={t('cardMoreMenuAria', { name })} items={items} disabled={blocked}
+    scene="crisp" size="sm" variant="ghost" align="end" triggerClassName="size-[var(--mmx-tool,32px)] p-0" />;
+  const toolbarCta = (label: string, shortLabel: string, icon: ReactNode, onClick: () => void) => <button className="map-management-link is-lead" type="button"
+    data-tool="cta" disabled={blocked} aria-label={label} title={label} onClick={onClick}>{icon}<span className="map-card-cta-text">{shortLabel}</span></button>;
+
+  /** ⋯ entries that every team-library card shares, in the team view and on the activity's 团队模板库 tab. */
+  function teamLibraryItems(template: CloudMapDraft): MoreMenuItem[] {
+    const saved = template.revision > 0 && !template.eventId;
+    return [
+      { id: 'publish-market', group: 'share', label: t(publishedMarketplaceDraftIds?.has(template.id) ? 'shareToMarketUpdateShort' : 'shareToMarketShort'),
+        icon: <Globe size={15} />, hidden: !(canPublishToMarketplace && onPublishTemplateToMarketplace && saved && !isLocalOnly(template)),
+        onSelect: () => onPublishTemplateToMarketplace?.(template) },
+      { id: 'export-zip', group: 'share', label: t('cardExportZipAction'), icon: <Download size={15} />,
+        hidden: !onExportTemplate || template.revision <= 0, onSelect: () => void act(() => onExportTemplate?.(template)) },
+      { id: 'delete', group: 'danger', label: t('cardDeleteAction'), icon: <Trash2 size={15} />,
+        hidden: !(canEdit && onDeleteTemplate && saved), onSelect: () => openModal({ kind: 'delete-template', template }) },
+    ];
+  }
+
+  /** Primary button + ⋯ for the selected hall's live map: the hall bar, and the card for maps from before activity templates existed. */
+  function renderLiveMapActions(published: EventMapRow, legacy: boolean) {
+    if (!selectedHall) return null;
+    const hall = selectedHall, eventDay = activity?.day ?? null, draft = selectedConfiguration?.draft;
+    const view = onViewActivityMap ? () => void act(() => onViewActivityMap(published)) : undefined;
+    const edit = canEditActivity && onEditActivityMap ? () => void act(() => onEditActivityMap({ hall, eventDay, draft, published })) : undefined;
+    const editFirst = Boolean(edit && (legacy || !view));
+    return <>
+      {editFirst && edit ? toolbarCta(t('mgmtEditActivityMap'), t('cardEditAction'), <Pencil size={14} aria-hidden="true" />, edit)
+        : view && toolbarCta(t('mgmtViewActivityMap'), t('mgmtViewMapShort'), <Eye size={14} aria-hidden="true" />, view)}
+      {toolbarMenu(published.name, [
+        { id: 'view-live', group: 'common', label: t('cardViewLiveMapAction'), icon: <Eye size={15} />, hidden: !view || !editFirst, onSelect: () => view?.() },
+        { id: 'edit', group: 'common', label: t('mgmtEditActivityMap'), icon: <Pencil size={15} />, hidden: !edit || editFirst, onSelect: () => edit?.() },
+        { id: 'sync-days', group: 'organize', label: t('cardSyncOtherDaysAction'), icon: <Copy size={15} />,
+          hidden: !(legacy && canEditActivity && multiDayActivity && onSyncActivityMapDays && draft),
+          onSelect: () => draft && openModal({ kind: 'sync-days', template: draft, hall, sourceDay: eventDay, sourceDayNumber: activity?.dayNumber, publishedMap: published }) },
+        { id: 'save-to-library', group: 'share', label: t('saveToLibraryShort'), icon: <Upload size={15} />,
+          hidden: !(canEdit && canEditActivity && onSaveActivityMapToLibrary),
+          onSelect: () => draft && !legacy ? openSaveToLibraryForActivityDraft(draft)
+            : openSaveToLibrary({ kind: 'event_map', map: published, hall, venueName: selectedVenue?.name, dayLabel: currentDayLabel }) },
+        { id: 'remove-from-activity', group: 'danger', label: t('cardRemoveFromActivityAction'), icon: <Trash2 size={15} />,
+          hidden: !(canEditActivity && onUnapplyActivityMap),
+          onSelect: () => openModal({ kind: 'unapply-activity-map', hall, eventDay, dayLabel: currentDayLabel, mapName: published.name }) },
+      ])}
+    </>;
+  }
+
+  function renderDraftActions(draft: CloudMapDraft) {
+    const edit = canEditActivity && onOpenActivityDraft ? () => void act(() => onOpenActivityDraft(draft)) : undefined;
+    const preview = () => openModal({ kind: 'preview', template: draft, activityDraft: true });
+    return <>
+      {edit ? toolbarCta(t('mgmtEditActivityDraft'), t('mgmtEditDraftShort'), <Pencil size={14} aria-hidden="true" />, edit)
+        : toolbarCta(t('mgmtPreviewActivityDraft'), t('mgmtPreviewDraftShort'), <Eye size={14} aria-hidden="true" />, preview)}
+      {toolbarMenu(draft.file.name, [
+        { id: 'preview', group: 'common', label: t('cardPreviewAction'), icon: <Eye size={15} />, hidden: !edit, onSelect: preview },
+        { id: 'discard', group: 'danger', label: t('mgmtDiscardActivityDraft'), icon: <Trash2 size={15} />,
+          hidden: !(canEditActivity && onUnapplyTemplate && draft.source), onSelect: unapplyCurrentDraft },
+      ])}
+    </>;
+  }
+
+  /** The ⋯ menu of a venue or hall row; `ids` is the visible order used for moving a row up or down. */
+  function renderRowMenu(kind: 'venue' | 'hall', row: VenueLabel, ids: readonly string[], items: readonly MoreMenuItem[]) {
+    const index = ids.indexOf(row.id), reorderable = kind === 'venue' ? canReorderVenues : canReorderHalls;
+    const move = (step: -1 | 1) => reorderLocations(kind, moveLocationId(ids, row.id, step), kind === 'hall' ? selectedVenue?.id : null);
+    return <MoreMenu ariaLabel={t(kind === 'venue' ? 'venueRowMoreAria' : 'hallRowMoreAria', { name: row.name })} disabled={blocked}
+      size="xs" variant="ghost" scene="crisp" align="end" stopPropagation items={[...items,
+        { id: 'move-up', group: 'organize', label: t('rowMoveUp'), icon: <ArrowUp size={15} />, hidden: !reorderable, disabled: index <= 0, onSelect: () => move(-1) },
+        { id: 'move-down', group: 'organize', label: t('rowMoveDown'), icon: <ArrowDown size={15} />, hidden: !reorderable, disabled: index >= ids.length - 1, onSelect: () => move(1) },
+      ]} />;
+  }
+
+  function renderVenueRowMenu(venue: VenueLabel, isPinned = false) {
+    const details = venues.find(row => row.id === venue.id);
+    return renderRowMenu('venue', venue, shownVenues.map(row => row.id), [
+      { id: 'pin', group: 'common', label: t(isPinned ? 'rowUnpinVenue' : 'rowPinVenue'), icon: <Pin size={15} />, hidden: activityView,
+        onSelect: () => handleTogglePinVenue(venue.id) },
+      { id: 'rename', group: 'common', label: t('rowRenameVenue'), icon: <Pencil size={15} />, hidden: !details || !onEditVenue,
+        onSelect: () => details && openModal({ kind: 'venue', venue: details }) },
+      { id: 'chat', group: 'common', label: t('rowVenueChat'), icon: <MessageCircle size={15} />,
+        hidden: !(activityView && canEditActivity && venueChatEditor?.venueIds.has(venue.id)), onSelect: () => openModal({ kind: 'venue-chat', venue }) },
+      activityView
+        ? { id: 'remove', group: 'danger', label: t('rowRemoveVenueActivity'), icon: <Trash2 size={15} />, hidden: !(canEditActivity && onRemoveActivityVenue),
+          onSelect: () => requestActivityVenueRemoval(venue) }
+        : { id: 'delete', group: 'danger', label: t('rowDeleteVenue'), icon: <Trash2 size={15} />, hidden: !onDeleteVenue,
+          onSelect: () => openModal({ kind: 'delete-venue', venue }) },
+    ]);
+  }
+
+  function renderHallRowMenu(hall: HallRow) {
+    const venue = venues.find(row => row.id === hall.venue_id), details = halls.find(row => row.id === hall.id);
+    return renderRowMenu('hall', hall, venueHalls.map(row => row.id), [
+      { id: 'rename', group: 'common', label: t('rowRenameHall'), icon: <Pencil size={15} />, hidden: !venue || !details || !onEditHall,
+        onSelect: () => venue && details && openModal({ kind: 'hall', venue, hall: details }) },
+      activityView
+        ? { id: 'remove', group: 'danger', label: t('rowRemoveHallActivity'), icon: <Trash2 size={15} />, hidden: !(canEditActivity && onRemoveActivityHall),
+          onSelect: () => requestActivityHallRemoval(hall) }
+        : { id: 'delete', group: 'danger', label: t('rowDeleteHall'), icon: <Trash2 size={15} />, hidden: !onDeleteHall,
+          onSelect: () => openModal({ kind: 'delete-hall', hall }) },
+    ]);
+  }
+
   function renderTemplate(template: CloudMapDraft, uses: readonly AppliedActivityMapTemplate[] = [], context?: ActivityTemplateRenderContext) {
     const day = activity?.day ?? null;
     const appliedTab = activityView && context?.tab === 'applied';
     const isActivityDraft = Boolean(template.eventId);
     const teamTemplate = !activityView ? template : templates.find(row => row.id === template.id);
-    const deletable = Boolean(canEdit && onDeleteTemplate && template.revision > 0 && !template.eventId);
     const dayUse = appliedUseOnDay(uses, day);
     // Card thumbnail and 预览 stay strictly read-only so previewing never triggers addEventMapTemplate / replacement checks.
     const openPreview = () => openModal({
@@ -872,31 +1027,37 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     });
 
     if (!activityView) {
-      const deleteAction: DeleteAction | undefined = deletable
-        ? { label: t('mgmtDeleteTeamTemplateAria', { name: template.file.name }), shortLabel: t('mgmtDeleteShort'), onClick: () => openModal({ kind: 'delete-template', template }) }
-        : undefined;
       const templateUnassigned = showUnassigned || !template.hallId || !hallIds.has(template.hallId);
-      const assignable = canEdit && Boolean(onAssignTemplateHall) && template.revision > 0 && !template.eventId &&
-        !('localOnly' in template && template.localOnly);
-      const teamExtras: TemplateCardExtra[] = assignable
-        ? [templateUnassigned
-          ? { label: t('mgmtAssignToHall'), shortLabel: t('mgmtAssignHallShort'), icon: <MapPin size={14} aria-hidden="true" />, variant: 'primary',
-            onClick: () => openModal({ kind: 'assign-hall', template }) }
-          : { label: t('mgmtChangeHall'), icon: <MapPin size={14} aria-hidden="true" />,
-            onClick: () => openModal({ kind: 'assign-hall', template }) }]
-        : [];
-      const isPublishedToMarket = Boolean(publishedMarketplaceDraftIds?.has(template.id));
-      if (canEdit && onPublishTemplateToMarketplace && template.revision > 0 && !template.eventId && !('localOnly' in template && template.localOnly)) {
-        teamExtras.push({
-          label: t(isPublishedToMarket ? 'mktPublishUpdateCardAction' : 'mktPublishCardAction'),
-          icon: <Globe size={14} aria-hidden="true" />,
-          onClick: () => onPublishTemplateToMarketplace(template),
-        });
-      }
-      return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={canEdit}
-        onPreview={openPreview} onEdit={() => void act(() => onEditTemplate(template))}
-        uses={isPublishedToMarket ? t('mktPublishedBadge') : undefined}
-        deleteAction={deleteAction} summary={mapsTeamTemplateLabel(t, template.revision)} extras={teamExtras} onLoadDraftFile={onLoadDraftFile} />;
+      const assignable = canAssignTemplate(template);
+      const needsHall = assignable && templateUnassigned;
+      const inferred = needsHall ? inferHallForTemplate(template.file.name, halls) : undefined;
+      const archived = effectiveArchivedIds.has(template.id), pinned = Boolean(pinnedDraftIds?.has(template.id));
+      const edit = () => void act(() => onEditTemplate(template));
+      const openAssign = () => openModal({ kind: 'assign-hall', template });
+      const assignIcon = <MapPin size={14} aria-hidden="true" />;
+      const extras: TemplateCardExtra[] = !needsHall ? [] : [inferred
+        ? { label: t('cardAssignInferredHall', { hall: inferred.name }), icon: assignIcon, variant: 'primary', onClick: () => assignTemplateToHall(template, inferred) }
+        : { label: t('mgmtAssignToHall'), shortLabel: t('mgmtAssignHallShort'), icon: assignIcon, variant: 'primary', onClick: openAssign }];
+      return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={canEdit} archived={archived} pinned={pinned}
+        onPreview={openPreview} onEdit={edit} uses={publishedMarketplaceDraftIds?.has(template.id) ? t('mktPublishedBadge') : undefined}
+        summary={mapsTeamTemplateLabel(t, template.revision)} extras={extras} onLoadDraftFile={onLoadDraftFile}
+        draggable={assignable} onDragStart={event => {
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData(TEMPLATE_DRAG_TYPE, template.id);
+        }} onDragEnd={() => setDropHallId(undefined)}
+        moreItems={[
+          { id: 'pin', group: 'common', label: t(pinned ? 'cardUnpinAction' : 'cardPinAction'), icon: <Pin size={15} />, hidden: !onTogglePinTemplate,
+            onSelect: () => void act(() => onTogglePinTemplate?.(template)) },
+          { id: 'series', group: 'common', label: t('cardSetSeriesAction'), icon: <Tag size={15} />, hidden: !onSetTemplateSeries,
+            onSelect: () => onSetTemplateSeries?.(template) },
+          { id: 'edit', group: 'common', label: t('cardEditAction'), icon: <Pencil size={15} />, hidden: !needsHall, onSelect: edit },
+          // Also offered next to a suggested hall, so a wrong suggestion can be overridden.
+          { id: 'move-hall', group: 'organize', label: t(needsHall ? 'mgmtAssignToHall' : 'cardMoveHallAction'), icon: <MapPin size={15} />,
+            hidden: !assignable || (needsHall && !inferred), onSelect: openAssign },
+          { id: 'archive', group: 'organize', label: t(archived ? 'cardUnarchiveAction' : 'cardArchiveAction'), icon: <Archive size={15} />,
+            hidden: !(canEdit && template.revision > 0 && !isLocalOnly(template)), onSelect: () => void act(() => toggleArchive(template, !archived)) },
+          ...teamLibraryItems(template),
+        ]} />;
     }
 
     // Activity view — split by tab.
@@ -948,32 +1109,17 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
         canEdit && canEditActivity && onSaveActivityMapToLibrary && selectedHall &&
         (isActivityDraft || cardPublishedMap),
       );
-      const extras: TemplateCardExtra[] = [];
-      if (canEditActivityMap && selectedHall) {
-        extras.push({
-          label: t('mgmtEditActivityMap'), shortLabel: t('mgmtEditShort'), lead: true, icon: <Pencil size={14} aria-hidden="true" />,
-          onClick: () => {
-            if (onEditActivityMap) {
-              void act(() => onEditActivityMap({
-                hall: selectedHall, eventDay: draftEventDay,
-                draft: isActivityDraft ? template : undefined,
-                published: cardPublishedMap,
-              }));
-            } else if (isActivityDraft && onOpenActivityDraft) {
-              void act(() => onOpenActivityDraft(template));
-            }
-          },
-        });
-      }
-      if (canSaveToLibrary) {
-        extras.push({
-          label: t('mgmtSaveToLibrary'), icon: <Upload size={14} aria-hidden="true" />,
-          onClick: () => {
-            if (isActivityDraft) openSaveToLibraryForActivityDraft(template, draftEventDay, draftDayLabel);
-            else if (cardPublishedMap) openSaveToLibraryForPublishedMap(cardPublishedMap, template, draftDayLabel);
-          },
-        });
-      }
+      const editMap = !canEditActivityMap || !selectedHall ? undefined : () => {
+        if (onEditActivityMap) {
+          void act(() => onEditActivityMap({
+            hall: selectedHall, eventDay: draftEventDay,
+            draft: isActivityDraft ? template : undefined,
+            published: cardPublishedMap,
+          }));
+        } else if (isActivityDraft && onOpenActivityDraft) {
+          void act(() => onOpenActivityDraft(template));
+        }
+      };
       const savedDayDraft = isActivityDraft && template.eventId === activity?.id && template.hallId === selectedHall?.id &&
         selectedConfiguration?.draft?.id === template.id && selectedConfiguration.draft.revision === template.revision &&
         template.revision > 0 && draftCellCount(template) > 0 && !('localOnly' in template && template.localOnly);
@@ -981,32 +1127,11 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
         canEditActivity && multiDayActivity && selectedHall && onCurrentDay && (cardPublishedMap || savedDayDraft) &&
         (onSyncActivityMapDays || (!isActivityDraft && onApplyTemplateMultiDay && availableTeamTemplateIds.has(template.id))),
       );
-      if (canSyncDays && selectedHall) {
-        extras.push({
-          label: t('mgmtSyncOtherDays'), icon: <Copy size={14} aria-hidden="true" />,
-          onClick: () => openModal({
-            kind: 'sync-days', template, hall: selectedHall, sourceDay: draftEventDay,
-            sourceDayNumber: draftDayNumber, publishedMap: cardPublishedMap,
-          }),
-        });
-      }
-      let deleteAction: DeleteAction | undefined;
-      if (!onUnapplyActivityMap && !isActivityDraft && canEditActivity && onRemoveActivityTemplate && pendingTemplateIds.has(template.id) && !liveTemplateIds.has(template.id)) {
-        deleteAction = { label: t('mgmtRemoveActivityDraftAria', { name: template.file.name }), shortLabel: t('mgmtRemoveDraftShort'),
-          onClick: () => openModal({ kind: 'remove-activity-template', template }) };
-      }
-      const inlineUnapplyAction = canEditActivity && onUnapplyActivityMap && selectedHall && (cardPublishedMap || isActivityDraft)
-        ? <InlineUnapplyMapButton
-            hall={selectedHall}
-            eventDay={draftEventDay}
-            dayLabel={draftDayLabel}
-            mapName={cardPublishedMap?.name ?? template.file.name}
-            iconOnly
-            disabled={activityMutationDisabled}
-            onUnapply={onUnapplyActivityMap}
-            onBusyChange={setAuxiliaryBusy}
-          />
-        : undefined;
+      const removable = canEditActivity && onUnapplyActivityMap && selectedHall && (cardPublishedMap || isActivityDraft)
+        ? () => openModal({ kind: 'unapply-activity-map', hall: selectedHall, eventDay: draftEventDay, dayLabel: draftDayLabel,
+          mapName: cardPublishedMap?.name ?? template.file.name })
+        : !onUnapplyActivityMap && !isActivityDraft && canEditActivity && onRemoveActivityTemplate && pendingTemplateIds.has(template.id) && !liveTemplateIds.has(template.id)
+          ? () => openModal({ kind: 'remove-activity-template', template }) : undefined;
       const canApplyDraftToDay = Boolean(isActivityDraft && selectedHall && selectedConfiguration?.draft?.id === template.id &&
         !selectedConfiguration.published && canChooseActivityTemplate);
       const canCopyApplyHistorical = Boolean(!isActivityDraft && selectedHall && !dayUse && canChooseActivityTemplate &&
@@ -1023,29 +1148,49 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
         detail: t('mgmtUnsyncedDetail', { dayLabel: currentDayLabel }),
         activitySync: true,
         primary: canChooseActivityTemplate && selectedHall
-          ? { label: t('mgmtUpdateLiveMap'), icon: <RefreshCw size={14} aria-hidden="true" />,
+          ? { label: t('cardUpdateLiveAction'), icon: <RefreshCw size={14} aria-hidden="true" />,
             onClick: () => previewActivityTemplate(template, selectedHall) }
           : undefined,
       } : undefined;
+      // Updating or applying takes the primary button when it is available; editing then moves into the menu.
+      const editInMenu = Boolean(update?.primary || apply);
       return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={false}
-        onPreview={openPreview} deleteAction={deleteAction} inlineAction={inlineUnapplyAction} summary={summary}
+        onPreview={openPreview} summary={summary}
         uses={usageDays.length ? usageDays.join(t('listSep')) : undefined} usesStale={hasUnsyncedActivityEdits}
-        update={update} extras={extras} apply={apply} onLoadDraftFile={onLoadDraftFile} />;
+        update={update} apply={apply} onLoadDraftFile={onLoadDraftFile}
+        extras={editMap && !editInMenu ? [{ label: t('mgmtEditActivityMap'), shortLabel: t('cardEditAction'), lead: true,
+          icon: <Pencil size={14} aria-hidden="true" />, onClick: editMap }] : undefined}
+        moreItems={[
+          { id: 'edit', group: 'common', label: t('mgmtEditActivityMap'), icon: <Pencil size={15} />, hidden: !editMap || !editInMenu, onSelect: () => editMap?.() },
+          { id: 'view-live', group: 'common', label: t('cardViewLiveMapAction'), icon: <MapIcon size={15} />, hidden: !cardPublishedMap || !onViewActivityMap,
+            onSelect: () => void act(() => cardPublishedMap && onViewActivityMap?.(cardPublishedMap)) },
+          { id: 'preview', group: 'common', label: t('cardPreviewAction'), icon: <Eye size={15} />, onSelect: openPreview },
+          { id: 'sync-days', group: 'organize', label: t('cardSyncOtherDaysAction'), icon: <Copy size={15} />, hidden: !canSyncDays,
+            onSelect: () => selectedHall && openModal({ kind: 'sync-days', template, hall: selectedHall, sourceDay: draftEventDay,
+              sourceDayNumber: draftDayNumber, publishedMap: cardPublishedMap }) },
+          { id: 'save-to-library', group: 'share', label: t('saveToLibraryShort'), icon: <Upload size={15} />, hidden: !canSaveToLibrary,
+            onSelect: () => {
+              if (isActivityDraft) openSaveToLibraryForActivityDraft(template, draftEventDay, draftDayLabel);
+              else if (cardPublishedMap) openSaveToLibraryForPublishedMap(cardPublishedMap, template, draftDayLabel);
+            } },
+          { id: 'remove-from-activity', group: 'danger', label: t('cardRemoveFromActivityAction'), icon: <Trash2 size={15} />, hidden: !removable,
+            onSelect: () => removable?.() },
+        ]} />;
     }
 
     // Activity view, 'all' tab — team library templates.
     const applicable = Boolean(selectedHall && canChooseActivityTemplate && template.hallId === selectedHall.id &&
       availableTeamTemplateIds.has(template.id));
-    const deleteAction: DeleteAction | undefined = deletable
-      ? { label: t('mgmtDeleteTeamTemplateAria', { name: template.file.name }), shortLabel: t('mgmtDeleteShort'),
-        onClick: () => openModal({ kind: 'delete-template', template }) }
-      : undefined;
     const openApply = () => { if (applicable && selectedHall) previewActivityTemplate(template, selectedHall); };
-    return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={canEdit && Boolean(teamTemplate)}
-      onPreview={openPreview} onEdit={teamTemplate ? () => void act(() => onEditTemplate(teamTemplate)) : undefined}
-      deleteAction={deleteAction} summary={mapsTeamTemplateLabel(t, template.revision)}
+    const editTeam = canEdit && teamTemplate ? () => void act(() => onEditTemplate(teamTemplate)) : undefined;
+    return <TemplateCard key={templateKey(template)} template={template} blocked={blocked} canEdit={canEdit} onPreview={openPreview} onEdit={editTeam}
+      archived={effectiveArchivedIds.has(template.id)} summary={mapsTeamTemplateLabel(t, template.revision)}
       apply={applicable ? { label: mapsActivityCopyApplyLabel(t, Boolean(selectedConfiguration?.published)), shortLabel: t('mgmtApplyShort'), onClick: openApply } : undefined}
-      singleRowActions={applicable} onLoadDraftFile={onLoadDraftFile} />;
+      singleRowActions={applicable} onLoadDraftFile={onLoadDraftFile}
+      moreItems={[
+        { id: 'edit', group: 'common', label: t('mgmtEditTemplate'), icon: <Pencil size={15} />, hidden: !editTeam || !applicable, onSelect: () => editTeam?.() },
+        ...teamLibraryItems(template),
+      ]} />;
   }
 
   function confirmationForModal(): Confirmation | undefined {
@@ -1061,12 +1206,21 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
           execute: current && onUnapplyTemplate ? () => onUnapplyTemplate(modal.hall) : undefined,
         };
       }
+      case 'unapply-activity-map': {
+        // Without a count the server refuses while tasks still use the map; the dialog then shows that count and asks again.
+        const { hall, eventDay, dayLabel, mapName, activeTaskCount } = modal;
+        const options = activeTaskCount === undefined ? undefined : { confirmUnmapTasks: true, expectedTaskCount: activeTaskCount };
+        return {
+          title: t('unapplyDialogTitle'), label: t(options ? 'unapplyDialogConfirmUnmap' : 'unapplyDialogConfirm'),
+          summary: activeTaskCount === undefined ? t('unapplyDialogSummary', { hall: hall.name, day: dayLabel, name: mapName })
+            : t('unapplyDialogActiveTasksWarning', { count: activeTaskCount }),
+          execute: canEditActivity && onUnapplyActivityMap ? () => onUnapplyActivityMap(hall, [eventDay], options) : undefined,
+        };
+      }
       case 'delete-template':
         return {
           title: t('dlgDeleteTemplateTitle'), label: t('dlgConfirmDeleteTeam'),
-          summary: 'localOnly' in modal.template && modal.template.localOnly
-            ? t('dlgDeleteLocalTemplateBody', { name: modal.template.file.name })
-            : t('dlgDeleteTeamTemplateBody', { name: modal.template.file.name }),
+          summary: t(isLocalOnly(modal.template) ? 'dlgDeleteLocalTemplateBody' : 'dlgDeleteTeamTemplateBody', { name: modal.template.file.name }),
           execute: canEdit && onDeleteTemplate ? () => onDeleteTemplate(modal.template) : undefined,
         };
       case 'delete-hall':
@@ -1108,6 +1262,9 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
       if (!mounted.current) return;
       setModal(current => {
         if (current !== modal) return current;
+        if (result && 'unapplied' in result) {
+          return !result.unapplied && current?.kind === 'unapply-activity-map' ? { ...current, activeTaskCount: result.activeTaskCount } : returnPicker;
+        }
         if (result && !result.removed && (current?.kind === 'remove-activity-hall' || current?.kind === 'remove-activity-venue')) {
           return { ...current, taskCount: result.activeTaskCount };
         }
@@ -1138,9 +1295,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
       }
       return labels;
     }
-    if (modal.kind === 'preview' && !isActivityDraft && modal.editable !== false) {
-      return labels;
-    }
+    if (modal.kind === 'preview' && !isActivityDraft && modal.editable !== false) return labels;
     const live = modal.kind === 'apply' ? applyLiveUse
       : liveTemplateUses.find(use => use.eventDay === (activity.day ?? null) && use.template.id === template.id && use.template.hallId === template.hallId);
     if (live) {
@@ -1205,6 +1360,51 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     reorderLocations(kind, nextIds, targetVenueId);
   }
 
+  /** Venue or hall row: sortable while the order can be changed, otherwise a plain button beside its ⋯ menu. */
+  function renderLocationRow(kind: 'venue' | 'hall', row: VenueLabel, index: number, ids: readonly string[], selected: boolean, content: ReactNode,
+    onSelect: () => void, menu: ReactNode, dropProps: ReturnType<typeof hallDropProps> = {}) {
+    if (!(kind === 'venue' ? canReorderVenues : canReorderHalls)) return <div className="map-management-row-with-menu" key={row.id} {...dropProps}>
+      <button className="map-management-row" type="button" aria-pressed={selected} disabled={blocked} onClick={onSelect}>{content}</button>{menu}
+    </div>;
+    const parentId = kind === 'hall' ? selectedVenue?.id ?? null : null;
+    const drag = dragLocation?.kind === kind ? dragLocation : undefined;
+    return <SortableLocationRow key={row.id} id={row.id} label={row.name} index={index} total={ids.length} selected={selected}
+      disabled={activityMutationDisabled} dragging={drag?.fromIndex === index} trailingAction={menu} onSelect={onSelect}
+      dropPosition={!drag || drag.overIndex !== index || drag.fromIndex === index ? null : drag.fromIndex > index ? 'before' : 'after'}
+      onMoveUp={() => reorderLocations(kind, moveLocationId(ids, row.id, -1), parentId)}
+      onMoveDown={() => reorderLocations(kind, moveLocationId(ids, row.id, 1), parentId)}
+      onDragStart={event => handleLocationDragStart(kind, index, row.id, event)}
+      onDragOver={event => handleLocationDragOver(kind, index, event)}
+      onDrop={event => handleLocationDrop(kind, index, ids, parentId, event)}
+      onDragEnd={() => setDragLocation(null)}>{content}</SortableLocationRow>;
+  }
+
+  /** Moves the page to a matrix cell's hall and day. */
+  function focusMatrixCell(day: string, id: string) {
+    const row = matrix?.rows.find(item => item.hallId === id);
+    if (row) { setVenueId(row.venueId); chooseHall(id); chooseDay(day); }
+    return row;
+  }
+  /** Same, for cell actions that need the hall itself; undefined when the cell cannot be acted on right now. */
+  function openMatrixCell(day: string, id: string) {
+    const hall = halls.find(item => item.id === id) ?? shownHalls.find(item => item.id === id);
+    const row = hall && !blocked ? focusMatrixCell(day, id) : undefined;
+    return hall && row ? { hall, row } : undefined;
+  }
+
+  const addMapProps: Omit<AddMapEntryMenuProps, 'variant'> = {
+    activityView, canEdit, disabled: blocked, selectedHall: targetHall, onOpenMarketplace,
+    canChooseFromLibrary: Boolean(selectedCatalogueHall && canChooseActivityTemplate),
+    hallBackgrounds: targetHall ? hallBackgroundsByHallId?.[targetHall.id] : undefined,
+    loadingHallBackgrounds: Boolean(targetHall && loadingHallBackgroundsId === targetHall.id),
+    onEnsureHallBackgrounds: targetHall && onEnsureHallBackgrounds ? () => onEnsureHallBackgrounds(targetHall) : undefined,
+    onPickFromTeamLibrary: selectedCatalogueHall ? () => openModal({ kind: 'pick-template', hall: selectedCatalogueHall }) : undefined,
+    onUploadMapFile: canEdit && onImportTemplateFile ? importMapFile : undefined,
+    onUploadBackgroundImage: canEdit && onOpenAiStudio ? file => onOpenAiStudio(targetHall, file) : undefined,
+    onSelectExistingBackground: canEdit && targetHall && onCreateTemplateFromBackground ? bg => onCreateTemplateFromBackground(targetHall, bg) : undefined,
+    onCreateBlank: canEdit && onCreateTemplate ? () => void act(() => onCreateTemplate(targetHall, 'blank')) : undefined,
+  };
+
   return <section className="map-management" aria-labelledby={headingId} aria-busy={loading || pending || auxiliaryPending}>
     <header className="map-management-header">
       <div className="map-management-brand"><Layers3 size={21} aria-hidden="true" /><div><h2 id={headingId}>{activityView ? t('mgmtWorkspaceHeading') : t('mgmtTeamHeading')}</h2>
@@ -1225,30 +1425,16 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     {!modal && localError && <div className="map-management-feedback">{localError}</div>}
     {matrix && <MapCrossDayMatrix matrix={matrix} days={activityDays} activeHallId={selectedHall?.id}
       activeDay={activity?.day ?? activityDays[0].date} disabled={dayDisabled}
-      onSelectCell={(day, id) => {
-        const row = matrix.rows.find(item => item.hallId === id);
-        if (!row || dayDisabled) return;
-        setVenueId(row.venueId);
-        chooseHall(id);
-        chooseDay(day);
-      }}
+      onSelectCell={(day, id) => { if (!dayDisabled) focusMatrixCell(day, id); }}
       onQuickApplyCell={canEditActivity ? (day, id) => {
-        const row = matrix.rows.find(item => item.hallId === id);
-        const hall = halls.find(item => item.id === id) ?? shownHalls.find(item => item.id === id);
-        if (!row || !hall || blocked) return;
-        setVenueId(row.venueId);
-        chooseHall(id);
-        chooseDay(day);
-        openModal({ kind: 'pick-template', hall, targetDay: day });
+        const cell = openMatrixCell(day, id);
+        if (cell) openModal({ kind: 'pick-template', hall: cell.hall, targetDay: day });
       } : undefined}
       onRevertCellToShared={canEditActivity ? (day, id) => {
-        const row = matrix.rows.find(item => item.hallId === id);
-        const hall = halls.find(item => item.id === id) ?? shownHalls.find(item => item.id === id);
-        if (!row || !hall || blocked) return;
-        setVenueId(row.venueId);
-        chooseHall(id);
-        chooseDay(day);
-        const universalCell = row.cells.find(cell => cell.scope === 'universal');
+        const cell = openMatrixCell(day, id);
+        if (!cell) return;
+        const { hall, row } = cell;
+        const universalCell = row.cells.find(item => item.scope === 'universal');
         const universalConfig = universalCell
           ? activity?.allConfigurations?.find(cfg => cfg.hall.id === id && (cfg.eventDay ?? null) === universalCell.day)
           : undefined;
@@ -1265,26 +1451,16 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
         }
         const sourceTemplate = (!hasUnsyncedSharedDraft ? universalConfig?.draft : undefined) ?? universalUse?.template;
         if (sourceTemplate && universalCell && (onSyncActivityMapDays || onApplyTemplateMultiDay)) {
-          openModal({
-            kind: 'sync-days',
-            template: sourceTemplate,
-            hall,
-            sourceDay: universalCell.day,
-            sourceDayNumber: universalCell.dayNumber,
-            publishedMap: liveMapFor(id, universalCell.day),
-          });
+          openModal({ kind: 'sync-days', template: sourceTemplate, hall, sourceDay: universalCell.day,
+            sourceDayNumber: universalCell.dayNumber, publishedMap: liveMapFor(id, universalCell.day) });
           setSyncDaySelection([day]);
           return;
         }
         openModal({ kind: 'pick-template', hall, targetDay: day });
       } : undefined}
       onSetCellOverride={canEditActivity ? (day, id) => {
-        const row = matrix.rows.find(item => item.hallId === id);
-        const hall = halls.find(item => item.id === id) ?? shownHalls.find(item => item.id === id);
-        if (!row || !hall || blocked) return;
-        setVenueId(row.venueId);
-        chooseHall(id);
-        chooseDay(day);
+        const hall = openMatrixCell(day, id)?.hall;
+        if (!hall) return;
         const liveMap = liveMapFor(id, day);
         const dayConfig = activity?.allConfigurations?.find(cfg => cfg.hall.id === id && (cfg.eventDay ?? null) === day);
         if (liveMap && onEditActivityMap) {
@@ -1299,13 +1475,6 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
         <div className="map-management-column-heading">
           <h3>{t('selectorVenue')} <span>{shownVenues.length}</span></h3>
           <div className="map-management-heading-icons">
-            {!showUnassigned && selectedVenueDetails && onEditVenue && <button className="map-management-icon" type="button"
-              aria-label={t('mgmtEditVenueAria', { name: selectedVenueDetails.name })} disabled={blocked} onClick={() => openModal({ kind: 'venue', venue: selectedVenueDetails })}><Pencil size={14} /></button>}
-            {!showUnassigned && (activityView ? selectedVenue && onRemoveActivityVenue && <DeleteButton disabled={activityMutationDisabled}
-              describedBy={venueFeedback ? venueRemovalHintId : undefined}
-              action={{ label: t('mgmtRemoveActivityVenueAria', { name: selectedVenue.name }), onClick: () => requestActivityVenueRemoval(selectedVenue) }} />
-              : selectedVenueDetails && onDeleteVenue && <DeleteButton disabled={blocked}
-                action={{ label: t('mgmtDeleteVenueAria', { name: selectedVenueDetails.name }), onClick: () => openModal({ kind: 'delete-venue', venue: selectedVenueDetails }) }} />)}
             {(activityView ? onAttachVenue : onCreateVenue) && <button className="map-management-icon" type="button" aria-label={activityView ? t('mgmtAddVenueToActivityAria') : t('mgmtAddVenueAria')} disabled={blocked}
               onClick={() => openModal({ kind: activityView ? 'pick-venue' : 'venue' })}><Plus size={17} /></button>}
           </div>
@@ -1314,72 +1483,31 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
               <ArrowUpDown size={12} aria-hidden="true" /><span className="map-action-sr">{t('mgmtDragSortSr')}</span></span>}
           </div>
         </div>
+        {!activityView && (showUnassigned || unassignedTemplates.length > 0) && <button type="button" className="map-management-unassigned is-inbox"
+          aria-pressed={showUnassigned} aria-label={t('unassignedInboxAria', { count: unassignedTemplates.length })} disabled={blocked}
+          onClick={() => { setUnassigned(true); setRemovalFeedback(null); }}>
+          <Inbox size={15} aria-hidden="true" /><span>{t('unassignedInboxLabel')}</span><small>{unassignedTemplates.length}</small></button>}
         {!activityView ? shownVenues.length > 0 && <>
           <TeamVenueFilterBar query={venueSearch} onQueryChange={changeVenueSearch} totalCount={shownVenues.length}
             matchedCount={teamVenueGroups.pinned.length + teamVenueGroups.others.length} pinnedCount={teamVenueGroups.pinned.length} disabled={blocked} />
           <TeamVenueList groups={teamVenueGroups} halls={shownHalls} query={venueSearch} selectedId={showUnassigned ? undefined : selectedVenue?.id}
             disabled={blocked} pinnedOpen={pinnedGroupOpen} othersOpen={othersGroupOpen} onPinnedOpenChange={setPinnedGroupOpen}
-            onOthersOpenChange={setOthersGroupOpen} onSelect={chooseVenue} onTogglePin={handleTogglePinVenue} />
-        </> : <div className="map-management-navigation-list">{shownVenues.map((venue, index) => {
-          const venueHallCount = shownHalls.filter(hall => hall.venue_id === venue.id).length;
-          const selected = !showUnassigned && selectedVenue?.id === venue.id;
-          const rowContent = <>
+            onOthersOpenChange={setOthersGroupOpen} onSelect={chooseVenue} onTogglePin={handleTogglePinVenue}
+            renderRowActions={(venue, isPinned) => renderVenueRowMenu(venue, isPinned)} />
+        </> : <div className="map-management-navigation-list">{shownVenues.map((venue, index) => renderLocationRow('venue', venue, index,
+          shownVenues.map(item => item.id), selectedVenue?.id === venue.id, <>
             <Building2 size={17} />
             <span><strong>{venue.name}</strong>
-              <small className="map-management-count">{t('mgmtHallCount', { count: venueHallCount })}</small></span>
+              <small className="map-management-count">{t('mgmtHallCount', { count: shownHalls.filter(hall => hall.venue_id === venue.id).length })}</small></span>
             <ChevronRight size={14} />
-          </>;
-          if (!canReorderVenues) {
-            return <button type="button" className="map-management-row" key={venue.id} aria-pressed={selected}
-              disabled={blocked} onClick={() => chooseVenue(venue.id)}>{rowContent}</button>;
-          }
-          const venueIds = shownVenues.map(item => item.id);
-          const isDragging = dragLocation?.kind === 'venue' && dragLocation.fromIndex === index;
-          const dropPosition = dragLocation?.kind === 'venue' && dragLocation.overIndex === index && dragLocation.fromIndex !== index
-            ? (dragLocation.fromIndex > index ? 'before' : 'after')
-            : null;
-          return <SortableLocationRow
-            key={venue.id}
-            id={venue.id}
-            label={venue.name}
-            index={index}
-            total={shownVenues.length}
-            selected={selected}
-            disabled={activityMutationDisabled}
-            dragging={isDragging}
-            dropPosition={dropPosition}
-            onSelect={() => chooseVenue(venue.id)}
-            onMoveUp={() => reorderLocations('venue', moveLocationId(venueIds, venue.id, -1), null)}
-            onMoveDown={() => reorderLocations('venue', moveLocationId(venueIds, venue.id, 1), null)}
-            onDragStart={event => handleLocationDragStart('venue', index, venue.id, event)}
-            onDragOver={event => handleLocationDragOver('venue', index, event)}
-            onDrop={event => handleLocationDrop('venue', index, venueIds, null, event)}
-            onDragEnd={() => setDragLocation(null)}
-          >
-            {rowContent}
-          </SortableLocationRow>;
-        })}</div>}
+          </>, () => chooseVenue(venue.id), renderVenueRowMenu(venue)))}</div>}
         {!showUnassigned && venueFeedback && <RemovalFeedback id={venueRemovalHintId} reason={venueFeedback.reason} onDismiss={() => setRemovalFeedback(null)} />}
         {!shownVenues.length && !loading && <p className="map-management-empty-copy">{activityView ? t('mgmtEmptyActivityVenues') : onCreateVenue ? t('mgmtEmptyCreateVenueHint') : t('mgmtEmptyNoVenues')}</p>}
-        {!activityView && <button type="button" className="map-management-unassigned" aria-pressed={showUnassigned}
-          disabled={blocked} onClick={() => { setUnassigned(true); setRemovalFeedback(null); }}><FolderOpen size={16} /><span>{t('mgmtUnassignedTemplates')}</span><small>{unassignedTemplates.length}</small></button>}
-        {activityView && selectedVenue && canEditActivity && venueChatEditor?.venueIds.has(selectedVenue.id) &&
-          <button type="button" className="map-management-link map-management-chat-link" disabled={activityMutationDisabled}
-            aria-label={t('mgmtEditVenueChatAria', { name: selectedVenue.name })} onClick={() => openModal({ kind: 'venue-chat', venue: selectedVenue })}>
-            <MessageCircle size={15} />{t('mgmtVenueChat')}
-          </button>}
       </aside>
       <aside className="map-management-column map-management-halls" aria-label={t('mgmtHallsAria')}>
         <div className="map-management-column-heading">
-          <h3>{t('selectorHall')} <span>{showUnassigned ? '—' : venueHalls.length}</span></h3>
+          <h3>{t('selectorHall')} <span>{showUnassigned && !hallRows.length ? '—' : hallRows.length}</span></h3>
           <div className="map-management-heading-icons">
-            {!showUnassigned && selectedVenueDetails && selectedCatalogueHall && onEditHall && <button className="map-management-icon" type="button"
-              aria-label={t('mgmtEditHallAria', { name: selectedCatalogueHall.name })} disabled={blocked} onClick={() => openModal({ kind: 'hall', venue: selectedVenueDetails, hall: selectedCatalogueHall })}><Pencil size={14} /></button>}
-            {!showUnassigned && (activityView ? selectedHall && onRemoveActivityHall && <DeleteButton disabled={activityMutationDisabled}
-              describedBy={hallFeedback ? hallRemovalHintId : undefined}
-              action={{ label: t('mgmtRemoveActivityHallAria', { name: selectedHall.name }), onClick: () => requestActivityHallRemoval(selectedHall) }} />
-              : selectedCatalogueHall && onDeleteHall && <DeleteButton disabled={blocked}
-                action={{ label: t('mgmtDeleteHallAria', { name: selectedCatalogueHall.name }), onClick: () => openModal({ kind: 'delete-hall', hall: selectedCatalogueHall }) }} />)}
             {!showUnassigned && selectedVenueDetails && (activityView ? onAttachHall : onCreateHall) && <button className="map-management-icon" type="button"
               aria-label={activityView ? t('mgmtAddHallToActivityAria', { name: selectedVenueDetails.name }) : t('mgmtAddHallForVenueAria', { name: selectedVenueDetails.name })} disabled={blocked}
               onClick={() => openModal({ kind: activityView ? 'pick-hall' : 'hall', venue: selectedVenueDetails })}><Plus size={17} /></button>}
@@ -1389,134 +1517,58 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
               <ArrowUpDown size={12} aria-hidden="true" /><span className="map-action-sr">{t('mgmtDragSortSr')}</span></span>}
           </div>
         </div>
-        {showUnassigned ? <p className="map-management-empty-copy">{canEdit && onAssignTemplateHall
-          ? t('mgmtUnassignedExplainCanEdit')
-          : t('mgmtUnassignedExplainReadOnly')}</p> : <>
-          <p className="map-management-column-subtitle">{selectedVenue?.name ?? t('mgmtPleaseSelectVenue')}</p>
-          <div className="map-management-navigation-list">{venueHalls.map((hall, index) => {
-            const configuration = activityView ? hallConfigurations.get(hall.id) : undefined;
-            const status = activityView ? hallStatus(t, configuration) : t('mgmtTemplateCount', { count: templates.filter(template => template.hallId === hall.id).length });
-            const statusTone = configuration?.published ? 'published' : configuration?.draft ? 'draft' : undefined;
-            const coverage = activityView && activity && multiDayActivity ? summarizeHallMultiDayCoverage({
-              hallId: hall.id, days: activityDays, publishedMaps: activity.publishedMaps ?? [],
-              configurations: activity.allConfigurations ?? [], contentHashes: activity.mapContentHashes,
-            }) : undefined;
-            const coverageLabel = coverage ? mapsFormatCoverageLabel(t, locale, coverage, activityDays) : '';
-            const selected = selectedHall?.id === hall.id;
-            const rowContent = <>
-              <span><strong>{hall.name}</strong>
-                {(status || coverageLabel) && <span className="map-management-hall-badges">
-                  {status && <small className={activityView ? 'map-management-hall-status' : 'map-management-count'}
-                    data-hall-status={statusTone}>{coverage && activity ? t('mgmtDayWithStatus', { dayNumber: activity.dayNumber, status }) : status}</small>}
-                  {coverageLabel && <span className="map-management-coverage-badge" data-coverage={coverage!.status}
-                    title={t('mgmtCrossDayCoverageTitle', { label: coverageLabel })}>{coverageLabel}</span>}
-                </span>}
-              </span><ChevronRight size={14} />
-            </>;
-            if (!canReorderHalls) {
-              return <button className="map-management-row" type="button" key={hall.id} aria-pressed={selected}
-                disabled={blocked} onClick={() => chooseHall(hall.id)}>{rowContent}</button>;
-            }
-            const hallIdsInVenue = venueHalls.map(item => item.id);
-            const isDragging = dragLocation?.kind === 'hall' && dragLocation.fromIndex === index;
-            const dropPosition = dragLocation?.kind === 'hall' && dragLocation.overIndex === index && dragLocation.fromIndex !== index
-              ? (dragLocation.fromIndex > index ? 'before' : 'after')
-              : null;
-            return <SortableLocationRow
-              key={hall.id}
-              id={hall.id}
-              label={hall.name}
-              index={index}
-              total={venueHalls.length}
-              selected={selected}
-              disabled={activityMutationDisabled}
-              dragging={isDragging}
-              dropPosition={dropPosition}
-              onSelect={() => chooseHall(hall.id)}
-              onMoveUp={() => reorderLocations('hall', moveLocationId(hallIdsInVenue, hall.id, -1), selectedVenue!.id)}
-              onMoveDown={() => reorderLocations('hall', moveLocationId(hallIdsInVenue, hall.id, 1), selectedVenue!.id)}
-              onDragStart={event => handleLocationDragStart('hall', index, hall.id, event)}
-              onDragOver={event => handleLocationDragOver('hall', index, event)}
-              onDrop={event => handleLocationDrop('hall', index, hallIdsInVenue, selectedVenue!.id, event)}
-              onDragEnd={() => setDragLocation(null)}
-            >
-              {rowContent}
-            </SortableLocationRow>;
-          })}</div>
-          {selectedVenue && !venueHalls.length && !loading && <p className="map-management-empty-copy">{t('mgmtEmptyVenueHalls')}</p>}
-          {hallFeedback && <RemovalFeedback id={hallRemovalHintId} reason={hallFeedback.reason} onDismiss={() => setRemovalFeedback(null)} />}
-          {/* One nowrap toolbar: short lead pill (查看地图 / 编辑草稿) + icon tools; an expanded unapply callout takes its own row. */}
-          {activityView && selectedConfiguration && <div className="map-management-hall-actions map-ux-actions map-card-toolbar">
-            {selectedConfiguration.published && onViewActivityMap && <button className="map-management-link is-lead" type="button" data-tool="cta"
-              disabled={blocked} aria-label={t('mgmtViewActivityMap')} title={t('mgmtViewActivityMap')}
-              onClick={() => void act(() => onViewActivityMap(selectedConfiguration.published!))}>
-              <Eye size={14} aria-hidden="true" /><span className="map-card-cta-text">{t('mgmtViewMapShort')}</span></button>}
-            {selectedConfiguration.published && canEditActivity && onEditActivityMap && selectedHall &&
-              <button className="map-management-link" type="button" data-tool="icon" disabled={activityMutationDisabled}
-                aria-label={t('mgmtEditActivityMap')} title={t('mgmtEditActivityMap')}
-                onClick={() => void act(() => onEditActivityMap({
-                  hall: selectedHall, eventDay: activity?.day ?? null,
-                  draft: selectedConfiguration.draft, published: selectedConfiguration.published,
-                }))}><Pencil size={14} aria-hidden="true" /></button>}
-            {selectedConfiguration.published && canEdit && canEditActivity && onSaveActivityMapToLibrary && selectedHall &&
-              <button className="map-management-link" type="button" data-tool="icon" disabled={activityMutationDisabled}
-                aria-label={t('mgmtSaveToLibrary')} title={t('mgmtSaveToLibrary')}
-                onClick={() => {
-                  if (selectedConfiguration.draft) openSaveToLibraryForActivityDraft(selectedConfiguration.draft);
-                  else if (selectedConfiguration.published) {
-                    openSaveToLibrary({
-                      kind: 'event_map', map: selectedConfiguration.published, hall: selectedHall, venueName: selectedVenue?.name,
-                      dayLabel: currentDayLabel,
-                    });
-                  }
-                }}><Upload size={14} aria-hidden="true" /></button>}
-            {selectedConfiguration.published && canEditActivity && onUnapplyActivityMap && selectedHall &&
-              <InlineUnapplyMapButton
-                compact
-                iconOnly
-                hall={selectedHall}
-                eventDay={activity?.day ?? null}
-                dayLabel={currentDayLabel}
-                mapName={selectedConfiguration.published.name}
-                disabled={activityMutationDisabled}
-                onUnapply={onUnapplyActivityMap}
-                onBusyChange={setAuxiliaryBusy}
-              />}
-            {selectedConfiguration.draft && !selectedConfiguration.published && <>
-              {canEditActivity && onOpenActivityDraft && <button className="map-management-link is-lead" type="button" data-tool="cta"
-                disabled={activityMutationDisabled} aria-label={t('mgmtEditActivityDraft')} title={t('mgmtEditActivityDraft')}
-                onClick={() => void act(() => onOpenActivityDraft(selectedConfiguration.draft!))}>
-                <Pencil size={14} aria-hidden="true" /><span className="map-card-cta-text">{t('mgmtEditDraftShort')}</span></button>}
-              {canEditActivity && onOpenActivityDraft
-                ? <button className="map-management-link" type="button" data-tool="icon" disabled={blocked}
-                    aria-label={t('mgmtPreviewActivityDraft')} title={t('mgmtPreviewActivityDraft')}
-                    onClick={() => openModal({ kind: 'preview', template: selectedConfiguration.draft!, activityDraft: true })}>
-                    <Eye size={14} aria-hidden="true" /></button>
-                : <button className="map-management-link is-lead" type="button" data-tool="cta" disabled={blocked}
-                    aria-label={t('mgmtPreviewActivityDraft')} title={t('mgmtPreviewActivityDraft')}
-                    onClick={() => openModal({ kind: 'preview', template: selectedConfiguration.draft!, activityDraft: true })}>
-                    <Eye size={14} aria-hidden="true" /><span className="map-card-cta-text">{t('mgmtPreviewDraftShort')}</span></button>}
-              {canEditActivity && onUnapplyTemplate && selectedConfiguration.draft.source &&
-                <button className="map-management-link map-management-danger" type="button" data-tool="icon" disabled={activityMutationDisabled}
-                  aria-label={t('mgmtDiscardActivityDraft')} title={t('mgmtDiscardActivityDraft')} onClick={unapplyCurrentDraft}>
-                  <Trash2 size={14} aria-hidden="true" /></button>}
-            </>}
-          </div>}
-        </>}
+        {showUnassigned ? <p className="map-management-empty-copy">{t(hallRows.length ? 'unassignedDragHint'
+          : canDropTemplates ? 'mgmtUnassignedExplainCanEdit' : 'mgmtUnassignedExplainReadOnly')}</p>
+          : <p className="map-management-column-subtitle">{selectedVenue?.name ?? t('mgmtPleaseSelectVenue')}</p>}
+        <div className="map-management-navigation-list">{hallRows.map((hall, index) => {
+          const configuration = activityView ? hallConfigurations.get(hall.id) : undefined;
+          const status = dropHallId === hall.id ? t('rowDropAssignHint') : activityView ? hallStatus(t, configuration)
+            : t('mgmtTemplateCount', { count: templates.filter(template => template.hallId === hall.id).length });
+          const venueName = showUnassigned ? venues.find(venue => venue.id === hall.venue_id)?.name : undefined;
+          const statusTone = configuration?.published ? 'published' : configuration?.draft ? 'draft' : undefined;
+          const coverage = activityView && activity && multiDayActivity ? summarizeHallMultiDayCoverage({
+            hallId: hall.id, days: activityDays, publishedMaps: activity.publishedMaps ?? [],
+            configurations: activity.allConfigurations ?? [], contentHashes: activity.mapContentHashes,
+          }) : undefined;
+          const coverageLabel = coverage ? mapsFormatCoverageLabel(t, locale, coverage, activityDays) : '';
+          return renderLocationRow('hall', hall, index, hallRows.map(item => item.id), targetHall?.id === hall.id, <>
+            <span><strong>{hall.name}</strong>
+              {(venueName || status || coverageLabel) && <span className="map-management-hall-badges">
+                {venueName && <small className="map-management-count">{venueName}</small>}
+                {status && <small className={activityView ? 'map-management-hall-status' : 'map-management-count'}
+                  data-hall-status={statusTone}>{coverage && activity ? t('mgmtDayWithStatus', { dayNumber: activity.dayNumber, status }) : status}</small>}
+                {coverageLabel && <span className="map-management-coverage-badge" data-coverage={coverage!.status}
+                  title={t('mgmtCrossDayCoverageTitle', { label: coverageLabel })}>{coverageLabel}</span>}
+              </span>}
+            </span><ChevronRight size={14} />
+          </>, () => { setVenueId(hall.venue_id); chooseHall(hall.id); }, renderHallRowMenu(hall), hallDropProps(hall));
+        })}</div>
+        {!showUnassigned && selectedVenue && !venueHalls.length && !loading && <p className="map-management-empty-copy">{t('mgmtEmptyVenueHalls')}</p>}
+        {hallFeedback && <RemovalFeedback id={hallRemovalHintId} reason={hallFeedback.reason} onDismiss={() => setRemovalFeedback(null)} />}
+        {activityView && (selectedConfiguration?.published || selectedConfiguration?.draft) && <div className="map-management-hall-actions map-ux-actions map-card-toolbar">
+          {selectedConfiguration.published ? renderLiveMapActions(selectedConfiguration.published, false)
+            : selectedConfiguration.draft && renderDraftActions(selectedConfiguration.draft)}
+        </div>}
       </aside>
-      <main className="map-management-main">
+      <main className="map-management-main" onDragEnter={event => {
+        if (!carriesFiles(event)) return;
+        event.preventDefault();
+        dragDepthRef.current += 1;
+        setMainDropOver(!blocked);
+      }} onDragOver={event => {
+        if (!carriesFiles(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = blocked ? 'none' : 'copy';
+      }} onDragLeave={() => {
+        if (dragDepthRef.current > 0 && --dragDepthRef.current <= 0) resetFileDrag();
+      }} onDropCapture={resetFileDrag} onDrop={dropFile}>
+        {mainDropOver && <div className="map-management-drop-overlay" role="status"><Upload size={28} aria-hidden="true" />
+          <strong>{t('hallGlobalDropTitle')}</strong><span>{t('hallGlobalDropHint')}</span></div>}
         {activeSaveToLibrarySource && <TeamLibrarySaveModePanel
           key={`${activeSaveToLibrarySource.kind}:${activeSaveToLibrarySource.kind === 'activity_draft' ? activeSaveToLibrarySource.draft.id : activeSaveToLibrarySource.map.id}:${activeSaveToLibrarySource.hall.id}`}
-          variant="inline"
-          source={activeSaveToLibrarySource}
-          teamTemplates={templates}
-          disabled={baseBlocked}
-          onSubmit={onSaveActivityMapToLibrary!}
-          onLoadDraftFile={onLoadDraftFile}
-          onRefreshTemplates={onRetry}
-          onSubmittingChange={handleSaveModeSubmittingChange}
-          onClose={() => setSaveToLibrarySession(undefined)}
-        />}
+          variant="inline" source={activeSaveToLibrarySource} teamTemplates={templates} disabled={baseBlocked}
+          onSubmit={onSaveActivityMapToLibrary!} onLoadDraftFile={onLoadDraftFile} onRefreshTemplates={onRetry}
+          onSubmittingChange={handleSaveModeSubmittingChange} onClose={() => setSaveToLibrarySession(undefined)} />}
         <div hidden={Boolean(activeSaveToLibrarySource)}>
         <div className="map-management-main-heading">
           <div>
@@ -1527,102 +1579,39 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
           </div>
           <div className="map-management-actions map-ux-actions">
             {onOpenMarketplace && <button className="map-management-button is-quiet" type="button" disabled={blocked}
-              title={t('mktOpenButtonTitle')} onClick={onOpenMarketplace}><Globe size={15} aria-hidden="true" />{t('mktOpenButton')}</button>}
-            {!activityView && canEdit && onOpenAiStudio && <button className="map-management-button is-quiet" type="button" disabled={mutationDisabled}
-              title={t('aiMapOpenButtonTitle')} onClick={() => onOpenAiStudio(showUnassigned ? undefined : selectedHall)}>
-              <Sparkles size={15} aria-hidden="true" />{t('aiMapOpenButton')}</button>}
-            {!activityView && canEdit && onImportTemplate && <button className="map-management-button is-quiet map-management-import" type="button"
-              disabled={mutationDisabled} title={t('mgmtImportTitle')}
-              onClick={() => { if (!mutationDisabled) onImportTemplate(showUnassigned ? undefined : selectedHall); }}>
-              <Upload size={15} aria-hidden="true" />{t('mgmtImportTemplate')}</button>}
-            {canEdit && onCreateTemplate && (!activityView || selectedCatalogueHall) && <>
-              <button className="map-management-button is-quiet" type="button" disabled={mutationDisabled}
-                onClick={() => void act(() => onCreateTemplate(showUnassigned ? undefined : selectedHall, 'image'))}><ImagePlus size={15} />{t('mgmtUploadBg')}</button>
-              <button className="map-management-button is-primary" type="button" disabled={mutationDisabled}
-                onClick={() => void act(() => onCreateTemplate(showUnassigned ? undefined : selectedHall, 'blank'))}><FilePlus2 size={15} />
-                {activityView ? t('mgmtNewMapTemplate') : showUnassigned || !selectedHall ? t('mgmtNewUnassignedBlank') : t('mgmtNewBlankTemplate')}</button>
-            </>}
-            {activityView && selectedCatalogueHall && (canChooseActivityTemplate || canEdit && onDeleteTemplate) &&
-              <button className="map-management-icon" type="button" aria-label={t('mgmtOpenTeamTemplatesAria')} title={t('mgmtPickFromTeamLibraryTitle')} disabled={blocked}
-                onClick={() => openModal({ kind: 'pick-template', hall: selectedCatalogueHall })}><Plus size={17} /></button>}
+              title={t('mktOpenButtonTitle')} onClick={() => onOpenMarketplace(targetHall?.name)}><Globe size={15} aria-hidden="true" />{t('mktOpenButton')}</button>}
+            <AddMapEntryMenu variant="popover" {...addMapProps} />
+            <MoreMenu ariaLabel={t('hallMoreMenuAria')} variant="secondary" size="sm" scene="crisp" align="end" disabled={blocked} items={[
+              { id: 'hall-bg-library', group: 'organize', label: t('hallBgLibraryMenu'), icon: <ImageIcon size={15} />, hidden: !targetHall || !renderBackgroundLibrary,
+                onSelect: () => targetHall && openModal({ kind: 'bg-library', hall: targetHall }) },
+              { id: 'batch-organize', group: 'organize', label: t('hallBatchOrganizeMenu'), icon: <ListChecks size={15} />, checked: Boolean(batchOrganizeActive),
+                hidden: activityView || !onToggleBatchOrganize, onSelect: () => onToggleBatchOrganize?.() },
+              { id: 'show-archived', group: 'organize', icon: <Archive size={15} />, checked: showArchived, hidden: activityView,
+                label: archivedInViewCount > 0 ? t('hallShowArchivedCount', { count: archivedInViewCount }) : t('hallShowArchivedMenu'),
+                onSelect: () => setShowArchived(value => !value) },
+            ]} />
           </div>
           <div className="map-ux-actions-extra" data-map-ux-slot="apply-preferences" />
         </div>
-        {!activityView && canEdit && onImportTemplateFile && <MapTemplateDropZone compact={displayedTemplates.length > 0} disabled={mutationDisabled}
-          phase={inspectingFile !== undefined ? 'parsing' : lastParsedImport ? 'done' : undefined}
-          fileName={inspectingFile ?? lastParsedImport?.fileName}
-          parsedSummary={lastParsedImport}
-          onSelectFile={file => void act(async () => {
-            setInspectingFile(file.name);
-            try { await onImportTemplateFile(file, showUnassigned ? undefined : selectedHall); }
-            finally { if (mounted.current) setInspectingFile(undefined); }
-          })} />}
-        {!showUnassigned && selectedHall && renderBackgroundLibrary?.(selectedHall, blocked, activityView, setAuxiliaryBusy)}
         {activityView && selectedHall ? (() => {
           const hallActivityUses = activityTabUses.filter(use => use.template.hallId === selectedHall.id);
-          const needsLegacyFallback = Boolean(selectedConfiguration?.published
-            && !hallActivityUses.some(use => use.eventDay === (activity?.day ?? null)));
-          const legacyFallback = needsLegacyFallback && selectedConfiguration?.published ? (() => {
-            const published = selectedConfiguration.published!;
-            const legacyEditable = Boolean(canEditActivity && onEditActivityMap);
-            return <article className="map-management-legacy-live-card" aria-label={t('mgmtLegacyMapAria', { name: published.name })}>
-              <div className="map-management-legacy-live-head">
-                <strong>{published.name}</strong>
-                <div className="map-management-legacy-live-badges">
-                  <span className="map-management-revision-label is-team">{t('mgmtLegacyMapBadge')}</span>
-                  <span className="map-management-revision-label is-live">{t('mgmtLiveActiveOnDay', { dayLabel: currentDayLabel })}</span>
-                </div>
+          const legacyMap = hallActivityUses.some(use => use.eventDay === (activity?.day ?? null)) ? undefined : selectedConfiguration?.published;
+          const legacyFallback = legacyMap && <article className="map-management-legacy-live-card" aria-label={t('mgmtLegacyMapAria', { name: legacyMap.name })}>
+            <div className="map-management-legacy-live-head">
+              <strong>{legacyMap.name}</strong>
+              <div className="map-management-legacy-live-badges">
+                <span className="map-management-revision-label is-team">{t('mgmtLegacyMapBadge')}</span>
+                <span className="map-management-revision-label is-live">{t('mgmtLiveActiveOnDay', { dayLabel: currentDayLabel })}</span>
               </div>
-              <p className="map-management-legacy-live-note">
-                {t('mgmtLegacyMapNote')}
-              </p>
-              {/* Same toolbar rhythm as template cards: icon tools left, 编辑 (or 查看地图 when read-only) anchored right. */}
-              <div className="map-management-legacy-live-actions map-ux-actions map-card-toolbar">
-                {onViewActivityMap && (legacyEditable
-                  ? <button type="button" className="map-management-link" data-tool="icon" disabled={blocked}
-                      aria-label={t('mgmtViewActivityMap')} title={t('mgmtViewActivityMap')}
-                      onClick={() => void act(() => onViewActivityMap(published))}><Eye size={15} aria-hidden="true" /></button>
-                  : <button type="button" className="map-management-link is-lead" data-tool="cta" disabled={blocked}
-                      aria-label={t('mgmtViewActivityMap')} title={t('mgmtViewActivityMap')}
-                      onClick={() => void act(() => onViewActivityMap(published))}>
-                      <Eye size={14} aria-hidden="true" /><span className="map-card-cta-text">{t('mgmtViewMapShort')}</span></button>)}
-                {canEdit && canEditActivity && onSaveActivityMapToLibrary && <button type="button" className="map-management-link" data-tool="icon"
-                  disabled={activityMutationDisabled} aria-label={t('mgmtSaveToLibrary')} title={t('mgmtSaveToLibrary')} onClick={() => openSaveToLibrary({
-                    kind: 'event_map', map: published, hall: selectedHall, venueName: selectedVenue?.name, dayLabel: currentDayLabel,
-                  })}><Upload size={14} aria-hidden="true" /></button>}
-                {canEditActivity && multiDayActivity && onSyncActivityMapDays && selectedConfiguration?.draft &&
-                  <button type="button" className="map-management-link" data-tool="icon" disabled={activityMutationDisabled}
-                    aria-label={t('mgmtSyncOtherDays')} title={t('mgmtSyncOtherDays')}
-                    onClick={() => openModal({
-                      kind: 'sync-days', template: selectedConfiguration.draft!, hall: selectedHall,
-                      sourceDay: activity?.day ?? null, sourceDayNumber: activity?.dayNumber, publishedMap: published,
-                    })}><Copy size={14} aria-hidden="true" /></button>}
-                {canEditActivity && onUnapplyActivityMap && selectedHall &&
-                  <InlineUnapplyMapButton
-                    iconOnly
-                    hall={selectedHall}
-                    eventDay={activity?.day ?? null}
-                    dayLabel={currentDayLabel}
-                    mapName={published.name}
-                    disabled={activityMutationDisabled}
-                    onUnapply={onUnapplyActivityMap}
-                    onBusyChange={setAuxiliaryBusy}
-                  />}
-                {legacyEditable && <button type="button" className="map-management-link is-lead" data-tool="cta"
-                  disabled={activityMutationDisabled} aria-label={t('mgmtEditActivityMap')} title={t('mgmtEditActivityMap')}
-                  onClick={() => void act(() => onEditActivityMap!({
-                    hall: selectedHall, eventDay: activity?.day ?? null,
-                    draft: selectedConfiguration?.draft, published,
-                  }))}><Pencil size={14} aria-hidden="true" /><span className="map-card-cta-text">{t('mgmtEditShort')}</span></button>}
-              </div>
-            </article>;
-          })() : undefined;
+            </div>
+            <p className="map-management-legacy-live-note">{t('mgmtLegacyMapNote')}</p>
+            <div className="map-management-legacy-live-actions map-ux-actions map-card-toolbar">{renderLiveMapActions(legacyMap, true)}</div>
+          </article>;
           const extraChoices = activityMapTemplateChoices(templates, halls, selectedHall.id);
           const extraCount = extraChoices.unassigned.length + extraChoices.otherHalls.length;
           return <ActivityMapTemplateTabs key={selectedHall.id} hallId={selectedHall.id}
             currentDay={activity?.day ?? null} templates={templates} appliedTemplates={activityTabUses}
-            loading={loading} disabled={blocked} legacyLiveFallback={legacyFallback}
-            legacyFallbackCount={needsLegacyFallback ? 1 : 0}
+            loading={loading} disabled={blocked} legacyLiveFallback={legacyFallback} legacyFallbackCount={legacyMap ? 1 : 0}
             extraTemplatesSection={extraCount ? renderExtraTemplateChoices(selectedHall, extraChoices) : undefined}
             extraTemplatesCount={extraCount} onTabChange={() => setRemovalFeedback(null)} renderTemplate={renderTemplate} />;
         })()
@@ -1630,25 +1619,18 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
           : !loading && <div className="map-management-empty">
             <MapIcon size={28} /><strong>{showUnassigned ? t('mgmtEmptyNoUnassigned') : selectedHall ? t('mgmtEmptyNoHallTemplates')
               : !activityView && !shownVenues.length ? t('mgmtEmptyNoTeamVenues') : !activityView && selectedVenue ? t('mgmtEmptyNoVenueHalls') : t('mgmtEmptySelectHall')}</strong>
-            {selectedHall && canEdit && !showUnassigned && <p>{onImportTemplate ? t('mgmtEmptyHallActionsWithImport') : t('mgmtEmptyHallActionsNoImport')}</p>}
-            {!activityView && !showUnassigned && !selectedHall && <p>{!shownVenues.length
-              ? t('mgmtEmptyNoVenuesGuide')
-              : t('mgmtEmptyNoHallsGuide')}</p>}
-            {!activityView && <div className="map-management-empty-actions">
-              {!showUnassigned && !shownVenues.length && onCreateVenue && <button className="map-management-button is-primary" type="button" disabled={blocked}
-                onClick={() => openModal({ kind: 'venue' })}><Plus size={15} aria-hidden="true" />{t('mgmtAddVenueAria')}</button>}
-              {!showUnassigned && !selectedHall && selectedVenueDetails && onCreateHall && <button className="map-management-button is-primary" type="button" disabled={blocked}
-                onClick={() => openModal({ kind: 'hall', venue: selectedVenueDetails })}><Plus size={15} aria-hidden="true" />{t('mgmtAddHall')}</button>}
-              {!showUnassigned && selectedHall && canEdit && onCreateTemplate && <>
-                <button className="map-management-button" type="button" disabled={mutationDisabled}
-                  onClick={() => void act(() => onCreateTemplate(selectedHall, 'image'))}><ImagePlus size={15} aria-hidden="true" />{t('mgmtUploadBg')}</button>
-                <button className="map-management-button is-primary" type="button" disabled={mutationDisabled}
-                  onClick={() => void act(() => onCreateTemplate(selectedHall, 'blank'))}><FilePlus2 size={15} aria-hidden="true" />{t('mgmtNewBlankTemplate')}</button>
-              </>}
-              {canEdit && onImportTemplate && <button className="map-management-button" type="button" disabled={mutationDisabled}
-                onClick={() => { if (!mutationDisabled) onImportTemplate(showUnassigned ? undefined : selectedHall); }}>
-                <Upload size={15} aria-hidden="true" />{t('mgmtImportTemplate')}</button>}
-            </div>}
+            {!activityView && !showUnassigned && !selectedHall && <>
+              <p>{!shownVenues.length ? t('mgmtEmptyNoVenuesGuide') : t('mgmtEmptyNoHallsGuide')}</p>
+              <div className="map-management-empty-actions">
+                {!shownVenues.length && onCreateVenue && <button className="map-management-button is-primary" type="button" disabled={blocked}
+                  onClick={() => openModal({ kind: 'venue' })}><Plus size={15} aria-hidden="true" />{t('mgmtAddVenueAria')}</button>}
+                {selectedVenueDetails && onCreateHall && <button className="map-management-button is-primary" type="button" disabled={blocked}
+                  onClick={() => openModal({ kind: 'hall', venue: selectedVenueDetails })}><Plus size={15} aria-hidden="true" />{t('mgmtAddHall')}</button>}
+              </div>
+            </>}
+            {!activityView && targetHall && <AddMapEntryMenu variant="inline" {...addMapProps} />}
+            {!activityView && archivedInViewCount > 0 && <button className="map-management-link" type="button" onClick={() => setShowArchived(true)}>
+              <Archive size={14} aria-hidden="true" />{t('hallShowArchivedCount', { count: archivedInViewCount })}</button>}
           </div>}
         </div>
       </main>
@@ -1658,11 +1640,11 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
       : modal.kind === 'venue' ? modal.venue ? t('dlgEditVenueTitle') : t('mgmtAddVenueAria')
       : modal.kind === 'hall' ? modal.hall ? t('dlgEditHallTitle') : t('mgmtAddHall') : modal.kind === 'preview' || modal.kind === 'apply' ? modal.template.file.name
       : modal.kind === 'assign-hall' ? (templateLocationOf(modal.template) ? t('dlgReassignHallTitle') : t('dlgAssignHallTitle'))
-      : modal.kind === 'sync-days' ? t('dlgSyncDaysTitle') : t('dlgConfirmActionTitle'))}
+      : modal.kind === 'sync-days' ? t('dlgSyncDaysTitle') : modal.kind === 'bg-library' ? t('hallBgLibraryMenu') : t('dlgConfirmActionTitle'))}
       subtitle={modal.kind === 'venue-chat' ? [venueChatEditor?.dayLabel, modal.venue.name].filter(Boolean).join(' · ')
         : modal.kind === 'assign-hall' ? modal.template.file.name
         : modal.kind === 'sync-days' ? [modal.hall.name, mapsEventDayLabel(t, modal.sourceDayNumber, modal.sourceDay)].filter(Boolean).join(' · ')
-        : modal.kind === 'hall' || modal.kind === 'pick-hall' ? modal.venue.name : modal.kind === 'pick-template' ? modal.hall.name : modal.kind === 'apply'
+        : modal.kind === 'hall' || modal.kind === 'pick-hall' ? modal.venue.name : modal.kind === 'pick-template' || modal.kind === 'bg-library' ? modal.hall.name : modal.kind === 'apply'
           ? [shownVenues.find(venue => venue.id === modal.hall.venue_id)?.name, modal.hall.name, t('mgmtDayShort', { dayNumber: modal.dayNumber }), modal.day].filter(Boolean).join(' / ')
           : modal.kind === 'preview' ? modal.template.location ? `${modal.template.location.venueName} / ${modal.template.location.hallName}` : t('mgmtUnassignedTemplates') : undefined}
       blocked={blocked} onClose={closeModal}>
@@ -1681,12 +1663,17 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
         {localError}
         <div className="map-management-dialog-actions">
           <button className="map-management-button" type="button" disabled={blocked} onClick={closeModal}>{t('bgLibCancel')}</button>
+          {modal.kind === 'delete-template' && canEdit && !effectiveArchivedIds.has(modal.template.id) && !isLocalOnly(modal.template) &&
+            <button className="map-management-button" type="button" disabled={blocked} onClick={() => void act(() => toggleArchive(modal.template, true), closeModal)}>
+              <Archive size={15} aria-hidden="true" />{t('cardSwitchToArchiveBtn')}</button>}
           <button className="map-management-button map-management-danger is-danger" type="button" disabled={blocked || !confirmation.execute}
-            onClick={submitConfirmation}>
-            {pending ? t('mgmtProcessing') : confirmation.label}
-          </button>
+            onClick={submitConfirmation}>{pending ? t('mgmtProcessing') : confirmation.label}</button>
         </div>
       </div>}
+      {/* Creating from a background opens the full-screen editor, which stays inert behind an open modal dialog, so close this one. */}
+      {modal.kind === 'bg-library' && <div onClick={event => {
+        if ((event.target as Element).closest('button.hall-map-background-library-card')) setModal(undefined);
+      }}>{renderBackgroundLibrary?.(modal.hall, blocked, activityView, setAuxiliaryBusy)}{localError}</div>}
       {modal.kind === 'venue-chat' && roomEditor}
       {modal.kind === 'pick-venue' && <div className="map-management-picker">
         {venues.length ? <div className="map-management-picker-options">{venues.map(venue => {
@@ -1857,18 +1844,11 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
           </fieldset>;
         })()}
         {modal.kind === 'apply' && applyWithPreferencesActive && (
-          <MapApplyPreferencesPanel
-            template={resolvedApplyTemplate ?? modal.template}
-            hall={modal.hall}
+          <MapApplyPreferencesPanel template={resolvedApplyTemplate ?? modal.template} hall={modal.hall} disabled={activityMutationDisabled}
             selectedDays={applyMultiDayPicker ? selectedApplyDays : [{ date: modal.day, number: modal.dayNumber }]}
-            uniformName={applyMapName}
-            onUniformNameChange={setApplyMapName}
-            uniformHyphenated={applyBoothHyphenated}
-            onUniformHyphenatedChange={setApplyBoothHyphenated}
-            perDayOverrides={applyDayOverrides}
-            onPerDayOverridesChange={setApplyDayOverrides}
-            disabled={activityMutationDisabled}
-          />
+            uniformName={applyMapName} onUniformNameChange={setApplyMapName}
+            uniformHyphenated={applyBoothHyphenated} onUniformHyphenatedChange={setApplyBoothHyphenated}
+            perDayOverrides={applyDayOverrides} onPerDayOverridesChange={setApplyDayOverrides} />
         )}
         {modal.kind === 'apply' && canEditActivity && (applyRoute === 'multi' || applyRoute === 'prepare') && !applyEmpty && !applyDateChanged &&
           <p className="map-management-picker-note">{applyRoute === 'multi'
@@ -1939,9 +1919,9 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
             </button>}
           {modal.kind === 'apply' && canEditActivity && !isApplied && !applyDateChanged && !applyEmpty && applyRoute === 'single' && <>
             {replacing && replacementNeedsPinKey === replacementKey && onPinLegacyReplacement && !checkingReplacement && <button type="button" className="map-management-button"
-              disabled={activityMutationDisabled} onClick={pinLegacyAndCheckReplacement}>{t('dlgPinLegacyAndCheck')}</button>}
+              disabled={activityMutationDisabled} onClick={() => checkReplacement(true)}>{t('dlgPinLegacyAndCheck')}</button>}
             {replacing && replacementNeedsPinKey !== replacementKey && onPreviewReplacement && !checkingReplacement && <button type="button" className="map-management-button"
-              disabled={activityMutationDisabled} onClick={checkReplacement}>{replacementPreview ? t('dlgRecheckMatch') : t('dlgCheckMatch')}</button>}
+              disabled={activityMutationDisabled} onClick={() => checkReplacement()}>{replacementPreview ? t('dlgRecheckMatch') : t('dlgCheckMatch')}</button>}
             {(onApplyTemplateWithPreferences || onApplyTemplate) && <button type="button"
               className={`map-management-button is-primary${replacing && replacementGate.allowed ? ' is-ready' : ''}`}
               disabled={activityMutationDisabled || !replacementGate.allowed || (applyWithPreferencesActive && !applyMapName.trim())}
@@ -1965,6 +1945,6 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
         </div>
       </>}
     </Dialog>}
-    {pending && <span className="map-management-processing" role="status">{t('mgmtProcessing')}</span>}
+    {pending && <span className="map-management-processing" role="status">{inspectingFile ? `${t('dropTemplateInspect')} · ${inspectingFile}` : t('mgmtProcessing')}</span>}
   </section>;
 }

@@ -23,6 +23,8 @@ export type MapMarketplaceModalProps = {
   userId: string;
   teamId: string;
   canImport: boolean;
+  /** Search text to open with, e.g. the hall the user is adding a map to. */
+  initialSearch?: string;
   venues: readonly Pick<Venue, 'id' | 'name'>[];
   halls: readonly HallRow[];
   scope: string;
@@ -167,7 +169,7 @@ function MarketplaceMapCanvas({ client, userId, detail }: { client: SupabaseClie
   </div>;
 }
 
-export default function MapMarketplaceModal({ client, userId, teamId, canImport, venues, halls, scope,
+export default function MapMarketplaceModal({ client, userId, teamId, canImport, initialSearch, venues, halls, scope,
   onCreateVenue, onCreateHall, onImported, onCatalogChanged, onClose }: MapMarketplaceModalProps) {
   const { t } = useMapsMessages();
   const headingId = useId();
@@ -176,8 +178,9 @@ export default function MapMarketplaceModal({ client, userId, teamId, canImport,
   const sentinelRef = useRef<HTMLDivElement>(null);
   const listAbortRef = useRef<AbortController | null>(null);
   const actionRef = useRef<AbortController | null>(null);
-  const [query, setQuery] = useState('');
-  const [request, setRequest] = useState<ListRequest>({ search: '', series: 'all', offset: 0 });
+  const trimmedInitial = (initialSearch ?? '').trim();
+  const [query, setQuery] = useState(trimmedInitial);
+  const [request, setRequest] = useState<ListRequest>({ search: trimmedInitial, series: 'all', offset: 0 });
   const [list, setList] = useState<ListPage>({ items: [], total: 0, next: 0 });
   const [listState, setListState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [selectedId, setSelectedId] = useState<string | null>(null);

@@ -30,9 +30,11 @@ export type MapAiStudioModalProps = {
   scope: string;
   defaultLocation?: TemplateLocation | null;
   defaultHyphenated?: boolean;
+  initialFile?: File | null;
   onCreateVenue?: (name: string) => Promise<Pick<Venue, 'id' | 'name'>>;
   onCreateHall?: (venue: Pick<Venue, 'id' | 'name'>, name: string) => Promise<HallRow>;
   onConfirmDraft: (imported: { template: MapTemplateFile; image: TemplateImage }, location: TemplateLocation | null) => void;
+  onUseAsBlankBackground?: (imported: { template: MapTemplateFile; image: TemplateImage }, location: TemplateLocation | null) => void;
   onClose: () => void;
 };
 
@@ -120,8 +122,8 @@ function BlockInspector({ block, index, onChange, onClear }: BlockInspectorProps
 }
 
 export default function MapAiStudioModal({
-  client, userId, teamId, eventId, venues, halls, scope, defaultLocation, defaultHyphenated,
-  onCreateVenue, onCreateHall, onConfirmDraft, onClose,
+  client, userId, teamId, eventId, venues, halls, scope, defaultLocation, defaultHyphenated, initialFile,
+  onCreateVenue, onCreateHall, onConfirmDraft, onUseAsBlankBackground, onClose,
 }: MapAiStudioModalProps) {
   const { t } = useMapsMessages();
   const titleId = useId();
@@ -156,6 +158,7 @@ export default function MapAiStudioModal({
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
+    if (initialFile) void chooseImage(initialFile, initialFile.name);
     return () => {
       dialog?.close();
       runRef.current?.abort();
@@ -171,7 +174,8 @@ export default function MapAiStudioModal({
   async function chooseImage(blob: Blob, fileName: string) {
     if (step !== 'upload') return;
     const ticket = ++pickRef.current;
-    if (!IMAGE_TYPES.includes(blob.type) || blob.size < 1 || blob.size > 20 * 1024 * 1024) { setError(t('aiMapReadImageError')); return; }
+    const supportedImage = IMAGE_TYPES.includes(blob.type) || (!blob.type && /\.(png|jpe?g|webp)$/i.test(fileName));
+    if (!supportedImage || blob.size < 1 || blob.size > 20 * 1024 * 1024) { setError(t('aiMapReadImageError')); return; }
     const url = URL.createObjectURL(blob);
     try {
       const size = await readImageSize(url);
@@ -261,18 +265,20 @@ export default function MapAiStudioModal({
     enterReview(ready, [], false);
   }
 
-  function confirmDraft() {
-    if (confirmedRef.current || !source || !detection || stats.includedBlocks === 0) return;
+  /** `blocks` compiles the reviewed detection; `blank` keeps only the picture, for drawing by hand in the editor. */
+  function confirmDraft(kind: 'blocks' | 'blank') {
+    if (confirmedRef.current || !source || (kind === 'blocks' && (!detection || stats.includedBlocks === 0))) return;
     confirmedRef.current = true;
-    const { width, height } = detection.imageSize;
+    const { width, height } = kind === 'blocks' && detection ? detection.imageSize : source;
+    const title = name.trim() || fileStem(source.name), background = { name: source.name, width, height, opacity: 1 };
     let template: MapTemplateFile;
     try {
-      template = compileAiDraftToMapTemplate({
-        name: name.trim() || fileStem(source.name), hyphenated, blocks,
-        background: { name: source.name, width, height, opacity: 1 },
-      });
+      template = kind === 'blocks' ? compileAiDraftToMapTemplate({ name: title, hyphenated, blocks, background })
+        : { format: 'stallrun.map-template.v1', name: title || 'Map', background, cells: [],
+          numbering: { format: hyphenated ? 'hyphenated' : 'compact', numberWidth: 2, splitNumbering: 'suffix' } };
     } catch { confirmedRef.current = false; setError(t('aiMapCompileError')); return; }
-    onConfirmDraft({ template, image: { blob: source.blob, name: template.background?.name ?? source.name, width, height } }, location);
+    const finish = kind === 'blank' ? onUseAsBlankBackground ?? onConfirmDraft : onConfirmDraft;
+    finish({ template, image: { blob: source.blob, name: template.background?.name ?? source.name, width, height } }, location);
     onClose();
   }
 
@@ -350,8 +356,9 @@ export default function MapAiStudioModal({
             allowLocalVenue={false} cloudCatalogue onCreateVenue={onCreateVenue} onCreateHall={onCreateHall} /></div>
         {error && <p className="map-ai-error" role="alert">{error}</p>}
         <div className="map-ai-start-actions">
-          <button type="button" className="primary" disabled={!source} onClick={() => void start('ai')}><Sparkles size={16} aria-hidden="true" />{t('aiMapStartAiButton')}</button>
-          <button type="button" className="map-ai-quiet" disabled={!source} onClick={() => void start('offline')}>{t('aiMapStartOfflineButton')}</button>
+          <button type="button" className="primary" disabled={!source} onClick={() => void start('ai')}>{t('addMapAiStartAiRecommended')}</button>
+          <button type="button" className="secondary" disabled={!source} onClick={() => void start('offline')}>{t('addMapAiStartOfflineShort')}</button>
+          <button type="button" className="map-ai-quiet" disabled={!source} onClick={() => confirmDraft('blank')}>{t('addMapAiDrawOnlyBtn')}</button>
         </div>
       </section>
     </div>}
@@ -383,7 +390,7 @@ export default function MapAiStudioModal({
         <footer className="map-ai-foot">
           {error && <p className="map-ai-error" role="alert">{error}</p>}
           <button type="button" className="secondary" onClick={() => { setError(''); setStep('upload'); }}>{t('aiMapBackToUpload')}</button>
-          <button type="button" className="primary" disabled={stats.includedBlocks === 0} onClick={confirmDraft}>{t('aiMapConfirmToEditor')}</button>
+          <button type="button" className="primary" disabled={stats.includedBlocks === 0} onClick={() => confirmDraft('blocks')}>{t('aiMapConfirmToEditor')}</button>
         </footer>
       </aside>
     </div>}

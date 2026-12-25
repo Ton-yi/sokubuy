@@ -331,7 +331,9 @@ test('MapExitConfirmDialog and MapWorkspaceShell SSR rendering and source regres
     assert.doesNotMatch(lockedNotBusyHtml, /<button[^>]*disabled[^>]*>[^<]*<svg[^>]*>[\s\S]*?<\/svg>\s*返回地图管理<\/button>/);
     assert.doesNotMatch(lockedNotBusyHtml, /请先保存或取消当前更改，再返回地图管理。/);
     assert.match(lockedNotBusyHtml, /可确认放弃更改并退出/);
-    assert.match(lockedNotBusyHtml, /清除未保存草稿/);
+    assert.match(lockedNotBusyHtml, /aria-label="编辑器更多操作"/);
+    const shellSource = readFileSync(new URL('../src/components/MapWorkspaceShell.tsx', import.meta.url), 'utf8');
+    assert.match(shellSource, /id:\s*'discard'[\s\S]*?resolvedDiscardLabel/);
 
     // 5. MapWorkspaceShell disables top-bar exit when busy=true.
     const busyHtml = renderToStaticMarkup(createElement(MapWorkspaceShell, {

@@ -300,53 +300,54 @@ function UserDetailPanel({ client, currentUserId, target, onSaved, onReloadList,
               </div>
             </section>
 
-            <section className="pau-section">
-              <h3>{t('psaUserDetailGovernanceHeading')}</h3>
-              {isProtected ? (
+            {isProtected ? (
+              <section className="pau-section">
+                <h3>{t('psaUserDetailGovernanceHeading')}</h3>
                 <p className="pau-notice"><ShieldCheck size={15} aria-hidden="true" /><span>{t('psaUserDetailProtectedHint')}</span></p>
-              ) : (
-                <>
-                  <label className="pau-field">
-                    <span>{t('psaUserDetailReasonLabel')}</span>
-                    <textarea
-                      className="pau-input" rows={2} maxLength={REASON_MAX} value={reason} readOnly={saving !== null}
-                      placeholder={t('psaUserDetailReasonPlaceholder')}
-                      onChange={event => { setReason(event.target.value); setSavedNotice(false); }}
-                    />
-                  </label>
-                  {confirming ? (
-                    <div className="pau-confirm-box" data-tone={suspended ? 'accent' : 'danger'} role="group" aria-labelledby={confirmTitleId}>
-                      <strong id={confirmTitleId}>{t(suspended ? 'psaUserDetailRestoreConfirmTitle' : 'psaUserDetailSuspendConfirmTitle', { name })}</strong>
-                      <p>{t(suspended ? 'psaUserDetailRestoreConfirmDesc' : 'psaUserDetailSuspendConfirmDesc')}</p>
-                      <div className="pau-actions">
-                        <Button size="sm" autoFocus disabled={saving !== null} onClick={() => setConfirming(false)}>{t('psaUserDetailCancelBtn')}</Button>
-                        <Button
-                          size="sm" variant={suspended ? 'primary' : 'danger'}
-                          loading={saving === 'governance'} disabled={saving !== null}
-                          onClick={() => void save('governance', { isSuspended: !suspended, suspendReason: suspended ? '' : reason })}
-                        >
-                          {t(saving === 'governance' ? 'psaUserDetailSavingBtn' : suspended ? 'psaUserDetailRestoreConfirmBtn' : 'psaUserDetailSuspendConfirmBtn')}
-                        </Button>
-                      </div>
-                    </div>
-                  ) : (
+              </section>
+            ) : (
+              <section className="pau-section pau-section--danger" data-zone="danger">
+                <h3>{t('psaUserDetailGovernanceHeading')}</h3>
+                <label className="pau-field">
+                  <span>{t('psaUserDetailReasonLabel')}</span>
+                  <textarea
+                    className="pau-input" rows={2} maxLength={REASON_MAX} value={reason} readOnly={saving !== null}
+                    placeholder={t('psaUserDetailReasonPlaceholder')}
+                    onChange={event => { setReason(event.target.value); setSavedNotice(false); }}
+                  />
+                </label>
+                {confirming ? (
+                  <div className="pau-confirm-box" data-tone={suspended ? 'accent' : 'danger'} role="group" aria-labelledby={confirmTitleId}>
+                    <strong id={confirmTitleId}>{t(suspended ? 'psaUserDetailRestoreConfirmTitle' : 'psaUserDetailSuspendConfirmTitle', { name })}</strong>
+                    <p>{t(suspended ? 'psaUserDetailRestoreConfirmDesc' : 'psaUserDetailSuspendConfirmDesc')}</p>
                     <div className="pau-actions">
-                      {suspended && reasonDirty ? (
-                        <Button size="sm" loading={saving === 'governance'} disabled={saving !== null} onClick={() => void save('governance', { suspendReason: reason })}>
-                          {t('commonSave')}
-                        </Button>
-                      ) : null}
+                      <Button size="sm" autoFocus disabled={saving !== null} onClick={() => setConfirming(false)}>{t('psaUserDetailCancelBtn')}</Button>
                       <Button
-                        size="sm" className={suspended ? undefined : 'pau-danger-outline'}
-                        disabled={saving !== null} onClick={() => setConfirming(true)}
+                        size="sm" variant={suspended ? 'primary' : 'danger'}
+                        loading={saving === 'governance'} disabled={saving !== null}
+                        onClick={() => void save('governance', { isSuspended: !suspended, suspendReason: suspended ? '' : reason })}
                       >
-                        {t(suspended ? 'psaUserDetailRestoreStartBtn' : 'psaUserDetailSuspendStartBtn')}
+                        {t(saving === 'governance' ? 'psaUserDetailSavingBtn' : suspended ? 'psaUserDetailRestoreConfirmBtn' : 'psaUserDetailSuspendConfirmBtn')}
                       </Button>
                     </div>
-                  )}
-                </>
-              )}
-            </section>
+                  </div>
+                ) : (
+                  <div className="pau-actions">
+                    {suspended && reasonDirty ? (
+                      <Button size="sm" loading={saving === 'governance'} disabled={saving !== null} onClick={() => void save('governance', { suspendReason: reason })}>
+                        {t('commonSave')}
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="sm" className={suspended ? undefined : 'pau-danger-outline'}
+                      disabled={saving !== null} onClick={() => setConfirming(true)}
+                    >
+                      {t(suspended ? 'psaUserDetailRestoreStartBtn' : 'psaUserDetailSuspendStartBtn')}
+                    </Button>
+                  </div>
+                )}
+              </section>
+            )}
           </>
         ) : null}
       </DialogScrollBody>

@@ -68,6 +68,7 @@ import { useActivityMapApplication } from './map-workbench/useActivityMapApplica
 import { createMapWorkbenchExtraActions } from './map-workbench/mapWorkbenchExtras.ts';
 import { createMapLifecycleActions } from './map-workbench/mapLifecycleActions.ts';
 import ImportTemplateDialog, { type ImportedTemplatePayload } from './map-workbench/ImportTemplateDialog.tsx';
+import { useMapWorkbenchV081 } from './map-workbench/useMapWorkbenchV081.ts';
 import { listMapMarketplace, type MarketplaceListingSummary } from '../lib/map-marketplace.ts';
 import './map-draft-workbench.css';
 
@@ -97,6 +98,7 @@ type Props = {
   onEditLockChange?: (locked: boolean) => void;
   onMapApplied: (eventId: string, mapId: string) => void;
   appliedMapId?: string;
+  canPublishToMarketplace?: boolean;
 };
 
 const tools = [
@@ -106,7 +108,7 @@ const tools = [
 ] as const;
 
 export default function MapDraftWorkbench({ scope, eventId, eventName, activityDayContext, activityView, mapBoothHyphenated, client, teamId, userId, teamName, onManagementBusyChange, onManagementDialogChange,
-  workspaceOpen, onWorkspaceChange, entryDisabled, onOpenChange, onEditLockChange, onMapApplied, appliedMapId }: Props) {
+  workspaceOpen, onWorkspaceChange, entryDisabled, onOpenChange, onEditLockChange, onMapApplied, appliedMapId, canPublishToMarketplace }: Props) {
   const { t, locale } = useMapsMessages();
   const resolvedTeamName = teamName ?? t('wbDefaultTeamName');
   const [mode, setMode] = useState<Target>('template');
@@ -136,8 +138,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const [pendingImport, setPendingImport] = useState<{ inspected: InspectedTemplateImport; defaultLocation: TemplateLocation | null } | null>(null);
   const [lastParsedImport, setLastParsedImport] = useState<ParsedTemplatePackageSummary | null>(null);
   const pendingImportLocationRef = useRef<TemplateLocation | null>(null);
-  const [marketplaceOpen, setMarketplaceOpen] = useState(false);
-  const [aiStudioHall, setAiStudioHall] = useState<HallRow | null | undefined>(undefined);
+  const [marketplaceSession, setMarketplaceSession] = useState<{ initialSearch?: string } | null>(null);
+  const [aiStudioSession, setAiStudioSession] = useState<{ hall: HallRow | null; initialFile?: File } | null>(null);
   const [publishTarget, setPublishTarget] = useState<CloudMapDraft | null>(null);
   const [teamMarketplaceListings, setTeamMarketplaceListings] = useState<ReadonlyMap<string, MarketplaceListingSummary>>(() => new Map());
   const [marketplaceSyncTick, setMarketplaceSyncTick] = useState(0);
@@ -158,9 +160,9 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     lastCloudSave: edit?.savedAt });
 
   useEffect(() => {
-    onOpenChange(workspaceOpen || dialog !== null || pendingImport !== null || marketplaceOpen || publishTarget !== null || aiStudioHall !== undefined);
+    onOpenChange(workspaceOpen || dialog !== null || pendingImport !== null || marketplaceSession !== null || publishTarget !== null || aiStudioSession !== null);
     return () => onOpenChange(false);
-  }, [workspaceOpen, dialog, pendingImport, marketplaceOpen, publishTarget, aiStudioHall, onOpenChange]);
+  }, [workspaceOpen, dialog, pendingImport, marketplaceSession, publishTarget, aiStudioSession, onOpenChange]);
 
   useEffect(() => {
     setTeamMarketplaceListings(new Map());
@@ -201,8 +203,14 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   useEffect(() => {
     setMode('template'); setEdit(null); setLocation(null); setCreateLocation(null);
     setDialog(null); setExitConfirm(null); setEditorSaveToLibrarySource(null); setEditingCell(false); resetHistory();
-    setPendingImport(null); setLastParsedImport(null); setMarketplaceOpen(false); setPublishTarget(null); setAiStudioHall(undefined);
+    setPendingImport(null); setLastParsedImport(null); setMarketplaceSession(null); setPublishTarget(null); setAiStudioSession(null);
   }, [templateScope, activityScope]);
+  const templateRevisionSignature = useMemo(() => drafts?.template.map(d => `${d.id}:${d.revision}`).join(',') ?? '', [drafts?.template]);
+  const v081 = useMapWorkbenchV081({
+    client, templateCloudScope, canReadTemplates: Boolean(capabilities?.canReadTemplates),
+    ensureFullCloudDraft, managementMutation, templateRevisionSignature,
+  });
+  const effectiveCanPublishToMarketplace = Boolean((canPublishToMarketplace ?? true) && capabilities?.canManageCatalogue);
 
   const activeDirectory = catalogLoading ? undefined : catalog;
   useEffect(() => {
@@ -1026,7 +1034,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         publishedActivityRevisions={publishedActivityRevisions}
         renderBackgroundLibrary={capabilities?.canReadTemplates ? (hall, disabled, _inActivity, onBusyChange) => <HallMapBackgroundLibrary
           key={`${teamId}:${userId}:${hall.id}`} client={client} scope={templateCloudScope} hallId={hall.id} disabled={disabled}
-          allowDelete={capabilities.canManageCatalogue} onBusyChange={onBusyChange}
+          allowDelete={capabilities.canManageCatalogue} defaultExpanded onBusyChange={onBusyChange}
           revisionKey={drafts?.template.filter(draft => draft.hallId === hall.id).map(draft => `${draft.id}:${draft.revision}`).join(',') ?? ''}
           onCreate={capabilities.canEditTemplates ? background => createManagedTemplateFromBackground(hall, background) : undefined} /> : undefined}
         loading={catalogLoading || capabilitiesLoading || activityLoading} busy={Boolean(entryDisabled || locked)} error={error || loadWarning}
@@ -1079,18 +1087,24 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onApplyTemplateMultiDay={canApplyActivity ? extras.applyTemplateMultiDay : undefined}
         onSyncActivityMapDays={canApplyActivity ? extras.syncActivityMapAcrossDays : undefined}
         onPrepareActivityTemplate={canApplyActivity && capabilities?.canEditTemplates ? extras.prepareManagedActivityTemplate : undefined}
-        onOpenMarketplace={() => setMarketplaceOpen(true)}
-        onOpenAiStudio={capabilities?.canEditTemplates ? (hall => setAiStudioHall(hall ?? null)) : undefined}
-        onPublishTemplateToMarketplace={capabilities?.canEditTemplates ? setPublishTarget : undefined}
+        onOpenMarketplace={initialSearch => setMarketplaceSession({ initialSearch })}
+        onOpenAiStudio={capabilities?.canEditTemplates ? ((hall, initialFile) => setAiStudioSession({ hall: hall ?? null, initialFile })) : undefined}
+        canPublishToMarketplace={effectiveCanPublishToMarketplace}
+        onPublishTemplateToMarketplace={effectiveCanPublishToMarketplace ? setPublishTarget : undefined}
+        onExportTemplate={capabilities?.canReadTemplates ? v081.exportManagedTemplate : undefined}
+        hallBackgroundsByHallId={v081.hallBackgroundsByHallId}
+        loadingHallBackgroundsId={v081.loadingHallBackgroundsId}
+        onEnsureHallBackgrounds={v081.ensureHallBackgrounds}
+        onCreateTemplateFromBackground={capabilities?.canEditTemplates ? createManagedTemplateFromBackground : undefined}
         publishedMarketplaceDraftIds={publishedMarketplaceDraftIds}
         onBusyChange={onManagementBusyChange} onDialogOpenChange={onManagementDialogChange} />
       {notice && !workspaceOpen && <p className="environment-message" role="status">{notice}</p>}
     </div>
     {!workspaceOpen && importDialog}
-    {marketplaceOpen && <Suspense fallback={null}><MapMarketplaceModal
-      key={`${userId}:${teamId}`}
+    {marketplaceSession && <Suspense fallback={null}><MapMarketplaceModal
+      key={`${userId}:${teamId}:${marketplaceSession.initialSearch ?? ''}`}
       client={client} userId={userId} teamId={teamId} canImport={Boolean(capabilities?.canEditTemplates)}
-      venues={venues} halls={halls} scope={scope}
+      venues={venues} halls={halls} scope={scope} initialSearch={marketplaceSession.initialSearch}
       onCreateVenue={selectors.onCreateVenue} onCreateHall={selectors.onCreateHall}
       onImported={async draft => {
         setLoadAttempt(attempt => attempt + 1);
@@ -1098,20 +1112,20 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         notify(t('mktImportSuccess', { name: draft.file.name }));
       }}
       onCatalogChanged={() => setMarketplaceSyncTick(tick => tick + 1)}
-      onClose={() => setMarketplaceOpen(false)}
+      onClose={() => setMarketplaceSession(null)}
     /></Suspense>}
-    {aiStudioHall !== undefined && <Suspense fallback={null}><MapAiStudioModal
-      key={`${userId}:${teamId}:${aiStudioHall?.id ?? 'none'}`}
+    {aiStudioSession && <Suspense fallback={null}><MapAiStudioModal
+      key={`${userId}:${teamId}:${aiStudioSession.hall?.id ?? 'none'}:${aiStudioSession.initialFile?.name ?? ''}`}
       client={client} userId={userId} teamId={teamId} eventId={eventId}
-      venues={venues} halls={halls} scope={scope}
-      defaultLocation={aiStudioHall ? (() => {
-        const venue = venues.find(v => v.id === aiStudioHall.venue_id);
-        return venue ? { venueId: venue.id, venueName: venue.name, hallId: aiStudioHall.id, hallName: aiStudioHall.name } : null;
+      venues={venues} halls={halls} scope={scope} initialFile={aiStudioSession.initialFile}
+      defaultLocation={aiStudioSession.hall ? (() => {
+        const venue = venues.find(v => v.id === aiStudioSession.hall!.venue_id);
+        return venue ? { venueId: venue.id, venueName: venue.name, hallId: aiStudioSession.hall!.id, hallName: aiStudioSession.hall!.name } : null;
       })() : null}
       defaultHyphenated={mapBoothHyphenated ?? true}
       onCreateVenue={selectors.onCreateVenue} onCreateHall={selectors.onCreateHall}
-      onConfirmDraft={(imported, targetLoc) => { setAiStudioHall(undefined); openImportedInEditor(imported, targetLoc); }}
-      onClose={() => setAiStudioHall(undefined)}
+      onConfirmDraft={(imported, targetLoc) => { setAiStudioSession(null); openImportedInEditor(imported, targetLoc); }}
+      onClose={() => setAiStudioSession(null)}
     /></Suspense>}
     {publishTarget && <Suspense fallback={null}><PublishMapMarketplaceDialog
       key={`${teamId}:${publishTarget.id}`}

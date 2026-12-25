@@ -1,8 +1,6 @@
-import { ClipboardCheck, FileSpreadsheet, FileUp, Link2, MoreHorizontal } from 'lucide-react';
+import { ClipboardCheck, FileSpreadsheet, FileUp, Link2 } from 'lucide-react';
 import { useTasksMessages } from '../../i18n/tasks.ts';
-import {
-  Button, Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator, MenuTrigger,
-} from '../../ui/index.ts';
+import { MoreMenu, type MoreMenuItem } from '../../ui/index.ts';
 
 export interface TaskToolbarMoreMenuProps {
   scene: 'crisp' | 'expressive';
@@ -26,41 +24,56 @@ export default function TaskToolbarMoreMenu({
 }: TaskToolbarMoreMenuProps) {
   const { t } = useTasksMessages();
 
+  const items: MoreMenuItem[] = [
+    {
+      id: 'portal-links',
+      group: 'common',
+      label: t('tmCustomerShare'),
+      icon: <Link2 size={14} aria-hidden="true" />,
+      hidden: !onOpenPortalLinks,
+      onSelect: () => onOpenPortalLinks?.(),
+    },
+    {
+      id: 'review',
+      group: 'common',
+      label: t(reviewActive ? 'tmReviewExitTitle' : 'tmReviewEnterBtn'),
+      icon: <ClipboardCheck size={14} aria-hidden="true" />,
+      hidden: !onToggleReview,
+      disabled: reviewDisabled,
+      onSelect: () => onToggleReview?.(),
+    },
+    {
+      id: 'export-excel',
+      group: 'share',
+      label: t('tmExcelExportBtn'),
+      title: t('tmExcelExportTitle'),
+      icon: <FileSpreadsheet size={14} aria-hidden="true" />,
+      onSelect: onExportExcel,
+    },
+    {
+      id: 'import-excel',
+      group: 'share',
+      label: t('tmExcelImportBtn'),
+      title: t('tmExcelImportTitle'),
+      icon: <FileUp size={14} aria-hidden="true" />,
+      disabled: !writable || !hasCatalog,
+      disabledReason: !writable ? t('tmCannotWriteTasks') : undefined,
+      onSelect: onImportExcel,
+    },
+  ];
+
   return (
-    <Menu>
-      <MenuTrigger
-        render={
-          <Button variant="secondary" size="sm" scene={scene} className="task-management-more-btn"
-            aria-label={t('tmToolbarMoreAria')} title={t('tmToolbarMoreBtn')} />
-        }
-      >
-        <MoreHorizontal size={15} aria-hidden="true" />
-        {!isMobile && <span>{t('tmToolbarMoreBtn')}</span>}
-      </MenuTrigger>
-      <MenuContent scene={scene} align={isMobile ? 'end' : 'start'}>
-        <MenuGroup>
-          <MenuGroupLabel>{t('tmToolbarGroupData')}</MenuGroupLabel>
-          <MenuItem title={t('tmExcelExportTitle')} onClick={onExportExcel}>
-            <FileSpreadsheet size={14} aria-hidden="true" />{t('tmExcelExportBtn')}
-          </MenuItem>
-          <MenuItem title={t(writable ? 'tmExcelImportTitle' : 'tmCannotWriteTasks')}
-            disabled={!writable || !hasCatalog} onClick={onImportExcel}>
-            <FileUp size={14} aria-hidden="true" />{t('tmExcelImportBtn')}
-          </MenuItem>
-        </MenuGroup>
-        {(onOpenPortalLinks || onToggleReview) && <>
-          <MenuSeparator />
-          <MenuGroup>
-            <MenuGroupLabel>{t('tmToolbarGroupShare')}</MenuGroupLabel>
-            {onOpenPortalLinks && <MenuItem onClick={onOpenPortalLinks}>
-              <Link2 size={14} aria-hidden="true" />{t('tmCustomerShare')}
-            </MenuItem>}
-            {onToggleReview && <MenuItem disabled={reviewDisabled} onClick={onToggleReview}>
-              <ClipboardCheck size={14} aria-hidden="true" />{t(reviewActive ? 'tmReviewExitTitle' : 'tmReviewEnterBtn')}
-            </MenuItem>}
-          </MenuGroup>
-        </>}
-      </MenuContent>
-    </Menu>
+    <MoreMenu
+      items={items}
+      sectionLabels={{ common: t('tmToolbarGroupShare'), share: t('tmToolbarGroupData') }}
+      ariaLabel={t('tmToolbarMoreAria')}
+      title={t('tmToolbarMoreBtn')}
+      triggerLabel={!isMobile ? t('tmToolbarMoreBtn') : undefined}
+      triggerClassName="task-management-more-btn"
+      variant="secondary"
+      size="sm"
+      scene={scene}
+      align={isMobile ? 'end' : 'start'}
+    />
   );
 }

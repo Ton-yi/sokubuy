@@ -7,7 +7,7 @@ import { operationId } from '../lib/id.ts';
 import { useMapsMessages } from '../i18n/maps.ts';
 import './hall-map-background-library.css';
 
-export default function HallMapBackgroundLibrary({ client, scope, hallId, revisionKey, disabled, onCreate, allowDelete: canManageCatalogue = false, onBusyChange }: {
+export default function HallMapBackgroundLibrary({ client, scope, hallId, revisionKey, disabled, onCreate, allowDelete: canManageCatalogue = false, defaultExpanded = false, onBusyChange }: {
   client: SupabaseClient;
   scope: CloudMapScope;
   hallId: string;
@@ -15,12 +15,13 @@ export default function HallMapBackgroundLibrary({ client, scope, hallId, revisi
   disabled: boolean;
   onCreate?: (background: HallMapBackground) => void;
   allowDelete?: boolean;
+  defaultExpanded?: boolean;
   onBusyChange?: (busy: boolean) => void;
 }) {
   const { t } = useMapsMessages();
   const contentId = useId();
   const confirmTitle = useId();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [attempt, setAttempt] = useState(0);
   const [rows, setRows] = useState<HallMapBackground[]>();
   const [error, setError] = useState('');

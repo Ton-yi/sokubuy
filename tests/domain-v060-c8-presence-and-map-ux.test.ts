@@ -320,7 +320,7 @@ test('MapManagement keeps existing library markup and exposes a reserved Wave 6 
     onCreateVenue: async () => venue, onCreateHall: async () => hall, onCreateTemplate() {} };
   const html = renderToStaticMarkup(createElement(MapManagement, { ...base, venues: [venue], halls: [hall], templates: [template] }));
   assert.match(html, /class="map-management-link is-edit"/);
-  assert.match(html, /aria-label="从团队删除地图模板 東１２３ 基本"/);
+  assert.match(html, /aria-label="模板 東１２３ 基本 的更多操作"/);
   assert.match(html, /map-ux-actions/, 'map cards expose the reserved action-bar slot for Wave 6');
 
   const sources = ['MapManagement.tsx', 'ActivityMapTemplateTabs.tsx'].map(f => readSource(`src/components/${f}`)).join('\n');

@@ -2,7 +2,7 @@ import type { EventPriorityMode, ResolvedPriorityDisplayStyle } from '../domain/
 import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, ExternalLink, Eye, EyeOff, History, ListTodo, MoreHorizontal, Plus, ReceiptText, RotateCw, Search, Settings, SlidersHorizontal, Tag, Trash2, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Eye, EyeOff, History, ListTodo, Plus, ReceiptText, RotateCw, Search, Settings, SlidersHorizontal, Tag, Trash2, X } from 'lucide-react';
 import { useTasksMessages } from '../i18n/tasks.ts';
 import { createCustomerPortalLink, CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError, loadCustomerPortalLinks, portalEventKindLabel, revokeCustomerPortalLink, type CustomerPortalCustomerRow, type CustomerPortalLinkSummary, type CustomerPortalLinksResponse, type CustomerPortalProfile, type CustomerPortalTypedIntakeLinkSummary } from '../lib/customer-portal.ts';
 import { buildCustomerPortalIntakeUrl } from '../lib/customer-portal-intake.ts';
@@ -10,7 +10,7 @@ import type { ProfileChange } from './PortalPolicyPresetBar.tsx';
 import { CustomerPortalIntakeManager } from './CustomerPortalIntakeManager.tsx';
 import { normalizeCustomerName } from '../lib/customer-selection-memory.ts';
 import type { TaskManagementScope } from '../lib/task-management.ts';
-import { Button, Dialog, DialogCompactHeader, DialogContent, DialogScrollBody, DialogTitle, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
+import { Button, Dialog, DialogCompactHeader, DialogContent, DialogScrollBody, DialogTitle, MoreMenu, SegmentedControl, SegmentedControlItem, type MoreMenuItem } from '../ui/index.ts';
 import './customer-portal-links.css';
 import { getAccessLabels, errorMessage, formatTime, readPortalLinkToken, FIELD_TEMPORARY_SOURCE, buildPortalUrlSafe, displayCustomerName, copyTextToClipboard, isTerminalManagerRejection, DEFAULT_EVENT_SETTINGS, buildPortalListRows, isExpiringWithinDays, matchesPortalRow, getEventStatusLabels, eventDetailSummary, type NormalCustomerEntry, type ConfirmTarget, type ConfirmOutcome, type StatusFilter, type FeedbackBanner, type PortalListRow } from './customer-portal-links/model.ts';
 import { LinkOverrideBadges } from './customer-portal-links/controls.tsx';
@@ -639,7 +639,16 @@ export default function CustomerPortalLinksPage({
     </>
   ) : null;
 
-  // Action hierarchy: one highlighted primary per row, link settings as an icon, everything else in the menu.
+  function renderRowMenu(ariaLabel: string, items: readonly MoreMenuItem[]) {
+    // `portal-page__menu-trigger` sets the visible size; size="md" is only here because it drops the
+    // button padding, which would push the icon off centre.
+    return (
+      <MoreMenu ariaLabel={ariaLabel} items={items} sectionLabels={{ organize: t('cplRowGroupSettings') }}
+        scene="crisp" align="end" size="md" triggerClassName="portal-page__menu-trigger" />
+    );
+  }
+
+  // Action hierarchy: one highlighted primary per row, everything else in the menu.
   function renderRowActions(row: PortalListRow, urlRevealed: boolean) {
     if (row.variant === 'orphan') {
       return (
@@ -654,6 +663,13 @@ export default function CustomerPortalLinksPage({
     }
 
     const { customer } = row;
+    const renameItem: MoreMenuItem = {
+      id: 'rename',
+      group: 'organize',
+      label: t('cplRenameMergeBtn'),
+      icon: <Tag size={14} aria-hidden="true" />,
+      onSelect: () => setRenaming(customer),
+    };
     if (row.variant === 'none') {
       return (
         <>
@@ -661,16 +677,7 @@ export default function CustomerPortalLinksPage({
             onClick={() => openGenerateDialog(customer.customerId)}>
             <Plus size={14} aria-hidden="true" />{t('cplGenerateLinkBtn')}
           </Button>
-          {eventCustomerIds.has(customer.customerId) && (
-            <Menu>
-              <MenuTrigger className="portal-page__menu-trigger" aria-label={t('cplMoreCustomerActionsAria')}>
-                <MoreHorizontal size={16} aria-hidden="true" />
-              </MenuTrigger>
-              <MenuContent scene="crisp" align="end">
-                <MenuItem onClick={() => setRenaming(customer)}><Tag size={14} aria-hidden="true" />{t('cplRenameMergeBtn')}</MenuItem>
-              </MenuContent>
-            </Menu>
-          )}
+          {eventCustomerIds.has(customer.customerId) && renderRowMenu(t('cplMoreCustomerActionsAria'), [renameItem])}
         </>
       );
     }
@@ -694,41 +701,50 @@ export default function CustomerPortalLinksPage({
             {copied ? t('commonCopied') : t('cplCopyLink')}
           </Button>
         )}
-        <Button variant="ghost" size="icon" scene="crisp" className="size-8 portal-page__icon-action"
-          aria-label={t('cplAdjustSettingsBtn')} title={t('cplAdjustSettingsBtn')} onClick={() => openSettings(link)}>
-          <SlidersHorizontal size={15} aria-hidden="true" />
-        </Button>
-        <Menu>
-          <MenuTrigger className="portal-page__menu-trigger" aria-label={t('cplMoreActionsPrefix') + customer.customerName}>
-            <MoreHorizontal size={16} aria-hidden="true" />
-          </MenuTrigger>
-          <MenuContent scene="crisp" align="end">
-            {fullUrl && (
-              <MenuItem onClick={() => window.open(fullUrl, '_blank', 'noopener,noreferrer')}>
-                <ExternalLink size={14} aria-hidden="true" />{t('cplOpenPreviewBtn')}
-              </MenuItem>
-            )}
-            {row.variant === 'hasToken' && (
-              <MenuItem onClick={() => setUrlRevealed(link.linkId, !urlRevealed)}>
-                {urlRevealed ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
-                {t(urlRevealed ? 'cplHideFullUrlMenu' : 'cplViewFullUrlMenu')}
-              </MenuItem>
-            )}
-            <MenuItem onClick={() => openSettings(link)}>
-              <SlidersHorizontal size={14} aria-hidden="true" />{t('cplEditLinkMenu')}
-            </MenuItem>
-            <MenuItem onClick={() => setRenaming(customer)}><Tag size={14} aria-hidden="true" />{t('cplRenameMergeBtn')}</MenuItem>
-            <MenuSeparator />
-            {row.variant === 'hasToken' && (
-              <MenuItem onClick={() => setConfirm({ kind: 'rotate', link })}>
-                <RotateCw size={14} aria-hidden="true" />{t('cplRegenerateLinkBtn')}
-              </MenuItem>
-            )}
-            <MenuItem tone="danger" onClick={() => setConfirm({ kind: 'revoke', link })}>
-              <Trash2 size={14} aria-hidden="true" />{t('cplRevokeLinkBtn')}
-            </MenuItem>
-          </MenuContent>
-        </Menu>
+        {renderRowMenu(t('cplMoreActionsPrefix') + customer.customerName, [
+          {
+            id: 'preview',
+            group: 'common',
+            label: t('cplOpenPreviewBtn'),
+            icon: <ExternalLink size={14} aria-hidden="true" />,
+            hidden: !fullUrl,
+            onSelect: () => { if (fullUrl) window.open(fullUrl, '_blank', 'noopener,noreferrer'); },
+          },
+          {
+            id: 'toggle-url',
+            group: 'common',
+            label: t(urlRevealed ? 'cplHideFullUrlMenu' : 'cplViewFullUrlMenu'),
+            icon: urlRevealed ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />,
+            hidden: row.variant !== 'hasToken',
+            onSelect: () => setUrlRevealed(link.linkId, !urlRevealed),
+          },
+          {
+            id: 'rules',
+            group: 'organize',
+            label: t('cplEditLinkMenu'),
+            icon: <SlidersHorizontal size={14} aria-hidden="true" />,
+            onSelect: () => openSettings(link),
+          },
+          renameItem,
+          // Rotating kills the link the customer already holds, so it sits next to revoke.
+          {
+            id: 'rotate',
+            group: 'danger',
+            tone: 'danger',
+            label: t('cplRegenerateLinkBtn'),
+            icon: <RotateCw size={14} aria-hidden="true" />,
+            hidden: row.variant !== 'hasToken',
+            onSelect: () => setConfirm({ kind: 'rotate', link }),
+          },
+          {
+            id: 'revoke',
+            group: 'danger',
+            tone: 'danger',
+            label: t('cplRevokeLinkBtn'),
+            icon: <Trash2 size={14} aria-hidden="true" />,
+            onSelect: () => setConfirm({ kind: 'revoke', link }),
+          },
+        ])}
       </>
     );
   }
@@ -871,26 +887,43 @@ export default function CustomerPortalLinksPage({
         </div>
 
         <div className="portal-page__header-actions">
-          {onOpenTasks && (
-            <Button variant="ghost" size="sm" scene="crisp" onClick={onOpenTasks}>
-              <ListTodo size={14} aria-hidden="true" />
-              {t('cplBtnTaskManage')}
-            </Button>
-          )}
-          {onOpenReconciliation && (
-            <Button variant="ghost" size="sm" scene="crisp" onClick={onOpenReconciliation}>
-              <ReceiptText size={14} aria-hidden="true" />
-              {t('cplBtnReconcile')}
-            </Button>
-          )}
-          <Button variant="secondary" size="sm" scene="crisp" loading={loading} onClick={() => void refresh()}>
-            <RotateCw size={14} aria-hidden="true" />
-            {t('commonRefresh')}
-          </Button>
           <Button variant="primary" size="sm" scene="crisp" disabled={!data} onClick={() => openGenerateDialog()}>
             <Plus size={15} aria-hidden="true" />
             {t('cplBtnNewLink')}
           </Button>
+          <MoreMenu
+            ariaLabel={t('cplHeaderMoreAria')}
+            variant="secondary"
+            size="sm"
+            scene="crisp"
+            align="end"
+            items={[
+              {
+                id: 'refresh',
+                group: 'common',
+                label: t(loading ? 'commonRefreshing' : 'commonRefresh'),
+                icon: <RotateCw size={14} aria-hidden="true" />,
+                disabled: loading,
+                onSelect: () => void refresh(),
+              },
+              {
+                id: 'tasks',
+                group: 'common',
+                label: t('cplBtnTaskManage'),
+                icon: <ListTodo size={14} aria-hidden="true" />,
+                hidden: !onOpenTasks,
+                onSelect: () => onOpenTasks?.(),
+              },
+              {
+                id: 'reconciliation',
+                group: 'common',
+                label: t('cplBtnReconcile'),
+                icon: <ReceiptText size={14} aria-hidden="true" />,
+                hidden: !onOpenReconciliation,
+                onSelect: () => onOpenReconciliation?.(),
+              },
+            ]}
+          />
         </div>
       </header>
 

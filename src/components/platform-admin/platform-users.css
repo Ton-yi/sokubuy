@@ -266,6 +266,16 @@ textarea.pau-input { resize: vertical; }
 .pau-section + .pau-section { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--ui-border-hairline); }
 .pau-section > h3 { color: var(--ui-ink); font-size: 0.82rem; font-weight: 640; }
 
+/* Framed so suspending an account never reads as one more editable section. */
+.pau-section + .pau-section--danger {
+  margin-top: 24px;
+  padding: 14px;
+  border: 1px solid var(--ui-danger-border);
+  border-radius: var(--ui-r-md);
+  background-color: color-mix(in oklch, var(--ui-danger-bg) 25%, var(--ui-surface-lowest));
+}
+.pau-section--danger > h3 { color: var(--ui-danger-fg); }
+
 .pau-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
 .pau-facts > div { min-width: 0; }
 .pau-facts dt { color: var(--ui-ink-muted); font-size: 0.72rem; }
