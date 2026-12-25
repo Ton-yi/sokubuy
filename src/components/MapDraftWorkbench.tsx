@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useId, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useId, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Hand, ListTree, MapPlus, MousePointer2, Scan, Settings2 } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -68,7 +68,11 @@ import { useActivityMapApplication } from './map-workbench/useActivityMapApplica
 import { createMapWorkbenchExtraActions } from './map-workbench/mapWorkbenchExtras.ts';
 import { createMapLifecycleActions } from './map-workbench/mapLifecycleActions.ts';
 import ImportTemplateDialog, { type ImportedTemplatePayload } from './map-workbench/ImportTemplateDialog.tsx';
+import { listMapMarketplace, type MarketplaceListingSummary } from '../lib/map-marketplace.ts';
 import './map-draft-workbench.css';
+
+const MapMarketplaceModal = lazy(() => import('./map-workbench/MapMarketplaceModal.tsx'));
+const PublishMapMarketplaceDialog = lazy(() => import('./map-workbench/PublishMapMarketplaceDialog.tsx'));
 
 type Props = {
   scope: string;
@@ -131,6 +135,11 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const [pendingImport, setPendingImport] = useState<{ inspected: InspectedTemplateImport; defaultLocation: TemplateLocation | null } | null>(null);
   const [lastParsedImport, setLastParsedImport] = useState<ParsedTemplatePackageSummary | null>(null);
   const pendingImportLocationRef = useRef<TemplateLocation | null>(null);
+  const [marketplaceOpen, setMarketplaceOpen] = useState(false);
+  const [publishTarget, setPublishTarget] = useState<CloudMapDraft | null>(null);
+  const [teamMarketplaceListings, setTeamMarketplaceListings] = useState<ReadonlyMap<string, MarketplaceListingSummary>>(() => new Map());
+  const [marketplaceSyncTick, setMarketplaceSyncTick] = useState(0);
+  const marketplaceMutationEpoch = useRef(0);
   const operations = useMapOperations({
     scope, eventId, userId, teamId, client, entryDisabled
   });
@@ -147,9 +156,34 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     lastCloudSave: edit?.savedAt });
 
   useEffect(() => {
-    onOpenChange(workspaceOpen || dialog !== null || pendingImport !== null);
+    onOpenChange(workspaceOpen || dialog !== null || pendingImport !== null || marketplaceOpen || publishTarget !== null);
     return () => onOpenChange(false);
-  }, [workspaceOpen, dialog, pendingImport, onOpenChange]);
+  }, [workspaceOpen, dialog, pendingImport, marketplaceOpen, publishTarget, onOpenChange]);
+
+  useEffect(() => {
+    setTeamMarketplaceListings(new Map());
+    const controller = new AbortController();
+    const epoch = marketplaceMutationEpoch.current;
+    void (async () => {
+      const map = new Map<string, MarketplaceListingSummary>();
+      for (let offset = 0; offset < 500; offset += 100) {
+        const result = await listMapMarketplace(client, userId, { limit: 100, offset }, controller.signal);
+        if (controller.signal.aborted || marketplaceMutationEpoch.current !== epoch) return;
+        for (const item of result.items) {
+          if (item.sourceTeamId === teamId && item.sourceDraftId && item.status === 'published') {
+            map.set(item.sourceDraftId, item);
+          }
+        }
+        if (offset + result.items.length >= result.totalCount || result.items.length === 0) break;
+      }
+      if (!controller.signal.aborted && marketplaceMutationEpoch.current === epoch) {
+        setTeamMarketplaceListings(map);
+      }
+    })().catch(() => { /* Marketplace index is optional when offline or unmigrated. */ });
+    return () => controller.abort();
+  }, [client, userId, teamId, marketplaceSyncTick]);
+
+  const publishedMarketplaceDraftIds = useMemo(() => new Set(teamMarketplaceListings.keys()), [teamMarketplaceListings]);
 
   const directory = useMapDraftDirectory({
     operations, activityDayContext, client, userId, teamId, eventId, scope, workspaceOpen, setEdit,
@@ -164,7 +198,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   } = directory;
   useEffect(() => {
     setMode('template'); setEdit(null); setLocation(null); setCreateLocation(null);
-    setDialog(null); setExitConfirm(null); setEditorSaveToLibrarySource(null); setEditingCell(false); resetHistory(); setPendingImport(null); setLastParsedImport(null);
+    setDialog(null); setExitConfirm(null); setEditorSaveToLibrarySource(null); setEditingCell(false); resetHistory();
+    setPendingImport(null); setLastParsedImport(null); setMarketplaceOpen(false); setPublishTarget(null);
   }, [templateScope, activityScope]);
 
   const activeDirectory = catalogLoading ? undefined : catalog;
@@ -1042,10 +1077,43 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onApplyTemplateMultiDay={canApplyActivity ? extras.applyTemplateMultiDay : undefined}
         onSyncActivityMapDays={canApplyActivity ? extras.syncActivityMapAcrossDays : undefined}
         onPrepareActivityTemplate={canApplyActivity && capabilities?.canEditTemplates ? extras.prepareManagedActivityTemplate : undefined}
+        onOpenMarketplace={() => setMarketplaceOpen(true)}
+        onPublishTemplateToMarketplace={capabilities?.canEditTemplates ? setPublishTarget : undefined}
+        publishedMarketplaceDraftIds={publishedMarketplaceDraftIds}
         onBusyChange={onManagementBusyChange} onDialogOpenChange={onManagementDialogChange} />
       {notice && !workspaceOpen && <p className="environment-message" role="status">{notice}</p>}
     </div>
     {!workspaceOpen && importDialog}
+    {marketplaceOpen && <Suspense fallback={null}><MapMarketplaceModal
+      key={`${userId}:${teamId}`}
+      client={client} userId={userId} teamId={teamId} canImport={Boolean(capabilities?.canEditTemplates)}
+      venues={venues} halls={halls} scope={scope}
+      onCreateVenue={selectors.onCreateVenue} onCreateHall={selectors.onCreateHall}
+      onImported={async draft => {
+        setLoadAttempt(attempt => attempt + 1);
+        setMarketplaceSyncTick(tick => tick + 1);
+        notify(t('mktImportSuccess', { name: draft.file.name }));
+      }}
+      onCatalogChanged={() => setMarketplaceSyncTick(tick => tick + 1)}
+      onClose={() => setMarketplaceOpen(false)}
+    /></Suspense>}
+    {publishTarget && <Suspense fallback={null}><PublishMapMarketplaceDialog
+      key={`${teamId}:${publishTarget.id}`}
+      client={client} userId={userId} teamId={teamId} template={publishTarget}
+      existingListing={teamMarketplaceListings.get(publishTarget.id) ?? null}
+      onChanged={listing => {
+        const targetDraftId = publishTarget.id;
+        marketplaceMutationEpoch.current += 1;
+        setTeamMarketplaceListings(current => {
+          const next = new Map(current);
+          if (listing) next.set(targetDraftId, listing);
+          else next.delete(targetDraftId);
+          return next;
+        });
+        notify(listing ? t('mktPublishSuccess', { version: listing.version }) : t('mktUnpublishedNotice'));
+      }}
+      onClose={() => setPublishTarget(null)}
+    /></Suspense>}
     <input type="file" accept=".zip,.json,application/zip,application/json" ref={templateInput} hidden onChange={event => void importFile(event)} />
     <input type="file" accept={backgroundImageTypes} ref={imageInput} hidden onChange={event => {
       const file = event.currentTarget.files?.[0];
