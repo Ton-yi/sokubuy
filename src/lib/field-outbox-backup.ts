@@ -184,6 +184,97 @@ export function summarizeFieldOutboxStatus(input: {
   };
 }
 
+/** Grace period (ms) before a healthy online outbox entry surfaces a quiet indicator on the Settings icon. */
+export const FIELD_SETTINGS_BADGE_DELAY_MS = 12_000;
+
+export type FieldSettingsOutboxIndicator = {
+  /** 'hidden' during fast healthy online sync; 'subtle' once overdue/offline/errored; 'rejected' on server conflicts. */
+  mode: 'hidden' | 'subtle' | 'rejected';
+  totalAttentionCount: number;
+  rejectedCount: number;
+  /** Remaining ms before the oldest healthy online pending write crosses the overdue threshold, or null. */
+  nextCheckInMs: number | null;
+  /** Stable wall-clock ms timestamp when the oldest healthy online pending write becomes overdue, or null. */
+  overdueAtMs: number | null;
+};
+
+/**
+ * Derives whether the topbar Settings icon should stay completely quiet, show a subtle overdue/offline dot,
+ * or surface a compact conflict indicator. Keeps fast normal online check-offs completely silent.
+ */
+export function deriveFieldSettingsOutboxIndicator(input: {
+  boothPurchases: readonly BoothPurchaseAttempt[];
+  boothCompletions: readonly BoothCompletionAttempt[];
+  legacyPurchases: readonly PurchaseAttempt[];
+  productEdits: readonly ProductEditEntry[];
+  online: boolean;
+  now?: number;
+  delayMs?: number;
+}): FieldSettingsOutboxIndicator {
+  const summary = summarizeFieldOutboxStatus(input);
+  if (summary.totalAttentionCount === 0) {
+    return { mode: 'hidden', totalAttentionCount: 0, rejectedCount: 0, nextCheckInMs: null, overdueAtMs: null };
+  }
+  if (summary.rejectedCount > 0) {
+    return {
+      mode: 'rejected',
+      totalAttentionCount: summary.totalAttentionCount,
+      rejectedCount: summary.rejectedCount,
+      nextCheckInMs: null,
+      overdueAtMs: null,
+    };
+  }
+
+  const activeCompletions = input.boothCompletions.filter(isUnsyncedCompletion);
+  const pendingBoothPurchases = input.boothPurchases.filter(e => !e.rejected);
+  const pendingCompletions = activeCompletions.filter(e => !e.rejected);
+  const pendingLegacy = input.legacyPurchases.filter(e => e.status === 'pending');
+  const pendingEdits = input.productEdits.filter(e => !e.rejected);
+
+  const hasError =
+    pendingBoothPurchases.some(e => Boolean(e.error))
+    || pendingCompletions.some(e => Boolean(e.error))
+    || pendingLegacy.some(e => Boolean(e.error));
+
+  if (!input.online || hasError) {
+    return {
+      mode: 'subtle',
+      totalAttentionCount: summary.totalAttentionCount,
+      rejectedCount: 0,
+      nextCheckInMs: null,
+      overdueAtMs: null,
+    };
+  }
+
+  const now = input.now ?? Date.now();
+  const delayMs = input.delayMs ?? FIELD_SETTINGS_BADGE_DELAY_MS;
+  const normalizeTs = (value?: number) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0);
+  let earliestQueuedAt = Number.POSITIVE_INFINITY;
+  for (const entry of pendingBoothPurchases) earliestQueuedAt = Math.min(earliestQueuedAt, normalizeTs(entry.queuedAt));
+  for (const entry of pendingCompletions) earliestQueuedAt = Math.min(earliestQueuedAt, normalizeTs(entry.queuedAt));
+  for (const entry of pendingLegacy) earliestQueuedAt = Math.min(earliestQueuedAt, normalizeTs(entry.createdAt));
+  for (const entry of pendingEdits) earliestQueuedAt = Math.min(earliestQueuedAt, normalizeTs(entry.created));
+
+  const overdueAtMs = earliestQueuedAt + delayMs;
+  const elapsed = now - earliestQueuedAt;
+  if (elapsed >= delayMs || earliestQueuedAt > now + delayMs) {
+    return {
+      mode: 'subtle',
+      totalAttentionCount: summary.totalAttentionCount,
+      rejectedCount: 0,
+      nextCheckInMs: null,
+      overdueAtMs: null,
+    };
+  }
+  return {
+    mode: 'hidden',
+    totalAttentionCount: summary.totalAttentionCount,
+    rejectedCount: 0,
+    nextCheckInMs: Math.max(50, overdueAtMs - now),
+    overdueAtMs,
+  };
+}
+
 export function buildFieldEmergencyBackupPayload(input: {
   teamId: string;
   eventId: string;

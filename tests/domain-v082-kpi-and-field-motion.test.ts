@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { deriveFieldSettingsOutboxIndicator, FIELD_SETTINGS_BADGE_DELAY_MS } from '../src/lib/field-outbox-backup.ts';
+import { hasSubstantiveBoothPurchaseDraft, initialBoothPurchaseInput } from '../src/lib/field-booth-purchase-draft.ts';
+import { fieldBoothProductGroups, groupFieldBoothTodos } from '../src/lib/field-booth-todos.ts';
+import type { CloudDemandTask } from '../src/lib/cloud-demand.ts';
+import type { FieldTaskState } from '../src/lib/field-operations.ts';
+import type { BoothCompletionAttempt } from '../src/lib/field-booth-outbox.ts';
 
 test('v0.8.2 KPI strip implements 4-stage long-press reorder with live neighbor displacement and reduced-motion guard', () => {
   const tsx = readFileSync('src/components/reconciliation/ReconciliationKpiStrip.tsx', 'utf8');
@@ -67,4 +73,129 @@ test('v0.8.2 #field completion suppresses online sync flash, previews checkbox i
 
   const jaCore = readFileSync('src/i18n/field-core-ja.ts', 'utf8');
   assert.match(jaCore, /noticeBoothPurchaseRecorded:\s*'購入結果を記録しました'/, 'Japanese recorded notice must omit redundant スペースの prefix');
+});
+
+test('v0.8.2 quiet outbox indicator stays hidden during fast online sync and escalates to subtle dot only when overdue/offline/errored', () => {
+  const row: CloudDemandTask = {
+    taskId: 't-quiet-1',
+    requestId: 'req-quiet-1',
+    eventMapId: 'map-1',
+    eventBoothId: 'booth-1',
+    boothCode: '東A01a',
+    boothName: 'Test Circle',
+    venueName: 'Tokyo Big Sight',
+    hallName: 'East 4-6',
+    eventDay: '2026-12-30',
+    customerRef: 'C1',
+    customerName: 'Alice',
+    itemName: '新刊',
+    quantityRequested: 2,
+    unitLabel: '本',
+    referenceUnitPriceMinor: 500,
+    maxUnitPriceMinor: null,
+    priority: 'normal',
+    note: null,
+    boothCustomerNote: null,
+    boothURL: null,
+    executionStatus: 'assigned',
+    resultStatus: 'not_recorded',
+    taskVersion: '1',
+  };
+  const state: FieldTaskState = { taskId: row.taskId, version: '1', executionStatus: 'assigned', resultStatus: 'not_recorded', provisional: null, purchase: null };
+  const [group] = groupFieldBoothTodos([row]);
+  const now = 1_700_000_050_000;
+  const baseCompletion: BoothCompletionAttempt = {
+    key: 'k1',
+    scope: 's/c',
+    id: 'op-1',
+    groupId: group.id,
+    rows: group.rows,
+    states: new Map([[row.taskId, state]]),
+    kind: 'completion',
+    target: true,
+    completed: true,
+    queuedAt: now - 400,
+  };
+
+  // 1. Fresh healthy online write -> completely hidden with stable overdueAtMs
+  const fresh = deriveFieldSettingsOutboxIndicator({
+    boothPurchases: [], boothCompletions: [baseCompletion], legacyPurchases: [], productEdits: [],
+    online: true, now,
+  });
+  assert.equal(fresh.mode, 'hidden');
+  assert.equal(fresh.totalAttentionCount, 1);
+  assert.equal(fresh.overdueAtMs, baseCompletion.queuedAt! + FIELD_SETTINGS_BADGE_DELAY_MS);
+  assert.ok(fresh.nextCheckInMs !== null && fresh.nextCheckInMs > 0);
+
+  // 2. Same write once overdue (>= 12s) -> quiet subtle dot
+  const overdue = deriveFieldSettingsOutboxIndicator({
+    boothPurchases: [], boothCompletions: [baseCompletion], legacyPurchases: [], productEdits: [],
+    online: true, now: baseCompletion.queuedAt! + FIELD_SETTINGS_BADGE_DELAY_MS,
+  });
+  assert.equal(overdue.mode, 'subtle');
+  assert.equal(overdue.overdueAtMs, null);
+
+  // 3. Offline or retry error -> subtle dot right away
+  const offline = deriveFieldSettingsOutboxIndicator({
+    boothPurchases: [], boothCompletions: [baseCompletion], legacyPurchases: [], productEdits: [],
+    online: false, now,
+  });
+  assert.equal(offline.mode, 'subtle');
+  const errored = deriveFieldSettingsOutboxIndicator({
+    boothPurchases: [], boothCompletions: [{ ...baseCompletion, error: 'Network timeout' }], legacyPurchases: [], productEdits: [],
+    online: true, now,
+  });
+  assert.equal(errored.mode, 'subtle');
+
+  // 4. Server rejection -> compact rejected badge
+  const rejected = deriveFieldSettingsOutboxIndicator({
+    boothPurchases: [], boothCompletions: [{ ...baseCompletion, rejected: 'Version conflict' }], legacyPurchases: [], productEdits: [],
+    online: true, now,
+  });
+  assert.equal(rejected.mode, 'rejected');
+  assert.equal(rejected.rejectedCount, 1);
+
+  // 5. Legacy entry missing queuedAt, NaN timestamp, or backwards clock jump -> escalate to subtle
+  const legacy = deriveFieldSettingsOutboxIndicator({
+    boothPurchases: [], boothCompletions: [{ ...baseCompletion, queuedAt: undefined }], legacyPurchases: [], productEdits: [],
+    online: true, now,
+  });
+  assert.equal(legacy.mode, 'subtle');
+  const badClock = deriveFieldSettingsOutboxIndicator({
+    boothPurchases: [], boothCompletions: [{ ...baseCompletion, queuedAt: Number.NaN }], legacyPurchases: [], productEdits: [],
+    online: true, now,
+  });
+  assert.equal(badClock.mode, 'subtle');
+  const backwardsClock = deriveFieldSettingsOutboxIndicator({
+    boothPurchases: [], boothCompletions: [{ ...baseCompletion, queuedAt: now + FIELD_SETTINGS_BADGE_DELAY_MS + 1000 }], legacyPurchases: [], productEdits: [],
+    online: true, now,
+  });
+  assert.equal(backwardsClock.mode, 'subtle');
+
+  // 6. Substantive draft detection separates phantom/peek drafts from real user edits
+  const products = fieldBoothProductGroups(group.rows);
+  const states = new Map([[row.taskId, state]]);
+  const baseline = initialBoothPurchaseInput(group.rows, products, states, { [row.taskId]: '1' });
+  assert.equal(hasSubstantiveBoothPurchaseDraft(baseline, baseline, products), false);
+  assert.equal(hasSubstantiveBoothPurchaseDraft({ ...baseline, outcome: 'unavailable' }, baseline, products), false);
+  assert.equal(hasSubstantiveBoothPurchaseDraft({ ...baseline, outcome: 'partial', amountSource: 'products' }, baseline, products), false);
+  assert.equal(hasSubstantiveBoothPurchaseDraft({ ...baseline, note: '已买齐送特典' }, baseline, products), true);
+  assert.equal(hasSubstantiveBoothPurchaseDraft({ ...baseline, amount: '800', amountSource: 'manual' }, baseline, products), true);
+  assert.equal(hasSubstantiveBoothPurchaseDraft({ ...baseline, amount: '800', amountSource: undefined }, baseline, products), true);
+  const recordedBaseline = { ...baseline, amount: '1000', amountSource: 'manual' as const };
+  assert.equal(hasSubstantiveBoothPurchaseDraft({ ...recordedBaseline, amount: '', amountSource: 'manual' }, recordedBaseline, products), true);
+  assert.equal(hasSubstantiveBoothPurchaseDraft({ ...recordedBaseline, amount: '', amountSource: 'products' }, recordedBaseline, products), true);
+  assert.equal(hasSubstantiveBoothPurchaseDraft({ ...baseline, counts: { [products[0].key]: '1' }, outcome: 'partial' }, baseline, products), true);
+
+  // 7. Wiring invariants for subtle dot & quiet draft handling
+  const menus = readFileSync('src/components/live-field/fieldMenus.tsx', 'utf8');
+  assert.match(menus, /settingsOutboxIndicator/, 'fieldMenus must drive Settings icon from settingsOutboxIndicator');
+  assert.match(menus, /field-settings-trigger__dot/, 'fieldMenus must render subtle dot instead of flashing numeric pill');
+
+  const offlineCss = readFileSync('src/components/field-offline-resilience.css', 'utf8');
+  assert.match(offlineCss, /\.field-settings-trigger__dot/, 'field-offline-resilience.css must style quiet dot');
+  assert.match(offlineCss, /prefers-reduced-motion:\s*reduce/, 'Quiet dot fade-in must honor reduced-motion');
+
+  const boothActions = readFileSync('src/components/live-field/boothPurchaseActions.tsx', 'utf8');
+  assert.match(boothActions, /readSubstantiveBoothDraft/, 'boothPurchaseActions must clear non-substantive phantom drafts silently');
 });

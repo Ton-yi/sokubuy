@@ -9,7 +9,7 @@ import { fieldBoothProductGroups, type FieldBoothTodo } from '../../lib/field-bo
 import { operationId } from '../../lib/id.ts';
 import { type PurchaseIntent } from '../FieldPurchaseEditor.tsx';
 import { boothRecordingRows } from '../FieldBoothPurchaseEditor.tsx';
-import { boothPurchaseSubmission, initialBoothPurchaseInput, preparePartialBoothPurchaseInput, withBoothProductEdits } from '../../lib/field-booth-purchase-draft.ts';
+import { boothPurchaseSubmission, clearBoothPurchaseDraft, hasSubstantiveBoothPurchaseDraft, initialBoothPurchaseInput, migrateBoothPurchaseInput, preparePartialBoothPurchaseInput, withBoothProductEdits } from '../../lib/field-booth-purchase-draft.ts';
 import { type BoothPurchaseDraft } from '../../lib/field-booth-purchase.ts';
 import { executeFieldBoothAction, type FieldBoothAction } from '../../lib/field-booth-actions.ts';
 import { getFieldTranslator } from '../../i18n/field.ts';
@@ -66,7 +66,7 @@ export function createBoothPurchaseActions(
   const { openMapBooth } = model.chatActions;
   const { openBoothImage } = model.mapActions;
   const { share } = model.sharing;
-  const { readLocalBoothDraft } = model.draftReader;
+  const { readLocalBoothDraft, groupDraftKey } = model.draftReader;
   const { deferralPanel } = model.deferralPanelView;
 
   function stepInlineQuantity(group: FieldBoothTodo, key: string, delta: -1 | 1) {
@@ -86,6 +86,22 @@ export function createBoothPurchaseActions(
     trackTaskMark(group.task.taskId);
   }
 
+  /** Reads a local booth draft, silently discarding phantom/unchanged drafts so quick actions never nag needlessly. */
+  async function readSubstantiveBoothDraft(group: FieldBoothTodo) {
+    const saved = await readLocalBoothDraft(group);
+    if (!saved) return undefined;
+    const working = boothRecordingRows(group.rows, states);
+    const products = fieldBoothProductGroups(working);
+    const versions = Object.fromEntries(group.rows.map(row => [row.taskId, states.get(row.taskId)?.version ?? row.taskVersion ?? '']));
+    const baseline = initialBoothPurchaseInput(working, products, states, versions);
+    const migrated = migrateBoothPurchaseInput(saved.input, products);
+    if (!hasSubstantiveBoothPurchaseDraft(migrated, baseline, products)) {
+      await clearBoothPurchaseDraft(groupDraftKey(group), saved.id).catch(() => undefined);
+      return undefined;
+    }
+    return saved;
+  }
+
   async function quickBoothPurchase(group: FieldBoothTodo, outcome: 'purchased' | 'partial' | 'unavailable') {
     if (batchWriting.current) return false;
     batchWriting.current = true;
@@ -94,7 +110,7 @@ export function createBoothPurchaseActions(
       if (boothQueue.entries.has(group.id) || group.rows.every(row => states.get(row.taskId)?.executionStatus === 'done')) {
         throw new Error(t('errBoothCheckDetail'));
       }
-      await checkBoothPurchaseDraft(group.rows, purchaseQueue.tasks, () => readLocalBoothDraft(group));
+      await checkBoothPurchaseDraft(group.rows, purchaseQueue.tasks, () => readSubstantiveBoothDraft(group));
       await productEdits.flush(group);
       const working = boothRecordingRows(group.rows, states);
       const products = fieldBoothProductGroups(working);
@@ -117,7 +133,7 @@ export function createBoothPurchaseActions(
     } finally { batchWriting.current = false; setBatchBusy(false); }
   }
 
-  async function setBoothCompletion(group: FieldBoothTodo, completed: boolean, replacing?: string) {
+  async function setBoothCompletion(group: FieldBoothTodo, completed: boolean, replacing?: string, target?: HTMLElement) {
     if (batchWriting.current || write.current) return;
     if (accessLost || group.rows.some(row => !canSavePurchase(states.get(row.taskId)))) {
       setWriteError(t('errBoothCannotToggleDone'));
@@ -132,7 +148,17 @@ export function createBoothPurchaseActions(
     setWriteError('');
     try {
       if (completed) {
-        await checkBoothPurchaseDraft(group.rows, purchaseQueue.tasks, () => readLocalBoothDraft(group));
+        if (group.rows.some(row => purchaseQueue.tasks.has(row.taskId))) {
+          await checkBoothPurchaseDraft(group.rows, purchaseQueue.tasks, async () => undefined);
+        }
+        let substantiveDraft: unknown;
+        try { substantiveDraft = await readSubstantiveBoothDraft(group); }
+        catch (cause) { throw new Error('无法核对本机购买草稿，请先打开购买区确认。', { cause }); }
+        if (substantiveDraft) {
+          // Real unsaved note/photo/amount edits: open the booth sheet quietly instead of flashing a loud top error.
+          if (mounted.current) openSheet({ kind: 'booth', code: group.task.boothCode, groupId: group.id }, target);
+          return;
+        }
         await productEdits.flush(group);
       }
       await boothQueue.submitCompletion(group, states, completed, undefined, replacing);
@@ -215,7 +241,7 @@ export function createBoothPurchaseActions(
         return true;
       }
       const completed = group.rows.some(row => (displayedStates.get(row.taskId)?.executionStatus ?? row.executionStatus) !== 'done');
-      void setBoothCompletion(group, completed);
+      void setBoothCompletion(group, completed, undefined, target);
       return true;
     }
     if (action === 'complete-unavailable' || action === 'complete-partial') {

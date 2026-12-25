@@ -31,7 +31,7 @@ async function mountEditor(t: TestContext, inputs: Partial<EditorProps>) {
   t.after(() => server.close());
   const { default: Editor } = await server.ssrLoadModule('/src/components/FieldBoothPurchaseEditor.tsx') as { default: typeof FieldBoothPurchaseEditor };
   // Run the real draft serialization and restore paths with in-memory tables in Node.
-  type StoredRow = { scope: string; pendingOutcome?: BoothPurchaseDraft['outcome'] };
+  type StoredRow = { scope: string; note?: string; pendingOutcome?: BoothPurchaseDraft['outcome'] };
   type StoredPhoto = BoothPurchaseDraft['images'][number] & { scope: string };
   const draftRows = new Map<string, StoredRow>();
   const photoRows = new Map<string, StoredPhoto>();
@@ -338,4 +338,35 @@ test('an explicit status choice after loading cancels the deferred amount outcom
   await render({ productEditsReady: true }, () => click('className', 'booth-purchase-status'));
   assert.equal(control('className', 'booth-purchase-status')['data-outcome'], 'unavailable');
   assert.equal(storedDraft()?.pendingOutcome, undefined);
+});
+
+test('failed confirm returning false cleans up phantom draft when none existed before', async t => {
+  const fresh = await mountEditor(t, {
+    storageKey: 'editor-test-phantom-cleanup',
+    onSave: async () => false,
+  });
+  assert.equal(fresh.storedDraft(), undefined);
+  await fresh.click('className', 'booth-purchase-confirm');
+  assert.equal(fresh.storedDraft(), undefined, 'Failed confirm without prior draft must not leave a phantom draft');
+});
+
+test('throwing confirm cleans up phantom draft when none existed before', async t => {
+  const throwing = await mountEditor(t, {
+    storageKey: 'editor-test-phantom-throw',
+    onSave: async () => { throw new Error('sync pending'); },
+  });
+  await throwing.click('className', 'booth-purchase-confirm');
+  assert.equal(throwing.storedDraft(), undefined, 'Throwing confirm without prior draft must not leave a phantom draft');
+});
+
+test('failed confirm preserves a pre-existing user draft', async t => {
+  const withUserDraft = await mountEditor(t, {
+    storageKey: 'editor-test-preserve-real-draft',
+    onSave: async () => false,
+  });
+  await withUserDraft.click('aria-label', '购买备注');
+  await act(async () => withUserDraft.control('aria-label', '购买备注内容').onChange!({ target: { value: '实际备注' } }));
+  assert.equal(withUserDraft.storedDraft()?.note, '实际备注');
+  await withUserDraft.click('className', 'booth-purchase-confirm');
+  assert.equal(withUserDraft.storedDraft()?.note, '实际备注', 'Real user draft must still be preserved if save fails');
 });

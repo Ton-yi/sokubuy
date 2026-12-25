@@ -1,46 +1,55 @@
 /* ─────────────────────────────────────────────────────────────────────────
    Comiket 109 Battlefield Offline Resilience UI
-   - Topbar settings button outbox count badge
+   - Settings button outbox indicator (quiet dot, conflict badge)
    - Settings top Outbox attention & emergency backup escape hatch card
    - One-click pre-battle offline prep checklist card
    All colors flow strictly through OKLCH semantic `--ui-*` tokens.
    ──────────────────────────────────────────────────────────────────────── */
 
-/* ── Settings trigger badge ─────────────────────────────────────────────────
-   Pending is an amber pill, rejected a crimson rounded square, so the two
-   differ in lightness and shape as well as hue. */
+/* ── Settings trigger indicator ─────────────────────────────────────────────
+   Healthy syncs show nothing. Overdue, offline or errored writes get a quiet
+   dot; only a server conflict earns the numbered crimson badge. */
 .field-settings-trigger { position: relative; }
 
-.field-settings-trigger__badge {
+.field-settings-trigger__badge[data-rejected] {
   --field-badge-ring: var(--ui-surface-lowest);
   position: absolute; top: -3px; right: -3px;
   display: inline-flex; align-items: center; justify-content: center;
   box-sizing: border-box;
   min-width: 18px; height: 18px;
   padding: 0 5px;
-  border-radius: 999px;
-  background: color-mix(in oklch, var(--ui-warn-fg) 25%, var(--ui-warn-border));
-  color: var(--ui-ink);
-  font-size: 11px; font-weight: 700; line-height: 1;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  box-shadow: inset 0 0 0 1px var(--ui-warn-fg), 0 0 0 2px var(--field-badge-ring), 0 2px 6px 1px var(--ui-shadow-color-deep);
-  pointer-events: none;
-}
-/* The topbar button has no visible disc, so the badge tucks in towards the gear. */
-.field-topbar > .field-settings-trigger > .field-settings-trigger__badge { top: 1px; right: -1px; }
-
-[data-ui-resolved-mode='dark'] .field-settings-trigger__badge {
-  --field-badge-ring: var(--ui-canvas);
-  background: var(--ui-warn-fg);
-  color: var(--ui-canvas);
-}
-.field-settings-trigger__badge[data-rejected],
-[data-ui-resolved-mode='dark'] .field-settings-trigger__badge[data-rejected] {
   border-radius: 6px;
   background: var(--ui-danger-fg);
   color: var(--ui-surface-lowest);
+  font-size: 11px; font-weight: 700; line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   box-shadow: 0 0 0 2px var(--field-badge-ring), 0 2px 6px 1px var(--ui-shadow-color-deep);
+  pointer-events: none;
+}
+/* The topbar button has no visible disc, so the badge tucks in towards the gear. */
+.field-topbar > .field-settings-trigger > .field-settings-trigger__badge[data-rejected] { top: 1px; right: -1px; }
+[data-ui-resolved-mode='dark'] .field-settings-trigger__badge[data-rejected] { --field-badge-ring: var(--ui-canvas); }
+
+/* Anchored to the button centre, where the gear sits, so it hugs the icon in the
+   44px list topbar, the 36px chat topbar and the map disc alike. Both surfaces are
+   surface-lowest in either mode, and the amber follows the mode through its tokens. */
+.field-settings-trigger__dot {
+  --field-badge-ring: var(--ui-surface-lowest);
+  position: absolute; top: calc(50% - 12px); left: calc(50% + 4px);
+  box-sizing: border-box;
+  width: 8px; height: 8px;
+  border-radius: 999px;
+  background: color-mix(in oklch, var(--ui-warn-fg) 72%, var(--ui-warn-border));
+  box-shadow: 0 0 0 2px var(--field-badge-ring);
+  pointer-events: none;
+  animation: field-settings-dot-in 240ms ease-out;
+}
+/* The offline trigger is tinted, so the cutout ring takes that tint. */
+.field-settings-trigger[data-offline] > .field-settings-trigger__dot { --field-badge-ring: var(--ui-danger-bg); }
+@keyframes field-settings-dot-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* ── Settings top Outbox card ───────────────────────────────────────────── */
@@ -289,6 +298,7 @@
 .field-image-preload > small.field-offline-prep__status[data-tone='warning'] { color: var(--ui-warn-fg); }
 
 @media (prefers-reduced-motion: reduce) {
+  .field-settings-trigger__dot,
   .field-outbox-feedback,
   .field-offline-checklist__row[data-state='active'] .field-offline-checklist__dot { animation: none; }
   .field-offline-prep,
