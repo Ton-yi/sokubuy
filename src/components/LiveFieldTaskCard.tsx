@@ -53,6 +53,8 @@ type Props = {
 
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
 const facePeekWidth = 52;
+/** Outlasts the longest completion animation (340ms) in live-field-task-card.css. */
+const justCompletedMs = 360;
 const actionIcons: Partial<Record<FieldAction, typeof Check>> = {
   detail: ClipboardList,
   'view-current-image': ImageIcon,
@@ -203,6 +205,8 @@ function TaskCard({
   const focusRail = useRef(false);
   const pendingDirectRetryRef = useRef<(() => void) | undefined>(undefined);
   const prevSwipeDirectionRef = useRef(swipeDirection);
+  const prevStatusRef = useRef(status);
+  const [justCompleted, setJustCompleted] = useState(false);
   const showCheckbox = preferences.controls === 'checkbox' || preferences.controls === 'both';
   const showThumbnail = preferences.controls === 'image' || preferences.controls === 'both';
   const showMore = preferences.showMoreActions && !selecting;
@@ -264,6 +268,20 @@ function TaskCard({
     swipeFrame.current?.style.removeProperty('--task-defer-live-height');
     swipeFrame.current?.style.removeProperty('--task-defer-progress');
   }, [dragDirection]);
+
+  // Purely visual: plays when a mounted card becomes recorded, never on mount, and an undo cancels it.
+  // The layout effect puts the attribute in the same paint as the recorded look.
+  useLayoutEffect(() => {
+    const previous = prevStatusRef.current;
+    prevStatusRef.current = status;
+    if (previous !== status) setJustCompleted(status === 'recorded');
+  }, [status]);
+
+  useEffect(() => {
+    if (!justCompleted) return;
+    const timer = window.setTimeout(() => setJustCompleted(false), justCompletedMs);
+    return () => window.clearTimeout(timer);
+  }, [justCompleted]);
 
   useEffect(() => () => {
     pendingDirectRetryRef.current?.();
@@ -629,7 +647,8 @@ function TaskCard({
   }
 
   return <article className="live-field-task" data-no-swipe data-density={preferences.density} data-check={showCheckbox} data-check-side={preferences.checkSide}
-    data-selecting={selecting || undefined} data-selected={selected} data-priority={priority} data-priority-tone={priorityTone} data-result={status} aria-busy={busy || undefined}
+    data-selecting={selecting || undefined} data-selected={selected} data-priority={priority} data-priority-tone={priorityTone} data-result={status}
+    data-just-completed={justCompleted || undefined} aria-busy={busy || undefined}
     onKeyDown={event => {
       if (event.key !== 'Escape' || !(activeDirection || menuVisible)) return;
       event.preventDefault();

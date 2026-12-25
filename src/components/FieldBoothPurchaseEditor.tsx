@@ -2,7 +2,7 @@ import { ImageHdToggle } from './ImageHdToggle.tsx';
 import FieldCachedImage from './FieldCachedImage.tsx';
 import { useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type Ref } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { Camera, Image as ImageIcon, RotateCcw, X } from 'lucide-react';
+import { Camera, Check, Image as ImageIcon, RotateCcw, X } from 'lucide-react';
 import { fieldBoothProductGroups, summarizeFieldBoothTodos, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
 import { validateUploadImageInput } from '../lib/upload-image.ts';
 import { boothRecordingRows, type BoothPurchaseDraft, type BoothProductEdit } from '../lib/field-booth-purchase.ts';
@@ -27,6 +27,9 @@ export { boothRecordingRows };
 type Outcome = BoothPurchaseDraft['outcome'];
 type OutcomeRequest = Outcome | 'amount';
 type InputView = 'note' | 'amount' | 'products';
+type ConfirmFeedback = 'idle' | 'saved' | 'error';
+/** Outlasts the matching animations in field-booth-purchase-editor.css. */
+const confirmFeedbackMs = { saved: 420, error: 320 } as const;
 export type BoothPurchaseEditorHandle = { openProducts: (key?: string, field?: PurchaseProductField, trigger?: HTMLElement) => void };
 type Props = {
   ref?: Ref<BoothPurchaseEditorHandle>;
@@ -102,6 +105,8 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
   const [storageError, setStorageError] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmFeedback, setConfirmFeedback] = useState<ConfirmFeedback>('idle');
+  const confirmTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const current = useRef(draft);
   const { input, latest, typing, focusProduct, changeProduct, commitProduct, stepProductQuantity } = useBoothProductInputs({
     products, baseline, source: draft?.input ?? initial, getProductEdits, productEditsReady, hasPendingEdit, onProductEdit,
@@ -157,6 +162,17 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
     }).finally(() => { if (alive) setReady(true); });
     return () => { alive = false; mounted.current = false; };
   }, [storageKey, restoredOperationId, restoring, requestedOutcome]);
+
+  useEffect(() => () => clearTimeout(confirmTimer.current), []);
+
+  /** Look and feel only: nothing waits on it, so saving and closing keep their own pace. */
+  function flashConfirm(kind: Exclude<ConfirmFeedback, 'idle'>) {
+    if (!mounted.current) return;
+    try { navigator.vibrate?.(kind === 'saved' ? 10 : [12, 30, 12]); } catch { /* Haptics are optional. */ }
+    clearTimeout(confirmTimer.current);
+    setConfirmFeedback(kind);
+    confirmTimer.current = setTimeout(() => setConfirmFeedback('idle'), confirmFeedbackMs[kind]);
+  }
 
   function update(input: BoothPurchaseInput) {
     latest.current = input;
@@ -311,11 +327,11 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
 
   async function confirm() {
     if (productsLocked || sending.current || changed) return;
-    if (!(pendingOutcome ? applyOutcome(pendingOutcome) : commitProduct())) return;
+    if (!(pendingOutcome ? applyOutcome(pendingOutcome) : commitProduct())) { flashConfirm('error'); return; }
     const value = latest.current;
     let payload: BoothPurchaseDraft;
     try { payload = boothPurchaseSubmission(value, products, current.current?.legacyRetry); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : t('boothPurchaseCheckError')); return; }
+    catch (cause) { setError(cause instanceof Error ? cause.message : t('boothPurchaseCheckError')); flashConfirm('error'); return; }
     const existing = current.current;
     setError('');
     sending.current = true;
@@ -327,8 +343,10 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
       const recorded = await onSave(payload, attempt.id, value.versions, closeEditor);
       if (!recorded) {
         if (mounted.current) setError(t('boothPurchaseSaveIncomplete'));
+        flashConfirm('error');
         return;
       }
+      flashConfirm('saved');
       if (editor.current) closeEditor();
       await clearBoothPurchaseDraft(storageKey, attempt.id).catch(() => undefined);
       if (mounted.current && current.current?.id === attempt.id) {
@@ -338,6 +356,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
       }
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : t('boothPurchaseSaveFailed'));
+      flashConfirm('error');
     } finally {
       sending.current = false;
       if (mounted.current) setSaving(false);
@@ -364,8 +383,11 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
       initialFocus.current = undefined;
       applyOutcome(nextOutcome[input.outcome]);
     }}>{symbols[input.outcome]}</button>;
-  const renderConfirmButton = (className: string) => <button type="button" className={className} data-outcome={input.outcome} data-no-swipe disabled={productsLocked || changed || !!pendingOutcome}
-    onMouseDown={event => event.preventDefault()} onClick={() => void confirm()}>{saving ? t('boothSavingEllipsis') : t('boothConfirmOutcome', { outcome: labels[input.outcome] })}</button>;
+  const renderConfirmButton = (className: string) => <button type="button" className={className} data-outcome={input.outcome}
+    data-confirm-state={confirmFeedback === 'idle' ? undefined : confirmFeedback} data-no-swipe disabled={productsLocked || changed || !!pendingOutcome}
+    onMouseDown={event => event.preventDefault()} onClick={() => void confirm()}>
+    {confirmFeedback === 'saved' && <Check size={15} aria-hidden="true" />}
+    {saving && confirmFeedback !== 'saved' ? t('boothSavingEllipsis') : t('boothConfirmOutcome', { outcome: labels[input.outcome] })}</button>;
   const confirmButton = renderConfirmButton('booth-purchase-confirm');
   const feedback = <>
     <FieldProductEditStatus status={productEditStatus} onRetry={retryProductEdits} />

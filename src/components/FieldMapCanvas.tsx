@@ -191,10 +191,15 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
   }) : map.units, [map.units, map.numbering.numberWidth, joinedByHalf]);
   const routeStops = route?.stops;
   const routeGeometry = useMemo(() => routeStops && fieldRouteMapGeometry(map.units, joinedBooths, routeStops), [map.units, joinedBooths, routeStops]);
-  const currentRouteCode = route?.currentIndex === undefined ? undefined : routeGeometry?.positions[route.currentIndex]?.code;
+  // Route stops are always active booths, so a resolved stop is never culled from `visibleUnits`.
+  const currentRouteStop = route?.currentIndex === undefined ? undefined : routeGeometry?.positions[route.currentIndex];
+  const currentRouteCode = currentRouteStop?.code;
   const pixelsPerUnit = labelScale ?? svgSize.width / width;
   const arrowStyle = route?.arrowStyle ?? defaultFieldRouteArrowStyle;
   const routeScale = pixelsPerUnit || 1;
+  // The beacon rings enclose the booth, but never shrink below 16 screen pixels at overview zoom.
+  const beaconRadius = currentRouteStop
+    ? Math.max(Math.hypot(currentRouteStop.area.width * width, currentRouteStop.area.height * height) / 2, 16 / routeScale) : 0;
   const arrowMetrics = fieldRouteArrowMetrics(arrowStyle);
   const routeLines = useMemo(() => {
     if (!routeGeometry) return undefined;
@@ -291,6 +296,12 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
               d={arrowHeadPath} fill={arrowHeadFill} />}
           </g>;
         })}
+      </g>}
+      {/* Keyed per stop: a stop change remounts it and plays the pulse once; pan and zoom only re-render it. */}
+      {currentRouteStop && <g key={`${map.id}:${currentRouteStop.code}`} className="field-map-target-beacon" pointerEvents="none" aria-hidden="true"
+        fill="none" stroke={arrowStyle.color} strokeWidth={2.5}>
+        {[beaconRadius, beaconRadius * 0.7].map((r, ring) => <circle key={ring} r={r}
+          cx={currentRouteStop.point.x * width} cy={currentRouteStop.point.y * height} vectorEffect="non-scaling-stroke" />)}
       </g>}
       {visibleUnits.length > 0 && <MapBoothLabels key={map.id} units={labelUnits} canvas={canvas} numbering={map.numbering} labelStyle={map.labelStyle}
         cellLabelStyles={map.cellLabelStyles} showPrefixOverride={showPrefixOverride} zoom={labelZoom}

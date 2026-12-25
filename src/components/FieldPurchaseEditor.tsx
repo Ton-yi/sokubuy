@@ -1,6 +1,6 @@
 import { fieldInteger, fieldMoney } from '../lib/field-money.ts';
 export { fieldInteger, fieldMoney };
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Check, Eraser, UserRoundCheck, UsersRound } from 'lucide-react';
 import type { CloudDemandTask } from '../lib/cloud-demand.ts';
 import { suggestedPurchasePrice } from '../lib/field-booth-todos.ts';
@@ -93,6 +93,9 @@ export default function FieldPurchaseEditor({ task, state, intent, canEdit, busy
     cancelled: intent !== 'unavailable' && actual?.resultStatus === 'cancelled',
   }), recovery);
   const [error, setError] = useState('');
+  const [refused, setRefused] = useState(false);
+  const refusedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(refusedTimer.current), []);
   const { quantity, price, note, cancelled } = input;
   const count = fieldInteger(quantity, 1_000_000);
   const unitPrice = price.trim() ? fieldInteger(price) : null;
@@ -111,6 +114,10 @@ export default function FieldPurchaseEditor({ task, state, intent, canEdit, busy
     if (!canEdit || busy || pending || reviewNeeded) return;
     if (count === null || (price.trim() && unitPrice === null) || (unitPrice !== null && total === null)) {
       setError(t('purchaseValidationError'));
+      // Shakes the save button once; 320ms outlasts the 260ms animation in field-page.css.
+      clearTimeout(refusedTimer.current);
+      setRefused(true);
+      refusedTimer.current = setTimeout(() => setRefused(false), 320);
       return;
     }
     setError('');
@@ -139,7 +146,7 @@ export default function FieldPurchaseEditor({ task, state, intent, canEdit, busy
       }}>{t('purchaseKeepMyInput')}</button>}
     </div>}
     {error && <p className="field-error" role="alert">{error}</p>}
-    {canEdit && !pending && <button className="field-primary field-save-area" disabled={busy || reviewNeeded}>
+    {canEdit && !pending && <button className="field-primary field-save-area" data-confirm-state={refused ? 'error' : undefined} disabled={busy || reviewNeeded}>
       {busy ? t('purchaseSaving') : recovery?.offline ? t('purchaseSavePendingSync') : t('purchaseSaveRecord')}
     </button>}
   </form>;

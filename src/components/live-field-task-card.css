@@ -698,6 +698,70 @@
   }
 }
 
+/* ── Completion feedback ────────────────────────────────────────────────────
+   LiveFieldTaskCard holds `data-just-completed` for 360ms after a card turns
+   recorded. Nothing here takes pointer events or changes layout, and every
+   animation ends on the resting recorded look, so removing it is invisible. */
+.live-field-task[data-just-completed='true'] .live-field-task__face {
+  /* Keeps the sheen inside the card, above its background but under the text. */
+  isolation: isolate;
+  overflow: clip;
+  animation: field-task-complete-edge 340ms ease-out;
+}
+
+.live-field-task[data-just-completed='true'] .live-field-task__face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, transparent, var(--ui-ok-bg) 30%,
+    color-mix(in oklch, var(--ui-ok-fg) 22%, var(--ui-ok-bg)) 62%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  animation: field-task-complete-sheen 320ms cubic-bezier(0.3, 0.1, 0.3, 1);
+}
+
+/* While multi-selecting, the mark shows the selection rather than completion. */
+.live-field-task[data-just-completed='true']:not([data-selecting]) .live-field-task__check-mark {
+  animation: field-task-check-pop 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.live-field-task[data-just-completed='true']:not([data-selecting]) .live-field-task__check-mark svg {
+  stroke-dasharray: 28;
+  animation: field-task-check-draw 200ms ease-out;
+}
+
+@keyframes field-task-check-pop {
+  0% { transform: scale(0.78); }
+  48% { transform: scale(1.16); }
+  100% { transform: scale(1); }
+}
+
+@keyframes field-task-check-draw {
+  from { stroke-dashoffset: -28; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes field-task-complete-sheen {
+  0% { opacity: 0; transform: translateX(-100%); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(100%); }
+}
+
+/* No end frame: the edge eases back to whatever colour the card rests at. */
+@keyframes field-task-complete-edge {
+  0%, 35% { border-inline-start-color: var(--ui-ok-fg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-field-task[data-just-completed='true'] .live-field-task__face,
+  .live-field-task[data-just-completed='true'] .live-field-task__face::after,
+  .live-field-task[data-just-completed='true']:not([data-selecting]) .live-field-task__check-mark,
+  .live-field-task[data-just-completed='true']:not([data-selecting]) .live-field-task__check-mark svg {
+    animation: none;
+  }
+}
+
 .field-priority-pill {
   display: inline-flex;
   align-items: center;
