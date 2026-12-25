@@ -333,15 +333,29 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
     try { payload = boothPurchaseSubmission(value, products, current.current?.legacyRetry); }
     catch (cause) { setError(cause instanceof Error ? cause.message : t('boothPurchaseCheckError')); flashConfirm('error'); return; }
     const existing = current.current;
+    const createdForSubmit = !existing;
     setError('');
     sending.current = true;
     setSaving(true);
+    let submitAttempt: { id: string; input: BoothPurchaseInput } | undefined;
+    async function discardCreatedSubmitDraft(targetId: string) {
+      await writes.current;
+      if (current.current?.id !== targetId) return;
+      const cleared = await clearBoothPurchaseDraft(storageKey, targetId).then(() => true, () => false);
+      if (cleared && current.current?.id === targetId) {
+        current.current = undefined;
+        storedId.current = undefined;
+        if (mounted.current) setDraft(undefined);
+      }
+    }
     try {
       await flushProductEdits?.();
       const attempt = existing ?? update(value);
+      submitAttempt = attempt;
       await writes.current;
       const recorded = await onSave(payload, attempt.id, value.versions, closeEditor);
       if (!recorded) {
+        if (createdForSubmit) await discardCreatedSubmitDraft(attempt.id);
         if (mounted.current) setError(t('boothPurchaseSaveIncomplete'));
         flashConfirm('error');
         return;
@@ -355,6 +369,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
         setDraft(undefined);
       }
     } catch (cause) {
+      if (createdForSubmit && submitAttempt) await discardCreatedSubmitDraft(submitAttempt.id);
       if (mounted.current) setError(cause instanceof Error ? cause.message : t('boothPurchaseSaveFailed'));
       flashConfirm('error');
     } finally {

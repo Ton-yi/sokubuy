@@ -2,7 +2,6 @@ import { flushSync } from 'react-dom';
 import { AlertCircle, Map as MapIcon, RotateCw, Settings, WifiOff } from 'lucide-react';
 import { orderFieldEventMaps } from '../../lib/field-event-menu.ts';
 import type { FieldOfflineUiState } from '../../lib/field-offline-notice.ts';
-import { summarizeFieldOutboxStatus } from '../../lib/field-outbox-backup.ts';
 import { type FieldTab } from '../../lib/field-preferences.ts';
 import { fieldBoothTodoKey } from '../../lib/field-booth-todos.ts';
 import { type FieldSavedRoute } from '../../lib/field-route-library.ts';
@@ -62,7 +61,7 @@ export function createFieldMenus(
   } = model.viewportState;
   const { chatDay, selectedDay, activeMap, pollerRef, rows, tasksById, boothsById, states } = model.updates;
   const { deferrals } = model.deferralUpdates;
-  const { purchaseQueue, productEdits, refresh } = model.sync;
+  const { purchaseQueue, refresh } = model.sync;
   const { closeMapSearch } = model.navigationEffects;
   const { clearSheets, selectFieldMap, chooseTab, openSheet } = model.sheetNavigation;
   const { dayName, dayMaps, selectableDays, dayHoursLabel, dayRows } = model.dayRoutes;
@@ -71,7 +70,7 @@ export function createFieldMenus(
   const { startRoute, stopRoute } = model.routes;
   const {
     failedCount, reviewCount, pendingCount, draftCount, syncLabel, activeDate,
-    activeNav, daySummaries, mapProgress, routeProgress, boothEntries, completionEntries,
+    activeNav, daySummaries, mapProgress, routeProgress, settingsOutboxIndicator,
   } = model.list;
   const { teammatePresence } = model;
 
@@ -208,37 +207,27 @@ export function createFieldMenus(
   </FieldEventMenu>;
   const offlineState: FieldOfflineUiState = offlineUi;
   const settingsOffline = offlineState.settingsIcon === 'offline-alert';
-  const outboxSummary = summarizeFieldOutboxStatus({
-    boothPurchases: boothEntries,
-    boothCompletions: completionEntries,
-    legacyPurchases: [...purchaseQueue.tasks.values()].flatMap(item =>
-      [item.pending, item.rejected].filter((attempt): attempt is NonNullable<typeof attempt> => Boolean(attempt)),
-    ),
-    productEdits: productEdits.entries,
-  });
-  const outboxRejectedCount = outboxSummary.rejectedCount;
-  const outboxAttentionCount = outboxSummary.totalAttentionCount;
-  const settingsButtonLabel = outboxAttentionCount > 0
+  // Healthy syncs stay silent: only overdue, offline or errored writes earn a dot, and only conflicts a number.
+  const indicator = settingsOutboxIndicator;
+  const showSubtleDot = indicator.mode === 'subtle';
+  const showRejectedBadge = indicator.mode === 'rejected';
+  const settingsButtonLabel = indicator.mode !== 'hidden'
     ? (settingsOffline
-      ? t('settingsTriggerOfflinePendingLabel', { count: outboxAttentionCount })
-      : t('settingsTriggerPendingLabel', { count: outboxAttentionCount }))
+      ? t('settingsTriggerOfflinePendingLabel', { count: indicator.totalAttentionCount })
+      : t('settingsTriggerPendingLabel', { count: indicator.totalAttentionCount }))
     : (settingsOffline ? t('settingsTriggerOfflineLabel') : t('settingsTriggerLabel'));
   const settingsTrigger = <button type="button" className="field-icon-button field-settings-trigger"
     data-offline={settingsOffline || undefined}
-    data-outbox-count={outboxAttentionCount || undefined}
+    data-outbox-mode={indicator.mode !== 'hidden' ? indicator.mode : undefined}
+    data-outbox-count={showRejectedBadge ? indicator.rejectedCount : undefined}
     aria-label={settingsButtonLabel}
     title={settingsButtonLabel}
     onClick={event => openSheet({ kind: 'settings' }, event.currentTarget)}>
     {settingsOffline ? <AlertCircle size={21} aria-hidden="true" /> : <Settings size={21} aria-hidden="true" />}
-    {outboxAttentionCount > 0 && (
-      <span
-        className="field-settings-trigger__badge"
-        data-rejected={outboxRejectedCount > 0 || undefined}
-        aria-hidden="true"
-      >
-        {outboxAttentionCount > 99 ? '99+' : outboxAttentionCount}
-      </span>
-    )}
+    {showRejectedBadge && <span className="field-settings-trigger__badge" data-rejected aria-hidden="true">
+      {indicator.rejectedCount > 99 ? '99+' : indicator.rejectedCount}
+    </span>}
+    {showSubtleDot && <span className="field-settings-trigger__dot" aria-hidden="true" />}
   </button>;
   const offlineToast = offlineState.showToast ? <FieldMentionToast
     key={offlineState.toastKey} tone="offline" icon={WifiOff}

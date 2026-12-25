@@ -537,3 +537,36 @@ export function clearBoothPurchaseDraft(scope: string, id: string) {
     await drafts.delete(scope);
   });
 }
+
+/**
+ * Returns true only when a persisted local booth draft carries real unsaved user edits
+ * (note text, attached photos, manual amount override, or changed product quantities/prices).
+ * Empty or phantom drafts created by peeking into Note/Amount or a refused submit return false
+ * so quick completion can safely clear them without nagging the user.
+ */
+export function hasSubstantiveBoothPurchaseDraft(
+  draft: BoothPurchaseInput,
+  baseline: BoothPurchaseInput,
+  products: readonly FieldBoothProductGroup[],
+): boolean {
+  if (draft.note.trim() !== baseline.note.trim()) return true;
+  if (draft.images.length > 0) return true;
+  const productless = !hasNamedBoothProducts(products);
+  const draftSource = boothAmountSource(draft);
+  if (draftSource === 'manual' && draft.amount.trim() !== baseline.amount.trim()) {
+    return true;
+  }
+  if (!productless && baseline.amountSource === 'manual' && baseline.amount.trim() !== '' && draftSource === 'products') {
+    return true;
+  }
+  if (productless && draft.amount.trim() !== baseline.amount.trim()) return true;
+  for (const product of products) {
+    if (productUnitPriceInput(draft, product).trim() !== productUnitPriceInput(baseline, product).trim()) return true;
+    // Ignore the automatic 0-quantity reset produced merely by peaking into Note ('unavailable').
+    if (draft.outcome !== 'unavailable'
+      && productQuantityInput(draft, product).trim() !== productQuantityInput(baseline, product).trim()) {
+      return true;
+    }
+  }
+  return false;
+}

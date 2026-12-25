@@ -1,5 +1,6 @@
 import { useNoticeTimeout } from '../useNoticeTimeout.ts';
-import { useEffect, useLayoutEffect, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { deriveFieldSettingsOutboxIndicator } from '../../lib/field-outbox-backup.ts';
 import { resolveBoothInfoUrl } from '../../lib/booth-info-url.ts';
 import { DEFAULT_COMPARISON_FILTERS, classifyComparison, comparisonCustomerKey,
   comparisonFilterOptions, comparisonFromFieldRow, isComparisonFiltersClean,
@@ -317,7 +318,7 @@ export function useFieldListSummary(
     boothsById, displayedStates, selectedDay, states, boothQueue, taskNotifications, canWrite, rows,
   } = model.updates;
   const { deferrals } = model.deferralUpdates;
-  const { inDeferred, deferralRows, purchaseQueue, syncedPurchases } = model.sync;
+  const { inDeferred, deferralRows, purchaseQueue, syncedPurchases, productEdits } = model.sync;
   const { uploadPhoto } = model.purchases;
   const { dayRows, selectableDays } = model.dayRoutes;
   const { routeVisit, availableRoutes } = model.routeLibrary;
@@ -406,6 +407,27 @@ export function useFieldListSummary(
   const failedCount = recoveryRows.filter(([, item]) => item.pending && (!online || item.pending.error)).length + allBoothEntries.filter(item => !item.rejected && (!online || item.error)).length;
   const reviewCount = recoveryRows.filter(([, item]) => item.rejected && !item.pending).length + allBoothEntries.filter(item => item.rejected).length;
   const draftCount = recoveryRows.filter(([, item]) => !item.pending && !item.rejected).length;
+  const [outboxClock, setOutboxClock] = useState(0);
+  const legacyAttempts = useMemo(
+    () => [...purchaseQueue.tasks.values()].flatMap(item =>
+      [item.pending, item.rejected].filter((attempt): attempt is NonNullable<typeof attempt> => Boolean(attempt)),
+    ),
+    [purchaseQueue.tasks],
+  );
+  const settingsOutboxIndicator = deriveFieldSettingsOutboxIndicator({
+    boothPurchases: boothEntries,
+    boothCompletions: completionEntries,
+    legacyPurchases: legacyAttempts,
+    productEdits: productEdits.entries,
+    online,
+  });
+  useEffect(() => {
+    const overdueAt = settingsOutboxIndicator.overdueAtMs;
+    if (overdueAt === null) return;
+    const delay = Math.max(50, overdueAt - Date.now());
+    const timer = window.setTimeout(() => setOutboxClock(tick => tick + 1), delay);
+    return () => window.clearTimeout(timer);
+  }, [settingsOutboxIndicator.overdueAtMs, outboxClock]);
   const mentions = reminders.filter(item => item.tab === 'chat');
   const mention = mentions[0];
   const taskNotification = taskNotifications.queue[0];
@@ -458,7 +480,7 @@ export function useFieldListSummary(
     routes: availableRoutes, rows, states: displayedStates, isTaskCompleted: isTaskEffectivelyDone,
   }), [availableRoutes, rows, displayedStates, isTaskEffectivelyDone]);
   return {
-    priorityMode, activeTaskSwipe, swipeList, failedCount, reviewCount, pendingCount, draftCount, syncLabel,
+    priorityMode, activeTaskSwipe, swipeList, failedCount, reviewCount, pendingCount, draftCount, syncLabel, settingsOutboxIndicator,
     activeDate, canManageEvent, selectedDayFrozen, errors, capture, completionEntries, boothEntries,
     recoveryRows, allBoothEntries, selectedBoothCount, combinedDemand, commentSearchError, visibleBooths,
     displayedProgress, deferredReminder, dismissReminder, activeNav, todoSortRouteOptions,

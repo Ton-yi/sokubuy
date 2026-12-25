@@ -231,7 +231,7 @@ export function useBoothPurchaseQueue(client: SupabaseClient, scope: Scope, acti
       snapshot.set(row.taskId, state);
     }
     const preparedPayload = prepareBoothPurchasePayload({ teamId, eventId, userId }, group.rows, snapshot, draft);
-    const attempt: BoothPurchaseAttempt = { key: JSON.stringify([key,group.id]), scope: key, id, groupId: group.id, rows: group.rows, states: snapshot, draft, preparedPayload };
+    const attempt: BoothPurchaseAttempt = { key: JSON.stringify([key,group.id]), scope: key, id, groupId: group.id, rows: group.rows, states: snapshot, draft, preparedPayload, queuedAt: Date.now() };
     try { await update(attempt.key, previous => enqueueBoothPurchase(previous, attempt, replacing), true); }
     catch (cause) {
       if (cause instanceof BoothOutboxConflict) throw cause;
@@ -261,7 +261,7 @@ export function useBoothPurchaseQueue(client: SupabaseClient, scope: Scope, acti
     if (!snapshot.size) throw new FieldWriteRejectedError('请重新打开摊位后核对。');
     const attempt: BoothCompletionAttempt = { key: JSON.stringify([key, group.id]), scope: completed ? purchaseCompletionScope(key) : completionScope(key), id, groupId: group.id,
       rows: group.rows, states: snapshot, kind: 'completion', completed, target: completed, recordPurchase: completed,
-      baseRevision: handlers.current.serverRevision };
+      baseRevision: handlers.current.serverRevision, queuedAt: Date.now() };
     try { await update(attempt.key, previous => enqueueBoothCompletion(previous, attempt, replacing), true); }
     catch (cause) {
       if (cause instanceof BoothOutboxConflict) throw cause;

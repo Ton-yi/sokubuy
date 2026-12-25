@@ -6,6 +6,8 @@ import { operationId } from './id.ts';
 type BoothAttempt = {
   key: string; scope: string; id: string; groupId: string; rows: FieldBoothTodo['rows'];
   states: Map<string, FieldTaskState>; rejected?: string; error?: string;
+  /** Local wall-clock ms when this unsynced attempt first entered the outbox. */
+  queuedAt?: number;
 };
 
 // Purchases already on devices have no kind field.
@@ -81,18 +83,19 @@ export function enqueueBoothCompletion(previous: BoothOutboxEntry | undefined, n
   }
   const addsPurchaseIntent = next.completed && next.recordPurchase && !(previous.nextRecordPurchase ?? previous.recordPurchase);
   if (previous.completed === next.completed && !addsPurchaseIntent) return previous;
+  const queuedAt = previous.queuedAt ?? next.queuedAt;
   if (previous.sent) {
     // Fence an older worker's pending acknowledge by changing the local ID, while
     // preserving the operation ID for idempotent replay of its actual RPC.
     const move = next.recordPurchase && previous.scope !== next.scope;
     return { ...previous, ...(move && { scope: next.scope, id: next.id, replayOperationId: previous.replayOperationId ?? previous.id }),
-      completed: next.completed, nextRecordPurchase: next.recordPurchase };
+      completed: next.completed, nextRecordPurchase: next.recordPurchase, queuedAt };
   }
 
   // Before the first send we can cancel a round trip only if every original
   // row is already in the requested state. Mixed booths still need an update.
   if ([...previous.states.values()].every(state => alreadyAtTarget(state, next))) return undefined;
-  return { ...previous, id: next.id, scope: next.scope, target: next.completed, completed: next.completed, recordPurchase: next.recordPurchase };
+  return { ...previous, id: next.id, scope: next.scope, target: next.completed, completed: next.completed, recordPurchase: next.recordPurchase, queuedAt };
 }
 
 function completionVersion(before: FieldTaskState, target: boolean, confirmed?: string) {
