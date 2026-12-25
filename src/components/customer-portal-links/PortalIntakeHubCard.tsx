@@ -79,7 +79,7 @@ export function PortalIntakeHubCard({
             </span>
           </p>
         ) : (
-          <p className="portal-intake-hub__summary">{t('cplIntakeHubEmptyDesc')}</p>
+          <p className="portal-intake-hub__summary">{t('plainPortalModePublicDesc')}</p>
         )}
       </div>
 

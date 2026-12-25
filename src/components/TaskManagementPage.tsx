@@ -834,9 +834,15 @@ function ManagementWorkspace({
       <Button variant="ghost" size="sm" scene={viewport.scene} onClick={() => setPendingSwitch(undefined)}>{t('tmStayEditing')}</Button>
     </div>
   </div>;
+  const emptyTasksAlt = writable && !isMobile ? { label: t('emptyTasksAltImport'), disabled: !catalog, run: () => setExcelModal('import') }
+    : onOpenPortalLinks ? { label: t('emptyTasksAltPortal'), disabled: false, run: requestOpenPortalLinks } : undefined;
   const emptyList = <div className="task-management-empty">
-    <p>{tasks.length ? (commentSearch.loading ? t('tmSearching') : t('tmNoMatchingTasks')) : t('tmNoEventTasks')}</p>
+    <p>{tasks.length ? (commentSearch.loading ? t('tmSearching') : t('tmNoMatchingTasks')) : t('emptyTasksValue')}</p>
     {tasks.length > 0 && !commentSearch.loading && <Button variant="tonal" size="sm" scene={viewport.scene} onClick={clearFilters}>{t('tmClearFilters')}</Button>}
+    {!tasks.length && canAdd && <Button variant="primary" size="sm" scene={viewport.scene} onClick={() => inspector.revealOr(renderedEditor === 'add', requestOpenEntry)}>
+      <Plus size={15} aria-hidden="true" />{t('emptyTasksPrimaryAdd')}
+    </Button>}
+    {!tasks.length && emptyTasksAlt && <Button variant="ghost" size="sm" scene={viewport.scene} disabled={emptyTasksAlt.disabled} onClick={emptyTasksAlt.run}>{emptyTasksAlt.label}</Button>}
   </div>;
   const moveDisabledTitle = anySelectedLocked ? t('tmProtectedMoveHint')
     : selectedTasks.length > 100 ? t('tmMaxBatchMoveHint') : !writable ? t('tmCannotEditNow')

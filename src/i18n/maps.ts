@@ -36,6 +36,9 @@ import { mapsV081En } from './maps-v081-en.ts';
 import { mapsV081F2Zh } from './maps-v081-f2-zh.ts';
 import { mapsV081F2Ja } from './maps-v081-f2-ja.ts';
 import { mapsV081F2En } from './maps-v081-f2-en.ts';
+import { mapsV081F3Zh } from './maps-v081-f3-zh.ts';
+import { mapsV081F3Ja } from './maps-v081-f3-ja.ts';
+import { mapsV081F3En } from './maps-v081-f3-en.ts';
 
 export {
   mapsActivityApplyActionLabel,
@@ -73,6 +76,7 @@ export const mapsZh = {
   ...mapsV080AiStudioZh,
   ...mapsV081Zh,
   ...mapsV081F2Zh,
+  ...mapsV081F3Zh,
 } as const;
 
 export type MapsMessages = typeof mapsZh;
@@ -90,6 +94,7 @@ export const mapsJa: Record<MapsMessageKey, string> = {
   ...mapsV080AiStudioJa,
   ...mapsV081Ja,
   ...mapsV081F2Ja,
+  ...mapsV081F3Ja,
 };
 
 export const mapsEn: Record<MapsMessageKey, string> = {
@@ -104,6 +109,7 @@ export const mapsEn: Record<MapsMessageKey, string> = {
   ...mapsV080AiStudioEn,
   ...mapsV081En,
   ...mapsV081F2En,
+  ...mapsV081F3En,
 };
 
 const translateMaps = createScopedTranslator(mapsZh, { ja: mapsJa, en: mapsEn });

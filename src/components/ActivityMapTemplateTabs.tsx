@@ -28,12 +28,15 @@ type Props = {
   extraTemplatesSection?: ReactNode;
   /** Number of templates inside `extraTemplatesSection`, used only for the empty-state shortcut. */
   extraTemplatesCount?: number;
+  /** Empty-state shortcuts for an activity without a map in this hall. Leave out what the viewer may not do. */
+  onOpenMarketplace?: () => void;
+  onCreateNewMap?: () => void;
   onTabChange?: (tab: Tab) => void;
   renderTemplate: (template: CloudMapDraft, uses: readonly AppliedActivityMapTemplate[], context: ActivityTemplateRenderContext) => ReactNode;
 };
 
 export default function ActivityMapTemplateTabs({ hallId, currentDay, templates, appliedTemplates, loading, disabled, legacyLiveFallback, legacyFallbackCount,
-  extraTemplatesSection, extraTemplatesCount = 0, onTabChange, renderTemplate }: Props) {
+  extraTemplatesSection, extraTemplatesCount = 0, onOpenMarketplace, onCreateNewMap, onTabChange, renderTemplate }: Props) {
   const { t } = useMapsMessages();
   const [manual, setManual] = useState<ManualActivityTemplateTab>();
   const id = useId();
@@ -54,6 +57,16 @@ export default function ActivityMapTemplateTabs({ hallId, currentDay, templates,
   const showLegacyFallback = activeTab === 'applied' && applied.length === 0 && legacyLiveFallback !== undefined;
 
   const showExtras = activeTab === 'all' && !loading && Boolean(extraTemplatesSection);
+
+  // Empty activity: the closest source of a ready-made map comes first, then one other way to get a map.
+  const primaryShortcut = counts.all > 0 ? { label: t('tabsCopyFromLibrary', { count: counts.all }), run: () => choose('all') }
+    : onOpenMarketplace ? { label: t('emptyActivityMapPrimaryMarket'), run: () => onOpenMarketplace() }
+    : extraTemplatesCount > 0 && extraTemplatesSection ? { label: t('tabsViewExtraTemplates', { count: extraTemplatesCount }), run: () => choose('all') }
+    : undefined;
+  const altShortcut = counts.all > 0 && onOpenMarketplace ? { label: t('emptyActivityMapAltMarket'), run: () => onOpenMarketplace() }
+    : onCreateNewMap ? { label: t('emptyActivityMapAltCreate'), run: () => onCreateNewMap() }
+    : undefined;
+  const emptyShortcuts = [primaryShortcut, altShortcut].filter(shortcut => shortcut !== undefined);
 
   function choose(next: Tab) {
     if (next !== activeTab) onTabChange?.(next);
@@ -85,6 +98,9 @@ export default function ActivityMapTemplateTabs({ hallId, currentDay, templates,
           aria-label={t('tabsCountAria', { count: counts[tabId] })}>{counts[tabId]}</span>}
       </button>)}
     </div>
+    <p className="activity-map-scope-explain mb-3 text-xs leading-relaxed text-ink-secondary">
+      {activeTab === 'applied' ? t('plainScopeEventDesc') : t('plainScopeLibraryDesc')}
+    </p>
     <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${activeTab}`} aria-busy={loading}>
       {activeTab === 'all' && !loading && allTemplates.length > 0 && <p className="activity-map-template-hint">
         <Info size={14} aria-hidden="true" />
@@ -99,11 +115,13 @@ export default function ActivityMapTemplateTabs({ hallId, currentDay, templates,
         </div> : !loading && <div className="map-management-empty">
           <MapIcon size={28} aria-hidden="true" />
           <strong>{activeTab === 'applied' ? t('tabsEmptyApplied') : t('tabsEmptyAll')}</strong>
-          {activeTab === 'applied' && counts.all > 0 && <button type="button" className="map-management-link" disabled={disabled}
-            onClick={() => choose('all')}>{t('tabsCopyFromLibrary', { count: counts.all })}</button>}
-          {activeTab === 'applied' && counts.all === 0 && extraTemplatesCount > 0 && extraTemplatesSection &&
-            <button type="button" className="map-management-link" disabled={disabled}
-              onClick={() => choose('all')}>{t('tabsViewExtraTemplates', { count: extraTemplatesCount })}</button>}
+          {activeTab === 'applied' && <>
+            <p>{t('emptyActivityMapValue')}</p>
+            <div className="map-management-empty-actions">
+              {emptyShortcuts.map((shortcut, index) => <button key={shortcut.label} type="button" disabled={disabled}
+                className={index === 0 ? 'map-management-button is-primary' : 'map-management-link'} onClick={shortcut.run}>{shortcut.label}</button>)}
+            </div>
+          </>}
           {activeTab === 'all' && extraTemplatesCount > 0 && extraTemplatesSection &&
             <small className="activity-map-template-empty-note">{t('tabsEmptyAllExtraNote')}</small>}
         </div>}

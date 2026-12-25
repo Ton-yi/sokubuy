@@ -38,6 +38,7 @@ export default function MapApplyPreferencesPanel({
 }: MapApplyPreferencesPanelProps) {
   const { t } = useMapsMessages();
   const nameInputId = useId();
+  const formatNoteId = useId();
   const hyphenSample = formatBoothSeparatorSample(template, true);
   const compactSample = formatBoothSeparatorSample(template, false);
   const samples = useMemo(() => buildBoothSeparatorPreviewSamples(template, uniformHyphenated), [template, uniformHyphenated]);
@@ -91,7 +92,7 @@ export default function MapApplyPreferencesPanel({
 
       <div className="map-apply-prefs-field">
         <span className="map-apply-prefs-label">{t('applyPrefsSeparatorLabel')}</span>
-        <div className="map-apply-sep-group" role="radiogroup" aria-label={t('applyPrefsSeparatorLabel')}
+        <div className="map-apply-sep-group" role="radiogroup" aria-label={t('applyPrefsSeparatorLabel')} aria-describedby={formatNoteId}
           onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
             if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
             event.preventDefault();
@@ -131,6 +132,10 @@ export default function MapApplyPreferencesPanel({
             <span className="map-apply-sep-check" aria-hidden="true"><Check size={11} /></span>
           </button>
         </div>
+        <p id={formatNoteId} className="map-apply-prefs-hint">
+          <strong className="block font-semibold text-ink-secondary">{t('plainBoothFormatHeading')}</strong>
+          {t('plainBoothFormatAutoMatchNote')}
+        </p>
         <div className="map-apply-sep-preview" role="group" aria-label={t('applyPrefsPreview')} aria-live="polite">
           {/* Only the samples remount: the wrapper is the live region and has to stay in place */}
           <Fragment key={uniformHyphenated ? 'hyphen' : 'compact'}>

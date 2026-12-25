@@ -36,8 +36,8 @@ export const mapsV081F2Zh = {
 
   // Marketplace modal overhaul (dual tabs, thumbnails, share picker, post-import shortcut)
   mktTabExplore: '探索',
-  mktTabMine: '我们分享的 ({count})',
-  mktShareOursBtn: '分享我们的地图',
+  mktTabMine: '已分享 ({count})',
+  mktShareOursBtn: '分享地图',
   mktSharePickerTitle: '选择要分享到市场的团队模板',
   mktSharePickerSubtitle: '仅团队拥有者与管理员可发布；选择后可核对预览并决定是否附带底图。',
   mktSharePickerEmpty: '团队地图库中暂无包含摊位的已保存模板。',

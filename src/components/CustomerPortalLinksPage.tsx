@@ -984,11 +984,20 @@ export default function CustomerPortalLinksPage({
 
           {allRows.length === 0 ? (
             <div className="portal-page__surface portal-page__empty">
-              <p>{t('cplEmptyLinks')}</p>
-              <Button variant="tonal" size="sm" scene="crisp" onClick={() => openGenerateDialog()}>
+              <p>{t('emptyPortalValue')}</p>
+              <Button variant="primary" size="sm" scene="crisp" onClick={() => openGenerateDialog(undefined, 'new')}>
                 <Plus size={14} aria-hidden="true" />
-                {t('cplBtnNewLink')}
+                {t('emptyPortalPrimaryCustomer')}
               </Button>
+              {data.supportsPublicIntake && !eventClosedForIntake ? (
+                <Button variant="ghost" size="sm" scene="crisp" onClick={() => openGenerateDialog(undefined, 'intake')}>
+                  {t('emptyPortalAltPublic')}
+                </Button>
+              ) : onOpenTasks ? (
+                <Button variant="ghost" size="sm" scene="crisp" onClick={() => onOpenTasks()}>
+                  {t('emptyPortalAltTasks')}
+                </Button>
+              ) : null}
             </div>
           ) : (
             <>

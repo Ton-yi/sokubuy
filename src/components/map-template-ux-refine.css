@@ -1463,3 +1463,25 @@
   background-color: var(--ui-surface-high);
   color: var(--ui-ink-muted);
 }
+
+/* Wave F3: Non-blocking cross-step prompt after importing a map inside an event */
+.map-cross-step-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: var(--ui-r-md, 11px);
+  border: 1px solid var(--ui-accent-soft-border, oklch(0.84 0.06 250));
+  background: var(--ui-accent-soft, oklch(0.96 0.02 250));
+  color: var(--ui-ink);
+  font-size: 0.875rem;
+}
+
+.map-cross-step-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

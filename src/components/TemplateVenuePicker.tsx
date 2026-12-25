@@ -69,6 +69,7 @@ export default function TemplateVenuePicker({ scope, value, onChange, disabled, 
     setLocal(null);
     setCreated(null);
     setVenueId('');
+    autoPickedRef.current = false;
     setAdding(null);
     setName('');
     setBusy(false);
@@ -103,6 +104,23 @@ export default function TemplateVenuePicker({ scope, value, onChange, disabled, 
   if (value && !hallOptions.has(value.hallId)) hallOptions.set(value.hallId, { id: value.hallId, name: value.hallName, venue_id: value.venueId });
   const venue = venueOptions.get(value?.venueId ?? venueId);
   const visibleHalls = [...hallOptions.values()].filter(hall => hall.venue_id === venue?.id);
+  const soleVenue = venueOptions.size === 1 ? [...venueOptions.values()][0] : undefined;
+  const soleVenueHalls = soleVenue ? [...hallOptions.values()].filter(hall => hall.venue_id === soleVenue.id) : [];
+  const soleHall = soleVenueHalls.length === 1 ? soleVenueHalls[0] : undefined;
+  const autoPickedRef = useRef(false);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  useEffect(() => {
+    if (value || disabled || autoPickedRef.current) return;
+    if (soleVenue && !venueId) {
+      autoPickedRef.current = true;
+      setVenueId(soleVenue.id);
+    }
+    if (soleVenue && soleHall) {
+      autoPickedRef.current = true;
+      onChangeRef.current({ venueId: soleVenue.id, venueName: soleVenue.name, hallId: soleHall.id, hallName: soleHall.name });
+    }
+  }, [value, disabled, soleVenue?.id, soleVenue?.name, soleHall?.id, soleHall?.name, venueId]);
   const blocked = disabled || busy;
   const localReady = local?.scope === scope;
   const canCreateVenue = Boolean(onCreateVenue) || (!cloudCatalogue && allowLocalVenue);
@@ -113,6 +131,7 @@ export default function TemplateVenuePicker({ scope, value, onChange, disabled, 
   const savedLegacyLocation = cloudCatalogue && value && (!cloudVenueOptions.has(value.venueId) || !cloudHallOptions.has(value.hallId));
 
   function selectHall(id: string) {
+    autoPickedRef.current = true;
     const hall = visibleHalls.find(row => row.id === id);
     if (!venue) return;
     setVenueId(venue.id);
@@ -185,6 +204,7 @@ export default function TemplateVenuePicker({ scope, value, onChange, disabled, 
   return <div className="template-venue-picker environment-workspace-picker" aria-label={t('venuePickerGroupAria')} aria-busy={busy}>
     <div className="template-venue-row">
       <label>{t('selectorVenue')}<select value={venue?.id ?? ''} disabled={blocked} onChange={event => {
+        autoPickedRef.current = true;
         setVenueId(event.currentTarget.value); setAdding(null); setError(''); onChange(null);
       }}><option value="">{t('venuePickerSelectVenue')}</option>{[...venueOptions.values()].map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
       {canCreateVenue && <button type="button" className="secondary" disabled={blocked || !venueCreationReady} onClick={() => openForm('venue')}>{onCreateVenue ? t('venuePickerAddVenue') : t('venuePickerAddLocalVenue')}</button>}

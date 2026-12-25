@@ -69,6 +69,7 @@ import { createMapWorkbenchExtraActions } from './map-workbench/mapWorkbenchExtr
 import { createMapLifecycleActions } from './map-workbench/mapLifecycleActions.ts';
 import ImportTemplateDialog, { type ImportedTemplatePayload } from './map-workbench/ImportTemplateDialog.tsx';
 import { useMapWorkbenchV081 } from './map-workbench/useMapWorkbenchV081.ts';
+import EventReadinessStrip from './workspace/EventReadinessStrip.tsx';
 import { listMyTeamMarketplaceMaps, type MarketplaceListingSummary } from '../lib/map-marketplace.ts';
 import './map-draft-workbench.css';
 
@@ -99,6 +100,9 @@ type Props = {
   onMapApplied: (eventId: string, mapId: string) => void;
   appliedMapId?: string;
   canPublishToMarketplace?: boolean;
+  hasCompletedHistory?: boolean;
+  onOpenTasks?: () => void;
+  onOpenMembers?: () => void;
 };
 
 const tools = [
@@ -108,7 +112,7 @@ const tools = [
 ] as const;
 
 export default function MapDraftWorkbench({ scope, eventId, eventName, activityDayContext, activityView, mapBoothHyphenated, client, teamId, userId, teamName, onManagementBusyChange, onManagementDialogChange,
-  workspaceOpen, onWorkspaceChange, entryDisabled, onOpenChange, onEditLockChange, onMapApplied, appliedMapId, canPublishToMarketplace }: Props) {
+  workspaceOpen, onWorkspaceChange, entryDisabled, onOpenChange, onEditLockChange, onMapApplied, appliedMapId, canPublishToMarketplace, hasCompletedHistory, onOpenTasks, onOpenMembers }: Props) {
   const { t, locale } = useMapsMessages();
   const resolvedTeamName = teamName ?? t('wbDefaultTeamName');
   const [mode, setMode] = useState<Target>('template');
@@ -138,7 +142,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const [pendingImport, setPendingImport] = useState<{ inspected: InspectedTemplateImport; defaultLocation: TemplateLocation | null } | null>(null);
   const [lastParsedImport, setLastParsedImport] = useState<ParsedTemplatePackageSummary | null>(null);
   const pendingImportLocationRef = useRef<TemplateLocation | null>(null);
-  const [marketplaceSession, setMarketplaceSession] = useState<{ initialSearch?: string } | null>(null);
+  const [marketplaceSession, setMarketplaceSession] = useState<{ initialSearch?: string; hall?: HallRow } | null>(null);
+  const [crossStepImport, setCrossStepImport] = useState<{ draft: CloudMapDraft; hall: HallRow; eventId: string } | null>(null);
   const [aiStudioSession, setAiStudioSession] = useState<{ hall: HallRow | null; initialFile?: File } | null>(null);
   const [publishTarget, setPublishTarget] = useState<CloudMapDraft | null>(null);
   const [teamMarketplaceListings, setTeamMarketplaceListings] = useState<ReadonlyMap<string, MarketplaceListingSummary>>(() => new Map());
@@ -195,12 +200,13 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   useEffect(() => {
     setMode('template'); setEdit(null); setLocation(null); setCreateLocation(null);
     setDialog(null); setExitConfirm(null); setEditorSaveToLibrarySource(null); setEditingCell(false); resetHistory();
-    setPendingImport(null); setLastParsedImport(null); setMarketplaceSession(null); setPublishTarget(null); setAiStudioSession(null);
+    setPendingImport(null); setLastParsedImport(null); setMarketplaceSession(null); setCrossStepImport(null); setPublishTarget(null); setAiStudioSession(null);
   }, [templateScope, activityScope]);
   const templateRevisionSignature = useMemo(() => drafts?.template.map(d => `${d.id}:${d.revision}`).join(',') ?? '', [drafts?.template]);
   const v081 = useMapWorkbenchV081({
     client, templateCloudScope, canReadTemplates: Boolean(capabilities?.canReadTemplates),
     canEditTemplates: Boolean(capabilities?.canEditTemplates),
+    readinessEventId: eventId, needActivityTaskCheck: Boolean(activityView && eventId && !activityLoading && activityMaps.length === 0),
     ensureFullCloudDraft, managementMutation, templateRevisionSignature,
   });
   const effectiveCanPublishToMarketplace = Boolean((canPublishToMarketplace ?? true) && capabilities?.canManageCatalogue);
@@ -345,7 +351,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     canvas, operations, activeDirectory, capabilities, setMode, setLocation, setEdit, setDialog, creationFromManager, notify,
     workspaceOpen, onWorkspaceChange, locked, drafts, setCreateLocation, location, setCreateName,
     setCreateSplitNumbering, dialog, entryDisabled, mode, setNotice, includeImage, autosaveBlockedFor, edit,
-    createLocation, createName, createSplitNumbering, eventId, mapBoothHyphenated,
+    createLocation, createName, createSplitNumbering, eventId, eventName, mapBoothHyphenated,
     resetImportedActivityEditor: () => { resetHistory(); setEditorResetKey(key => key + 1); },
     onImportInspected: inspected => {
       setLastParsedImport(summarizeParsedTemplatePackage([{
@@ -1021,10 +1027,27 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 
   return <>
     <div className="map-management-workspace" onKeyDown={blankShortcut}>
+      {activityView && eventId && !activityLoading && activityMaps.length === 0 && v081.activityTaskCount !== null && (
+        <EventReadinessStrip key={eventId} hallsCount={orderedActiveActivityHalls.length} mapsCount={0} tasksCount={v081.activityTaskCount}
+          hasCompletedHistory={hasCompletedHistory} canManageEvent={Boolean(capabilities?.canEditActivity)}
+          onOpenTasks={onOpenTasks} onOpenMembers={onOpenMembers} />
+      )}
+      {crossStepImport && crossStepImport.eventId === eventId && !workspaceOpen && eventId && canApplyActivity && (
+        <div className="map-cross-step-prompt" role="status">
+          <span>{t('crossStepApplyPrompt', { target: crossStepImport.hall.name })}</span>
+          <div className="map-cross-step-actions">
+            <button type="button" className="map-management-button is-primary" disabled={Boolean(entryDisabled || locked || dirty)}
+              onClick={() => {
+                const next = crossStepImport;
+                void applyTemplate(next.draft, next.hall).then(() => setCrossStepImport(cur => (cur === next ? null : cur)))
+                  .catch(cause => setError(cause instanceof Error ? cause.message : t('mgmtActionError')));
+              }}>{t('crossStepApplyBtn')}</button>
+            <button type="button" className="map-management-button is-quiet" onClick={() => setCrossStepImport(null)}>{t('crossStepLaterBtn')}</button>
+          </div>
+        </div>
+      )}
       <MapManagement key={`${userId}:${teamId}:${eventId ?? ''}`} teamId={teamId} teamName={resolvedTeamName} venues={venues} halls={halls} templates={drafts?.template ?? []}
-        appliedActivityTemplates={appliedActivityTemplates}
-        activityMapDrafts={activeDrafts}
-        publishedActivityRevisions={publishedActivityRevisions}
+        appliedActivityTemplates={appliedActivityTemplates} activityMapDrafts={activeDrafts} publishedActivityRevisions={publishedActivityRevisions}
         renderBackgroundLibrary={capabilities?.canReadTemplates ? (hall, disabled, _inActivity, onBusyChange) => <HallMapBackgroundLibrary
           key={`${teamId}:${userId}:${hall.id}`} client={client} scope={templateCloudScope} hallId={hall.id} disabled={disabled}
           allowDelete={capabilities.canManageCatalogue} defaultExpanded onBusyChange={onBusyChange}
@@ -1032,87 +1055,65 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
           onCreate={capabilities.canEditTemplates ? background => createManagedTemplateFromBackground(hall, background) : undefined} /> : undefined}
         loading={catalogLoading || capabilitiesLoading || activityLoading} busy={Boolean(entryDisabled || locked)} error={error || loadWarning}
         canEdit={capabilities?.canEditTemplates ?? false} canEditActivity={capabilities?.canEditActivity ?? false}
-        activityOnly={Boolean(activityView || (!capabilities?.canReadTemplates && capabilities?.canReadActivity))}
-        initialTab={activityView ? 'activity' : 'venues'}
+        activityOnly={Boolean(activityView || (!capabilities?.canReadTemplates && capabilities?.canReadActivity))} initialTab={activityView ? 'activity' : 'venues'}
         activity={eventId && eventName && capabilities?.canReadActivity ? { id: eventId, name: eventName, dayNumber: activityDayContext?.number ?? 1,
           day: activityDay, days: activityDayContext?.numberedDays, onDayChange: activityDayContext?.onDayChange,
-          dayChangeDisabled: activityDayContext?.dayChangeDisabled, venues: orderedActivityVenues,
-          mapBoothHyphenated: mapBoothHyphenated ?? true,
-          orderRevision,
+          dayChangeDisabled: activityDayContext?.dayChangeDisabled, venues: orderedActivityVenues, mapBoothHyphenated: mapBoothHyphenated ?? true, orderRevision,
           removalDirectory: activityRemovalDirectory({ venues, halls }, explicitActivityVenues, [
             ...attachedActivityHalls.keys(), ...(drafts?.activity ?? []).flatMap(draft => draft.hallId ? [draft.hallId] : []),
           ]),
-          attachedHalls: orderedAttachedHalls, halls: orderedActiveActivityHalls, publishedMaps: activityMaps,
-          allConfigurations: configurations, mapContentHashes } : undefined}
-        onRetry={retryCloudRead}
-        onCreateVenue={capabilities?.canManageCatalogue ? createManagedVenue : undefined}
-        onAttachVenue={capabilities?.canEditActivity ? attachManagedVenue : undefined}
-        onEditVenue={capabilities?.canManageCatalogue ? editManagedVenue : undefined}
-        onDeleteVenue={capabilities?.canManageCatalogue ? deleteManagedVenue : undefined}
-        onCreateHall={capabilities?.canManageCatalogue ? createManagedHall : undefined}
-        onAttachHall={capabilities?.canEditActivity ? attachManagedHall : undefined}
-        onEditHall={capabilities?.canManageCatalogue ? editManagedHall : undefined}
-        onDeleteHall={capabilities?.canManageCatalogue ? deleteManagedHall : undefined}
-        onCreateTemplate={capabilities?.canEditTemplates ? createManagedTemplate : undefined}
-        onEditTemplate={openManagedTemplate}
-        onDeleteTemplate={capabilities?.canEditTemplates && capabilities?.canManageCatalogue ? deleteManagedTemplate : undefined}
+          attachedHalls: orderedAttachedHalls, halls: orderedActiveActivityHalls, publishedMaps: activityMaps, allConfigurations: configurations, mapContentHashes } : undefined}
+        onRetry={retryCloudRead} onCreateVenue={capabilities?.canManageCatalogue ? createManagedVenue : undefined}
+        onAttachVenue={capabilities?.canEditActivity ? attachManagedVenue : undefined} onEditVenue={capabilities?.canManageCatalogue ? editManagedVenue : undefined}
+        onDeleteVenue={capabilities?.canManageCatalogue ? deleteManagedVenue : undefined} onCreateHall={capabilities?.canManageCatalogue ? createManagedHall : undefined}
+        onAttachHall={capabilities?.canEditActivity ? attachManagedHall : undefined} onEditHall={capabilities?.canManageCatalogue ? editManagedHall : undefined}
+        onDeleteHall={capabilities?.canManageCatalogue ? deleteManagedHall : undefined} onCreateTemplate={capabilities?.canEditTemplates ? createManagedTemplate : undefined}
+        onEditTemplate={openManagedTemplate} onDeleteTemplate={capabilities?.canEditTemplates && capabilities?.canManageCatalogue ? deleteManagedTemplate : undefined}
         onRemoveActivityVenue={capabilities?.canEditActivity ? (venue, count) => removeManagedActivityLocation('venue', venue, count) : undefined}
         onRemoveActivityHall={capabilities?.canEditActivity ? (hall, count, day) => removeManagedActivityLocation('hall', hall, count, day) : undefined}
         onRemoveActivityTemplate={capabilities?.canEditActivity ? removeManagedActivityTemplate : undefined}
         onOpenActivityDraft={capabilities?.canEditActivity ? openManagedActivityDraft : undefined}
-        onApplyTemplate={canApplyActivity ? applyTemplate : undefined}
-        onApplyTemplateWithPreferences={canApplyActivity ? lifecycle.applyTemplateWithPreferences : undefined}
-        onUnapplyTemplate={capabilities?.canEditActivity ? unapplyTemplate : undefined}
-        onUnapplyActivityMap={capabilities?.canEditActivity ? lifecycle.unapplyManagedActivityMap : undefined}
+        onApplyTemplate={canApplyActivity ? applyTemplate : undefined} onApplyTemplateWithPreferences={canApplyActivity ? lifecycle.applyTemplateWithPreferences : undefined}
+        onUnapplyTemplate={capabilities?.canEditActivity ? unapplyTemplate : undefined} onUnapplyActivityMap={capabilities?.canEditActivity ? lifecycle.unapplyManagedActivityMap : undefined}
         onReorderActivityLocations={capabilities?.canEditActivity ? lifecycle.reorderManagedActivityLocations : undefined}
-        onPreviewReplacement={canApplyActivity ? previewActivityMapReplacement : undefined}
-        onLoadReplacementDiff={canApplyActivity ? loadReplacementDiff : undefined}
-        lastParsedImport={lastParsedImport}
-        onPinLegacyReplacement={canApplyActivity ? pinTemplateForLegacyReplacement : undefined}
+        onPreviewReplacement={canApplyActivity ? previewActivityMapReplacement : undefined} onLoadReplacementDiff={canApplyActivity ? loadReplacementDiff : undefined}
+        lastParsedImport={lastParsedImport} onPinLegacyReplacement={canApplyActivity ? pinTemplateForLegacyReplacement : undefined}
         onViewActivityMap={map => { window.location.hash = eventFieldHash({ teamId, eventId: eventId!, mapId: map.id }); }}
         onEditActivityMap={capabilities?.canEditActivity ? editActivityMap : undefined}
         onSaveActivityMapToLibrary={capabilities?.canEditTemplates && capabilities?.canEditActivity ? handleSaveActivityMapToLibrary : undefined}
-        onLoadDraftFile={ensureFullCloudDraft}
-        onImportTemplate={capabilities?.canEditTemplates ? startSmartImport : undefined}
-        onImportTemplateFile={capabilities?.canEditTemplates ? importTemplateFile : undefined}
-        onAssignTemplateHall={capabilities?.canEditTemplates ? extras.assignManagedTemplateHall : undefined}
-        onCreatePickerVenue={selectors.onCreateVenue}
-        onApplyTemplateMultiDay={canApplyActivity ? extras.applyTemplateMultiDay : undefined}
+        onLoadDraftFile={ensureFullCloudDraft} onImportTemplate={capabilities?.canEditTemplates ? startSmartImport : undefined}
+        onImportTemplateFile={capabilities?.canEditTemplates ? importTemplateFile : undefined} onAssignTemplateHall={capabilities?.canEditTemplates ? extras.assignManagedTemplateHall : undefined}
+        onCreatePickerVenue={selectors.onCreateVenue} onApplyTemplateMultiDay={canApplyActivity ? extras.applyTemplateMultiDay : undefined}
         onSyncActivityMapDays={canApplyActivity ? extras.syncActivityMapAcrossDays : undefined}
         onPrepareActivityTemplate={canApplyActivity && capabilities?.canEditTemplates ? extras.prepareManagedActivityTemplate : undefined}
-        onOpenMarketplace={initialSearch => setMarketplaceSession({ initialSearch })}
+        onOpenMarketplace={(initialSearch, hall) => setMarketplaceSession({ initialSearch, hall })}
         onOpenAiStudio={capabilities?.canEditTemplates ? ((hall, initialFile) => setAiStudioSession({ hall: hall ?? null, initialFile })) : undefined}
-        canPublishToMarketplace={effectiveCanPublishToMarketplace}
-        onPublishTemplateToMarketplace={effectiveCanPublishToMarketplace ? setPublishTarget : undefined}
+        canPublishToMarketplace={effectiveCanPublishToMarketplace} onPublishTemplateToMarketplace={effectiveCanPublishToMarketplace ? setPublishTarget : undefined}
         onExportTemplate={capabilities?.canReadTemplates ? v081.exportManagedTemplate : undefined}
-        hallBackgroundsByHallId={v081.hallBackgroundsByHallId}
-        loadingHallBackgroundsId={v081.loadingHallBackgroundsId}
-        onEnsureHallBackgrounds={v081.ensureHallBackgrounds}
-        onCreateTemplateFromBackground={capabilities?.canEditTemplates ? createManagedTemplateFromBackground : undefined}
-        publishedMarketplaceDraftIds={publishedMarketplaceDraftIds}
-        orgByDraftId={v081.orgByDraftId}
+        hallBackgroundsByHallId={v081.hallBackgroundsByHallId} loadingHallBackgroundsId={v081.loadingHallBackgroundsId}
+        onEnsureHallBackgrounds={v081.ensureHallBackgrounds} onCreateTemplateFromBackground={capabilities?.canEditTemplates ? createManagedTemplateFromBackground : undefined}
+        publishedMarketplaceDraftIds={publishedMarketplaceDraftIds} orgByDraftId={v081.orgByDraftId}
         onUpdateTemplateOrg={capabilities?.canEditTemplates ? v081.updateTemplateOrg : undefined}
         onBusyChange={onManagementBusyChange} onDialogOpenChange={onManagementDialogChange} />
       {notice && !workspaceOpen && <p className="environment-message" role="status">{notice}</p>}
     </div>
     {!workspaceOpen && importDialog}
     {marketplaceSession && <Suspense fallback={null}><MapMarketplaceModal
-      key={`${userId}:${teamId}:${marketplaceSession.initialSearch ?? ''}`}
+      key={`${userId}:${teamId}:${marketplaceSession.hall?.id ?? marketplaceSession.initialSearch ?? ''}`}
       client={client} userId={userId} teamId={teamId} canImport={Boolean(capabilities?.canEditTemplates)}
       canPublish={effectiveCanPublishToMarketplace} teamDrafts={drafts?.template ?? []}
       teamListings={[...teamMarketplaceListings.values()]}
       defaultLocation={(() => {
-        const matchHall = marketplaceSession.initialSearch ? halls.find(h => h.name === marketplaceSession.initialSearch) : undefined;
+        const matchHall = marketplaceSession.hall ?? (marketplaceSession.initialSearch ? halls.find(h => h.name === marketplaceSession.initialSearch) : undefined);
         const matchVenue = matchHall ? venues.find(v => v.id === matchHall.venue_id) : undefined;
         return matchHall && matchVenue ? { venueId: matchVenue.id, venueName: matchVenue.name, hallId: matchHall.id, hallName: matchHall.name } : null;
       })()}
       inActivityContext={Boolean(eventId && canApplyActivity)}
       onRequestPublish={draft => { setMarketplaceSession(null); setPublishTarget(draft); }}
       onApplyImported={eventId && canApplyActivity ? (draft => {
+        setCrossStepImport(null);
         const hall = halls.find(h => h.id === draft.hallId);
-        if (hall) void applyTemplate(draft, hall).catch(cause => {
-          setError(cause instanceof Error ? cause.message : t('mgmtActionError'));
-        });
+        if (hall) void applyTemplate(draft, hall).catch(cause => setError(cause instanceof Error ? cause.message : t('mgmtActionError')));
       }) : undefined}
       venues={venues} halls={halls} scope={scope} initialSearch={marketplaceSession.initialSearch}
       onCreateVenue={selectors.onCreateVenue} onCreateHall={selectors.onCreateHall}
@@ -1120,13 +1121,17 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         setLoadAttempt(attempt => attempt + 1);
         setMarketplaceSyncTick(tick => tick + 1);
         notify(t('mktImportSuccess', { name: draft.file.name }));
+        if (eventId && canApplyActivity && draft.hallId) {
+          const matchedHall = halls.find(h => h.id === draft.hallId);
+          if (matchedHall) setCrossStepImport({ draft, hall: matchedHall, eventId });
+        }
       }}
       onCatalogChanged={() => setMarketplaceSyncTick(tick => tick + 1)}
       onClose={() => setMarketplaceSession(null)}
     /></Suspense>}
     {aiStudioSession && <Suspense fallback={null}><MapAiStudioModal
       key={`${userId}:${teamId}:${aiStudioSession.hall?.id ?? 'none'}:${aiStudioSession.initialFile?.name ?? ''}`}
-      client={client} userId={userId} teamId={teamId} eventId={eventId}
+      client={client} userId={userId} teamId={teamId} eventId={eventId} eventName={eventName}
       venues={venues} halls={halls} scope={scope} initialFile={aiStudioSession.initialFile}
       defaultLocation={aiStudioSession.hall ? (() => {
         const venue = venues.find(v => v.id === aiStudioSession.hall!.venue_id);

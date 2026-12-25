@@ -46,6 +46,9 @@ import { tasksPortalV080En } from './tasks-portal-v080-en.ts';
 import { tasksV081Zh } from './tasks-v081-zh.ts';
 import { tasksV081Ja } from './tasks-v081-ja.ts';
 import { tasksV081En } from './tasks-v081-en.ts';
+import { tasksV081F3Zh } from './tasks-v081-f3-zh.ts';
+import { tasksV081F3Ja } from './tasks-v081-f3-ja.ts';
+import { tasksV081F3En } from './tasks-v081-f3-en.ts';
 
 export const tasksZh = {
   ...tasksSharedZh,
@@ -62,6 +65,7 @@ export const tasksZh = {
   ...tasksPortalDialogsZh,
   ...tasksPortalV080Zh,
   ...tasksV081Zh,
+  ...tasksV081F3Zh,
 } as const;
 
 export type TasksMessages = typeof tasksZh;
@@ -82,6 +86,7 @@ export const tasksJa: Record<TasksMessageKey, string> = {
   ...tasksPortalDialogsJa,
   ...tasksPortalV080Ja,
   ...tasksV081Ja,
+  ...tasksV081F3Ja,
 };
 
 export const tasksEn: Record<TasksMessageKey, string> = {
@@ -99,6 +104,7 @@ export const tasksEn: Record<TasksMessageKey, string> = {
   ...tasksPortalDialogsEn,
   ...tasksPortalV080En,
   ...tasksV081En,
+  ...tasksV081F3En,
 };
 
 const translateTasks = createScopedTranslator(tasksZh, { ja: tasksJa, en: tasksEn });

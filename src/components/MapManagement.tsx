@@ -147,7 +147,7 @@ export type MapManagementProps = {
   onSyncActivityMapDays?: (sourceDraft: CloudMapDraft, hall: HallRow, targetDays: readonly NumberedEventDay[],
     sourceDay?: string | null) => Promise<MultiDayActivitySyncResult>;
   onPrepareActivityTemplate?: (template: CloudMapDraft, hall: HallRow, options?: { assignUnassignedToHall?: boolean }) => Promise<CloudMapDraft>;
-  onOpenMarketplace?: (initialSearch?: string) => void;
+  onOpenMarketplace?: (initialSearch?: string, hall?: HallRow) => void;
   onOpenAiStudio?: (selectedHall?: HallRow, initialFile?: File) => void;
   /** Team owner / admin only; falls back to `canEdit` when omitted. */
   canPublishToMarketplace?: boolean;
@@ -886,12 +886,6 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     </details>;
   }
 
-  function unapplyCurrentDraft() {
-    const draft = selectedConfiguration?.draft;
-    if (!activity || !selectedHall || !draft?.source) return;
-    openModal({ kind: 'unapply', hall: selectedHall, draft, dayNumber: activity.dayNumber, day: activity.day ?? null });
-  }
-
   function previewActivityTemplate(template: CloudMapDraft, hall: HallRow, targetDay?: string) {
     if (!activity) return;
     const targetEntry = targetDay ? activityDays.find(entry => entry.date === targetDay) : undefined;
@@ -972,20 +966,6 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
         { id: 'remove-from-activity', group: 'danger', label: t('cardRemoveFromActivityAction'), icon: <Trash2 size={15} />,
           hidden: !(canEditActivity && onUnapplyActivityMap),
           onSelect: () => openModal({ kind: 'unapply-activity-map', hall, eventDay, dayLabel: currentDayLabel, mapName: published.name }) },
-      ])}
-    </>;
-  }
-
-  function renderDraftActions(draft: CloudMapDraft) {
-    const edit = canEditActivity && onOpenActivityDraft ? () => void act(() => onOpenActivityDraft(draft)) : undefined;
-    const preview = () => openModal({ kind: 'preview', template: draft, activityDraft: true });
-    return <>
-      {edit ? toolbarCta(t('mgmtEditActivityDraft'), t('mgmtEditDraftShort'), <Pencil size={14} aria-hidden="true" />, edit)
-        : toolbarCta(t('mgmtPreviewActivityDraft'), t('mgmtPreviewDraftShort'), <Eye size={14} aria-hidden="true" />, preview)}
-      {toolbarMenu(draft.file.name, [
-        { id: 'preview', group: 'common', label: t('cardPreviewAction'), icon: <Eye size={15} />, hidden: !edit, onSelect: preview },
-        { id: 'discard', group: 'danger', label: t('mgmtDiscardActivityDraft'), icon: <Trash2 size={15} />,
-          hidden: !(canEditActivity && onUnapplyTemplate && draft.source), onSelect: unapplyCurrentDraft },
       ])}
     </>;
   }
@@ -1147,6 +1127,9 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
       const removable = canEditActivity && onUnapplyActivityMap && selectedHall && (cardPublishedMap || isActivityDraft)
         ? () => openModal({ kind: 'unapply-activity-map', hall: selectedHall, eventDay: draftEventDay, dayLabel: draftDayLabel,
           mapName: cardPublishedMap?.name ?? template.file.name })
+        : !onUnapplyActivityMap && isActivityDraft && canEditActivity && onUnapplyTemplate && selectedHall && template.source &&
+          selectedConfiguration?.draft?.id === template.id && !selectedConfiguration.published
+          ? () => openModal({ kind: 'unapply', hall: selectedHall, draft: template, dayNumber: activity?.dayNumber ?? 1, day: activity?.day ?? null })
         : !onUnapplyActivityMap && !isActivityDraft && canEditActivity && onRemoveActivityTemplate && pendingTemplateIds.has(template.id) && !liveTemplateIds.has(template.id)
           ? () => openModal({ kind: 'remove-activity-template', template }) : undefined;
       const canApplyDraftToDay = Boolean(isActivityDraft && selectedHall && selectedConfiguration?.draft?.id === template.id &&
@@ -1410,7 +1393,8 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   }
 
   const addMapProps: Omit<AddMapEntryMenuProps, 'variant'> = {
-    activityView, canEdit, disabled: blocked, selectedHall: targetHall, onOpenMarketplace,
+    activityView, canEdit, disabled: blocked, selectedHall: targetHall,
+    onOpenMarketplace: onOpenMarketplace ? search => onOpenMarketplace(search, targetHall) : undefined,
     canChooseFromLibrary: Boolean(selectedCatalogueHall && canChooseActivityTemplate),
     hallBackgrounds: targetHall ? hallBackgroundsByHallId?.[targetHall.id] : undefined,
     loadingHallBackgrounds: Boolean(targetHall && loadingHallBackgroundsId === targetHall.id),
@@ -1569,10 +1553,6 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
         })}</div>
         {!showUnassigned && selectedVenue && !venueHalls.length && !loading && <p className="map-management-empty-copy">{t('mgmtEmptyVenueHalls')}</p>}
         {hallFeedback && <RemovalFeedback id={hallRemovalHintId} reason={hallFeedback.reason} onDismiss={() => setRemovalFeedback(null)} />}
-        {activityView && (selectedConfiguration?.published || selectedConfiguration?.draft) && <div className="map-management-hall-actions map-ux-actions map-card-toolbar">
-          {selectedConfiguration.published ? renderLiveMapActions(selectedConfiguration.published, false)
-            : selectedConfiguration.draft && renderDraftActions(selectedConfiguration.draft)}
-        </div>}
       </aside>
       <main className="map-management-main" onDragEnter={event => {
         if (!carriesFiles(event)) return;
@@ -1603,7 +1583,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
           </div>
           <div className="map-management-actions map-ux-actions">
             {onOpenMarketplace && <button className="map-management-button is-quiet" type="button" disabled={blocked}
-              title={t('mktOpenButtonTitle')} onClick={() => onOpenMarketplace(targetHall?.name)}><Globe size={15} aria-hidden="true" />{t('mktOpenButton')}</button>}
+              title={t('mktOpenButtonTitle')} onClick={() => onOpenMarketplace(targetHall?.name, targetHall)}><Globe size={15} aria-hidden="true" />{t('mktOpenButton')}</button>}
             <AddMapEntryMenu variant="popover" {...addMapProps} />
             <MoreMenu ariaLabel={t('hallMoreMenuAria')} variant="secondary" size="sm" scene="crisp" align="end" disabled={blocked} items={[
               { id: 'hall-bg-library', group: 'organize', label: t('hallBgLibraryMenu'), icon: <ImageIcon size={15} />, hidden: !targetHall || !renderBackgroundLibrary,
@@ -1634,26 +1614,21 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
           </article>;
           const extraChoices = activityMapTemplateChoices(templates, halls, selectedHall.id);
           const extraCount = extraChoices.unassigned.length + extraChoices.otherHalls.length;
-          return <ActivityMapTemplateTabs key={selectedHall.id} hallId={selectedHall.id}
-            currentDay={activity?.day ?? null} templates={templates} appliedTemplates={activityTabUses}
+          return <ActivityMapTemplateTabs key={selectedHall.id} hallId={selectedHall.id} currentDay={activity?.day ?? null} templates={templates} appliedTemplates={activityTabUses}
             loading={loading} disabled={blocked} legacyLiveFallback={legacyFallback} legacyFallbackCount={legacyMap ? 1 : 0}
-            extraTemplatesSection={extraCount ? renderExtraTemplateChoices(selectedHall, extraChoices) : undefined}
-            extraTemplatesCount={extraCount} onTabChange={() => setRemovalFeedback(null)} renderTemplate={renderTemplate} />;
+            extraTemplatesSection={extraCount ? renderExtraTemplateChoices(selectedHall, extraChoices) : undefined} extraTemplatesCount={extraCount}
+            onOpenMarketplace={canEdit && onOpenMarketplace ? () => onOpenMarketplace(selectedHall.name, selectedHall) : undefined}
+            onCreateNewMap={canEdit && onOpenAiStudio ? () => onOpenAiStudio(selectedHall) : canEdit && onCreateTemplate ? () => void act(() => onCreateTemplate(selectedHall, 'blank')) : undefined}
+            onTabChange={() => setRemovalFeedback(null)} renderTemplate={renderTemplate} />;
         })()
           : !activityView && !showUnassigned && viewTemplates.length > 0 ? (
-            <MapTemplateSeriesView
-              hallKey={selectedHall?.id ?? ''} templates={viewTemplates} orgByDraftId={org.effectiveOrgByDraftId}
-              showArchived={showArchived} onShowArchivedChange={setShowArchived}
-              batchMode={effectiveBatchMode} selectedIds={org.selectedIds}
-              onToggleSelect={org.toggleSelect} onSelectAllActive={org.selectAllActive}
+            <MapTemplateSeriesView hallKey={selectedHall?.id ?? ''} templates={viewTemplates} orgByDraftId={org.effectiveOrgByDraftId} showArchived={showArchived} onShowArchivedChange={setShowArchived}
+              batchMode={effectiveBatchMode} selectedIds={org.selectedIds} onToggleSelect={org.toggleSelect} onSelectAllActive={org.selectAllActive}
               onClearSelection={org.clearSelection} onExitBatch={onToggleBatchOrganize ?? org.exitBatch}
               onBatchSetSeries={ids => { setActionError(''); org.setSeriesDialogTemplates(viewTemplates.filter(item => ids.includes(item.id))); }}
-              onBatchMoveHall={ids => { setActionError(''); org.setBatchMoveIds(ids); }}
-              onBatchArchive={ids => void act(() => org.archiveDrafts(ids, true))}
-              activeEventTemplateIds={effectiveActiveEventTemplateIds}
-              onArchiveGroup={ids => void act(() => org.archiveDrafts(ids, true))}
-              canEdit={canEdit} blocked={blocked} renderCard={template => renderTemplate(template)}
-            />
+              onBatchMoveHall={ids => { setActionError(''); org.setBatchMoveIds(ids); }} onBatchArchive={ids => void act(() => org.archiveDrafts(ids, true))}
+              activeEventTemplateIds={effectiveActiveEventTemplateIds} onArchiveGroup={ids => void act(() => org.archiveDrafts(ids, true))}
+              canEdit={canEdit} blocked={blocked} renderCard={template => renderTemplate(template)} />
           )
           : displayedTemplates.length ? <div className="map-management-template-grid">{displayedTemplates.map(template => renderTemplate(template))}</div>
           : !loading && <div className="map-management-empty">
@@ -1668,7 +1643,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
                   onClick={() => openModal({ kind: 'hall', venue: selectedVenueDetails })}><Plus size={15} aria-hidden="true" />{t('mgmtAddHall')}</button>}
               </div>
             </>}
-            {!activityView && targetHall && <AddMapEntryMenu variant="inline" {...addMapProps} />}
+            {!activityView && targetHall && <><p>{t('emptyHallTemplateValue')}</p><AddMapEntryMenu variant="inline" {...addMapProps} /></>}
             {!activityView && archivedInViewCount > 0 && <button className="map-management-link" type="button" onClick={() => setShowArchived(true)}>
               <Archive size={14} aria-hidden="true" />{t('hallShowArchivedCount', { count: archivedInViewCount })}</button>}
           </div>}

@@ -17,23 +17,28 @@ import {
   type MapTemplateOrgPatch,
   type MapTemplateOrgRecord,
 } from '../../lib/map-template-org.ts';
+import { mapRequestBearer } from '../../lib/map-request-auth.ts';
 
 type Options = {
   client: SupabaseClient;
   templateCloudScope: CloudMapScope;
   canReadTemplates: boolean;
   canEditTemplates?: boolean;
+  readinessEventId?: string;
+  needActivityTaskCheck?: boolean;
   ensureFullCloudDraft: (draft: CloudMapDraft, signal?: AbortSignal) => Promise<CloudMapDraft>;
   managementMutation: <T>(action: (signal: AbortSignal) => Promise<T>) => Promise<T>;
   templateRevisionSignature: string;
 };
 
-/** Lazy hall-background cache, card-level export, and team template organization state for v0.8.1. */
+/** Lazy hall-background cache, card-level export, team template org, and unmapped readiness task probe. */
 export function useMapWorkbenchV081({
   client,
   templateCloudScope,
   canReadTemplates,
   canEditTemplates = false,
+  readinessEventId,
+  needActivityTaskCheck = false,
   ensureFullCloudDraft,
   managementMutation,
   templateRevisionSignature,
@@ -42,9 +47,11 @@ export function useMapWorkbenchV081({
   const [loadingHallBackgroundsId, setLoadingHallBackgroundsId] = useState<string | null>(null);
   const [orgByDraftId, setOrgByDraftId] = useState<Record<string, MapTemplateOrgRecord>>({});
   const [orgRemoteSupported, setOrgRemoteSupported] = useState(true);
+  const [activityTaskCount, setActivityTaskCount] = useState<number | null>(null);
   const requestsRef = useRef<Map<string, AbortController>>(new Map());
   const loadedKeysRef = useRef<Set<string>>(new Set());
   const orgEpochRef = useRef(0);
+  const mutatedOrgEpochByIdRef = useRef<Map<string, number>>(new Map());
   const scopeKey = `${templateCloudScope.userId}:${templateCloudScope.teamId}`;
   const scopeKeyRef = useRef(scopeKey);
   scopeKeyRef.current = scopeKey;
@@ -61,24 +68,44 @@ export function useMapWorkbenchV081({
 
   useEffect(() => {
     orgEpochRef.current += 1;
+    mutatedOrgEpochByIdRef.current.clear();
     setOrgByDraftId({});
-    orgByDraftIdRef.current = {};
     setOrgRemoteSupported(true);
     if (!canReadTemplates) return;
     const controller = new AbortController();
-    const epoch = orgEpochRef.current;
     const activeScope = scopeKey;
     void listTeamMapTemplateOrganization(client, templateCloudScope.userId, templateCloudScope.teamId, controller.signal)
       .then(result => {
-        if (controller.signal.aborted || orgEpochRef.current !== epoch || scopeKeyRef.current !== activeScope) return;
+        if (controller.signal.aborted || scopeKeyRef.current !== activeScope) return;
         setOrgRemoteSupported(result.supported);
         const indexed = indexMapTemplateOrgRows(result.records);
-        orgByDraftIdRef.current = indexed;
-        setOrgByDraftId(indexed);
+        setOrgByDraftId(current => {
+          const merged = { ...indexed };
+          for (const id of mutatedOrgEpochByIdRef.current.keys()) {
+            if (current[id]) merged[id] = current[id];
+          }
+          return merged;
+        });
       })
       .catch(() => { /* Organization metadata is optional when offline or unmigrated. */ });
     return () => controller.abort();
   }, [canReadTemplates, client, scopeKey, templateCloudScope.teamId, templateCloudScope.userId]);
+
+  useEffect(() => {
+    setActivityTaskCount(null);
+    if (!needActivityTaskCheck || !readinessEventId) return;
+    const controller = new AbortController();
+    void (async () => {
+      const bearer = await mapRequestBearer(client, templateCloudScope.userId, controller.signal);
+      const { data, error } = await client.rpc('list_demand_tasks', {
+        p_team_id: templateCloudScope.teamId, p_event_id: readinessEventId, p_after: null,
+      }).setHeader('Authorization', bearer).abortSignal(controller.signal);
+      if (!controller.signal.aborted && !error && Array.isArray(data)) {
+        setActivityTaskCount(data.length);
+      }
+    })().catch(() => { /* Readiness task count is advisory. */ });
+    return () => controller.abort();
+  }, [client, needActivityTaskCheck, readinessEventId, templateCloudScope.teamId, templateCloudScope.userId]);
 
   useEffect(() => () => {
     for (const controller of requestsRef.current.values()) controller.abort();
@@ -110,10 +137,9 @@ export function useMapWorkbenchV081({
     if (!canEditTemplates || draftIds.length === 0) return;
     const activeScope = scopeKeyRef.current;
     const epoch = ++orgEpochRef.current;
+    for (const id of draftIds) mutatedOrgEpochByIdRef.current.set(id, epoch);
     const previousSnapshot = orgByDraftIdRef.current;
-    const optimistic = applyLocalOrgPatch(previousSnapshot, draftIds, patch);
-    orgByDraftIdRef.current = optimistic;
-    setOrgByDraftId(optimistic);
+    setOrgByDraftId(applyLocalOrgPatch(previousSnapshot, draftIds, patch));
     try {
       await managementMutation(async signal => {
         const result = await updateTeamMapTemplateOrganization(
@@ -127,16 +153,14 @@ export function useMapWorkbenchV081({
         if (signal.aborted || scopeKeyRef.current !== activeScope || orgEpochRef.current !== epoch) return;
         setOrgRemoteSupported(result.supported);
         if (result.supported && result.records.length > 0) {
-          setOrgByDraftId(current => {
-            const merged = { ...current, ...indexMapTemplateOrgRows(result.records) };
-            orgByDraftIdRef.current = merged;
-            return merged;
-          });
+          setOrgByDraftId(current => ({ ...current, ...indexMapTemplateOrgRows(result.records) }));
         }
       });
     } catch (failure) {
       if (scopeKeyRef.current === activeScope && orgEpochRef.current === epoch) {
-        orgByDraftIdRef.current = previousSnapshot;
+        for (const id of draftIds) {
+          if (mutatedOrgEpochByIdRef.current.get(id) === epoch) mutatedOrgEpochByIdRef.current.delete(id);
+        }
         setOrgByDraftId(previousSnapshot);
       }
       throw failure;
@@ -167,6 +191,7 @@ export function useMapWorkbenchV081({
     ensureHallBackgrounds,
     orgByDraftId,
     orgRemoteSupported,
+    activityTaskCount,
     updateTemplateOrg,
     exportManagedTemplate,
   };

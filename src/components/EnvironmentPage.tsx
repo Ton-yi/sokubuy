@@ -916,6 +916,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     return <RouteErrorBoundary variant="panel" resetKey={`venues:${user.id}:${selectedTeam.id}:${mapAccessKey}`}><Suspense fallback={<p className="environment-loading" role="status">{t('envLoadingMapWorkspace')}</p>}>
       <TeamVenueWorkspace key={`venues:${user.id}:${selectedTeam.id}:${mapAccessKey}`} client={client} userId={user.id} team={selectedTeam} activity={selectedEvent}
         activityDay={day} activityView={!managementOnly && Boolean(selectedEvent)} scope={`${cloudConfig.projectRef}:${user.id}:${selectedTeam.id}`} disabled={teamMapsDisabled}
+        hasCompletedHistory={Boolean(selectedEvent && selectedEvents.some(e => e.id !== selectedEvent.id && (e.status === 'closed' || e.status === 'archived')))}
+        onOpenTasks={selectedEvent ? () => { if (canManageEvent) onTaskManagement({ teamId: selectedTeam.id, eventId: selectedEvent.id, tab: 'tasks' }); else openEventSection('import'); } : undefined}
+        onOpenMembers={selectedEvent ? () => openEventSection('members') : undefined}
         mapWorkspace={mapWorkspace} onMapWorkspaceChange={open => {
           if (open && workspaceLocation) chooseWorkspace(workspaceLocation);
           onMapWorkspaceChange(open);
@@ -1942,6 +1945,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                       closeTime={day.closeTime}
                       dayChangeDisabled={day.dayChangeDisabled}
                       maps={activeShellMaps?.status === 'ready' ? activeShellMaps.rows : []}
+                      hasCompletedHistory={selectedEvents.some(e => e.id !== selectedEvent.id && (e.status === 'closed' || e.status === 'archived'))}
+                      onOpenMembers={() => openEventSection('members')}
                       priorityMode={selectedEvent.priorityMode ?? 'three_tier'}
                       priorityDisplayStyle={selectedEvent.priorityDisplayStyle}
                       onSelectDay={day.onDayChange}

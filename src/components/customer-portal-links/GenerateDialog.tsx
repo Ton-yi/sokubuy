@@ -258,6 +258,9 @@ export function GenerateDialog({ context, onClose, entries, preselectCustomerId,
                   <SegmentedControlItem value="intake">{t('cpgModeIntake')}</SegmentedControlItem>
                 )}
               </SegmentedControl>
+              <p className="portal-page__hint portal-page__mode-explain" aria-live="polite">
+                {source === 'intake' ? t('plainPortalModePublicDesc') : t('plainPortalModeCustomerDesc')}
+              </p>
             </div>
 
             {source === 'existing' ? (
