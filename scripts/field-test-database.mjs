@@ -7,7 +7,16 @@ export async function loadFieldTestBaseline(db) {
     create role authenticated;
     create role service_role bypassrls;
     create schema auth;
-    create table auth.users(id uuid primary key, is_anonymous boolean not null default false, raw_user_meta_data jsonb);
+    create table auth.users(
+      id uuid primary key,
+      is_anonymous boolean not null default false,
+      email text,
+      raw_user_meta_data jsonb,
+      raw_app_meta_data jsonb,
+      created_at timestamptz not null default now(),
+      last_sign_in_at timestamptz,
+      banned_until timestamptz
+    );
     create function auth.uid() returns uuid language sql stable as
       $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
     create function auth.jwt() returns jsonb language sql stable as

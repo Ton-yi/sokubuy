@@ -38,6 +38,9 @@ import { workspaceAccessEn } from './workspace-access-en.ts';
 import { workspaceMembersZh } from './workspace-members-zh.ts';
 import { workspaceMembersJa } from './workspace-members-ja.ts';
 import { workspaceMembersEn } from './workspace-members-en.ts';
+import { workspaceAdminUsersZh } from './workspace-admin-users-zh.ts';
+import { workspaceAdminUsersJa } from './workspace-admin-users-ja.ts';
+import { workspaceAdminUsersEn } from './workspace-admin-users-en.ts';
 import { workspaceV080Zh } from './workspace-v080-zh.ts';
 import { workspaceV080Ja } from './workspace-v080-ja.ts';
 import { workspaceV080En } from './workspace-v080-en.ts';
@@ -53,6 +56,7 @@ export const workspaceZh = {
   ...workspaceManageZh,
   ...workspaceAccessZh,
   ...workspaceMembersZh,
+  ...workspaceAdminUsersZh,
   ...workspaceV080Zh,
 } as const;
 
@@ -71,6 +75,7 @@ export const workspaceJa: Record<WorkspaceMessageKey, string> = {
   ...workspaceManageJa,
   ...workspaceAccessJa,
   ...workspaceMembersJa,
+  ...workspaceAdminUsersJa,
   ...workspaceV080Ja,
 };
 
@@ -85,6 +90,7 @@ export const workspaceEn: Record<WorkspaceMessageKey, string> = {
   ...workspaceManageEn,
   ...workspaceAccessEn,
   ...workspaceMembersEn,
+  ...workspaceAdminUsersEn,
   ...workspaceV080En,
 };
 
