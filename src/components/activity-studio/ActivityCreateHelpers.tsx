@@ -83,6 +83,7 @@ const WIZARD_ISSUE_KEY_MAP: Readonly<Record<string, WorkspaceMessageKey>> = {
   '请填写活动名称。': 'actValNameRequired',
   '请填写 1–200 字的活动名称，不含控制字符。': 'actValNameLength',
   '官方网址请填写以 http:// 或 https:// 开头的有效网址（不含空格与账号密码，最多 1000 字符）。': 'actValUrlInvalid',
+  '搜索关键词最多 300 字符，且不可包含控制字符。': 'actSearchKeywordsTooLong',
   '请为每个举办日选择日期。': 'actValDateRequired',
   '请按先后顺序填写有效且不重复的举办日期。': 'actValDatesOrder',
   '请填写完整的开始和结束时间，或全部留空。': 'actValHoursInvalid',

@@ -12,3 +12,6 @@ verify_jwt = false
 
 [functions.tweet-ai-autofill]
 verify_jwt = false
+
+[functions.booth-catalog-finder]
+verify_jwt = false

@@ -1,5 +1,5 @@
 import { useMemo, type CSSProperties, type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } from 'react';
-import { Check, ChevronRight, ExternalLink, Image, Plus } from 'lucide-react';
+import { Check, ChevronRight, ExternalLink, Image, Plus, Sparkles } from 'lucide-react';
 import { FIVE_TIER_PRIORITIES, highestPriority, type EventPriorityMode } from '../../domain/priority.ts';
 import { tasksPurchaseStatusLabel, useTasksMessages } from '../../i18n/tasks.ts';
 import { openBoothInfoUrl } from '../../lib/booth-info-url.ts';
@@ -42,6 +42,7 @@ export type TaskHubCardListProps = {
   onConfirmTasks?: TasksAction;
   onQuickAddBooth?: (hall: TaskEntryHall, booth: TaskEntryBooth, joinedBoothCode?: string) => void;
   onAddHall?: (hall: TaskEntryHall) => void;
+  onFindBoothCatalog?: (boothId: string) => void;
 };
 
 const nameOrder = new Intl.Collator('zh-Hans', { numeric: true });
@@ -94,9 +95,11 @@ export function BoothCardCaret({ code, expanded, onToggle }: { code: string; exp
   );
 }
 
-export function BoothCardActions({ code, infoUrl, onAddCustomer }: { code: string; infoUrl?: string | null; onAddCustomer?: () => void }) {
+export function BoothCardActions({ code, infoUrl, onAddCustomer, onFindCatalog }: {
+  code: string; infoUrl?: string | null; onAddCustomer?: () => void; onFindCatalog?: () => void;
+}) {
   const { t } = useTasksMessages();
-  if (!infoUrl && !onAddCustomer) return null;
+  if (!infoUrl && !onAddCustomer && !onFindCatalog) return null;
   function handleLinkClick(event: MouseEvent<HTMLAnchorElement>) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -104,6 +107,10 @@ export function BoothCardActions({ code, infoUrl, onAddCustomer }: { code: strin
   }
   return (
     <span className="tm-booth-card-actions">
+      {onFindCatalog && <button type="button" className="task-management-booth-infolink"
+        aria-label={`${t('cfSingleBtn')} · ${code}`} title={t('cfSingleBtnTitle')} onClick={onFindCatalog}>
+        <Sparkles size={14} aria-hidden="true" />
+      </button>}
       {infoUrl && <a href={infoUrl} target="_blank" rel="noopener noreferrer" className="task-management-booth-infolink"
         aria-label={t('tmGroupOpenUrlAria', { code: code || t('tmGroupThisBooth') })} title={t('tmGroupOpenUrlTitle')} onClick={handleLinkClick}>
         <ExternalLink size={14} aria-hidden="true" />
@@ -178,7 +185,7 @@ function TaskRow({ task, flat, activeTaskId, assignmentEnabled, memberNames, sel
 /** Desktop task list: one detached card per hall, one line per booth, with the tasks folded underneath. */
 export default function TaskHubCardList({
   groups, tasks, catalog, dayLabel, lockedDays, activeBoothId, hideCustomerRows = false, showEmptyHalls = true,
-  priorityMode, collapsed, onCollapsedChange, onSelectBooth, onQuickAddBooth, onAddHall, ...rowContext
+  priorityMode, collapsed, onCollapsedChange, onSelectBooth, onQuickAddBooth, onAddHall, onFindBoothCatalog, ...rowContext
 }: TaskHubCardListProps) {
   const { locale, t } = useTasksMessages();
   const { activeTaskId, assignmentEnabled, memberNames, selected, review, onSelectTasks, onConfirmTasks } = rowContext;
@@ -272,8 +279,11 @@ export default function TaskHubCardList({
                     </span>}
                   </button>
                   <span className="tm-booth-card-end">
-                    <BoothCardActions code={booth.code} infoUrl={booth.boothInfoUrl} onAddCustomer={canAdd && location && mapped && onQuickAddBooth
-                      ? () => onQuickAddBooth(location, mapped, booth.joined ? booth.code : undefined) : undefined} />
+                    <BoothCardActions code={booth.code} infoUrl={booth.boothInfoUrl}
+                      onFindCatalog={!summary.hasOshinagaki && !booth.unmatched && onFindBoothCatalog && boothTasks[0]?.row.eventBoothId && boothTasks[0]?.row.boothIsMapped !== false
+                        ? () => onFindBoothCatalog(boothTasks[0].row.eventBoothId) : undefined}
+                      onAddCustomer={canAdd && location && mapped && onQuickAddBooth
+                        ? () => onQuickAddBooth(location, mapped, booth.joined ? booth.code : undefined) : undefined} />
                     {review && <button type="button" className="tm-booth-tick" aria-pressed={allConfirmed} data-partial={confirmedCount > 0 && !allConfirmed || undefined}
                       aria-label={t('tmGalleryReviewBoothAria', { code })} onClick={() => onConfirmTasks?.(boothTasks, !allConfirmed)}>
                       <Check size={17} strokeWidth={2.8} aria-hidden="true" />

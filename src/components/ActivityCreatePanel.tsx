@@ -60,6 +60,8 @@ export interface ActivityCreatePanelProps {
   pendingEvent: EventAttempt | null;
   eventName: string;
   onEventNameChange: (value: string) => void;
+  searchKeywords?: string;
+  onSearchKeywordsChange?: (value: string) => void;
   /** Optional custom slug for `skby.app/<team>/<event>`; blank keeps the automatic link. */
   eventSlug?: string;
   onEventSlugChange?: (value: string) => void;
@@ -124,7 +126,7 @@ const NO_DAY_PASSPHRASES: Record<string, string> = {};
 export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
   const {
     open, teamName, teamSlug = null, client, userId, teamId, busy, creating, pendingEvent,
-    eventName, onEventNameChange, eventSlug = '', onEventSlugChange, officialUrl = '', onOfficialUrlChange,
+    eventName, onEventNameChange, searchKeywords = '', onSearchKeywordsChange, eventSlug = '', onEventSlugChange, officialUrl = '', onOfficialUrlChange,
     bannerFile = null, onBannerFileChange, bannerCrop = null, onBannerCropChange,
     initialStatus, onInitialStatusChange, priorityMode, onPriorityModeChange,
     portalDefaults, onPortalDefaultsChange, passphrase, onPassphraseChange,
@@ -291,6 +293,7 @@ export default function ActivityCreatePanel(props: ActivityCreatePanelProps) {
                 client={client} userId={userId} teamId={teamId} busy={busy} creating={creating}
                 editLocked={w.editLocked} pendingEvent={pendingEvent} resetSignal={w.resetSignal}
                 eventName={eventName} onEventNameChange={onEventNameChange}
+                searchKeywords={searchKeywords} onSearchKeywordsChange={onSearchKeywordsChange}
                 officialUrl={officialUrl} officialUrlInvalid={w.officialUrlInvalid} onOfficialUrlChange={onOfficialUrlChange}
                 teamSlug={teamSlug} eventSlug={eventSlug} onEventSlugChange={onEventSlugChange}
                 bannerFile={bannerFile} bannerCrop={bannerCrop} bannerPreviewUrl={w.bannerPreviewUrl}

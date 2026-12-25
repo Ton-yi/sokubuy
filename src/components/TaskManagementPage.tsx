@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { DEFAULT_PRIORITY_DISPLAY_STYLE, type ResolvedPriorityDisplayStyle } from '../domain/priority.ts';
 import { createTaskRefreshCoordinator, isTaskCatalogVisible, subscribeTaskManagementChanges } from '../lib/booth-management.ts';
+import { useTaskCatalogFinderHost } from './task-management/useTaskCatalogFinderHost.tsx';
 import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import { taskBoothPhoto } from '../lib/field-task-images.ts';
 import { FieldReadAccessError, withFieldRequestDeadline } from '../lib/field-operations.ts';
@@ -834,6 +835,12 @@ function ManagementWorkspace({
       <Button variant="ghost" size="sm" scene={viewport.scene} onClick={() => setPendingSwitch(undefined)}>{t('tmStayEditing')}</Button>
     </div>
   </div>;
+  const catalogFinder = useTaskCatalogFinderHost({
+    scope, tasks, lockedDays: lockedDates, revision: data?.snapshot.revision, writable, authorized, scene: viewport.scene,
+    onRefreshTasks: coordinator.refreshTasks,
+    onBatchSavedNotice: msg => { setNotice(msg); setMetadataAttempt(v => v + 1); void Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog()]); },
+  });
+
   const emptyTasksAlt = writable && !isMobile ? { label: t('emptyTasksAltImport'), disabled: !catalog, run: () => setExcelModal('import') }
     : onOpenPortalLinks ? { label: t('emptyTasksAltPortal'), disabled: false, run: requestOpenPortalLinks } : undefined;
   const emptyList = <div className="task-management-empty">
@@ -899,6 +906,7 @@ function ManagementWorkspace({
         </div>
         {page === 'tasks' && authorized && <div className="task-management-heading-actions">
           <TaskToolbarMoreMenu scene={viewport.scene} isMobile={isMobile} writable={writable} hasCatalog={Boolean(catalog)}
+            missingCatalogCount={catalogFinder.missingCount} onOpenBatchCatalogFinder={catalogFinder.openBatch}
             onExportExcel={() => setExcelModal('export')} onImportExcel={() => setExcelModal('import')}
             onOpenPortalLinks={onOpenPortalLinks ? requestOpenPortalLinks : undefined} />
           <Button variant={review ? 'tonal' : 'ghost'} size="sm" scene={viewport.scene} disabled={!review && !tasks.length}
@@ -1004,11 +1012,12 @@ function ManagementWorkspace({
           {!isMobile && <TaskInspectorToggleButton collapsed={inspector.collapsed} onToggle={() => { if (!inspector.collapsed) setPendingSwitch(undefined); inspector.toggleCollapsed(); }} />}
         </div>
       </div>
-      {notice && <p className="task-management-success" role="status"><Check size={15} aria-hidden="true" />{notice}</p>}
+      {notice && <p className="task-management-success" role="status"><Check size={15} aria-hidden="true" /><span>{notice}</span>{catalogFinder.postImportButton}</p>}
       <div className="task-management-grid" ref={inspector.gridRef} style={inspector.gridStyle} data-inspector-collapsed={inspector.collapsed || undefined} data-inspector-dragging={inspector.dragging || undefined}>
         {listViewMode === 'gallery' ? <TaskGalleryView cards={galleryCards} scope={scope} priorityMode={priorityMode} isMobile={isMobile}
           dayLabel={value => dayLabel(value, days, locale)} selected={selected} activeBoothId={activeBoothId} activeTaskId={activeTaskId} review={review}
-          onSelectBooth={requestOpenBooth} onSelectTasks={selectTasks} onConfirmTasks={confirmTasks} empty={emptyList} />
+          onSelectBooth={requestOpenBooth} onSelectTasks={selectTasks} onConfirmTasks={confirmTasks}
+          onFindBoothCatalog={catalogFinder.openSingle} empty={emptyList} />
           : listViewMode === 'products' ? <TaskProductSummaryView days={productSummaryGroups} scope={scope} priorityMode={priorityMode}
           isMobile={isMobile} dayLabel={value => dayLabel(value, days, locale)} lockedDays={lockedDates} activeTaskId={activeTaskId} activeBoothId={activeBoothId}
           collapsed={collapsedGroups} onCollapsedChange={setCollapsedGroups} onSelectTask={requestOpenTask} onSelectBooth={requestOpenBooth}
@@ -1026,7 +1035,8 @@ function ManagementWorkspace({
               collapsed={activeCollapsedGroups} onCollapsedChange={updateActiveCollapsed}
               assignmentEnabled={assignmentEnabled} memberNames={memberNames} selected={selected} review={review}
               onSelectBooth={requestOpenBooth} onSelectTask={requestOpenTask} onSelectTasks={selectTasks} onConfirmTasks={confirmTasks}
-              onQuickAddBooth={canAdd ? requestOpenEntry : undefined} onAddHall={canAdd ? requestOpenEntry : undefined} />
+              onQuickAddBooth={canAdd ? requestOpenEntry : undefined} onAddHall={canAdd ? requestOpenEntry : undefined}
+              onFindBoothCatalog={catalogFinder.openSingle} />
               : <div className="task-management-surface tm-card-list-empty">{emptyList}</div>}
           </div>
           {selectedTasks.length > 0 && <TaskBatchBar selectedCount={selectedTasks.length} canMove={writable && canMoveSelection} canDelete={writable} deleting={deleting}
@@ -1154,31 +1164,17 @@ function ManagementWorkspace({
     {authorized && excelModal && (
       <RouteErrorBoundary variant="panel" resetKey={`excel-${excelModal}`}>
         <Suspense fallback={null}>
-          <ExcelIoModals
-            modal={excelModal}
-            onClose={() => setExcelModal(null)}
-            scene={viewport.scene}
-            isMobile={isMobile}
-            scope={scope}
-            eventName={eventName}
-            teamName={teamName}
-            days={days}
-            allTasks={tasks}
-            filteredTasks={displayed}
-            hasActiveFilters={list.hasActiveFilters}
-            catalog={catalog}
-            assignmentEnabled={assignmentEnabled}
-            requireTaskProducts={requireTaskProducts}
-            priorityMode={priorityMode}
-            priorityDisplayStyle={priorityDisplayStyle}
-            lockedDays={lockedDates}
-            baselineRevision={data.snapshot.revision}
+          <ExcelIoModals modal={excelModal} onClose={() => setExcelModal(null)} scene={viewport.scene} isMobile={isMobile}
+            scope={scope} eventName={eventName} teamName={teamName} days={days} allTasks={tasks} filteredTasks={displayed}
+            hasActiveFilters={list.hasActiveFilters} catalog={catalog} assignmentEnabled={assignmentEnabled}
+            requireTaskProducts={requireTaskProducts} priorityMode={priorityMode} priorityDisplayStyle={priorityDisplayStyle}
+            lockedDays={lockedDates} baselineRevision={data.snapshot.revision}
             onImportCommitted={async result => {
               const parts: string[] = [];
               if (result.addedCount > 0) parts.push(t('tmExcelImportedAdded', { count: result.addedCount }));
               if (result.updatedCount > 0) parts.push(t('tmExcelImportedUpdated', { count: result.updatedCount }));
               if (result.deletedCount > 0) parts.push(t('tmExcelImportedDeleted', { count: result.deletedCount }));
-              if (parts.length) setNotice(t('tmExcelImportedSummary', { parts: parts.join(locale === 'ja' ? '、' : locale === 'en' ? ', ' : '，') }));
+              if (parts.length) { setNotice(t('tmExcelImportedSummary', { parts: parts.join(locale === 'ja' ? '、' : locale === 'en' ? ', ' : '，') })); catalogFinder.markPostImportReady(); }
               setMetadataAttempt(value => value + 1);
               await Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog()]);
             }}
@@ -1186,6 +1182,7 @@ function ManagementWorkspace({
         </Suspense>
       </RouteErrorBoundary>
     )}
+    {catalogFinder.modal}
   </section>
   </PriorityDisplayStyleProvider>;
 }

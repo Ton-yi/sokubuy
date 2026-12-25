@@ -101,6 +101,15 @@
   font-weight: 600;
 }
 
+.tm-gallery-find-catalog-btn {
+  display: inline-flex; align-items: center; gap: 5px; margin-top: 4px; padding: 5px 11px;
+  border: 1px solid color-mix(in oklch, var(--ui-accent) 32%, var(--ui-border-strong));
+  border-radius: var(--ui-r-pill); background: var(--ui-surface-lowest); color: var(--ui-accent);
+  font-size: 0.74rem; font-weight: 640; cursor: pointer;
+  transition: background-color var(--ui-dur-fast), border-color var(--ui-dur-fast);
+}
+.tm-gallery-find-catalog-btn:hover { background: color-mix(in oklch, var(--ui-accent) 10%, var(--ui-surface-lowest)); border-color: var(--ui-accent); }
+
 .tm-gallery-cover-zoom,
 .tm-gallery-cover-count {
   position: absolute;

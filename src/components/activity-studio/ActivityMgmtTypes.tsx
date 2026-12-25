@@ -29,6 +29,7 @@ export interface ActivitySettingsPanelProps {
     bannerPath?: string | null;
     bannerCrop?: DualAspectBannerCrop | null;
     officialUrl?: string | null;
+    searchKeywords?: string | null;
   };
   disabled?: boolean;
   showScheduleEditor?: boolean;

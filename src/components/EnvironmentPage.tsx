@@ -218,7 +218,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     newEventInitialStatus, setNewEventInitialStatus, newEventPriorityMode, setNewEventPriorityMode,
     newEventPortalDefaults, setNewEventPortalDefaults, newEventBannerFile, setNewEventBannerFile,
     newEventBannerCrop, setNewEventBannerCrop,
-    eventName, setEventName, eventSlug, setEventSlug, eventOfficialUrl, setEventOfficialUrl,
+    eventName, setEventName, eventSearchKeywords, setEventSearchKeywords, eventSlug, setEventSlug, eventOfficialUrl, setEventOfficialUrl,
     eventPassphrase, setEventPassphrase, eventDayPassphrases, setEventDayPassphrases, eventDates, setEventDates,
     eventHours, setEventHours, eventLocations, setEventLocations, eventMemberIds, setEventMemberIds,
     hasCreateDraft, clearDraftFields,
@@ -844,7 +844,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   const createEvent = createActivityCreationAction({
     client, user, busy, mutation, authVersion, mounted, verifiedUserId, retainedSelection, selectedTeam, canCreateEvent, roster,
-    eventName, eventSlug, eventOfficialUrl, eventPassphrase, eventDayPassphrases, eventDates, eventHours, eventLocations, eventMemberIds, newEventInitialStatus, newEventPriorityMode,
+    eventName, eventSearchKeywords, eventSlug, eventOfficialUrl, eventPassphrase, eventDayPassphrases, eventDates, eventHours, eventLocations, eventMemberIds, newEventInitialStatus, newEventPriorityMode,
     newEventPortalDefaults, newEventBannerFile, newEventBannerCrop, clearDraftFields, setEventName, setEventPassphrase, setEventMemberIds, setPendingEvent,
     setPendingEventMinimized, setEventOpen, setEventCreating, setEventError, setEventMessage, setSelectionMessage,
     reloadRoster: () => setRosterReload(value => value + 1), reloadWorkspace: refreshWorkspace, onOpenWorkspace,
@@ -1738,6 +1738,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                   pendingEvent={pendingEvent}
                   eventName={pendingEvent?.input.eventName ?? eventName}
                   onEventNameChange={value => { setEventName(value); setEventError(''); }}
+                  searchKeywords={pendingEvent?.input.searchKeywords ?? eventSearchKeywords}
+                  onSearchKeywordsChange={value => { setEventSearchKeywords(value); setEventError(''); }}
                   eventSlug={pendingEvent?.input.eventSlug ?? eventSlug}
                   onEventSlugChange={value => { setEventSlug(value); setEventError(''); }}
                   officialUrl={pendingEvent?.input.officialUrl ?? eventOfficialUrl}
@@ -1896,6 +1898,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               ...(selectedEvent.bannerPath !== undefined ? { bannerPath: selectedEvent.bannerPath } : {}),
               ...(selectedEvent.bannerCrop !== undefined ? { bannerCrop: selectedEvent.bannerCrop } : {}),
               ...(selectedEvent.officialUrl !== undefined ? { officialUrl: selectedEvent.officialUrl } : {}),
+              ...(selectedEvent.searchKeywords !== undefined ? { searchKeywords: selectedEvent.searchKeywords } : {}),
               canManage: canManageEvent,
               canManageLifecycle: canManageEvent,
             }}

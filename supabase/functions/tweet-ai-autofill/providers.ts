@@ -1182,7 +1182,7 @@ function shouldSendTemperature(specId: TweetAiModelId, model: string): boolean {
   return true;
 }
 
-function buildGeminiThinkingConfig(model: string): Record<string, unknown> | null {
+export function buildGeminiThinkingConfig(model: string): Record<string, unknown> | null {
   const leafModel = (model.split('/').pop() ?? model).trim().toLowerCase();
   if (/^gemini-2\.5(?:$|[.-])/.test(leafModel)) {
     return { thinkingBudget: GEMINI_25_THINKING_BUDGET_TOKENS };

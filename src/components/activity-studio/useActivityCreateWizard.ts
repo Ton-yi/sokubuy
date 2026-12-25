@@ -37,7 +37,7 @@ export function useActivityCreateWizard(props: ActivityCreatePanelProps) {
   const { t, locale } = useWorkspaceMessages();
   const {
     open, onOpenChange, teamId, busy, creating, pendingEvent,
-    eventName, officialUrl = '', bannerFile = null,
+    eventName, searchKeywords = '', officialUrl = '', bannerFile = null,
     initialStatus, priorityMode, portalDefaults, passphrase,
     dates, onDatesChange, hours, onHoursChange,
     locations, memberIds, roster, hasDraft = false, onResetDraft, onCancel,
@@ -137,10 +137,10 @@ export function useActivityCreateWizard(props: ActivityCreatePanelProps) {
   }, [blankSchedule, hasDraft]);
 
   const evaluation = useMemo(() => evaluateActivityCreateWizard({
-    eventName, officialUrl, initialStatus, bannerFile, dates, hours, locations,
+    eventName, searchKeywords, officialUrl, initialStatus, bannerFile, dates, hours, locations,
     priorityMode, portalDefaults, portalExpiryInvalid, passphrase, memberIds,
     rosterLoaded: Boolean(roster?.members), rosterError: roster?.error, pendingEvent,
-  }), [eventName, officialUrl, initialStatus, bannerFile, dates, hours, locations,
+  }), [eventName, searchKeywords, officialUrl, initialStatus, bannerFile, dates, hours, locations,
     priorityMode, portalDefaults, portalExpiryInvalid, passphrase, memberIds, roster, pendingEvent]);
   const officialUrlInvalid = Boolean(officialUrl.trim()) && !isValidEventOfficialUrl(officialUrl);
 

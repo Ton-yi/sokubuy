@@ -49,6 +49,7 @@ const CHECKS = [
   { name: 'check-v060-team-customer-assets', args: ['scripts/check-v060-team-customer-assets.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'check-field-route-collinear-style', args: ['scripts/check-field-route-collinear-style.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'check-map-marketplace', args: ['scripts/check-map-marketplace.mjs'], needsSnapshot: true, weight: 1 },
+  { name: 'check-ai-event-search-keywords', args: ['scripts/check-ai-event-search-keywords.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'test:platform-super-admin', args: ['scripts/check-platform-super-admin.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'test:members', args: ['scripts/check-members.mjs'], needsSnapshot: false, weight: 1 },
   { name: 'test:field:notifications', args: ['scripts/check-field-notifications.mjs'], needsSnapshot: false, weight: 1 },

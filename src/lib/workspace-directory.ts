@@ -21,6 +21,7 @@ import {
 } from './dual-aspect-crop.ts';
 import { isValidEventBannerPath } from './event-banner.ts';
 import { normalizeEventOfficialUrl } from './event-official-url.ts';
+import { normalizeEventSearchKeywords } from './event-search-keywords.ts';
 import { isValidRouteSlug } from './clean-routes.ts';
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 import { isAccountId } from './team-members.ts';
@@ -56,6 +57,7 @@ export interface TeamActivityEntry extends Partial<EventPreferences> {
   bannerPath?: string | null;
   bannerCrop?: DualAspectBannerCrop | null;
   officialUrl?: string | null;
+  searchKeywords?: string | null;
   taskCount?: number | null;
 }
 export interface TeamActivityDirectory {
@@ -206,6 +208,7 @@ export function parseTeamActivityDirectory(value: unknown, teamId: string): Team
       (entry.bannerCrop !== undefined && entry.bannerCrop !== null && !isValidDualAspectBannerCrop(entry.bannerCrop)) ||
       (entry.bannerCrop != null && entry.bannerPath == null) ||
       (entry.officialUrl !== undefined && entry.officialUrl !== null && typeof entry.officialUrl !== 'string') ||
+      (entry.searchKeywords !== undefined && entry.searchKeywords !== null && typeof entry.searchKeywords !== 'string') ||
       (entry.taskCount !== undefined && entry.taskCount !== null && (!Number.isSafeInteger(entry.taskCount) || entry.taskCount < 0)) ||
       (entry.storedStatus !== undefined && !isActivityStatus(entry.storedStatus)) ||
       !dateOrNull(entry.startsAt) ||
@@ -230,6 +233,7 @@ export function parseTeamActivityDirectory(value: unknown, teamId: string): Team
       ...(entry.bannerPath !== undefined ? { bannerPath: entry.bannerPath } : {}),
       ...(entry.bannerCrop !== undefined ? { bannerCrop: entry.bannerCrop ? cloneDualAspectBannerCrop(entry.bannerCrop) : null } : {}),
       ...(entry.officialUrl !== undefined ? { officialUrl: entry.officialUrl === null ? null : normalizeEventOfficialUrl(entry.officialUrl) } : {}),
+      ...(entry.searchKeywords !== undefined ? { searchKeywords: entry.searchKeywords === null ? null : normalizeEventSearchKeywords(entry.searchKeywords) } : {}),
       ...(entry.taskCount !== undefined ? { taskCount: entry.taskCount } : {}),
       ...(entry.storedStatus !== undefined ? { storedStatus: entry.storedStatus } : {}),
       startsAt: entry.startsAt,

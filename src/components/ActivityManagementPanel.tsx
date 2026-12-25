@@ -215,6 +215,7 @@ function toSectionEvent(event: TeamActivityEntry, teamSlug?: string | null): Act
     ...(event.bannerPath !== undefined ? { bannerPath: event.bannerPath } : {}),
     ...(event.bannerCrop !== undefined ? { bannerCrop: event.bannerCrop } : {}),
     ...(event.officialUrl !== undefined ? { officialUrl: event.officialUrl } : {}),
+    ...(event.searchKeywords !== undefined ? { searchKeywords: event.searchKeywords } : {}),
   };
 }
 
