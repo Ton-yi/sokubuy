@@ -507,7 +507,7 @@
 /* --------------------------------------------------------------------------
    響應式：窄屏觸控放大
    -------------------------------------------------------------------------- */
-@media (max-width: 850px) {
+@media (max-width: 859px) {
   .task-management-table .task-management-group-booth td:first-child {
     padding: 8px 12px 8px 10px;
     min-height: 44px;
@@ -544,7 +544,7 @@
   }
 }
 
-@media (hover: none), (pointer: coarse), (max-width: 850px) {
+@media (hover: none), (pointer: coarse), (max-width: 859px) {
   .task-management-booth-quickadd {
     opacity: 0.78;
   }

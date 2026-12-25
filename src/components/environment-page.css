@@ -318,7 +318,7 @@
   margin-top: 10px;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 859px) {
   .environment-columns {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -608,7 +608,7 @@
   padding: 4px 0;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 859px) {
   .environment-management-picker {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }

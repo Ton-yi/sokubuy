@@ -1,4 +1,5 @@
 import { useState, type ComponentProps, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { MapPin, RotateCcw, X } from 'lucide-react';
 import { useMapsMessages } from '../../i18n/maps.ts';
 import type { CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
@@ -140,8 +141,8 @@ export type OrgUndoToastProps = {
  */
 export function OrgUndoToast({ message, onUndo, onDismiss }: OrgUndoToastProps) {
   const { t } = useMapsMessages();
-  return (
-    <div className="map-org-toast" role="status">
+  const toast = (
+    <div className="map-org-toast" data-ui-root="" data-ui-scene="crisp" role="status">
       <span>{message}</span>
       <button type="button" className="map-org-toast-undo" onClick={onUndo}>{t('orgUndoAction')}</button>
       <button type="button" className="map-org-toast-close" aria-label={t('mgmtCloseHint')} title={t('mgmtCloseHint')} onClick={onDismiss}>
@@ -149,4 +150,5 @@ export function OrgUndoToast({ message, onUndo, onDismiss }: OrgUndoToastProps) 
       </button>
     </div>
   );
+  return typeof document === 'undefined' ? toast : createPortal(toast, document.body);
 }

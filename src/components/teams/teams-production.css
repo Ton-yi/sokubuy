@@ -152,7 +152,7 @@
 }
 
 .team-detail { display: grid; gap: 14px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 900px) { .team-detail { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; } }
+@media (min-width: 860px) { .team-detail { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; } }
 .team-panel {
   display: grid; gap: 10px; min-width: 0; padding: 14px 16px; border-radius: var(--ui-r-lg);
   background: var(--ui-card-bg); border: var(--ui-card-border-width) solid var(--ui-card-border-color);

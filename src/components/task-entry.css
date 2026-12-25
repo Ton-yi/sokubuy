@@ -1244,7 +1244,7 @@ button.task-info-strip:focus-visible,
   }
 }
 
-@media (max-width: 850px) {
+@media (max-width: 859px) {
   .task-entry-actions {
     margin-inline: -12px;
     margin-bottom: -14px;
@@ -1773,7 +1773,7 @@ button.task-info-strip:focus-visible,
   opacity: 0.45;
 }
 
-@media (max-width: 850px) {
+@media (max-width: 859px) {
   .mc-focus-bar {
     margin-inline: -12px;
     padding-inline: 12px;

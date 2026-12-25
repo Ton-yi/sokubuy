@@ -1,4 +1,6 @@
 /* Batch AI catalog finder workbench. Colours come from the --ui-* tokens, so dark mode needs no overrides. */
+/* The dialog is the query container, so the grid follows its width and never flips when a scrollbar appears. */
+.bcf-dialog { container-type: inline-size; container-name: bcf-body; max-height: calc(100dvh - 24px); }
 .bcf-subtitle { max-width: 72ch; }
 
 /* ---------- Queue bar: always visible under the header ---------- */
@@ -108,12 +110,15 @@
 /* ---------- Review grid ---------- */
 .bcf-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   margin: 0;
   padding: 16px 20px 20px;
   list-style: none;
 }
+
+@container bcf-body (min-width: 560px) { .bcf-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container bcf-body (min-width: 900px) { .bcf-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
 .bcf-card {
   display: flex;
@@ -293,6 +298,7 @@
 
 /* ---------- Phones: only the queue bar and footer stay fixed, so cards keep most of the height ---------- */
 @media (max-width: 640px) {
+  .bcf-dialog { max-height: 100dvh; }
   .bcf-subtitle { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
   .bcf-queue { gap: 10px; padding: 8px 16px; }
   .bcf-tools { position: static; padding: 10px 16px; }
@@ -302,6 +308,26 @@
   .bcf-footer { padding-inline: 16px; }
   .bcf-footer-copy { flex-basis: 100%; }
   .bcf-footer > button { flex: 1 1 auto; }
+}
+
+/* ---------- Very narrow phones ---------- */
+@media (max-width: 380px) {
+  .bcf-dialog > :has(> .bcf-subtitle) { padding: 10px 44px 10px 12px; }
+  .bcf-queue { gap: 8px; padding: 8px 12px; }
+  .bcf-tools { padding: 8px 12px; }
+  .bcf-grid { gap: 10px; padding: 10px 12px 14px; }
+  .bcf-card { padding: 10px 12px 12px; }
+  .bcf-footer { padding-inline: 12px; }
+}
+
+/* ---------- Short windows and landscape phones: one-line header, filters scroll away ---------- */
+@media (max-height: 500px) {
+  .bcf-dialog > :has(> .bcf-subtitle) { padding-block: 8px; }
+  .bcf-subtitle { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bcf-queue { padding-block: 6px; }
+  .bcf-tools { position: static; padding-block: 6px; }
+  .bcf-grid { padding-block: 10px 12px; }
+  .bcf-footer { padding-block: 6px max(6px, env(safe-area-inset-bottom)); }
 }
 
 @media (prefers-reduced-motion: reduce) {

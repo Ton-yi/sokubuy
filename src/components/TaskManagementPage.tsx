@@ -1055,7 +1055,7 @@ function ManagementWorkspace({
             <div className="tm-inspector-body-host" ref={mountEditor} /></aside></>}
         {editorHost && (!isMobile || mobileSheetOpen) && createPortal(<>{guardBanner}{detail}</>, editorHost, discardedDrafts)}
       </div>
-      {isMobile && <footer className="tm-thumb-bar" data-selected={selectedTasks.length > 0 || undefined}>
+      {isMobile && ((bar) => (typeof document === 'undefined' ? bar : createPortal(bar, document.body)))(<footer className="tm-thumb-bar" data-ui-root="" data-ui-scene="expressive" data-selected={selectedTasks.length > 0 || undefined}>
         {selectedTasks.length ? <>
           <strong className="ui-num">{t('tmSelectedCount', { count: selectedTasks.length })}</strong>
           <Button scene="expressive" variant="tonal" disabled={!writable || !canMoveSelection} title={moveDisabledTitle}
@@ -1066,7 +1066,7 @@ function ManagementWorkspace({
           <span aria-live="polite" className="ui-num">{t('tmMobileFooterSummary', { count: `${displayed.length}/${tasks.length}`, recorded: summary.recorded })}</span>
           {canAdd && <Button scene="expressive" variant="primary" onClick={() => requestOpenEntry()}><Plus size={17} />{t('tmAddTask')}</Button>}
         </>}
-      </footer>}
+      </footer>)}
     </>}
     <Dialog open={!!deleteIds} onOpenChange={open => { if (!open) closeDeleteDialog(); }}>
       <DialogContent scene={viewport.scene} showClose={!deleting} size={requiresTransactedConfirmation ? 'lg' : 'md'}>

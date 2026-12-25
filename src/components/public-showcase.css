@@ -632,7 +632,7 @@
   .showcase-floor { max-width: 560px; }
 }
 
-@media (max-width: 860px) {
+@media (max-width: 859px) {
   .showcase-model { grid-template-columns: minmax(0, 1fr); }
   .showcase-rail { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x proximity; padding: 6px 6px 10px; margin: -6px -6px -4px; scroll-padding-inline: 6px; }
   .showcase-rail button { flex: none; width: auto; scroll-snap-align: start; }

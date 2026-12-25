@@ -831,8 +831,12 @@ body:has(.ws-shell) {
   display: none;
 }
 
-/* Dedicated full-width vertical scrollport below the pinned topbar (scrollbar hidden). */
+/* Dedicated full-width vertical scrollport below the pinned topbar (scrollbar hidden).
+   It is also the `ws-main` query container, so pages adapt to the column width instead of the window width.
+   Older engines anchor fixed descendants to a query container: portal fixed overlays out of this element. */
 .ws-body-scroll {
+  container-type: inline-size;
+  container-name: ws-main;
   flex: 1 1 0;
   min-height: 0;
   min-width: 0;
@@ -868,8 +872,8 @@ body:has(.ws-shell) {
 /* Workspace Body */
 .ws-body {
   width: 100%;
-  max-width: 1280px;
-  margin: 0 auto;
+  max-width: 1360px;
+  margin-inline: auto;
   padding: clamp(16px, 2.4vw, 28px) clamp(14px, 2.6vw, 28px) 44px;
   min-width: 0;
   flex: 1;
@@ -883,7 +887,7 @@ body:has(.ws-shell) {
 }
 
 .ws-body[data-wide='true'] {
-  max-width: 1580px;
+  max-width: 1640px;
 }
 
 .ws-shell-alert {
@@ -1161,10 +1165,40 @@ body:has(.ws-shell) {
   }
 }
 
-@media (max-width: 900px) {
+/* Side-by-side pages stack once the content column itself gets narrow, whatever the sidebar is doing. */
+@container ws-main (max-width: 780px) {
   .ws-profile-grid,
   .ws-appearance-page {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Same layout on small windows, including pages rendered outside the scrollport. */
+@media (max-width: 859px) {
+  .ws-profile-grid,
+  .ws-appearance-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Desktop icon rail: a pinned AI Copilot row matches the other icon-only rows. */
+@media (min-width: 1060.02px) {
+  .ws-shell[data-sidebar-collapsed='true'] .ws-copilot-sidebar-btn {
+    width: 44px;
+    padding: 0;
+    justify-content: center;
+    margin-inline: auto;
+  }
+
+  .ws-shell[data-sidebar-collapsed='true'] .ws-copilot-sidebar-btn .ws-nav-item__label {
+    display: none;
+  }
+}
+
+/* Ultra-wide windows: the column stays centred at its reading width with roomier sides. */
+@media (min-width: 1600px) {
+  .ws-body {
+    padding-inline: 36px;
   }
 }
 
@@ -1250,6 +1284,81 @@ body:has(.ws-shell) {
 
   .ws-body {
     padding: 14px 12px 36px;
+  }
+}
+
+/* Very narrow phones (360px class): the right cluster may shrink, so the topbar never runs off screen. */
+@media (max-width: 380px) {
+  .ws-topbar {
+    padding: 6px 8px;
+    gap: 6px 8px;
+  }
+
+  .ws-topbar__left {
+    gap: 6px;
+  }
+
+  /* Room for the menu button and the start of the page title. */
+  .ws-topbar:not([data-has-days='true']) .ws-topbar__left {
+    min-width: 96px;
+  }
+
+  .ws-topbar__right,
+  .ws-topbar[data-has-days='true'] .ws-topbar__right {
+    flex: 0 1 auto;
+    min-width: 0;
+    gap: 4px;
+  }
+
+  .ws-topbar-field-cta {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  .ws-topbar-field-cta > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ws-body {
+    padding: 10px 8px 32px;
+  }
+}
+
+/* Short windows, mainly phones in landscape: chrome gives its height back to the page.
+   Side insets keep the controls clear of a notch and are zero everywhere else. */
+@media (max-height: 500px) {
+  .ws-main {
+    --ui-topbar-height: 44px;
+  }
+
+  .ws-topbar {
+    padding: 4px 12px;
+    padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+  }
+
+  .ws-body-scroll {
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  }
+
+  .ws-sidebar,
+  .ws-shell[data-sidebar-collapsed='true'] .ws-sidebar {
+    gap: 6px;
+    padding: max(8px, env(safe-area-inset-top)) 10px max(8px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left));
+  }
+
+  .ws-nav-item,
+  .ws-shell[data-sidebar-collapsed='true'] .ws-nav-item {
+    height: 34px;
+  }
+}
+
+/* Wide enough for one row: the breadcrumb and days shrink instead of wrapping to a second row. */
+@media (max-height: 500px) and (min-width: 641px) {
+  .ws-topbar {
+    flex-wrap: nowrap;
   }
 }
 

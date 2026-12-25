@@ -1,0 +1,202 @@
+/* Management pages folded by the width of the workspace body (customer sharing, platform administration, teams,
+   directory, activities, daily overview), followed by the smallest-screen and low-height safety rules.
+
+   - `ws-main` is `.ws-body-scroll`. Page stylesheets are lazy chunks that load after this file, so every rule for a
+     page is prefixed with `.ws-body-scroll`.
+   - Dialogs and drawers are portaled to the body. `ws-main` and that prefix never match them, so they fold by a
+     container of their own or by a media query.
+   - A page that already owns a container (`pau`, `command-tower`) keeps its own steps. The queries here are nested
+     around it and only cover the widths it leaves open. */
+
+/* ==================== Customer sharing ==================== */
+@container ws-main (max-width: 920px) {
+  .ws-body-scroll .portal-page__header { align-items: flex-start; }
+  .ws-body-scroll .portal-page__header-actions {
+    justify-content: flex-start;
+    min-width: 0;
+  }
+  .ws-body-scroll .portal-page__search { flex: 1 1 220px; }
+  .ws-body-scroll .portal-page__filter-controls { min-width: 0; }
+}
+@container ws-main (max-width: 660px) {
+  .ws-body-scroll :is(.portal-page__header-actions, .portal-page__filter-controls) { width: 100%; }
+  .ws-body-scroll .portal-page__item-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ws-body-scroll .portal-page__item-main { flex-basis: auto; }
+  .ws-body-scroll .portal-page__item-head > .portal-page__item-actions { margin-inline-start: 0; }
+}
+
+/* ==================== Platform administration ==================== */
+@container ws-main (max-width: 920px) {
+  .ws-body-scroll .psa-header { align-items: flex-start; }
+  .ws-body-scroll .psa-header__aside {
+    justify-content: flex-start;
+    width: 100%;
+  }
+  .ws-body-scroll .psa-overview { max-width: 100%; }
+  .ws-body-scroll .psa-preset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* User directory. Below 720px of its own width it already drops to a two-line row. */
+  @container pau (min-width: 720.02px) {
+    .ws-body-scroll :is(.pau-list-head, .pau-user-row) {
+      grid-template-columns: 34px minmax(0, 1fr) minmax(120px, 160px) minmax(96px, 120px) 16px;
+      column-gap: 10px;
+    }
+    .ws-body-scroll .pau-stats-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    }
+    .ws-body-scroll .pau-stat { justify-content: space-between; }
+  }
+}
+@container ws-main (max-width: 640px) {
+  .ws-body-scroll .psa-preset-grid { grid-template-columns: minmax(0, 1fr); }
+  /* The hairline ring draws the dividers in both directions; the strip clips the outer edge. */
+  .ws-body-scroll .psa-overview {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+    width: 100%;
+  }
+  .ws-body-scroll .psa-overview > .psa-overview__item {
+    border-left: 0;
+    box-shadow: 0 0 0 0.5px var(--ui-border-hairline);
+  }
+  .ws-body-scroll .psa-overview :is(dt, dd) {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+/* ==================== Teams and directory ==================== */
+@container ws-main (max-width: 820px) {
+  .ws-body-scroll .team-detail { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* The editor drawer folds by the width of its own scroll body. */
+.team-editor-popup .team-editor-body { container: team-editor / inline-size; }
+@container team-editor (max-width: 580px) {
+  .team-editor-popup .team-editor-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+}
+@container team-editor (max-width: 420px) {
+  .team-editor-popup :is(.team-field-row, .team-banner-previews) { grid-template-columns: minmax(0, 1fr); }
+  /* The tall poster would fill the whole sheet at full width. */
+  .team-editor-popup .team-banner-preview + .team-banner-preview {
+    justify-self: start;
+    width: min(140px, 100%);
+  }
+}
+
+@container ws-main (max-width: 960px) {
+  .ws-body-scroll .dir-quick { flex-wrap: wrap; }
+  .ws-body-scroll .dir-quick > .dir-q-searchwrap { flex: 1 1 180px; }
+}
+@media (min-width: 900px) {
+  @container ws-main (max-width: 860px) {
+    .ws-body-scroll .dir-c[data-has-folders='true'] {
+      grid-template-columns: 204px minmax(0, 1fr);
+      gap: 12px;
+    }
+  }
+}
+
+/* ==================== Activities ==================== */
+@container ws-main (max-width: 720px) {
+  .ws-body-scroll .activity-basics-top { grid-template-columns: minmax(0, 1fr); }
+}
+@container ws-main (max-width: 520px) {
+  .ws-body-scroll .activity-lifecycle-cells { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Schedule rows render both on the settings page and in the create dialog, so the list is its own container.
+   Five columns need 566px. Below that the opening and closing times take a second line. */
+.activity-schedule-list { container: activity-schedule / inline-size; }
+@container activity-schedule (max-width: 580px) {
+  .activity-schedule-list.activity-schedule-list[data-times='on'] .activity-schedule-head { display: none; }
+  .activity-schedule-list.activity-schedule-list[data-times='on'] .activity-schedule-row {
+    grid-template-areas: 'day date date remove' 'open open close close';
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) 32px;
+  }
+  .activity-schedule-list[data-times='on'] .activity-schedule-row > .activity-schedule-day { grid-area: day; }
+  .activity-schedule-list[data-times='on'] .activity-schedule-row > .activity-schedule-date { grid-area: date; }
+  .activity-schedule-list[data-times='on'] .activity-schedule-row > .activity-schedule-cell--open { grid-area: open; }
+  .activity-schedule-list[data-times='on'] .activity-schedule-row > .activity-schedule-cell--close { grid-area: close; }
+  .activity-schedule-list[data-times='on'] .activity-schedule-row > .activity-icon-button { grid-area: remove; }
+  .activity-schedule-list[data-times='on'] .activity-schedule-row .activity-schedule-cell-label { display: inline; }
+}
+
+/* Activity dialogs: six status cards and four figures are too tight for a dialog on a half-width window.
+   From 840px down the page stylesheet has its own steps. */
+@media (min-width: 841px) and (max-width: 960px) {
+  .activity-modal-scroll.activity-modal-scroll .activity-status-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .activity-modal-kpi-grid.activity-modal-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ==================== Daily overview ==================== */
+/* Its own container handles every step up to 900px. Only the four-figure strip and the two-column body are left. */
+@container ws-main (max-width: 960px) {
+  @container command-tower (min-width: 900px) {
+    .ws-body-scroll .ct-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ws-body-scroll .ct-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+}
+
+/* ==================== Smallest phones, 360px ==================== */
+@media (max-width: 380px) {
+  /* A form control never sets the width of its row. */
+  :is(.ws-body-scroll, .ui-popup-surface) :is(input, select, textarea) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* Button groups that stay on one line on wider phones. */
+  .ws-body-scroll .map-management .map-management-main-heading > .map-ux-actions,
+  .ws-body-scroll .task-management-meta-actions,
+  .ws-body-scroll .portal-page__item-head > .portal-page__item-actions,
+  .ws-body-scroll .team-hero-actions-end { flex-wrap: wrap; }
+  .ws-body-scroll .portal-page .portal-page__item-actions > button:not(.portal-page__menu-trigger, .portal-page__icon-action) { flex: 1 1 auto; }
+
+  /* The longer Japanese and English labels move the task header buttons to a line of their own. */
+  .ws-body-scroll .task-management-heading-actions:is(:lang(ja), :lang(en)) {
+    grid-area: 3 / 1 / 4 / -1;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .pau-drawer-content .pau-facts { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ==================== Low windows: landscape phones, or an open keyboard ==================== */
+@media (max-height: 500px) {
+  /* Shared dialogs. A scrollable one is capped by its own classes and scrolls its body between header and footer.
+     A plain one has no cap: centred and taller than the screen, its top could not be reached.
+     The subtracted value is the gutter of the dialog viewport. */
+  .fixed.inset-0 > .ui-popup-surface[role$='dialog']:not(.overflow-hidden) {
+    max-height: calc(100dvh - 24px - env(safe-area-inset-bottom, 0px));
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+
+  /* Native map dialogs scroll as a whole, with the last button row clear of the home indicator. */
+  :is(.map-management-dialog, .map-workspace-dialog)[open] {
+    max-height: calc(100dvh - 16px);
+    padding-block: 14px max(14px, env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Marketplace dialogs take the full height. Their middle part scrolls and the footer stays visible. */
+  dialog:is(.map-marketplace-dialog, .map-marketplace-publish)[open] {
+    height: 100dvh;
+    max-height: 100dvh;
+    margin-block: 0;
+  }
+  dialog.map-marketplace-publish .map-marketplace-form-foot { padding-block: 8px max(8px, env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-height: 500px) and (min-width: 640px) {
+  .fixed.inset-0 > .ui-popup-surface[role$='dialog']:not(.overflow-hidden) {
+    max-height: calc(100dvh - 48px - env(safe-area-inset-bottom, 0px));
+  }
+}

@@ -2707,7 +2707,7 @@ label.portal-page__radio {
   }
 }
 
-@media (min-width: 900px) {
+@media (min-width: 860px) {
   .portal-page__drawer-content {
     height: calc(100dvh - 24px);
     margin: -12px -12px -12px auto;
