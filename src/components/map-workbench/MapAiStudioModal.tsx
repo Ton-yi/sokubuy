@@ -1,19 +1,19 @@
 import { useEffect, useId, useRef, useState, type ClipboardEvent, type ComponentProps, type DragEvent, type SyntheticEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Check, ClipboardPaste, Sparkles, Trash2, Undo2, Upload, X } from 'lucide-react';
+import { Check, ClipboardPaste, Sparkles, TriangleAlert, Upload, X } from 'lucide-react';
 import { validMapImageSize, type MapTemplateFile } from '../../domain/map-template-file.ts';
 import { useMapsMessages } from '../../i18n/maps.ts';
 import { decodeImageBlobToRgba, renderVisionOverviewAndCrops, requestMapAiDraftLabels, rescaleDetectionToNatural } from '../../lib/map-ai-client.ts';
 import {
-  buildInitialAiBlocks, compileAiDraftToMapTemplate, countAiDraftBooths, cycleAiBlockStartCorner, flipAiBlockDirection,
-  toggleAiBlockCols, toggleAiBlockIncluded, toggleAiBlockSplit, toggleAiBlockSplitReversed, updateAiBlockPrefix, updateAiBlockRows,
-  type MapAiBlockDraft, type MapAiStartCorner, type MapAiVisionBlockLabel,
+  buildInitialAiBlocks, compileAiDraftToMapTemplate, countAiDraftBooths, type MapAiBlockDraft, type MapAiVisionBlockLabel,
 } from '../../lib/map-ai-compiler.ts';
 import { detectMapGeometry, type MapGeometryDetectionResult } from '../../lib/map-ai-geometry.ts';
 import type { TemplateImage } from '../../lib/map-template-package.ts';
 import TemplateVenuePicker, { type TemplateLocation } from '../TemplateVenuePicker.tsx';
-import MapAiStudioCanvas, { aiBlockArrow, aiBlockFlowGlyph, aiBlockHueStyle, aiBlockStartCorner } from './MapAiStudioCanvas.tsx';
+import MapAiReviewPanel, { type BlockChange } from './MapAiReviewPanel.tsx';
+import MapAiStudioCanvas from './MapAiStudioCanvas.tsx';
 import './map-ai-studio.css';
+import './map-ai-studio-v081.css';
 
 // Structural rows taken from the picker, so the host's richer venue and hall rows are assignable as they are.
 type PickerProps = ComponentProps<typeof TemplateVenuePicker>;
@@ -40,16 +40,21 @@ export type MapAiStudioModalProps = {
 
 type Step = 'upload' | 'detecting' | 'review';
 type Mode = 'ai' | 'offline';
+type SelectedMode = Mode | 'blank';
 type SourceImage = { blob: Blob; name: string; width: number; height: number; url: string };
-type BlockChange = (blocks: readonly MapAiBlockDraft[], id: string) => MapAiBlockDraft[];
 
 const STEPS = [['upload', 'aiMapStepUpload'], ['detecting', 'aiMapStepDetect'], ['review', 'aiMapStepReview']] as const;
+const MODES = [
+  { key: 'ai', title: 'aiMapModeAiTitle', desc: 'aiMapModeAiDesc' },
+  { key: 'offline', title: 'aiMapModeOfflineTitle', desc: 'aiMapModeOfflineDesc' },
+  { key: 'blank', title: 'aiMapModeBlankTitle', desc: 'aiMapModeBlankDesc' },
+] as const;
+const START_LABEL = { ai: 'addMapAiStartAiRecommended', offline: 'addMapAiStartOfflineShort', blank: 'addMapAiDrawOnlyBtn' } as const;
 const IMAGE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/webp'];
-const CORNER_GLYPH: Record<MapAiStartCorner, string> = { 'top-left': '↖', 'top-right': '↗', 'bottom-left': '↙', 'bottom-right': '↘' };
 const fileStem = (name: string) => name.replace(/\.[^.]+$/u, '').trim().slice(0, 200);
 const carriesFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes('Files');
-const needsPrefix = (block: MapAiBlockDraft) => block.confidence === 'fallback' || !block.prefix.trim();
-const cornerOf = (blocks: readonly MapAiBlockDraft[], id: string) => blocks.filter(item => item.id === id).map(aiBlockStartCorner)[0];
+/** Below this, block letters on a full hall map are usually only a few pixels tall. */
+const isLowResolution = ({ width, height }: SourceImage) => Math.min(width, height) < 600 || Math.max(width, height) < 900;
 const claimEvent = (event: SyntheticEvent) => { event.preventDefault(); event.stopPropagation(); };
 /** Lets the progress view paint before synchronous canvas work takes over the main thread. */
 const nextPaint = () => new Promise<void>(resolve => { setTimeout(resolve, 40); });
@@ -61,64 +66,22 @@ async function readImageSize(url: string) {
   return { width: image.naturalWidth, height: image.naturalHeight };
 }
 
-const renameBlock = (prefix: string): BlockChange => (blocks, id) => updateAiBlockPrefix(blocks, id, prefix)
-  .map((item): MapAiBlockDraft => item.id === id && item.confidence === 'fallback' && item.prefix.trim() ? { ...item, confidence: 'medium' } : item);
-const renumberBlock = (startNumber: number): BlockChange => (blocks, id) => blocks.map(item => item.id === id ? { ...item, startNumber } : item);
-
-/** Steps past corners the current flow ignores, so every click visibly moves the first number. */
-const moveStartCorner: BlockChange = (blocks, id) => {
-  let next = cycleAiBlockStartCorner(blocks, id);
-  for (let turn = 0; turn < 2 && cornerOf(next, id) === cornerOf(blocks, id); turn++) next = cycleAiBlockStartCorner(next, id);
-  return next;
-};
-
-function NumberField({ label, value, max, onCommit }: { label: string; value: number; max: number; onCommit: (value: number) => void }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return <label className="map-ai-field"><span>{label}</span><input
-    type="number" inputMode="numeric" min={1} max={max} value={draft ?? value} onBlur={() => setDraft(null)}
-    onChange={event => {
-      const raw = event.currentTarget.value;
-      const next = Math.round(Number(raw));
-      setDraft(raw);
-      if (raw && Number.isFinite(next) && next >= 1) onCommit(Math.min(max, next));
-    }}
-  /></label>;
-}
-
-function Tool({ label, value, disabled = false, onClick }: { label: string; value: string; disabled?: boolean; onClick: () => void }) {
-  return <button type="button" className="map-ai-tool" disabled={disabled} onClick={onClick}><span>{label}</span><strong>{value}</strong></button>;
-}
-
-type BlockInspectorProps = { block: MapAiBlockDraft; index: number; onChange: (change: BlockChange) => void; onClear: () => void };
-function BlockInspector({ block, index, onChange, onClear }: BlockInspectorProps) {
+/** Good and bad source photos side by side: a flat plan, and a skewed one with a crease across it. */
+function PhotoGuide({ compact }: { compact: boolean }) {
   const { t } = useMapsMessages();
-  const corner = aiBlockStartCorner(block);
-  const cornerFixed = cornerOf(moveStartCorner([block], block.id), block.id) === corner;
-  return <section className="map-ai-card" style={aiBlockHueStyle(index)}>
-    <header>
-      <i className="map-ai-swatch" aria-hidden="true" />
-      <strong>{block.prefix.trim() || '?'}</strong>
-      {!block.included ? <em className="map-ai-tag is-off">{t('aiMapBlockDiscardedTag')}</em> : needsPrefix(block) && <em className="map-ai-tag">{t('aiMapBlockFallbackTag')}</em>}
-      <button type="button" className="map-ai-icon" aria-label={t('bgLibCancel')} onClick={onClear}><X size={16} aria-hidden="true" /></button>
-    </header>
-    <label className="map-ai-field"><span>{t('aiMapBlockPrefixLabel')}</span>
-      <input type="text" maxLength={24} autoComplete="off" value={block.prefix} onChange={event => onChange(renameBlock(event.currentTarget.value))} /></label>
-    <div className="map-ai-pair">
-      <NumberField label={t('aiMapBlockStartNumLabel')} value={block.startNumber} max={999} onCommit={value => onChange(renumberBlock(value))} />
-      <NumberField label={t('aiMapBlockRowsLabel')} value={block.rows} max={60} onCommit={value => onChange((blocks, id) => updateAiBlockRows(blocks, id, value))} />
-    </div>
-    <div className="map-ai-tools">
-      <Tool label={t('aiMapBlockFlipDir')} value={aiBlockFlowGlyph(block)} onClick={() => onChange(flipAiBlockDirection)} />
-      <Tool label={t('aiMapBlockCycleCorner')} value={CORNER_GLYPH[corner]} disabled={cornerFixed} onClick={() => onChange(moveStartCorner)} />
-      {block.kind === 'island' && <Tool label={t('aiMapBlockColsLabel')} value={t(block.cols === 2 ? 'aiMapBlockColsDouble' : 'aiMapBlockColsSingle')} onClick={() => onChange(toggleAiBlockCols)} />}
-      <Tool label={t('aiMapBlockSplitLabel')} value={t(block.split === 'double' ? 'aiMapBlockSplitDouble' : 'aiMapBlockSplitSingle')} onClick={() => onChange(toggleAiBlockSplit)} />
-      {block.split === 'double' && <Tool label={t('aiMapBlockSplitReverse')} value={block.splitReversed ? 'b/a' : 'a/b'} onClick={() => onChange(toggleAiBlockSplitReversed)} />}
-    </div>
-    <button type="button" className={`map-ai-toggle${block.included ? ' is-danger' : ''}`} onClick={() => onChange(toggleAiBlockIncluded)}>
-      {block.included ? <Trash2 size={15} aria-hidden="true" /> : <Undo2 size={15} aria-hidden="true" />}
-      {t(block.included ? 'aiMapBlockDiscard' : 'aiMapBlockRestore')}
-    </button>
-  </section>;
+  return <ul className={`map-ai-photo-guide${compact ? ' is-compact' : ''}`}>
+    <li className="is-good"><svg viewBox="0 0 72 48" aria-hidden="true">
+      <rect className="map-ai-guide-paper" x="7" y="6" width="58" height="36" rx="2" />
+      <path className="map-ai-guide-cells" d="M14 12h8v24h-8zM18 12v24M14 20h8M14 28h8M32 12h8v24h-8zM36 12v24M32 20h8M32 28h8M50 12h8v24h-8zM54 12v24M50 20h8M50 28h8" />
+      <circle className="map-ai-guide-badge" cx="62" cy="39" r="7.5" /><path className="map-ai-guide-mark" d="M58.5 39l2.5 2.5 4.5-5" />
+    </svg><span>{t('aiMapPhotoGuideGood')}</span></li>
+    <li className="is-bad"><svg viewBox="0 0 72 48" aria-hidden="true">
+      <path className="map-ai-guide-paper" d="M18 7L58 12 67 43 5 36z" />
+      <path className="map-ai-guide-cells" d="M21.1 12.5L27.2 13.2 22.3 32.9 14.2 31.9zM24.1 12.9L18.3 32.5M34.6 14.2L40.7 14.8 40.4 34.9 32.3 34.1zM37.7 14.5L36.3 34.5M48.2 15.8L54.3 16.5 58.4 37.1 50.3 36.1zM51.2 16.2L54.4 36.6" />
+      <path className="map-ai-guide-crease" d="M10 26L31 20 43 29 63 24" />
+      <circle className="map-ai-guide-badge" cx="62" cy="39" r="7.5" /><path className="map-ai-guide-mark" d="M59.2 36.2l5.6 5.6M64.8 36.2l-5.6 5.6" />
+    </svg><span>{t('aiMapPhotoGuideBad')}</span></li>
+  </ul>;
 }
 
 export default function MapAiStudioModal({
@@ -128,6 +91,7 @@ export default function MapAiStudioModal({
   const { t } = useMapsMessages();
   const titleId = useId();
   const [step, setStep] = useState<Step>('upload');
+  const [selectedMode, setSelectedMode] = useState<SelectedMode>('ai');
   const [mode, setMode] = useState<Mode>('ai');
   const [source, setSource] = useState<SourceImage | null>(null);
   const [name, setName] = useState('');
@@ -151,9 +115,7 @@ export default function MapAiStudioModal({
   const nameEditedRef = useRef(false);
   const busy = step === 'detecting';
   const stepIndex = STEPS.findIndex(([key]) => key === step);
-  const stats = countAiDraftBooths(blocks);
-  const selectedIndex = blocks.findIndex(block => block.id === selectedId);
-  const selectedBlock = selectedIndex >= 0 ? blocks[selectedIndex] : null;
+  const { includedBlocks } = countAiDraftBooths(blocks);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -267,7 +229,7 @@ export default function MapAiStudioModal({
 
   /** `blocks` compiles the reviewed detection; `blank` keeps only the picture, for drawing by hand in the editor. */
   function confirmDraft(kind: 'blocks' | 'blank') {
-    if (confirmedRef.current || !source || (kind === 'blocks' && (!detection || stats.includedBlocks === 0))) return;
+    if (confirmedRef.current || !source || (kind === 'blocks' && (!detection || includedBlocks === 0))) return;
     confirmedRef.current = true;
     const { width, height } = kind === 'blocks' && detection ? detection.imageSize : source;
     const title = name.trim() || fileStem(source.name), background = { name: source.name, width, height, opacity: 1 };
@@ -284,7 +246,7 @@ export default function MapAiStudioModal({
 
   function changeSelected(change: BlockChange) {
     setError('');
-    if (selectedBlock) setBlocks(current => change(current, selectedBlock.id));
+    if (selectedId) setBlocks(current => change(current, selectedId));
   }
 
   function handleCancel(event: SyntheticEvent<HTMLDialogElement>) {
@@ -345,9 +307,17 @@ export default function MapAiStudioModal({
         </figcaption></figure> : <button type="button" className="map-ai-drop" onClick={() => fileRef.current?.click()}>
           <Upload size={30} aria-hidden="true" /><strong>{t('aiMapDropPrompt')}</strong><small>{t('aiMapDropHint')}</small><span>{t('aiMapPickFileButton')}</span>
         </button>}
+        {source && isLowResolution(source) && <p className="map-ai-res-warning" role="status">
+          <TriangleAlert size={16} aria-hidden="true" /><span>{t('aiMapResLowWarn', { width: source.width, height: source.height })}</span>
+        </p>}
         <button type="button" className="map-ai-paste" title={t('aiMapDropPrompt')} onClick={() => void pasteFromClipboard()}><ClipboardPaste size={15} aria-hidden="true" />Ctrl+V / ⌘V</button>
+        <PhotoGuide compact={Boolean(source)} />
       </section>
       <section className="map-ai-settings">
+        <div className="map-ai-modes" role="radiogroup" aria-label={t('aiMapModeGroupLabel')}>{MODES.map(item => <label key={item.key} className="map-ai-mode">
+          <input type="radio" name={`${titleId}-mode`} value={item.key} checked={selectedMode === item.key} onChange={() => setSelectedMode(item.key)} />
+          <span><strong>{t(item.title)}{item.key === 'ai' && <em>{t('aiMapModeAiBadge')}</em>}</strong><small>{t(item.desc)}</small></span>
+        </label>)}</div>
         <label className="map-ai-field"><span>{t('aiMapNameLabel')}</span><input type="text" maxLength={200} value={name} placeholder={t('aiMapNamePlaceholder')}
           onChange={event => { nameEditedRef.current = true; setName(event.currentTarget.value); }} /></label>
         <label className="map-ai-check"><input type="checkbox" checked={hyphenated} onChange={event => setHyphenated(event.currentTarget.checked)} /><span>{t('aiMapHyphenatedLabel')}</span></label>
@@ -356,9 +326,10 @@ export default function MapAiStudioModal({
             allowLocalVenue={false} cloudCatalogue onCreateVenue={onCreateVenue} onCreateHall={onCreateHall} /></div>
         {error && <p className="map-ai-error" role="alert">{error}</p>}
         <div className="map-ai-start-actions">
-          <button type="button" className="primary" disabled={!source} onClick={() => void start('ai')}>{t('addMapAiStartAiRecommended')}</button>
-          <button type="button" className="secondary" disabled={!source} onClick={() => void start('offline')}>{t('addMapAiStartOfflineShort')}</button>
-          <button type="button" className="map-ai-quiet" disabled={!source} onClick={() => confirmDraft('blank')}>{t('addMapAiDrawOnlyBtn')}</button>
+          <button type="button" className="primary" disabled={!source} onClick={() => {
+            if (selectedMode === 'blank') confirmDraft('blank');
+            else void start(selectedMode);
+          }}>{t(START_LABEL[selectedMode])}</button>
         </div>
       </section>
     </div>}
@@ -374,23 +345,13 @@ export default function MapAiStudioModal({
       <MapAiStudioCanvas imageUrl={source.url} imageSize={detection.imageSize} blocks={blocks} selectedId={selectedId} onSelect={setSelectedId} />
       <aside className="map-ai-inspector">
         <div className="map-ai-inspector-body">
-          {blocks.length === 0 ? <p className="map-ai-notice">{t('aiMapNoBlocksWarning')}</p> : aiDegraded && <p className="map-ai-notice">{t('aiMapAiDegradedNotice')}</p>}
-          <div className="map-ai-pills"><span>{t('aiMapSummaryBlocks', { blocks: stats.includedBlocks })}</span><span>{t('aiMapSummaryBooths', { booths: stats.totalBooths, cells: stats.totalCells })}</span></div>
-          {selectedBlock ? <BlockInspector key={selectedBlock.id} block={selectedBlock} index={selectedIndex} onChange={changeSelected} onClear={() => setSelectedId(null)} />
-            : blocks.length > 0 && <>
-              <p className="map-ai-hint">{t('aiMapStageDone', { islands: detection.islands.length, walls: detection.wallCandidates.length })}</p>
-              <p className="map-ai-hint">{t('aiMapSelectBlockPrompt')}</p>
-              <div className="map-ai-chips">{blocks.map((block, index) => <button
-                key={block.id} type="button" className={`map-ai-chip${block.included ? '' : ' is-off'}`} style={aiBlockHueStyle(index)} onClick={() => setSelectedId(block.id)}
-              ><i className="map-ai-swatch" aria-hidden="true" /><strong>{block.prefix.trim() || '?'}</strong><span aria-hidden="true">{aiBlockArrow(block)}</span>
-                {!block.included ? <em className="map-ai-tag is-off">{t('aiMapBlockDiscardedTag')}</em> : needsPrefix(block) && <em className="map-ai-tag">{t('aiMapBlockFallbackTag')}</em>}
-              </button>)}</div>
-            </>}
+          <MapAiReviewPanel blocks={blocks} selectedId={selectedId} hyphenated={hyphenated} aiDegraded={aiDegraded} onSelect={setSelectedId} onChange={changeSelected} />
         </div>
         <footer className="map-ai-foot">
           {error && <p className="map-ai-error" role="alert">{error}</p>}
           <button type="button" className="secondary" onClick={() => { setError(''); setStep('upload'); }}>{t('aiMapBackToUpload')}</button>
-          <button type="button" className="primary" disabled={stats.includedBlocks === 0} onClick={() => confirmDraft('blocks')}>{t('aiMapConfirmToEditor')}</button>
+          <button type="button" className="primary" disabled={includedBlocks === 0} onClick={() => confirmDraft('blocks')}>
+            {location?.hallName ? t('aiMapConfirmToHallBtn', { hall: location.hallName }) : t('aiMapConfirmToDefaultBtn')}</button>
         </footer>
       </aside>
     </div>}

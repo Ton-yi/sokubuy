@@ -1,13 +1,19 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Globe, X } from 'lucide-react';
+import { Globe, ShieldCheck, X } from 'lucide-react';
+import type { MapTemplateFile } from '../../domain/map-template-file.ts';
 import { useMapsMessages } from '../../i18n/maps.ts';
-import { draftCellCount, type CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
+import { draftBoothCount, draftCellCount, loadCloudMapDraftFile, type CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
+import { fieldMapCanvasSize } from '../../lib/field-map-camera.ts';
 import {
   publishTeamMapToMarketplace, unpublishMarketplaceMap,
   type MarketplaceListingSummary, type MarketplaceSeriesTag,
 } from '../../lib/map-marketplace.ts';
+import { buildTemplateBoothSamples, inferMarketplaceSeriesTag } from '../../lib/map-template-series.ts';
+import { MapGeometryPreview } from '../MapGeometryPreview.tsx';
+import { fetchMarketplaceBgUrl, setCachedMarketplaceBgUrl } from './MarketplaceCardThumb.tsx';
 import './map-marketplace.css';
+import './map-marketplace-v081.css';
 
 export type PublishMapMarketplaceDialogProps = {
   client: SupabaseClient;
@@ -27,29 +33,53 @@ const SERIES_OPTIONS = [
 
 export default function PublishMapMarketplaceDialog({ client, userId, teamId, template, existingListing = null,
   onChanged, onClose }: PublishMapMarketplaceDialogProps) {
-  const { t } = useMapsMessages();
+  const { t, locale } = useMapsMessages();
   const headingId = useId();
   const seriesId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const actionRef = useRef<AbortController | null>(null);
   const dirtyRef = useRef(false);
+  const knownVenue = existingListing?.venueName || template.location?.venueName || '';
+  const knownHall = existingListing?.hallName || template.location?.hallName || '';
   const [title, setTitle] = useState(existingListing?.title || template.file.name);
   const [description, setDescription] = useState(existingListing?.description ?? '');
-  const [venueName, setVenueName] = useState(existingListing?.venueName || template.location?.venueName || '');
-  const [hallName, setHallName] = useState(existingListing?.hallName || template.location?.hallName || '');
-  const [seriesTag, setSeriesTag] = useState<MarketplaceSeriesTag>(existingListing?.seriesTag ?? 'comiket');
+  const [venueName, setVenueName] = useState(knownVenue);
+  const [hallName, setHallName] = useState(knownHall);
+  const [locationOpen, setLocationOpen] = useState(!knownVenue && !knownHall);
+  const [seriesTag, setSeriesTag] = useState<MarketplaceSeriesTag>(
+    () => existingListing?.seriesTag ?? inferMarketplaceSeriesTag(template.file.name, knownVenue, knownHall));
+  const [includeBackground, setIncludeBackground] = useState(() => (existingListing ? Boolean(existingListing.backgroundPath) : true));
+  const [loadedFile, setLoadedFile] = useState<MapTemplateFile | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState<'publish' | 'unpublish' | null>(null);
   const [error, setError] = useState('');
   const hasCells = draftCellCount(template) > 0;
   const locked = busy !== null;
+  const boothCount = draftBoothCount(template);
+  const boothDelta = existingListing ? boothCount - existingListing.boothCount : 0;
+  const hasBackground = Boolean(template.imageHash || template.imagePath || template.file.background);
+  const sharesBackground = hasBackground && includeBackground;
+  const sharedImagePath = sharesBackground ? template.imagePath : undefined;
+  const location = [venueName.trim(), hallName.trim()].filter(Boolean).join(' · ');
+
+  // Library lists carry templates without their cells, so the geometry is read once the dialog opens.
+  const needsFile = Boolean(template.fileSummaryOnly && hasCells && template.file.cells.length === 0);
+  const file = loadedFile ?? template.file;
+  const samples = useMemo(() => file.cells.length > 0 ? buildTemplateBoothSamples(file) : [], [file]);
+  // Sharing without the background also drops its proportions; the preview shows the same result.
+  const previewFile = useMemo<MapTemplateFile>(() => sharesBackground ? file : { ...file, background: undefined }, [file, sharesBackground]);
+  const canvas = fieldMapCanvasSize(previewFile.background);
 
   useEffect(() => {
     if (!existingListing || dirtyRef.current) return;
     setTitle(existingListing.title || template.file.name);
     setDescription(existingListing.description ?? '');
-    setVenueName(existingListing.venueName || template.location?.venueName || '');
-    setHallName(existingListing.hallName || template.location?.hallName || '');
+    setVenueName(knownVenue);
+    setHallName(knownHall);
+    setIncludeBackground(Boolean(existingListing.backgroundPath));
+    setLocationOpen(!knownVenue && !knownHall);
     setSeriesTag(existingListing.seriesTag);
   }, [existingListing?.id, existingListing?.version]);
 
@@ -58,6 +88,29 @@ export default function PublishMapMarketplaceDialog({ client, userId, teamId, te
     if (dialog && !dialog.open) dialog.showModal();
     return () => { actionRef.current?.abort(); dialog?.close(); };
   }, []);
+
+  useEffect(() => {
+    setLoadedFile(null);
+    setPreviewFailed(false);
+    if (!needsFile) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void loadCloudMapDraftFile(client, { userId, teamId, eventId: null, localScope: template.scope }, template.id, template.revision, signal)
+      .then(full => { if (!signal.aborted) setLoadedFile(full.file); })
+      .catch(() => { if (!signal.aborted) setPreviewFailed(true); });
+    return () => controller.abort();
+  }, [client, userId, teamId, template.scope, template.id, template.revision, needsFile]);
+
+  useEffect(() => {
+    setImageUrl(null);
+    if (!sharedImagePath) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void fetchMarketplaceBgUrl(client, userId, sharedImagePath, signal)
+      .then(url => { if (!signal.aborted) setImageUrl(url); })
+      .catch(() => { /* The booths alone still make a usable preview. */ });
+    return () => controller.abort();
+  }, [client, userId, sharedImagePath]);
 
   async function run(kind: 'publish' | 'unpublish', action: (signal: AbortSignal) => Promise<MarketplaceListingSummary | null>) {
     if (busy || actionRef.current) return;
@@ -92,6 +145,7 @@ export default function PublishMapMarketplaceDialog({ client, userId, teamId, te
       venueName: venueName.trim(),
       hallName: hallName.trim(),
       seriesTag,
+      includeBackground,
     }, signal));
   }
 
@@ -101,6 +155,12 @@ export default function PublishMapMarketplaceDialog({ client, userId, teamId, te
       return null;
     });
   }
+
+  // The English sentence carries the minus sign itself; Chinese and Japanese say "fewer" in words.
+  const diffLabel = boothDelta > 0 ? t('mktPubDiffAdded', { delta: boothDelta })
+    : boothDelta < 0 ? t('mktPubDiffRemoved', { delta: locale === 'en' ? boothDelta : -boothDelta })
+      : t('mktPubDiffSame', { count: boothCount });
+  const stageStyle = { aspectRatio: `${canvas.width} / ${canvas.height}`, '--mkt-stage-ratio': canvas.width / canvas.height } as CSSProperties;
 
   return <dialog ref={dialogRef} className="map-marketplace-publish" aria-labelledby={headingId}
     onCancel={event => { if (event.target !== event.currentTarget) return; event.preventDefault(); if (!locked) onClose(); }}
@@ -116,50 +176,102 @@ export default function PublishMapMarketplaceDialog({ client, userId, teamId, te
       </button>
     </header>
     <form className="map-marketplace-form" onSubmit={submit}>
-      {existingListing && <div className="map-marketplace-status">
-        <span className="map-marketplace-pill is-accent">{t('mktPublishedBadge')}</span>
-        <span className="map-marketplace-pill">{t('mktVersionBadge', { version: existingListing.version })}</span>
-        <span className="map-marketplace-meta">{t('mktImportsCount', { count: existingListing.importsCount })}</span>
-        {!confirming && <button type="button" className="map-marketplace-quiet is-danger" disabled={locked}
-          onClick={() => setConfirming(true)}>{t('mktUnpublishButton')}</button>}
-      </div>}
-      {existingListing && confirming && <div className="map-marketplace-confirm" role="group" aria-label={t('mktUnpublishButton')}>
-        <p>{t('mktUnpublishConfirm', { title: existingListing.title })}</p>
-        <button type="button" className="map-marketplace-quiet" disabled={locked} onClick={() => setConfirming(false)}>{t('bgLibCancel')}</button>
-        <button type="button" className="map-marketplace-quiet is-danger" disabled={locked} onClick={() => unpublish(existingListing.id)}>
-          {t(busy === 'unpublish' ? 'mktUnpublishing' : 'mktUnpublishButton')}
-        </button>
-      </div>}
-      <label className="map-marketplace-field"><span>{t('mktPublishTitleLabel')}</span>
-        <input type="text" required maxLength={80} value={title} placeholder={t('mktPublishTitlePlaceholder')} disabled={locked}
-          onChange={event => { dirtyRef.current = true; setTitle(event.currentTarget.value); }} />
-      </label>
-      <div className="map-marketplace-field-row">
-        <label className="map-marketplace-field"><span>{t('mktPublishVenueLabel')}</span>
-          <input type="text" maxLength={80} value={venueName} disabled={locked} onChange={event => { dirtyRef.current = true; setVenueName(event.currentTarget.value); }} />
-        </label>
-        <label className="map-marketplace-field"><span>{t('mktPublishHallLabel')}</span>
-          <input type="text" maxLength={80} value={hallName} disabled={locked} onChange={event => { dirtyRef.current = true; setHallName(event.currentTarget.value); }} />
-        </label>
-      </div>
-      <div className="map-marketplace-field"><span id={seriesId}>{t('mktPublishSeriesLabel')}</span>
-        <div className="map-marketplace-segments" role="group" aria-labelledby={seriesId}>
-          {SERIES_OPTIONS.map(option => <button key={option.tag} type="button" aria-pressed={seriesTag === option.tag} disabled={locked}
-            onClick={() => { dirtyRef.current = true; setSeriesTag(option.tag); }}>{t(option.label)}</button>)}
+      <div className="mkt-pub-layout">
+        <section className="mkt-pub-preview-col">
+          <h3>{t('mktPubPreviewHeading')}</h3>
+          <div className="mkt-pub-preview" aria-busy={needsFile && !loadedFile && !previewFailed}>
+            {needsFile && !loadedFile
+              ? <span className="mkt-v081-thumb-state">{previewFailed ? t('geoPreviewUnavailable', { booths: boothCount }) : t('mktThumbLoading')}</span>
+              : <div className={`mkt-v081-stage${imageUrl ? ' has-bg' : ''}`} style={stageStyle}>
+                {imageUrl && <img src={imageUrl} alt="" draggable={false} decoding="async"
+                  style={{ opacity: file.background?.opacity ?? 0.85 }}
+                  onError={() => { if (sharedImagePath) setCachedMarketplaceBgUrl(userId, sharedImagePath, null); setImageUrl(null); }} />}
+                <MapGeometryPreview file={previewFile} />
+              </div>}
+          </div>
+          <div className="mkt-pub-facts">
+            <span className="map-marketplace-pill">{t('mktBoothsCount', { count: boothCount })}</span>
+            <span className={`map-marketplace-pill${sharesBackground ? ' is-accent' : ''}`}>
+              {t(!hasBackground ? 'mktPubBgNoneStatus' : includeBackground ? 'mktPubBgIncludedStatus' : 'mktPubBgExcludedStatus')}
+            </span>
+            {existingListing && <span className="map-marketplace-pill mkt-pub-diff" data-changed={boothDelta !== 0}>{diffLabel}</span>}
+          </div>
+          {samples.length > 0 && <p className="mkt-pub-samples">
+            <span>{t('mktPubBoothSampleLabel')}</span>
+            {samples.map(code => <code key={code}>{code}</code>)}
+          </p>}
+        </section>
+
+        <div className="mkt-pub-form-col">
+          {existingListing && <div className="map-marketplace-status">
+            <span className="map-marketplace-pill is-accent">{t('mktPublishedBadge')}</span>
+            <span className="map-marketplace-pill">{t('mktVersionBadge', { version: existingListing.version })}</span>
+            <span className="map-marketplace-meta">{t('mktImportsCount', { count: existingListing.importsCount })}</span>
+            {!confirming && <button type="button" className="map-marketplace-quiet is-danger" disabled={locked}
+              onClick={() => setConfirming(true)}>{t('mktUnpublishButton')}</button>}
+          </div>}
+          {existingListing && confirming && <div className="map-marketplace-confirm" role="group" aria-label={t('mktUnpublishButton')}>
+            <p>{t('mktUnpublishConfirm', { title: existingListing.title })}</p>
+            <button type="button" className="map-marketplace-quiet" disabled={locked} onClick={() => setConfirming(false)}>{t('bgLibCancel')}</button>
+            <button type="button" className="map-marketplace-quiet is-danger" disabled={locked} onClick={() => unpublish(existingListing.id)}>
+              {t(busy === 'unpublish' ? 'mktUnpublishing' : 'mktUnpublishButton')}
+            </button>
+          </div>}
+
+          <label className="map-marketplace-field"><span>{t('mktPublishTitleLabel')}</span>
+            <input type="text" required maxLength={80} value={title} placeholder={t('mktPublishTitlePlaceholder')} disabled={locked}
+              onChange={event => { dirtyRef.current = true; setTitle(event.currentTarget.value); }} />
+          </label>
+
+          {locationOpen ? <div className="map-marketplace-field-row">
+            <label className="map-marketplace-field"><span>{t('mktPublishVenueLabel')}</span>
+              <input type="text" maxLength={80} value={venueName} disabled={locked} autoFocus={Boolean(knownVenue || knownHall)}
+                onChange={event => { dirtyRef.current = true; setVenueName(event.currentTarget.value); }} />
+            </label>
+            <label className="map-marketplace-field"><span>{t('mktPublishHallLabel')}</span>
+              <input type="text" maxLength={80} value={hallName} disabled={locked}
+                onChange={event => { dirtyRef.current = true; setHallName(event.currentTarget.value); }} />
+            </label>
+          </div> : <div className="mkt-pub-location">
+            <span>{t('mktPubLocationSummaryLabel')}</span>
+            <strong>{location || t('mktPubLocationEmpty')}</strong>
+            <button type="button" className="map-marketplace-quiet" disabled={locked} onClick={() => setLocationOpen(true)}>{t('mktPubLocationEditBtn')}</button>
+          </div>}
+
+          <div className="map-marketplace-field"><span id={seriesId}>{t('mktPublishSeriesLabel')}</span>
+            <div className="map-marketplace-segments" role="group" aria-labelledby={seriesId}>
+              {SERIES_OPTIONS.map(option => <button key={option.tag} type="button" aria-pressed={seriesTag === option.tag} disabled={locked}
+                onClick={() => { dirtyRef.current = true; setSeriesTag(option.tag); }}>{t(option.label)}</button>)}
+            </div>
+          </div>
+
+          <label className="map-marketplace-field"><span>{t('mktPublishDescLabel')}</span>
+            <textarea rows={3} maxLength={500} value={description} placeholder={t('mktPublishDescPlaceholder')} disabled={locked}
+              onChange={event => { dirtyRef.current = true; setDescription(event.currentTarget.value); }} />
+          </label>
+
+          {hasBackground && <label className="mkt-pub-toggle">
+            <input type="checkbox" checked={includeBackground} disabled={locked}
+              onChange={event => { dirtyRef.current = true; setIncludeBackground(event.currentTarget.checked); }} />
+            <span><strong>{t('mktPubIncludeBgLabel')}</strong><small>{t('mktPubIncludeBgHint')}</small></span>
+          </label>}
+
+          <section className="mkt-pub-privacy">
+            <h3><ShieldCheck size={16} aria-hidden="true" />{t('mktPubPrivacyTitle')}</h3>
+            <p>{t('mktPubPrivacyPublic')}</p>
+            <p>{t('mktPubPrivacyPrivate')}</p>
+          </section>
+
+          {!hasCells && <p className="map-marketplace-error" role="alert">{t('mktPublishNoCellsError')}</p>}
+          {error && <p className="map-marketplace-error" role="alert">{error}</p>}
+          <footer className="map-marketplace-form-foot">
+            <button type="button" className="map-marketplace-quiet" disabled={locked} onClick={onClose}>{t('bgLibCancel')}</button>
+            <button type="submit" className="map-marketplace-primary" disabled={locked || !hasCells || !title.trim()}>
+              {t(busy === 'publish' ? 'mktPublishing' : existingListing ? 'mktPublishUpdateSubmit' : 'mktPublishSubmit')}
+            </button>
+          </footer>
         </div>
       </div>
-      <label className="map-marketplace-field"><span>{t('mktPublishDescLabel')}</span>
-        <textarea rows={3} maxLength={500} value={description} placeholder={t('mktPublishDescPlaceholder')} disabled={locked}
-          onChange={event => { dirtyRef.current = true; setDescription(event.currentTarget.value); }} />
-      </label>
-      {!hasCells && <p className="map-marketplace-error" role="alert">{t('mktPublishNoCellsError')}</p>}
-      {error && <p className="map-marketplace-error" role="alert">{error}</p>}
-      <footer className="map-marketplace-form-foot">
-        <button type="button" className="map-marketplace-quiet" disabled={locked} onClick={onClose}>{t('bgLibCancel')}</button>
-        <button type="submit" className="map-marketplace-primary" disabled={locked || !hasCells || !title.trim()}>
-          {t(busy === 'publish' ? 'mktPublishing' : existingListing ? 'mktPublishUpdateSubmit' : 'mktPublishSubmit')}
-        </button>
-      </footer>
     </form>
   </dialog>;
 }

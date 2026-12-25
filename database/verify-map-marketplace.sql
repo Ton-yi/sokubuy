@@ -20,9 +20,20 @@ declare
   hall_b uuid := gen_random_uuid();
 
   draft_a uuid := gen_random_uuid();
+  draft_a_second uuid := gen_random_uuid();
   draft_a_empty uuid := gen_random_uuid();
   draft_a_foreign_bg uuid := gen_random_uuid();
   draft_b_own uuid := gen_random_uuid();
+  event_a uuid := gen_random_uuid();
+  tpl_a uuid := gen_random_uuid();
+  tpl_ver_a uuid := gen_random_uuid();
+  event_map_a uuid := gen_random_uuid();
+  draft_a_rev_before integer;
+  draft_a_rev_after integer;
+  event_map_count_after integer;
+  org_res jsonb;
+  my_team_res jsonb;
+  no_bg_listing_id uuid;
   img_hash_a text := repeat('a', 64);
   img_hash_b text := repeat('b', 64);
   img_path_a text := team_a::text || '/' || team_a::text || '/template/' || img_hash_a;
@@ -122,15 +133,26 @@ begin
 
   insert into private.map_drafts(owner_id, team_id, id, revision, hall_id) values
     (owner_a, team_a, draft_a, 1, hall_a),
+    (owner_a, team_a, draft_a_second, 1, hall_a),
     (owner_a, team_a, draft_a_empty, 1, hall_a),
     (owner_a, team_a, draft_a_foreign_bg, 1, hall_a),
     (owner_b, team_b, draft_b_own, 1, hall_b);
 
   insert into private.map_draft_versions(owner_id, team_id, draft_id, revision, operation_id, file, location, image_hash, image_path, saved_by, hall_id) values
     (owner_a, team_a, draft_a, 1, gen_random_uuid(), file_a, private.map_library_hall_location(team_a, hall_a, true), img_hash_a, img_path_a, owner_a, hall_a),
+    (owner_a, team_a, draft_a_second, 1, gen_random_uuid(), file_a, private.map_library_hall_location(team_a, hall_a, true), img_hash_a, img_path_a, owner_a, hall_a),
     (owner_a, team_a, draft_a_empty, 1, gen_random_uuid(), file_empty, private.map_library_hall_location(team_a, hall_a, true), null, null, owner_a, hall_a),
     (owner_a, team_a, draft_a_foreign_bg, 1, gen_random_uuid(), file_b, private.map_library_hall_location(team_a, hall_a, true), img_hash_b, img_path_b, owner_a, hall_a),
     (owner_b, team_b, draft_b_own, 1, gen_random_uuid(), file_b, private.map_library_hall_location(team_b, hall_b, true), img_hash_b, img_path_b, owner_b, hall_b);
+
+  insert into public.events(id, team_id, name, status) values
+    (event_a, team_a, 'Winter Event A', 'active');
+  insert into public.map_templates(id, team_id, hall_id, name) values
+    (tpl_a, team_a, hall_a, 'East Hall 4-6 Published');
+  insert into public.template_versions(id, team_id, template_id, version, status, cells, units, content_hash, published_at) values
+    (tpl_ver_a, team_a, tpl_a, 1, 'published', '[{"id":"c1"}]'::jsonb, '[{"id":"u1"}]'::jsonb, img_hash_a, now());
+  insert into public.event_maps(id, team_id, event_id, hall_id, template_version_id, name, template_content_hash) values
+    (event_map_a, team_a, event_a, hall_a, tpl_ver_a, 'Live Applied East 4-6', img_hash_a);
 
   -- 2. Non-owner/non-admin (general member_a) must be rejected on publish (42501)
   execute 'set local role authenticated';
@@ -357,6 +379,207 @@ begin
   media_res := public.media_authorize_reads('stallrun-map-drafts', array[img_path_b]);
   if jsonb_array_length(media_res->'fallbackPaths') <> 0 then
     raise exception 'Unrelated user should not read unpublished listing background: %', media_res;
+  end if;
+
+  -- ==========================================================================
+  -- Wave F2 (v0.8.1): Map Template Organization, Direct Team Listings & No-BG Publish
+  -- ==========================================================================
+  execute 'reset role';
+
+  -- 14. Verify private.map_template_organization RLS & zero direct client privileges
+  select c.relrowsecurity into rls_enabled
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = 'private' and c.relname = 'map_template_organization';
+  if coalesce(rls_enabled, false) is not true then
+    raise exception 'private.map_template_organization must have RLS enabled';
+  end if;
+
+  select (
+    has_table_privilege('anon', 'private.map_template_organization', 'SELECT')
+    or has_table_privilege('authenticated', 'private.map_template_organization', 'SELECT')
+    or has_table_privilege('authenticated', 'private.map_template_organization', 'INSERT')
+    or has_table_privilege('authenticated', 'private.map_template_organization', 'UPDATE')
+    or has_table_privilege('authenticated', 'private.map_template_organization', 'DELETE')
+  ) into direct_privs;
+  if direct_privs then
+    raise exception 'Clients must not hold direct privileges on private.map_template_organization';
+  end if;
+
+  select revision into draft_a_rev_before from private.map_drafts where team_id = team_a and id = draft_a;
+
+  execute 'set local role authenticated';
+
+  -- 15. Cross-team read/write isolation on organization & team marketplace RPCs (42501)
+  perform set_config('request.jwt.claim.sub', owner_b::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', owner_b, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  begin
+    perform public.list_team_map_template_organization(team_a);
+    raise exception 'Team B owner must not list Team A template organization';
+  exception when sqlstate '42501' then
+    null;
+  end;
+  begin
+    perform public.update_team_map_template_organization(team_a, array[draft_a], '{"pinned":true}'::jsonb);
+    raise exception 'Team B owner must not update Team A template organization';
+  exception when sqlstate '42501' then
+    null;
+  end;
+  begin
+    perform public.list_my_team_marketplace_maps(team_a);
+    raise exception 'Team B owner must not list Team A marketplace maps directly';
+  exception when sqlstate '42501' then
+    null;
+  end;
+  -- Cross-team draft ID passed under Team B must be rejected cleanly (P0002)
+  begin
+    perform public.update_team_map_template_organization(team_b, array[draft_a], '{"series":"C109"}'::jsonb);
+    raise exception 'Cross-team draft ID must not be accepted in Team B organization update';
+  exception when sqlstate 'P0002' then
+    null;
+  end;
+
+  -- General member_a can read organization & team marketplace listings, but cannot write organization (canEditTemplates = false)
+  perform set_config('request.jwt.claim.sub', member_a::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', member_a, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  org_res := public.list_team_map_template_organization(team_a);
+  if jsonb_typeof(org_res) <> 'array' or jsonb_array_length(org_res) <> 0 then
+    raise exception 'Expected empty org array initially for team_a: %', org_res;
+  end if;
+  begin
+    perform public.update_team_map_template_organization(team_a, array[draft_a], '{"pinned":true}'::jsonb);
+    raise exception 'General member without canEditTemplates must not update template organization';
+  exception when sqlstate '42501' then
+    null;
+  end;
+
+  -- 16. Admin A (canEditTemplates) batch pins, sets series, archives & restores without touching map_drafts.revision or event_maps
+  perform set_config('request.jwt.claim.sub', admin_a::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', admin_a, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  org_res := public.update_team_map_template_organization(
+    team_a,
+    array[draft_a, draft_a_second],
+    '{"series":"C109","pinned":true}'::jsonb
+  );
+  if jsonb_array_length(org_res) <> 2
+    or org_res#>>'{0,series}' <> 'C109'
+    or (org_res#>>'{0,pinnedAt}') is null
+    or (org_res#>>'{0,archivedAt}') is not null then
+    raise exception 'Unexpected batch pin/series result: %', org_res;
+  end if;
+
+  -- Archive draft_a_second, then restore it cleanly
+  org_res := public.update_team_map_template_organization(team_a, array[draft_a_second], '{"archived":true}'::jsonb);
+  if (org_res#>>'{0,archivedAt}') is null or org_res#>>'{0,series}' <> 'C109' then
+    raise exception 'Archive patch should set archivedAt while preserving series: %', org_res;
+  end if;
+  org_res := public.update_team_map_template_organization(team_a, array[draft_a_second], '{"archived":false}'::jsonb);
+  if (org_res#>>'{0,archivedAt}') is not null then
+    raise exception 'Restore patch should clear archivedAt: %', org_res;
+  end if;
+
+  -- Member A now sees both organization entries
+  perform set_config('request.jwt.claim.sub', member_a::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', member_a, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  org_res := public.list_team_map_template_organization(team_a);
+  if jsonb_array_length(org_res) <> 2 then
+    raise exception 'Expected 2 org entries for team_a: %', org_res;
+  end if;
+
+  execute 'reset role';
+  select revision into draft_a_rev_after from private.map_drafts where team_id = team_a and id = draft_a;
+  select count(*)::integer into event_map_count_after from public.event_maps where id = event_map_a;
+  if draft_a_rev_after <> draft_a_rev_before or event_map_count_after <> 1 then
+    raise exception 'Template organization must not bump draft revision (% -> %) or alter event_maps (%)', draft_a_rev_before, draft_a_rev_after, event_map_count_after;
+  end if;
+
+  -- 17. Publish with p_include_background = false strips background_path/background_meta and blocks outsider media_authorize_reads
+  execute 'set local role authenticated';
+  perform set_config('request.jwt.claim.sub', owner_a::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', owner_a, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  res := public.publish_team_map_to_marketplace(
+    team_a, draft_a_second, 'C109 East 4-6 Grid Only', 'No background image', 'Tokyo Big Sight', 'East 4-6', 'comiket', false
+  );
+  no_bg_listing_id := (res->>'id')::uuid;
+  if no_bg_listing_id is null
+    or res->>'backgroundPath' is not null
+    or (res->'backgroundMeta') <> 'null'::jsonb then
+    raise exception 'Expected background-free publish result, got: %', res;
+  end if;
+  detail := public.get_map_marketplace_detail(no_bg_listing_id);
+  if (detail->'templatePayload') ? 'background' then
+    raise exception 'Background-free marketplace detail must strip background from templatePayload: %', detail;
+  end if;
+
+  -- Outsider C must NOT be authorized to read Team A's background image via media_authorize_reads
+  perform set_config('request.jwt.claim.sub', outsider_c::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', outsider_c, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  media_res := public.media_authorize_reads('stallrun-map-drafts', array[img_path_a]);
+  if jsonb_array_length(media_res->'objects') <> 0 or jsonb_array_length(media_res->'fallbackPaths') <> 0 then
+    raise exception 'Outsider must not read team background when published with p_include_background=false: %', media_res;
+  end if;
+
+  -- Re-publish same listing with p_include_background = true (outsider gains read), then republish with false (outsider loses read)
+  perform set_config('request.jwt.claim.sub', owner_a::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', owner_a, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  perform public.publish_team_map_to_marketplace(
+    team_a, draft_a_second, 'C109 East 4-6 With BG', 'Temp bg', 'Tokyo Big Sight', 'East 4-6', 'comiket', true
+  );
+  perform set_config('request.jwt.claim.sub', outsider_c::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', outsider_c, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  media_res := public.media_authorize_reads('stallrun-map-drafts', array[img_path_a]);
+  if not exists (
+    select 1 from jsonb_array_elements(media_res->'objects') elem where elem->>'logical_path' = img_path_a
+  ) then
+    raise exception 'Outsider should read background once republished with p_include_background=true: %', media_res;
+  end if;
+  perform set_config('request.jwt.claim.sub', owner_a::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', owner_a, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  perform public.publish_team_map_to_marketplace(
+    team_a, draft_a_second, 'C109 East 4-6 Grid Only Again', 'Revoked bg', 'Tokyo Big Sight', 'East 4-6', 'comiket', false
+  );
+  perform set_config('request.jwt.claim.sub', outsider_c::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', outsider_c, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  media_res := public.media_authorize_reads('stallrun-map-drafts', array[img_path_a]);
+  if jsonb_array_length(media_res->'objects') <> 0 or jsonb_array_length(media_res->'fallbackPaths') <> 0 then
+    raise exception 'Republishing with p_include_background=false must revoke outsider background read: %', media_res;
+  end if;
+
+  -- Anonymous caller must be rejected by all three new Wave F2 RPCs
+  perform set_config('request.jwt.claim.sub', anon_user::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', anon_user, 'role', 'authenticated', 'is_anonymous', true)::text, true);
+  begin
+    perform public.list_team_map_template_organization(team_a);
+    raise exception 'Anonymous user must not list template organization';
+  exception when sqlstate '42501' then null;
+  end;
+  begin
+    perform public.update_team_map_template_organization(team_a, array[draft_a], '{"pinned":true}'::jsonb);
+    raise exception 'Anonymous user must not update template organization';
+  exception when sqlstate '42501' then null;
+  end;
+  begin
+    perform public.list_my_team_marketplace_maps(team_a);
+    raise exception 'Anonymous user must not list team marketplace maps';
+  exception when sqlstate '42501' then null;
+  end;
+
+  -- 18. list_my_team_marketplace_maps returns exact published listings for Team A without templatePayload
+  perform set_config('request.jwt.claim.sub', member_a::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', member_a, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  my_team_res := public.list_my_team_marketplace_maps(team_a);
+  if jsonb_array_length(my_team_res->'items') <> 1
+    or (my_team_res#>>'{items,0,id}')::uuid <> no_bg_listing_id
+    or (my_team_res->'items'->0) ? 'templatePayload'
+    or (my_team_res#>>'{items,0,canUnpublish}')::boolean is not false then
+    raise exception 'Unexpected list_my_team_marketplace_maps result for member_a: %', my_team_res;
+  end if;
+
+  perform set_config('request.jwt.claim.sub', owner_a::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', owner_a, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  my_team_res := public.list_my_team_marketplace_maps(team_a);
+  if jsonb_array_length(my_team_res->'items') <> 1
+    or (my_team_res#>>'{items,0,canUnpublish}')::boolean is not true then
+    raise exception 'Expected canUnpublish=true for owner_a in list_my_team_marketplace_maps: %', my_team_res;
   end if;
 
   execute 'reset role';

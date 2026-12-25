@@ -4,16 +4,21 @@ import { readFile } from 'node:fs/promises';
 import { openFullMigratedDatabase } from './pglite-snapshot.mjs';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
-const migrationFile = '20261225150000_v080_map_template_marketplace.sql';
+const migrationFiles = [
+  '20261225150000_v080_map_template_marketplace.sql',
+  '20261225200000_v081_map_template_org_and_market_polish.sql',
+];
 const verifyFile = new URL('../database/verify-map-marketplace.sql', import.meta.url);
 
 let stage = 'migration encoding check';
 let db;
 
 try {
-  const migrationBytes = await readFile(new URL(migrationFile, migrations));
-  assert.ok(!migrationBytes.includes(13), `${migrationFile} requires LF line endings.`);
-  assert.ok(!migrationBytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), `${migrationFile} must omit the UTF-8 BOM.`);
+  for (const migrationFile of migrationFiles) {
+    const migrationBytes = await readFile(new URL(migrationFile, migrations));
+    assert.ok(!migrationBytes.includes(13), `${migrationFile} requires LF line endings.`);
+    assert.ok(!migrationBytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), `${migrationFile} must omit the UTF-8 BOM.`);
+  }
 
   stage = 'verify SQL encoding check';
   const verifyBytes = await readFile(verifyFile);

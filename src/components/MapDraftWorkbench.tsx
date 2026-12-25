@@ -69,7 +69,7 @@ import { createMapWorkbenchExtraActions } from './map-workbench/mapWorkbenchExtr
 import { createMapLifecycleActions } from './map-workbench/mapLifecycleActions.ts';
 import ImportTemplateDialog, { type ImportedTemplatePayload } from './map-workbench/ImportTemplateDialog.tsx';
 import { useMapWorkbenchV081 } from './map-workbench/useMapWorkbenchV081.ts';
-import { listMapMarketplace, type MarketplaceListingSummary } from '../lib/map-marketplace.ts';
+import { listMyTeamMarketplaceMaps, type MarketplaceListingSummary } from '../lib/map-marketplace.ts';
 import './map-draft-workbench.css';
 
 const MapMarketplaceModal = lazy(() => import('./map-workbench/MapMarketplaceModal.tsx'));
@@ -168,22 +168,14 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     setTeamMarketplaceListings(new Map());
     const controller = new AbortController();
     const epoch = marketplaceMutationEpoch.current;
-    void (async () => {
+    void listMyTeamMarketplaceMaps(client, userId, teamId, controller.signal).then(items => {
+      if (controller.signal.aborted || marketplaceMutationEpoch.current !== epoch) return;
       const map = new Map<string, MarketplaceListingSummary>();
-      for (let offset = 0; ; offset += 100) {
-        const result = await listMapMarketplace(client, userId, { limit: 100, offset }, controller.signal);
-        if (controller.signal.aborted || marketplaceMutationEpoch.current !== epoch) return;
-        for (const item of result.items) {
-          if (item.sourceTeamId === teamId && item.sourceDraftId && item.status === 'published') {
-            map.set(item.sourceDraftId, item);
-          }
-        }
-        if (offset + result.items.length >= result.totalCount || result.items.length === 0) break;
+      for (const item of items) {
+        if (item.sourceDraftId && item.status === 'published') map.set(item.sourceDraftId, item);
       }
-      if (!controller.signal.aborted && marketplaceMutationEpoch.current === epoch) {
-        setTeamMarketplaceListings(map);
-      }
-    })().catch(() => { /* Marketplace index is optional when offline or unmigrated. */ });
+      setTeamMarketplaceListings(map);
+    }).catch(() => { /* Marketplace index is optional when offline or unmigrated. */ });
     return () => controller.abort();
   }, [client, userId, teamId, marketplaceSyncTick]);
 
@@ -208,6 +200,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const templateRevisionSignature = useMemo(() => drafts?.template.map(d => `${d.id}:${d.revision}`).join(',') ?? '', [drafts?.template]);
   const v081 = useMapWorkbenchV081({
     client, templateCloudScope, canReadTemplates: Boolean(capabilities?.canReadTemplates),
+    canEditTemplates: Boolean(capabilities?.canEditTemplates),
     ensureFullCloudDraft, managementMutation, templateRevisionSignature,
   });
   const effectiveCanPublishToMarketplace = Boolean((canPublishToMarketplace ?? true) && capabilities?.canManageCatalogue);
@@ -1097,6 +1090,8 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onEnsureHallBackgrounds={v081.ensureHallBackgrounds}
         onCreateTemplateFromBackground={capabilities?.canEditTemplates ? createManagedTemplateFromBackground : undefined}
         publishedMarketplaceDraftIds={publishedMarketplaceDraftIds}
+        orgByDraftId={v081.orgByDraftId}
+        onUpdateTemplateOrg={capabilities?.canEditTemplates ? v081.updateTemplateOrg : undefined}
         onBusyChange={onManagementBusyChange} onDialogOpenChange={onManagementDialogChange} />
       {notice && !workspaceOpen && <p className="environment-message" role="status">{notice}</p>}
     </div>
@@ -1104,6 +1099,21 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     {marketplaceSession && <Suspense fallback={null}><MapMarketplaceModal
       key={`${userId}:${teamId}:${marketplaceSession.initialSearch ?? ''}`}
       client={client} userId={userId} teamId={teamId} canImport={Boolean(capabilities?.canEditTemplates)}
+      canPublish={effectiveCanPublishToMarketplace} teamDrafts={drafts?.template ?? []}
+      teamListings={[...teamMarketplaceListings.values()]}
+      defaultLocation={(() => {
+        const matchHall = marketplaceSession.initialSearch ? halls.find(h => h.name === marketplaceSession.initialSearch) : undefined;
+        const matchVenue = matchHall ? venues.find(v => v.id === matchHall.venue_id) : undefined;
+        return matchHall && matchVenue ? { venueId: matchVenue.id, venueName: matchVenue.name, hallId: matchHall.id, hallName: matchHall.name } : null;
+      })()}
+      inActivityContext={Boolean(eventId && canApplyActivity)}
+      onRequestPublish={draft => { setMarketplaceSession(null); setPublishTarget(draft); }}
+      onApplyImported={eventId && canApplyActivity ? (draft => {
+        const hall = halls.find(h => h.id === draft.hallId);
+        if (hall) void applyTemplate(draft, hall).catch(cause => {
+          setError(cause instanceof Error ? cause.message : t('mgmtActionError'));
+        });
+      }) : undefined}
       venues={venues} halls={halls} scope={scope} initialSearch={marketplaceSession.initialSearch}
       onCreateVenue={selectors.onCreateVenue} onCreateHall={selectors.onCreateHall}
       onImported={async draft => {

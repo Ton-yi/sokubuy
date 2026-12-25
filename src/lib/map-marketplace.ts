@@ -59,6 +59,7 @@ export type PublishMarketplaceInput = {
   venueName?: string;
   hallName?: string;
   seriesTag?: MarketplaceSeriesTag;
+  includeBackground?: boolean;
 };
 
 export type ImportMarketplaceInput = {
@@ -213,6 +214,41 @@ export async function getMapMarketplaceDetail(
   });
 }
 
+export async function listMyTeamMarketplaceMaps(
+  client: SupabaseClient,
+  userId: string,
+  teamId: string,
+  signal?: AbortSignal,
+): Promise<MarketplaceListingSummary[]> {
+  const active = signal ?? new AbortController().signal;
+  const bearer = await mapRequestBearer(client, userId, active);
+  return withFieldRequestDeadline(active, async deadline => {
+    const { data, error } = await client
+      .rpc('list_my_team_marketplace_maps', { p_team_id: teamId })
+      .setHeader('Authorization', bearer)
+      .abortSignal(deadline);
+    deadline.throwIfAborted();
+    if (error) {
+      // Graceful fallback to paginated public listing scan if remote migration hasn't applied yet.
+      if (error.code === '42883' || error.code === 'PGRST202') {
+        const owned: MarketplaceListingSummary[] = [];
+        for (let offset = 0; ; offset += 100) {
+          const page = await listMapMarketplace(client, userId, { limit: 100, offset }, deadline);
+          for (const item of page.items) {
+            if (item.sourceTeamId === teamId && item.status === 'published') owned.push(item);
+          }
+          if (offset + page.items.length >= page.totalCount || page.items.length === 0) break;
+        }
+        return owned;
+      }
+      throw toMarketplaceError(error, 'MARKETPLACE_LOAD_FAILED');
+    }
+    const row = asRecord(data, 'Invalid team marketplace list payload.');
+    const rawItems = Array.isArray(row.items) ? row.items : [];
+    return rawItems.map(item => decodeMarketplaceListingSummary(item));
+  });
+}
+
 export async function publishTeamMapToMarketplace(
   client: SupabaseClient,
   userId: string,
@@ -222,20 +258,33 @@ export async function publishTeamMapToMarketplace(
   const active = signal ?? new AbortController().signal;
   const bearer = await mapRequestBearer(client, userId, active);
   return withFieldRequestDeadline(active, async deadline => {
+    const includeBg = input.includeBackground ?? true;
+    const baseArgs = {
+      p_team_id: input.teamId,
+      p_draft_id: input.draftId,
+      p_title: input.title,
+      p_description: input.description ?? '',
+      p_venue_name: input.venueName ?? '',
+      p_hall_name: input.hallName ?? '',
+      p_series_tag: input.seriesTag ?? 'other',
+    };
     const { data, error } = await client
-      .rpc('publish_team_map_to_marketplace', {
-        p_team_id: input.teamId,
-        p_draft_id: input.draftId,
-        p_title: input.title,
-        p_description: input.description ?? '',
-        p_venue_name: input.venueName ?? '',
-        p_hall_name: input.hallName ?? '',
-        p_series_tag: input.seriesTag ?? 'other',
-      })
+      .rpc('publish_team_map_to_marketplace', { ...baseArgs, p_include_background: includeBg })
       .setHeader('Authorization', bearer)
       .abortSignal(deadline);
     deadline.throwIfAborted();
-    if (error) throw toMarketplaceError(error, 'MARKETPLACE_PUBLISH_FAILED');
+    if (error) {
+      if ((error.code === '42883' || error.code === 'PGRST202') && includeBg) {
+        const legacy = await client
+          .rpc('publish_team_map_to_marketplace', baseArgs)
+          .setHeader('Authorization', bearer)
+          .abortSignal(deadline);
+        deadline.throwIfAborted();
+        if (legacy.error) throw toMarketplaceError(legacy.error, 'MARKETPLACE_PUBLISH_FAILED');
+        return decodeMarketplaceListingSummary(legacy.data);
+      }
+      throw toMarketplaceError(error, 'MARKETPLACE_PUBLISH_FAILED');
+    }
     return decodeMarketplaceListingSummary(data);
   });
 }
