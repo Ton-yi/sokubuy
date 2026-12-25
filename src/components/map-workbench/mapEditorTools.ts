@@ -24,6 +24,7 @@ import {
 } from './useMapDraftDirectory.ts';
 import { getLocale } from '../../i18n/index.ts';
 import { getMapsTranslator } from '../../i18n/maps.ts';
+import { suggestPrefilledTemplateName } from '../../lib/map-template-series.ts';
 
 type MapEditorCanvasOptions = {
   edit: Edit | null;
@@ -182,6 +183,7 @@ type MapFileActionsOptions = {
   activeDirectory: MapCatalog | undefined;
   capabilities: Pick<MapAssetCapabilities, 'canEditTemplates' | 'canEditActivity'> | undefined;
   eventId: string | undefined;
+  eventName?: string;
   mapBoothHyphenated?: boolean;
   resetImportedActivityEditor: () => void;
   setMode: Dispatch<SetStateAction<Target>>;
@@ -215,7 +217,7 @@ export function createMapFileActions({
   canvas, operations, activeDirectory, capabilities, setMode, setLocation, setEdit, setDialog, creationFromManager, notify,
   workspaceOpen, onWorkspaceChange, locked, drafts, setCreateLocation, location, setCreateName,
   setCreateSplitNumbering, dialog, entryDisabled, mode, setNotice, includeImage, autosaveBlockedFor, edit,
-  createLocation, createName, createSplitNumbering, onImportInspected, eventId, mapBoothHyphenated, resetImportedActivityEditor
+  createLocation, createName, createSplitNumbering, onImportInspected, eventId, eventName, mapBoothHyphenated, resetImportedActivityEditor
 }: MapFileActionsOptions) {
   const {
     setError, setBusy, busy, syncing, editingCell
@@ -232,7 +234,8 @@ export function createMapFileActions({
   }: { title?: string; image?: TemplateImage; libraryBackground?: HallMapBackground; splitNumbering?: SplitNumbering } = {}) {
     const t = getMapsTranslator(getLocale());
     const resolvedLocation = resolveImportedTemplateLocation(nextLocation, activeDirectory).location;
-    const name = title?.trim() || (resolvedLocation ? t('wbDefaultHallTemplateName', { hallName: resolvedLocation.hallName }) : t('wbUnnamedMapTemplate'));
+    const prefilled = resolvedLocation ? suggestPrefilledTemplateName(resolvedLocation.hallName, eventName) : '';
+    const name = title?.trim() || prefilled || (resolvedLocation ? t('wbDefaultHallTemplateName', { hallName: resolvedLocation.hallName }) : t('wbUnnamedMapTemplate'));
     const imageMetadata = libraryBackground?.background ?? image;
     const background = imageMetadata ? { name: imageMetadata.name, width: imageMetadata.width, height: imageMetadata.height, opacity: 1 } : blankBackground;
     const format = target === 'activity' && !mapBoothHyphenated ? 'compact' : 'hyphenated';
@@ -253,8 +256,9 @@ export function createMapFileActions({
 
   function newTemplateDialog(kind: CreateMode) {
     if (locked || !drafts) return;
-    setCreateLocation(resolveImportedTemplateLocation(location, activeDirectory).location);
-    setCreateName('');
+    const resolved = resolveImportedTemplateLocation(location, activeDirectory).location;
+    setCreateLocation(resolved);
+    setCreateName(resolved ? suggestPrefilledTemplateName(resolved.hallName, eventName) : '');
     setCreateSplitNumbering('suffix');
     setError('');
     setDialog(kind);

@@ -651,33 +651,54 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
 
       <div className="save-library-grid-wrap">
         {defaultUpdateTarget ? (
-          <section
-            className="mb-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-3 rounded-ui-md border border-accent-soft-border bg-accent-soft p-3.5"
-            data-default-mode="overwrite"
-            aria-label={defaultUpdateTitle}
-          >
-            <CheckCircle2 size={20} className="shrink-0 text-accent" aria-hidden="true" />
-            <div className="grid min-w-0 flex-1 basis-56 gap-1">
-              <p className="flex flex-wrap items-center gap-2 text-sm leading-snug">
-                <strong className="font-semibold text-ink">{defaultUpdateTitle}</strong>
-                <span className="save-library-mode-badge">{t('saveLibDefaultUpdateRecommended')}</span>
-              </p>
-              <p className="flex min-w-0 items-center gap-2 text-[13px] leading-snug text-ink">
-                <span className="truncate font-medium" title={defaultUpdateTarget.file.name}>{defaultUpdateTarget.file.name}</span>
-                <span className="save-library-rev-pill">{t('mgmtRevision', { revision: defaultUpdateTarget.revision })}</span>
-              </p>
-              <p className="text-xs leading-normal text-ink-secondary">{t('saveLibDefaultUpdateDesc')}</p>
-            </div>
-            <button
-              type="button"
-              className="save-library-btn is-primary"
-              onClick={() => handleCardClick(defaultUpdateTarget.id)}
-              disabled={submitting || disabled}
+          <div className="mb-3.5 grid gap-2">
+            <section
+              className="flex flex-wrap items-center gap-x-3.5 gap-y-3 rounded-ui-md border border-accent-soft-border bg-accent-soft p-3.5"
+              data-default-mode="overwrite"
+              aria-label={defaultUpdateTitle}
             >
-              <Upload size={15} aria-hidden="true" />
-              <span>{t('saveLibDefaultUpdateBtn')}</span>
-            </button>
-          </section>
+              <CheckCircle2 size={20} className="shrink-0 text-accent" aria-hidden="true" />
+              <div className="grid min-w-0 flex-1 basis-56 gap-1">
+                <p className="flex flex-wrap items-center gap-2 text-sm leading-snug">
+                  <strong className="font-semibold text-ink">{defaultUpdateTitle}</strong>
+                  <span className="save-library-mode-badge">{t('saveLibDefaultUpdateRecommended')}</span>
+                </p>
+                <p className="text-xs leading-normal text-ink-secondary">{t('plainSaveModeOverwriteDesc')}</p>
+                <p className="flex min-w-0 items-center gap-2 text-[13px] leading-snug text-ink">
+                  <span className="truncate font-medium" title={defaultUpdateTarget.file.name}>{defaultUpdateTarget.file.name}</span>
+                  <span className="save-library-rev-pill">{t('mgmtRevision', { revision: defaultUpdateTarget.revision })}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                className="save-library-btn is-primary"
+                onClick={() => handleCardClick(defaultUpdateTarget.id)}
+                disabled={submitting || disabled}
+              >
+                <Upload size={15} aria-hidden="true" />
+                <span>{t('saveLibDefaultUpdateBtn')}</span>
+              </button>
+            </section>
+            <section
+              className="flex flex-wrap items-center gap-x-3.5 gap-y-3 rounded-ui-md border border-subtle p-3.5"
+              data-save-choice="create"
+              aria-label={t('saveLibNewTemplateAria')}
+            >
+              <FilePlus2 size={20} className="shrink-0 text-ink-muted" aria-hidden="true" />
+              <div className="grid min-w-0 flex-1 basis-56 gap-1">
+                <strong className="text-sm font-semibold leading-snug text-ink">{t('saveLibNewTemplateAria')}</strong>
+                <p className="text-xs leading-normal text-ink-secondary">{t('plainSaveModeCreateDesc')}</p>
+              </div>
+              <button
+                type="button"
+                className="save-library-btn is-secondary"
+                onClick={openCreatePanel}
+                disabled={submitting || disabled}
+              >
+                <span>{t('saveLibNewTemplate')}</span>
+              </button>
+            </section>
+          </div>
         ) : null}
         {sameHallTemplates.length === 0 ? (
           <div className="save-library-empty">

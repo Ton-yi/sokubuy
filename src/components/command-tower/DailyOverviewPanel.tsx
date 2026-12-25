@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  ArrowRight, ArrowUpRight, CalendarDays, Check, ListChecks, Map as MapIcon, MapPin, ReceiptText, Share2, type LucideIcon,
+  ArrowRight, ArrowUpRight, CalendarDays, Check, ListChecks, Map as MapIcon, MapPin, Plus, ReceiptText, Share2, type LucideIcon,
 } from 'lucide-react';
 import {
   DEFAULT_EVENT_PRIORITY_MODE,
@@ -11,7 +11,9 @@ import {
   type PriorityDisplayTone,
   type ResolvedPriorityDisplayStyle,
 } from '../../domain/priority.ts';
+import { useWorkspaceMessages } from '../../i18n/workspace.ts';
 import type { CommandTowerDailyBooth, CommandTowerDailySummary, CommandTowerSnapshot } from '../../lib/command-tower-model.ts';
+import { EventReadinessStrip } from '../workspace/EventReadinessStrip.tsx';
 import {
   commandTowerHallLabel, formatDayDate, formatHours, formatJpy, useCommandTowerI18n,
   type CommandTowerCopyKey, type CommandTowerTranslate,
@@ -35,6 +37,10 @@ export interface DailyOverviewPanelProps {
   closeTime?: string | null;
   dayChangeDisabled?: boolean;
   mapsCount: number;
+  /** Halls with a map on any day of the event. Falls back to this day's maps. */
+  hallsCount?: number;
+  /** The team has finished an event before, so the readiness strip starts as one line. */
+  hasCompletedHistory?: boolean;
   snapshot: CommandTowerSnapshot;
   /** While not `ready`, the booth list is replaced by a placeholder; day switching and quick jumps keep working. */
   dataState?: 'ready' | 'loading' | 'unavailable';
@@ -47,6 +53,7 @@ export interface DailyOverviewPanelProps {
   onOpenMaps: () => void;
   onOpenSchedule: () => void;
   onOpenPortal?: () => void;
+  onOpenMembers?: () => void;
   onOpenField: (opts?: { mapId?: string | null; taskId?: string | null }) => void;
 }
 
@@ -130,15 +137,20 @@ function BoothRow({ booth, t, listSeparator, priority, onOpenTasks, onOpenField 
   );
 }
 
-function BoothChecklist({ daily, t, separator, priorityOf, onOpenTasks, onOpenField }: {
+function BoothChecklist({ daily, t, separator, canManageEvent, priorityOf, onOpenTasks, onOpenMaps, onOpenPortal, onOpenField }: {
   daily: CommandTowerDailySummary;
   t: CommandTowerTranslate;
   separator: string;
+  canManageEvent: boolean;
   priorityOf: (booth: CommandTowerDailyBooth) => { label: string; tone: PriorityDisplayTone } | null;
   onOpenTasks: DailyOverviewPanelProps['onOpenTasks'];
+  onOpenMaps?: () => void;
+  onOpenPortal?: () => void;
   onOpenField: DailyOverviewPanelProps['onOpenField'];
 }) {
+  const { t: tWorkspace } = useWorkspaceMessages();
   const [expanded, setExpanded] = useState(false);
+  const openAlternative = onOpenPortal ?? onOpenMaps;
   const { booths, totalBooths: total, remainingBooths: left } = daily;
   const mine = daily.scopeMode === 'mine';
   const done = total - left;
@@ -148,8 +160,21 @@ function BoothChecklist({ daily, t, separator, priorityOf, onOpenTasks, onOpenFi
     <Section title={t(mine ? 'mineTitle' : 'dayTitle')} note={total > 0 && left === 0 ? t('remainingOf', { n: left, total }) : undefined}>
       {total === 0 ? (
         <div className="ct-empty">
-          <p>{t('dayEmpty')}</p>
-          <button type="button" className="ct-btn ct-btn--sm" onClick={() => onOpenTasks()}>{t('dayEmptyAction')}<ArrowRight size={15} aria-hidden="true" /></button>
+          <p>{canManageEvent ? tWorkspace('emptyTasksValue') : t('dayEmpty')}</p>
+          {canManageEvent ? (
+            <div className="ev-ready-ctas">
+              <button type="button" className="ct-btn ct-btn--sm ev-ready-cta" onClick={() => onOpenTasks()}>
+                <Plus size={15} aria-hidden="true" />{tWorkspace('emptyTasksPrimaryCta')}
+              </button>
+              {openAlternative ? (
+                <button type="button" className="ct-btn ct-btn--sm" onClick={() => openAlternative()}>
+                  {onOpenPortal ? tWorkspace('emptyTasksAltPortalCta') : tWorkspace('emptyTasksAltMapsCta')}
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <button type="button" className="ct-btn ct-btn--sm" onClick={() => onOpenTasks()}>{t('dayEmptyAction')}<ArrowRight size={15} aria-hidden="true" /></button>
+          )}
         </div>
       ) : (
         <>
@@ -186,8 +211,8 @@ interface Jump { key: string; icon: LucideIcon; title: CommandTowerCopyKey; hint
 
 export function DailyOverviewPanel({
   eventName, teamName, eventStatusLabel, selectedDay, dayNumber, numberedDays, openTime, closeTime, dayChangeDisabled = false,
-  mapsCount, snapshot, dataState = 'ready', canManageEvent, priorityMode = DEFAULT_EVENT_PRIORITY_MODE, priorityDisplayStyle,
-  onSelectDay, onOpenTasks, onOpenReconciliation, onOpenMaps, onOpenSchedule, onOpenPortal, onOpenField,
+  mapsCount, hallsCount, hasCompletedHistory, snapshot, dataState = 'ready', canManageEvent, priorityMode = DEFAULT_EVENT_PRIORITY_MODE, priorityDisplayStyle,
+  onSelectDay, onOpenTasks, onOpenReconciliation, onOpenMaps, onOpenSchedule, onOpenPortal, onOpenMembers, onOpenField,
 }: DailyOverviewPanelProps) {
   const { locale, t } = useCommandTowerI18n();
   const daysRef = useRef<HTMLDivElement>(null);
@@ -202,6 +227,9 @@ export function DailyOverviewPanel({
     label: resolvePriorityLabel(booth.priority, { mode: priorityMode, style: priorityDisplayStyle, locale }),
     tone: resolvePriorityDisplayTier(booth.priority, priorityMode, priorityDisplayStyle, locale).tone,
   } : null);
+
+  // Until the day has loaded, its tasks are unknown and must not be reported as missing.
+  const tasksCount = dataState === 'ready' ? snapshot.daily.totalBooths : 1;
 
   const jumps: Jump[] = [
     { key: 'tasks', icon: ListChecks, title: 'jumpTasks', hint: 'jumpTasksHint', open: () => onOpenTasks() },
@@ -232,7 +260,7 @@ export function DailyOverviewPanel({
               </span>
             </p>
           </div>
-          {numberedDays.length > 0 ? (
+          {numberedDays.length > 1 ? (
             <div ref={daysRef} className="ct-seg ct-days" role="group" aria-label={t('dayGroup')}>
               {numberedDays.map(({ date, number }) => (
                 <button key={date} type="button" aria-pressed={date === selectedDay} disabled={dayChangeDisabled} onClick={() => onSelectDay(date)}>
@@ -243,19 +271,40 @@ export function DailyOverviewPanel({
           ) : null}
         </header>
 
-        <div className="ct-readiness" data-ready={mapsCount > 0}>
-          <MapIcon size={18} aria-hidden="true" />
-          <p>
-            <strong>{mapsCount > 0 ? t('mapsReady', { n: mapsCount }) : t('mapsMissing')}</strong>
-            {mapsCount > 0 ? null : <span>{t(canManageEvent ? 'mapsMissingHint' : 'mapsWaitHint')}</span>}
-          </p>
-          {mapsCount > 0 || canManageEvent ? (
-            <button type="button" className="ct-btn ct-btn--sm" onClick={() => onOpenMaps()}>{t(mapsCount > 0 ? 'mapsView' : 'mapsApply')}<ArrowRight size={15} aria-hidden="true" /></button>
-          ) : null}
-        </div>
+        {dataState === 'ready' && (mapsCount === 0 || tasksCount === 0) ? (
+          <EventReadinessStrip
+            hallsCount={hallsCount ?? mapsCount}
+            mapsCount={mapsCount}
+            tasksCount={tasksCount}
+            hasCompletedHistory={hasCompletedHistory}
+            canManageEvent={canManageEvent}
+            onOpenMaps={onOpenMaps}
+            onOpenTasks={() => onOpenTasks()}
+            onOpenMembers={onOpenMembers}
+          />
+        ) : null}
+        {/* Without a map the strip above already says so and offers the picker. */}
+        {mapsCount > 0 ? (
+          <div className="ct-readiness" data-ready="true">
+            <MapIcon size={18} aria-hidden="true" />
+            <p><strong>{t('mapsReady', { n: mapsCount })}</strong></p>
+            <button type="button" className="ct-btn ct-btn--sm" onClick={() => onOpenMaps()}>{t('mapsView')}<ArrowRight size={15} aria-hidden="true" /></button>
+          </div>
+        ) : null}
 
         {dataState === 'ready' ? (
-          <BoothChecklist key={selectedDay ?? 'all'} daily={snapshot.daily} t={t} separator={locale === 'en' ? ', ' : '、'} priorityOf={priorityOf} onOpenTasks={onOpenTasks} onOpenField={onOpenField} />
+          <BoothChecklist
+            key={selectedDay ?? 'all'}
+            daily={snapshot.daily}
+            t={t}
+            separator={locale === 'en' ? ', ' : '、'}
+            canManageEvent={canManageEvent}
+            priorityOf={priorityOf}
+            onOpenTasks={onOpenTasks}
+            onOpenMaps={canManageEvent ? onOpenMaps : undefined}
+            onOpenPortal={onOpenPortal}
+            onOpenField={onOpenField}
+          />
         ) : dataState === 'loading' ? (
           <div className="ct-skeleton" role="status" aria-label={t('loading')}><i /><i /><i /></div>
         ) : <p className="ct-empty">{t('loadFailed')}</p>}

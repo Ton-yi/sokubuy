@@ -9,6 +9,7 @@ import {
 } from '../../lib/map-ai-compiler.ts';
 import { detectMapGeometry, type MapGeometryDetectionResult } from '../../lib/map-ai-geometry.ts';
 import type { TemplateImage } from '../../lib/map-template-package.ts';
+import { suggestPrefilledTemplateName } from '../../lib/map-template-series.ts';
 import TemplateVenuePicker, { type TemplateLocation } from '../TemplateVenuePicker.tsx';
 import MapAiReviewPanel, { type BlockChange } from './MapAiReviewPanel.tsx';
 import MapAiStudioCanvas from './MapAiStudioCanvas.tsx';
@@ -25,6 +26,8 @@ export type MapAiStudioModalProps = {
   userId: string;
   teamId: string;
   eventId?: string;
+  /** Supplies the series part of the suggested template name, e.g. "C109" in "C109 东456". */
+  eventName?: string;
   venues: readonly Pick<Venue, 'id' | 'name'>[];
   halls: readonly HallRow[];
   scope: string;
@@ -48,6 +51,10 @@ const MODES = [
   { key: 'ai', title: 'aiMapModeAiTitle', desc: 'aiMapModeAiDesc' },
   { key: 'offline', title: 'aiMapModeOfflineTitle', desc: 'aiMapModeOfflineDesc' },
   { key: 'blank', title: 'aiMapModeBlankTitle', desc: 'aiMapModeBlankDesc' },
+] as const;
+const BOOTH_FORMATS = [
+  { hyphenated: true, sample: 'A-01a', label: 'applyPrefsHyphenated' },
+  { hyphenated: false, sample: 'A01a', label: 'applyPrefsCompact' },
 ] as const;
 const START_LABEL = { ai: 'addMapAiStartAiRecommended', offline: 'addMapAiStartOfflineShort', blank: 'addMapAiDrawOnlyBtn' } as const;
 const IMAGE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/webp'];
@@ -85,7 +92,7 @@ function PhotoGuide({ compact }: { compact: boolean }) {
 }
 
 export default function MapAiStudioModal({
-  client, userId, teamId, eventId, venues, halls, scope, defaultLocation, defaultHyphenated, initialFile,
+  client, userId, teamId, eventId, eventName, venues, halls, scope, defaultLocation, defaultHyphenated, initialFile,
   onCreateVenue, onCreateHall, onConfirmDraft, onUseAsBlankBackground, onClose,
 }: MapAiStudioModalProps) {
   const { t } = useMapsMessages();
@@ -94,7 +101,7 @@ export default function MapAiStudioModal({
   const [selectedMode, setSelectedMode] = useState<SelectedMode>('ai');
   const [mode, setMode] = useState<Mode>('ai');
   const [source, setSource] = useState<SourceImage | null>(null);
-  const [name, setName] = useState('');
+  const [typedName, setTypedName] = useState<string | null>(null);
   const [hyphenated, setHyphenated] = useState(defaultHyphenated ?? true);
   const [location, setLocation] = useState<TemplateLocation | null>(defaultLocation ?? null);
   const [detection, setDetection] = useState<MapGeometryDetectionResult | null>(null);
@@ -112,7 +119,9 @@ export default function MapAiStudioModal({
   const confirmedRef = useRef(false);
   const pickRef = useRef(0);
   const skipAiRef = useRef(false);
-  const nameEditedRef = useRef(false);
+  // The suggestion follows the chosen hall (or the file, before one is chosen) until the user types a name.
+  const suggestedName = location?.hallName ? suggestPrefilledTemplateName(location.hallName, eventName).slice(0, 200) : fileStem(source?.name ?? '');
+  const name = typedName ?? suggestedName;
   const busy = step === 'detecting';
   const stepIndex = STEPS.findIndex(([key]) => key === step);
   const { includedBlocks } = countAiDraftBooths(blocks);
@@ -146,7 +155,6 @@ export default function MapAiStudioModal({
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
       urlRef.current = url;
       setSource({ blob, name: fileName || 'hall-map.png', url, ...size });
-      if (!nameEditedRef.current) setName(fileStem(fileName));
       setError('');
     } catch {
       URL.revokeObjectURL(url);
@@ -232,7 +240,7 @@ export default function MapAiStudioModal({
     if (confirmedRef.current || !source || (kind === 'blocks' && (!detection || includedBlocks === 0))) return;
     confirmedRef.current = true;
     const { width, height } = kind === 'blocks' && detection ? detection.imageSize : source;
-    const title = name.trim() || fileStem(source.name), background = { name: source.name, width, height, opacity: 1 };
+    const title = name.trim() || suggestedName, background = { name: source.name, width, height, opacity: 1 };
     let template: MapTemplateFile;
     try {
       template = kind === 'blocks' ? compileAiDraftToMapTemplate({ name: title, hyphenated, blocks, background })
@@ -319,8 +327,15 @@ export default function MapAiStudioModal({
           <span><strong>{t(item.title)}{item.key === 'ai' && <em>{t('aiMapModeAiBadge')}</em>}</strong><small>{t(item.desc)}</small></span>
         </label>)}</div>
         <label className="map-ai-field"><span>{t('aiMapNameLabel')}</span><input type="text" maxLength={200} value={name} placeholder={t('aiMapNamePlaceholder')}
-          onChange={event => { nameEditedRef.current = true; setName(event.currentTarget.value); }} /></label>
-        <label className="map-ai-check"><input type="checkbox" checked={hyphenated} onChange={event => setHyphenated(event.currentTarget.checked)} /><span>{t('aiMapHyphenatedLabel')}</span></label>
+          onChange={event => setTypedName(event.currentTarget.value)} /></label>
+        <div className="map-ai-field"><span aria-hidden="true">{t('plainBoothFormatHeading')}</span>
+          <div className="map-ai-pair" role="radiogroup" aria-label={t('plainBoothFormatHeading')} aria-describedby={`${titleId}-format-note`}>
+            {BOOTH_FORMATS.map(item => <label key={item.sample} className="map-ai-mode">
+              <input type="radio" name={`${titleId}-format`} checked={hyphenated === item.hyphenated} onChange={() => setHyphenated(item.hyphenated)} />
+              <span><strong>{item.sample}</strong><small>{t(item.label)}</small></span>
+            </label>)}
+          </div>
+          <p id={`${titleId}-format-note`} className="map-ai-hint">{t('plainBoothFormatAutoMatchNote')}</p></div>
         <div className="map-ai-location"><p>{t('aiMapLocationHint')}</p>
           <TemplateVenuePicker scope={scope} value={location} onChange={setLocation} disabled={busy} venues={venues} halls={halls}
             allowLocalVenue={false} cloudCatalogue onCreateVenue={onCreateVenue} onCreateHall={onCreateHall} /></div>

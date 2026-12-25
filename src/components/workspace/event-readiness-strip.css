@@ -1,0 +1,83 @@
+/* Event readiness strip, plus the two calls to action of the empty task list on the daily overview.
+   Colors come only from --ui-* tokens. The strip is its own container, so it fits a panel or a full page. */
+
+.ev-ready-strip {
+  --ev-chip: var(--ui-surface-lowest);
+  container: ev-ready / inline-size;
+  width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-md);
+  background: var(--ui-surface-base); color: var(--ui-ink); font-size: 13px; line-height: 1.4;
+}
+[data-ui-resolved-mode='dark'] .ev-ready-strip { --ev-chip: var(--ui-surface-high); }
+.ev-ready-strip.is-compact { padding: 4px 4px 4px 12px; }
+
+/* ---------- First line: count, then progress or the next step ---------- */
+.ev-ready-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ev-ready-title { flex: none; font-size: 13px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ev-ready-track { display: grid; flex: 1 1 auto; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; min-width: 0; max-width: 260px; height: 5px; }
+.ev-ready-track > i { border-radius: 999px; background: var(--ui-surface-highest); transition: background-color var(--ui-dur-slow) var(--ui-ease-snappy); }
+.ev-ready-track > i[data-on] { background: var(--ui-accent); }
+.ev-ready-next {
+  flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--ui-ink-secondary); line-height: 1.4; text-overflow: ellipsis; white-space: nowrap;
+}
+.ev-ready-next > b { color: var(--ui-ink); font-weight: 650; }
+
+.ev-ready-toggle {
+  display: grid; flex: none; place-items: center; width: 38px; height: 38px; margin-left: auto; padding: 0; border: 0; border-radius: var(--ui-r-sm);
+  background: transparent; color: var(--ui-ink-muted); cursor: pointer; transition: background-color var(--ui-dur-fast), color var(--ui-dur-fast);
+}
+.ev-ready-toggle:hover { background: var(--ui-surface-high); color: var(--ui-ink); }
+.ev-ready-toggle > svg { transition: transform var(--ui-dur-base) var(--ui-ease-snappy); }
+.ev-ready-toggle[aria-expanded='true'] > svg { transform: rotate(180deg); }
+
+/* ---------- Steps ---------- */
+.ev-ready-body {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; min-width: 0; margin-top: 6px;
+  animation: ev-ready-in var(--ui-dur-base) var(--ui-ease-snappy);
+}
+.ev-ready-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.ev-ready-step { display: inline-flex; align-items: center; gap: 7px; min-width: 0; min-height: 40px; font-weight: 600; }
+.ev-ready-step[data-done='true'] { color: var(--ui-ink-muted); font-weight: 500; }
+.ev-ready-mark {
+  display: grid; flex: none; place-items: center; width: 20px; height: 20px; border: 1.5px solid var(--ui-border-strong); border-radius: 50%;
+}
+.ev-ready-step[data-done='true'] > .ev-ready-mark { border-color: transparent; background: var(--ui-accent); color: var(--ui-accent-fg); }
+.ev-ready-step[aria-current='step'] > .ev-ready-mark { border-color: var(--ui-accent); box-shadow: 0 0 0 3px var(--ui-accent-ring); }
+.ev-ready-label { white-space: nowrap; }
+
+.ev-ready-link {
+  min-height: 38px; padding: 0; border: 0; border-radius: var(--ui-r-xs); background: transparent; color: inherit; font-size: inherit; font-weight: inherit;
+  text-decoration: underline; text-decoration-color: var(--ui-border-strong); text-decoration-thickness: 1px; text-underline-offset: 4px; white-space: nowrap; cursor: pointer;
+}
+.ev-ready-link:hover { color: var(--ui-accent); text-decoration-color: currentColor; }
+
+/* ---------- Buttons: the next step is tinted, later ones are plain, the optional one is dashed ---------- */
+.ev-ready-chip, .ev-ready-optional {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 5px; min-height: 38px; padding: 0 12px;
+  border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-sm); font-size: 12.5px; font-weight: 650; line-height: 1.2; white-space: nowrap; cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast), color var(--ui-dur-fast);
+}
+.ev-ready-chip { background: var(--ev-chip); color: var(--ui-ink); }
+.ev-ready-chip:hover { border-color: var(--ui-border-strong); }
+.ev-ready-chip[data-lead] { border-color: var(--ui-accent-soft-border); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+.ev-ready-chip[data-lead]:hover { border-color: var(--ui-accent); background: var(--ui-accent-soft-hover); }
+.ev-ready-optional { border-style: dashed; background: transparent; color: var(--ui-ink-muted); font-weight: 500; }
+.ev-ready-optional:hover { border-color: var(--ui-border-strong); color: var(--ui-ink); }
+
+/* ---------- Empty task list: one filled button, one plain alternative ---------- */
+.ev-ready-ctas { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.ct-btn.ev-ready-cta { border-color: transparent; background: var(--ui-accent); color: var(--ui-accent-fg); box-shadow: none; }
+.ct-btn.ev-ready-cta:hover { border-color: transparent; background: var(--ui-accent-hover); }
+
+/* ---------- Narrow: keep the folded strip on one line ---------- */
+@container ev-ready (max-width: 419.98px) {
+  .ev-ready-head { gap: 7px; }
+  .ev-ready-next-lead { display: none; }
+  .is-compact .ev-ready-chip { padding: 0 10px; }
+  .is-compact .ev-ready-chip > svg { display: none; }
+}
+
+@keyframes ev-ready-in { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ev-ready-strip *, .ev-ready-strip *::before, .ev-ready-strip *::after { animation: none !important; transition: none !important; }
+}

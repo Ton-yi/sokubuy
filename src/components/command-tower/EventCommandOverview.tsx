@@ -36,12 +36,15 @@ export interface EventCommandOverviewProps {
   maps: readonly EventMapRow[];
   priorityMode?: EventPriorityMode;
   priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
+  /** The team has finished an event before, so the readiness strip starts as one line. */
+  hasCompletedHistory?: boolean;
   onSelectDay: (date: string) => void;
   onOpenTasks: (opts?: { assigneeId?: string; boothCode?: string }) => void;
   onOpenReconciliation?: () => void;
   onOpenMaps: () => void;
   onOpenSchedule: () => void;
   onOpenPortal?: () => void;
+  onOpenMembers?: () => void;
   onOpenField: (opts?: { mapId?: string | null; taskId?: string | null }) => void;
 }
 
@@ -93,8 +96,8 @@ function useSettledView(day: string | null, data: UseCommandTowerDataResult): Se
 
 function CommandOverview({
   client, userId, teamId, eventId, eventName, teamName, eventStatusLabel, canManageEvent, selectedDay, dayNumber, numberedDays,
-  openTime, closeTime, dayChangeDisabled, maps, priorityMode, priorityDisplayStyle,
-  onSelectDay, onOpenTasks, onOpenReconciliation, onOpenMaps, onOpenSchedule, onOpenPortal, onOpenField,
+  openTime, closeTime, dayChangeDisabled, maps, priorityMode, priorityDisplayStyle, hasCompletedHistory,
+  onSelectDay, onOpenTasks, onOpenReconciliation, onOpenMaps, onOpenSchedule, onOpenPortal, onOpenMembers, onOpenField,
 }: EventCommandOverviewProps) {
   const { t } = useCommandTowerI18n();
   const data = useCommandTowerData({ client, userId, teamId, eventId, selectedDay, maps });
@@ -163,6 +166,8 @@ function CommandOverview({
           closeTime={closeTime}
           dayChangeDisabled={dayChangeDisabled}
           mapsCount={mapsCount}
+          hallsCount={new Set(maps.map(map => map.hall?.id).filter(Boolean)).size}
+          hasCompletedHistory={hasCompletedHistory}
           snapshot={view.snapshot ?? data.snapshot}
           dataState={view.snapshot ? 'ready' : view.error ? 'unavailable' : 'loading'}
           canManageEvent={canManageEvent}
@@ -174,6 +179,7 @@ function CommandOverview({
           onOpenMaps={onOpenMaps}
           onOpenSchedule={onOpenSchedule}
           onOpenPortal={onOpenPortal}
+          onOpenMembers={onOpenMembers}
           onOpenField={onOpenField}
         />
       ) : view.snapshot ? (
