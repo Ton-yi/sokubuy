@@ -1,17 +1,17 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { Globe, ShieldCheck, X } from 'lucide-react';
+import { Globe, Plus, ShieldCheck, X } from 'lucide-react';
 import type { MapTemplateFile } from '../../domain/map-template-file.ts';
 import { useMapsMessages } from '../../i18n/maps.ts';
 import { draftBoothCount, draftCellCount, loadCloudMapDraftFile, type CloudMapDraft } from '../../lib/cloud-map-drafts.ts';
 import { fieldMapCanvasSize } from '../../lib/field-map-camera.ts';
 import {
-  publishTeamMapToMarketplace, unpublishMarketplaceMap,
+  MARKETPLACE_SERIES_TAG_MAX_LEN, mergeMarketplaceSeriesTags, normalizeMarketplaceSeriesTag, publishTeamMapToMarketplace, unpublishMarketplaceMap,
   type MarketplaceListingSummary, type MarketplaceSeriesTag,
 } from '../../lib/map-marketplace.ts';
 import { buildTemplateBoothSamples, inferMarketplaceSeriesTag } from '../../lib/map-template-series.ts';
 import { MapGeometryPreview } from '../MapGeometryPreview.tsx';
-import { fetchMarketplaceBgUrl, setCachedMarketplaceBgUrl } from './MarketplaceCardThumb.tsx';
+import { fetchMarketplaceBgUrl, formatMarketplaceSeriesLabel, setCachedMarketplaceBgUrl } from './MarketplaceCardThumb.tsx';
 import './map-marketplace.css';
 import './map-marketplace-v081.css';
 
@@ -21,22 +21,21 @@ export type PublishMapMarketplaceDialogProps = {
   teamId: string;
   template: CloudMapDraft;
   existingListing?: MarketplaceListingSummary | null;
+  /** Series already in use on the marketplace, offered next to the built-in ones. */
+  availableSeriesTags?: readonly string[];
   onChanged: (listing: MarketplaceListingSummary | null) => void;
   onClose: () => void;
 };
 
-const SERIES_OPTIONS = [
-  { tag: 'comiket', label: 'mktSeriesComiket' },
-  { tag: 'comitia', label: 'mktSeriesComitia' },
-  { tag: 'other', label: 'mktSeriesOther' },
-] as const satisfies readonly { tag: MarketplaceSeriesTag; label: string }[];
-
 export default function PublishMapMarketplaceDialog({ client, userId, teamId, template, existingListing = null,
-  onChanged, onClose }: PublishMapMarketplaceDialogProps) {
+  availableSeriesTags, onChanged, onClose }: PublishMapMarketplaceDialogProps) {
   const { t, locale } = useMapsMessages();
   const headingId = useId();
   const seriesId = useId();
+  const customErrorId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const seriesListRef = useRef<HTMLDivElement>(null);
+  const customInputRef = useRef<HTMLInputElement>(null);
   const actionRef = useRef<AbortController | null>(null);
   const dirtyRef = useRef(false);
   const knownVenue = existingListing?.venueName || template.location?.venueName || '';
@@ -48,6 +47,10 @@ export default function PublishMapMarketplaceDialog({ client, userId, teamId, te
   const [locationOpen, setLocationOpen] = useState(!knownVenue && !knownHall);
   const [seriesTag, setSeriesTag] = useState<MarketplaceSeriesTag>(
     () => existingListing?.seriesTag ?? inferMarketplaceSeriesTag(template.file.name, knownVenue, knownHall));
+  const [customTags, setCustomTags] = useState<string[]>([]);
+  const [addingCustom, setAddingCustom] = useState(false);
+  const [customInput, setCustomInput] = useState('');
+  const [customError, setCustomError] = useState('');
   const [includeBackground, setIncludeBackground] = useState(() => (existingListing ? Boolean(existingListing.backgroundPath) : true));
   const [loadedFile, setLoadedFile] = useState<MapTemplateFile | null>(null);
   const [previewFailed, setPreviewFailed] = useState(false);
@@ -63,6 +66,7 @@ export default function PublishMapMarketplaceDialog({ client, userId, teamId, te
   const sharesBackground = hasBackground && includeBackground;
   const sharedImagePath = sharesBackground ? template.imagePath : undefined;
   const location = [venueName.trim(), hallName.trim()].filter(Boolean).join(' · ');
+  const seriesOptions = mergeMarketplaceSeriesTags(availableSeriesTags, existingListing ? [existingListing.seriesTag] : [], customTags, [seriesTag]);
 
   // Library lists carry templates without their cells, so the geometry is read once the dialog opens.
   const needsFile = Boolean(template.fileSummaryOnly && hasCells && template.file.cells.length === 0);
@@ -134,9 +138,54 @@ export default function PublishMapMarketplaceDialog({ client, userId, teamId, te
     }
   }
 
+  function selectSeries(tag: MarketplaceSeriesTag) {
+    dirtyRef.current = true;
+    setSeriesTag(tag);
+    setCustomError('');
+  }
+
+  function closeCustomSeries() {
+    setAddingCustom(false);
+    setCustomInput('');
+    setCustomError('');
+    // The field is about to unmount; without this, keyboard focus would fall back to the top of the dialog.
+    seriesListRef.current?.focus({ preventScroll: true });
+  }
+
+  /** Answers the tag now selected, or null when the entry is not usable and stays open. */
+  function confirmCustomSeries(): MarketplaceSeriesTag | null {
+    const entered = normalizeMarketplaceSeriesTag(customInput);
+    if (!entered) {
+      setCustomError(t('mktSeriesCustomInvalid'));
+      customInputRef.current?.focus();
+      return null;
+    }
+    const known = seriesOptions.find(tag => tag.toLowerCase() === entered.toLowerCase());
+    if (!known) setCustomTags(current => [...current, entered]);
+    selectSeries(known ?? entered);
+    closeCustomSeries();
+    return known ?? entered;
+  }
+
+  function customSeriesKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (!composing) confirmCustomSeries();
+    } else if (event.key === 'Escape' && !composing) {
+      // Cancelling the key keeps the surrounding dialog open.
+      event.preventDefault();
+      event.stopPropagation();
+      closeCustomSeries();
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!hasCells || !title.trim()) return;
+    // A series name that was typed but not added yet still counts; otherwise the map would go out under the old one.
+    const chosenSeries = addingCustom && customInput.trim() ? confirmCustomSeries() : seriesTag;
+    if (!chosenSeries) return;
     void run('publish', signal => publishTeamMapToMarketplace(client, userId, {
       teamId,
       draftId: template.id,
@@ -144,7 +193,7 @@ export default function PublishMapMarketplaceDialog({ client, userId, teamId, te
       description: description.trim(),
       venueName: venueName.trim(),
       hallName: hallName.trim(),
-      seriesTag,
+      seriesTag: normalizeMarketplaceSeriesTag(chosenSeries) ?? 'other',
       includeBackground,
     }, signal));
   }
@@ -240,10 +289,23 @@ export default function PublishMapMarketplaceDialog({ client, userId, teamId, te
           </div>}
 
           <div className="map-marketplace-field"><span id={seriesId}>{t('mktPublishSeriesLabel')}</span>
-            <div className="map-marketplace-segments" role="group" aria-labelledby={seriesId}>
-              {SERIES_OPTIONS.map(option => <button key={option.tag} type="button" aria-pressed={seriesTag === option.tag} disabled={locked}
-                onClick={() => { dirtyRef.current = true; setSeriesTag(option.tag); }}>{t(option.label)}</button>)}
+            <div ref={seriesListRef} className="mkt-pub-series-list" role="group" aria-labelledby={seriesId} tabIndex={-1}>
+              {seriesOptions.map(tag => <button key={tag.toLowerCase()} type="button" className="mkt-pub-series-chip" disabled={locked}
+                aria-pressed={seriesTag.toLowerCase() === tag.toLowerCase()} onClick={() => selectSeries(tag)}>{formatMarketplaceSeriesLabel(tag, t)}</button>)}
+              {!addingCustom && <button type="button" className="mkt-pub-series-add" disabled={locked} onClick={() => setAddingCustom(true)}>
+                <Plus size={14} aria-hidden="true" />{t('mktSeriesCustomAddBtn')}
+              </button>}
             </div>
+            {addingCustom && <div className="mkt-pub-custom-series">
+              <input ref={customInputRef} type="text" maxLength={MARKETPLACE_SERIES_TAG_MAX_LEN} value={customInput} autoFocus autoComplete="off"
+                placeholder={t('mktSeriesCustomPlaceholder')} aria-label={t('mktSeriesCustomAddBtn')} disabled={locked}
+                aria-invalid={customError ? true : undefined} aria-describedby={customError ? customErrorId : undefined}
+                onKeyDown={customSeriesKeyDown} onChange={event => { setCustomInput(event.currentTarget.value); setCustomError(''); }} />
+              <button type="button" className="map-marketplace-quiet" disabled={locked} onClick={confirmCustomSeries}>{t('mktSeriesCustomConfirm')}</button>
+              <button type="button" className="map-marketplace-close" aria-label={t('bgLibCancel')} title={t('bgLibCancel')} disabled={locked}
+                onClick={closeCustomSeries}><X size={15} aria-hidden="true" /></button>
+              {customError && <p id={customErrorId} className="mkt-pub-custom-error" role="alert">{customError}</p>}
+            </div>}
           </div>
 
           <label className="map-marketplace-field"><span>{t('mktPublishDescLabel')}</span>

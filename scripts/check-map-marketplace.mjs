@@ -7,6 +7,7 @@ const migrations = new URL('../supabase/migrations/', import.meta.url);
 const migrationFiles = [
   '20261225150000_v080_map_template_marketplace.sql',
   '20261225200000_v081_map_template_org_and_market_polish.sql',
+  '20261226010000_v082_marketplace_custom_series_tags.sql',
 ];
 const verifyFile = new URL('../database/verify-map-marketplace.sql', import.meta.url);
 

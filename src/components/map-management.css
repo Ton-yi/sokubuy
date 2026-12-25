@@ -1875,10 +1875,16 @@
   .map-management-tabs {
     width: 100%;
     flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .map-management-tabs::-webkit-scrollbar {
+    display: none;
   }
 
   .map-management-tabs button {
-    flex: 1 1 0;
+    flex: 1 0 auto;
     min-width: 0;
     min-height: 40px;
     white-space: nowrap;

@@ -5,9 +5,44 @@ import { withFieldRequestDeadline } from './field-operations.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import { downloadManagedMediaBlob, uploadManagedMedia } from './media-storage.ts';
 
-export const MARKETPLACE_SERIES_TAGS = ['all', 'comiket', 'comitia', 'other'] as const;
-export type MarketplaceSeriesFilter = (typeof MARKETPLACE_SERIES_TAGS)[number];
-export type MarketplaceSeriesTag = Exclude<MarketplaceSeriesFilter, 'all'>;
+export const BUILTIN_MARKETPLACE_SERIES_TAGS = ['comiket', 'comitia', 'other'] as const;
+export type BuiltinMarketplaceSeriesTag = (typeof BUILTIN_MARKETPLACE_SERIES_TAGS)[number];
+export const MARKETPLACE_SERIES_TAGS = ['all', ...BUILTIN_MARKETPLACE_SERIES_TAGS] as const;
+export type MarketplaceSeriesTag = string;
+export type MarketplaceSeriesFilter = 'all' | MarketplaceSeriesTag;
+export const MARKETPLACE_SERIES_TAG_MAX_LEN = 40;
+
+const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F-\u009F]/;
+const UNICODE_SPACE_RE = /[\u0020\u00A0\u1680\u2000-\u200B\u2028\u2029\u202F\u205F\u2060\u3000\uFEFF]+/g;
+
+/** Normalizes a custom or built-in marketplace series tag; returns null when invalid. */
+export function normalizeMarketplaceSeriesTag(raw: string): MarketplaceSeriesTag | null {
+  if (typeof raw !== 'string' || CONTROL_CHAR_RE.test(raw)) return null;
+  const clean = raw.replace(UNICODE_SPACE_RE, ' ').trim();
+  if (!clean || clean.length > MARKETPLACE_SERIES_TAG_MAX_LEN) return null;
+  const lowered = clean.toLowerCase();
+  if (lowered === 'all') return null;
+  if (lowered === 'comiket' || lowered === 'comitia' || lowered === 'other') return lowered;
+  return clean;
+}
+
+/** Merges built-in and custom series tags with case-insensitive deduplication (built-ins ordered, custom in middle, 'other' last). */
+export function mergeMarketplaceSeriesTags(...sources: readonly (readonly string[] | undefined)[]): MarketplaceSeriesTag[] {
+  const custom: string[] = [];
+  const seen = new Set<string>(['comiket', 'comitia', 'other']);
+  for (const list of sources) {
+    if (!list) continue;
+    for (const raw of list) {
+      const normalized = normalizeMarketplaceSeriesTag(raw);
+      if (!normalized) continue;
+      const key = normalized.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      custom.push(normalized);
+    }
+  }
+  return ['comiket', 'comitia', ...custom, 'other'];
+}
 
 export type MarketplaceBackgroundMeta = {
   name: string;
@@ -49,6 +84,7 @@ export type MarketplaceListResponse = {
   totalCount: number;
   limit: number;
   offset: number;
+  seriesTags: MarketplaceSeriesTag[];
 };
 
 export type PublishMarketplaceInput = {
@@ -117,7 +153,7 @@ export function decodeMarketplaceListingSummary(value: unknown): MarketplaceList
   const id = asString(row.id);
   if (!UUID_RE.test(id)) throw new Error('Invalid marketplace listing ID.');
   const rawTag = asString(row.seriesTag, 'other');
-  const seriesTag: MarketplaceSeriesTag = rawTag === 'comiket' || rawTag === 'comitia' ? rawTag : 'other';
+  const seriesTag: MarketplaceSeriesTag = normalizeMarketplaceSeriesTag(rawTag) ?? 'other';
   const status = row.status === 'unpublished' ? 'unpublished' : 'published';
   const backgroundBucket = row.backgroundBucket === 'stallrun-map-drafts' ? 'stallrun-map-drafts' : null;
   const backgroundPath = typeof row.backgroundPath === 'string' && row.backgroundPath.trim() ? row.backgroundPath : null;
@@ -148,11 +184,17 @@ export function decodeMarketplaceListingSummary(value: unknown): MarketplaceList
 export function decodeMarketplaceListResponse(value: unknown): MarketplaceListResponse {
   const row = asRecord(value, 'Invalid marketplace list payload.');
   const rawItems = Array.isArray(row.items) ? row.items : [];
+  const items = rawItems.map(item => decodeMarketplaceListingSummary(item));
+  const rawTags = Array.isArray(row.seriesTags)
+    ? row.seriesTags.filter((tag): tag is string => typeof tag === 'string')
+    : [];
+  const seriesTags = mergeMarketplaceSeriesTags(rawTags, items.map(item => item.seriesTag));
   return {
-    items: rawItems.map(item => decodeMarketplaceListingSummary(item)),
+    items,
     totalCount: asNonNegativeInt(row.totalCount ?? rawItems.length, 'totalCount'),
     limit: Math.max(1, asNonNegativeInt(row.limit ?? 24, 'limit')),
     offset: asNonNegativeInt(row.offset ?? 0, 'offset'),
+    seriesTags,
   };
 }
 
