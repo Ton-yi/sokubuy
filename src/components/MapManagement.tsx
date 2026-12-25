@@ -13,6 +13,7 @@ import { MapReplacementSourceMissingError, type EventMapRow, type HallRow, type 
 import type { MovedBoothReplacementDiff, ParsedTemplatePackageSummary } from '../lib/event-studio-preview.ts';
 import { operationId } from '../lib/id.ts';
 import type { SaveActivityMapToLibrarySource } from '../lib/map-library-decouple.ts';
+import { partitionTeamVenues, readPinnedVenueIds, togglePinnedVenueId } from '../lib/team-venue-pins.ts';
 import type { Venue, VenueInput } from '../lib/venues.ts';
 import {
   mapsActivityCopyApplyLabel, mapsActivityDraftLabel, mapsActivityIndependentLabel, mapsActivityUnsyncedLabel,
@@ -39,6 +40,7 @@ import {
   type TemplateCardExtra,
 } from './map-workbench/MapManagementPrimitives.tsx';
 import SortableLocationRow from './map-workbench/SortableLocationRow.tsx';
+import TeamVenueFilterBar, { TeamVenueList } from './map-workbench/TeamVenueFilterBar.tsx';
 import type { ApplyTemplateWithPreferencesInput, ApplyTemplateWithPreferencesResult } from './map-workbench/mapLifecycleActions.ts';
 import './map-management.css';
 import './map-template-ux-refine.css';
@@ -82,6 +84,8 @@ type VenueChatEditor = {
 };
 
 export type MapManagementProps = {
+  /** Keys the pinned venues on this device; falls back to `teamName`. */
+  teamId?: string;
   teamName: string;
   venues: readonly Venue[];
   halls: readonly HallRow[];
@@ -194,7 +198,7 @@ const blankVenue = { name: '', address: '', description: '' };
 const templateKey = (template: CloudMapDraft) => `${template.id}:${template.revision}`;
 const hallStatus = (t: MapsTranslator, row?: MapManagementActivityHall) => row?.published ? t('mgmtHallStatusApplied') : row?.draft ? t('mgmtHallStatusDraft') : undefined;
 
-export default function MapManagement({ teamName, venues, halls, templates, appliedActivityTemplates = [],
+export default function MapManagement({ teamId, teamName, venues, halls, templates, appliedActivityTemplates = [],
   activityMapDrafts = [], publishedActivityRevisions, activity, renderBackgroundLibrary, venueChatEditor, loading = false, busy = false, error,
   canEdit = false, canEditActivity = canEdit, activityOnly = false, initialTab = 'venues', onRetry, onCreateVenue, onEditVenue, onCreateHall, onEditHall,
   onAttachVenue, onAttachHall, onCreateTemplate, onEditTemplate, onDeleteVenue, onDeleteHall, onDeleteTemplate, onOpenActivityDraft, onApplyTemplate, onApplyTemplateWithPreferences, onUnapplyTemplate,
@@ -208,6 +212,14 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
   const [venueId, setVenueId] = useState('');
   const [hallId, setHallId] = useState('');
   const [unassigned, setUnassigned] = useState(false);
+  const venuePinKey = teamId ?? teamName;
+  const [venueSearch, setVenueSearch] = useState('');
+  const [pinnedVenueIds, setPinnedVenueIds] = useState<string[]>(() => readPinnedVenueIds(venuePinKey));
+  const [pinnedGroupOpen, setPinnedGroupOpen] = useState(true);
+  const [othersGroupOpen, setOthersGroupOpen] = useState(true);
+  useEffect(() => { setPinnedVenueIds(readPinnedVenueIds(venuePinKey)); }, [venuePinKey]);
+  const teamVenueGroups = useMemo(() => partitionTeamVenues({ venues, halls, templates, pinnedIds: pinnedVenueIds, query: venueSearch }),
+    [venues, halls, templates, pinnedVenueIds, venueSearch]);
   const [modal, setModal] = useState<ModalState>();
   const [saveToLibrarySession, setSaveToLibrarySession] = useState<{
     source: SaveActivityMapToLibrarySource;
@@ -552,6 +564,16 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
     checkReplacement();
   }, [replacementKey, blocked]);
   function chooseVenue(id: string) { setVenueId(id); setHallId(''); setUnassigned(false); setSaveToLibrarySession(undefined); setRemovalFeedback(null); }
+  function handleTogglePinVenue(id: string) {
+    setPinnedVenueIds(current => {
+      const next = togglePinnedVenueId(venuePinKey, id, undefined, current);
+      if (next.includes(id)) setPinnedGroupOpen(true);
+      else setOthersGroupOpen(true);
+      return next;
+    });
+  }
+  /** Searching reopens collapsed groups so a match is never hidden behind a closed heading. */
+  function changeVenueSearch(next: string) { setVenueSearch(next); if (next.trim()) { setPinnedGroupOpen(true); setOthersGroupOpen(true); } }
   function chooseHall(id: string) { setHallId(id); setUnassigned(false); setSaveToLibrarySession(undefined); setRemovalFeedback(null); }
   function chooseTab(next: 'venues' | 'activity') { setTab(next); setActionError(''); setSaveToLibrarySession(undefined); setRemovalFeedback(null); }
   function chooseDay(date: string) {
@@ -1279,14 +1301,18 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               <ArrowUpDown size={12} aria-hidden="true" /><span className="map-action-sr">{t('mgmtDragSortSr')}</span></span>}
           </div>
         </div>
-        <div className="map-management-navigation-list">{shownVenues.map((venue, index) => {
+        {!activityView ? shownVenues.length > 0 && <>
+          <TeamVenueFilterBar query={venueSearch} onQueryChange={changeVenueSearch} totalCount={shownVenues.length}
+            matchedCount={teamVenueGroups.pinned.length + teamVenueGroups.others.length} pinnedCount={teamVenueGroups.pinned.length} disabled={blocked} />
+          <TeamVenueList groups={teamVenueGroups} halls={shownHalls} query={venueSearch} selectedId={showUnassigned ? undefined : selectedVenue?.id}
+            disabled={blocked} pinnedOpen={pinnedGroupOpen} othersOpen={othersGroupOpen} onPinnedOpenChange={setPinnedGroupOpen}
+            onOthersOpenChange={setOthersGroupOpen} onSelect={chooseVenue} onTogglePin={handleTogglePinVenue} />
+        </> : <div className="map-management-navigation-list">{shownVenues.map((venue, index) => {
           const venueHallCount = shownHalls.filter(hall => hall.venue_id === venue.id).length;
-          const address = !activityView ? venues.find(row => row.id === venue.id)?.address?.trim() : undefined;
           const selected = !showUnassigned && selectedVenue?.id === venue.id;
           const rowContent = <>
             <Building2 size={17} />
             <span><strong>{venue.name}</strong>
-              {address && <small className="map-management-row-address" title={address}><MapPin size={10} aria-hidden="true" /><span>{address}</span></small>}
               <small className="map-management-count">{t('mgmtHallCount', { count: venueHallCount })}</small></span>
             <ChevronRight size={14} />
           </>;
@@ -1319,7 +1345,7 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
           >
             {rowContent}
           </SortableLocationRow>;
-        })}</div>
+        })}</div>}
         {!showUnassigned && venueFeedback && <RemovalFeedback id={venueRemovalHintId} reason={venueFeedback.reason} onDismiss={() => setRemovalFeedback(null)} />}
         {!shownVenues.length && !loading && <p className="map-management-empty-copy">{activityView ? t('mgmtEmptyActivityVenues') : onCreateVenue ? t('mgmtEmptyCreateVenueHint') : t('mgmtEmptyNoVenues')}</p>}
         {!activityView && <button type="button" className="map-management-unassigned" aria-pressed={showUnassigned}
@@ -1487,12 +1513,12 @@ export default function MapManagement({ teamName, venues, halls, templates, appl
               <MapPin size={12} aria-hidden="true" />{selectedVenueDetails.address.trim()}</p>}
           </div>
           <div className="map-management-actions map-ux-actions">
-            {!activityView && canEdit && onImportTemplate && <button className="map-management-button map-management-import" type="button"
+            {!activityView && canEdit && onImportTemplate && <button className="map-management-button is-quiet map-management-import" type="button"
               disabled={mutationDisabled} title={t('mgmtImportTitle')}
               onClick={() => { if (!mutationDisabled) onImportTemplate(showUnassigned ? undefined : selectedHall); }}>
               <Upload size={15} aria-hidden="true" />{t('mgmtImportTemplate')}</button>}
             {canEdit && onCreateTemplate && (!activityView || selectedCatalogueHall) && <>
-              <button className="map-management-button" type="button" disabled={mutationDisabled}
+              <button className="map-management-button is-quiet" type="button" disabled={mutationDisabled}
                 onClick={() => void act(() => onCreateTemplate(showUnassigned ? undefined : selectedHall, 'image'))}><ImagePlus size={15} />{t('mgmtUploadBg')}</button>
               <button className="map-management-button is-primary" type="button" disabled={mutationDisabled}
                 onClick={() => void act(() => onCreateTemplate(showUnassigned ? undefined : selectedHall, 'blank'))}><FilePlus2 size={15} />
