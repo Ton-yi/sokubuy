@@ -229,7 +229,7 @@ test('Wave E4 Stage 2: map-ai-draft Edge Function verifies JWT, team map capabil
   });
 
   const makeService = (geminiEnabled: boolean, opts: { failSettings?: boolean } = {}) => ({
-    rpc: (fn: string) => {
+    rpc: (fn: string, params?: Record<string, unknown>) => {
       if (fn === 'tweet_ai_get_platform_settings') {
         if (opts.failSettings) return promiseLike({ data: null, error: { code: '50000', message: 'db down' } });
         return promiseLike({
@@ -249,6 +249,12 @@ test('Wave E4 Stage 2: map-ai-draft Edge Function verifies JWT, team map capabil
         return promiseLike({ data: { canUseAi: true, allowVision: true }, error: null });
       }
       if (fn === 'tweet_ai_reserve_quota') {
+        // Strictly validate exact database signature (p_model_id, p_include_vision — no unsupported keys)
+        const keys = Object.keys(params ?? {}).sort();
+        const expected = ['p_actor_kind', 'p_actor_user_id', 'p_event_id', 'p_include_vision', 'p_model_id', 'p_portal_token', 'p_team_id'];
+        if (JSON.stringify(keys) !== JSON.stringify(expected) || params?.p_model_id !== 'gemini' || params?.p_include_vision !== true) {
+          return promiseLike({ data: null, error: { code: 'PGRST202', message: 'Function signature mismatch' } });
+        }
         return promiseLike({ data: { reservationId: 'resv-1' }, error: null });
       }
       return promiseLike({ data: { ok: true }, error: null });
@@ -316,6 +322,7 @@ test('Wave E4 Stage 2: map-ai-draft Edge Function verifies JWT, team map capabil
   assert.equal(forbRes.status, 403);
 
   // 3. Disabled Gemini channel in platform_ai_settings -> 403
+  const EVENT_ID = '00000000-0000-4000-8000-000000000999';
   const disabledHandler = createMapAiDraftHandler({
     service: makeService(false),
     caller: makeCaller(true),
@@ -325,11 +332,18 @@ test('Wave E4 Stage 2: map-ai-draft Edge Function verifies JWT, team map capabil
   const disRes = await disabledHandler(new Request('https://example.test/map-ai-draft', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer test-jwt' },
-    body: JSON.stringify(sampleBody),
+    body: JSON.stringify({ ...sampleBody, eventId: EVENT_ID }),
   }));
   assert.equal(disRes.status, 403);
 
-  // 3b. Fail-closed checks: malformed eventId -> 400; missing service -> 503; settings RPC error -> 503
+  // 3b. Fail-closed checks: missing event & no active event -> 403; malformed eventId -> 400; missing service -> 503; settings RPC error -> 503
+  const noEventRes = await handler(new Request('https://example.test/map-ai-draft', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer test-jwt' },
+    body: JSON.stringify(sampleBody),
+  }));
+  assert.equal(noEventRes.status, 403);
+
   const badEvRes = await handler(new Request('https://example.test/map-ai-draft', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer test-jwt' },
@@ -358,7 +372,6 @@ test('Wave E4 Stage 2: map-ai-draft Edge Function verifies JWT, team map capabil
   assert.equal(errSettingsRes.status, 503);
 
   // 4. Authorized request with eventId exercises PromiseLike quota reserve + finalize without .catch() TypeError
-  const EVENT_ID = '00000000-0000-4000-8000-000000000999';
   const okRes = await handler(new Request('https://example.test/map-ai-draft', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer test-jwt' },

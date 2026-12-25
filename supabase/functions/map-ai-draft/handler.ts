@@ -330,12 +330,6 @@ function sanitizeVisionBlocks(rawText: string, allowedIds: ReadonlySet<string>) 
   return labels;
 }
 
-async function computeInputHash(teamId: string, overviewB64: string, candidateIds: readonly string[]): Promise<string> {
-  const sample = `${teamId}:${candidateIds.join(',')}:${overviewB64.slice(0, 2048)}:${overviewB64.length}`;
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sample));
-  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-}
-
 export function createMapAiDraftHandler({
   service,
   caller,
@@ -394,7 +388,7 @@ export function createMapAiDraftHandler({
         throw new HttpError(503, 'unavailable', 'Platform AI settings are unavailable.');
       }
 
-      // Resolve an active event for team-level quota governance when eventId wasn't explicitly supplied
+      // Fail-closed team AI quota governance: require an active/draft/prepared event context
       let quotaEventId = eventId;
       if (!quotaEventId && callerClient.from) {
         try {
@@ -402,48 +396,47 @@ export function createMapAiDraftHandler({
             .in('status', ['draft', 'prepared', 'active']).order('created_at', { ascending: false }).limit(1);
           const candidateEv = evRes.data?.[0]?.id;
           if (typeof candidateEv === 'string' && UUID_RE.test(candidateEv)) quotaEventId = candidateEv;
-        } catch { /* fall through */ }
+        } catch { /* fall through to fail-closed rejection below */ }
+      }
+      if (!quotaEventId) {
+        throw new HttpError(403, 'policy_disabled', 'An active or draft event is required to enforce team AI quota governance.');
       }
 
-      if (quotaEventId) {
-        const { data: ctxData, error: ctxErr } = await safeRpc(service, 'tweet_ai_resolve_context', {
-          p_actor_kind: 'member',
-          p_actor_user_id: user.id,
-          p_team_id: teamId,
-          p_event_id: quotaEventId,
-          p_portal_token: null,
-        });
-        if (ctxErr || !isRecord(ctxData)) {
-          throw new HttpError(503, 'unavailable', 'Team AI governance context is unavailable.');
-        }
-        if (ctxData.canUseAi !== true || ctxData.allowVision !== true) {
-          throw new HttpError(403, 'policy_disabled', 'AI vision is disabled by team or platform policy.');
-        }
-        const inputHash = await computeInputHash(teamId, overviewImage.dataBase64, candidates.map(c => c.id));
-        const { data: resv, error: resvErr } = await safeRpc(service, 'tweet_ai_reserve_quota', {
-          p_actor_kind: 'member',
-          p_actor_user_id: user.id,
-          p_team_id: teamId,
-          p_event_id: quotaEventId,
-          p_portal_token: null,
-          p_model: 'gemini',
-          p_has_vision: true,
-          p_input_hash: inputHash,
-        });
-        if (resvErr) {
-          if (resvErr.code === '23514') {
-            throw new HttpError(429, 'quota_exceeded', 'Team AI quota exceeded.');
-          }
-          if (resvErr.code === '42501') {
-            throw new HttpError(403, 'policy_disabled', 'AI vision is disabled by policy.');
-          }
-          throw new HttpError(503, 'unavailable', 'Unable to reserve team AI quota.');
-        }
-        if (!isRecord(resv) || typeof resv.reservationId !== 'string') {
-          throw new HttpError(503, 'unavailable', 'Invalid quota reservation response.');
-        }
-        reservationId = resv.reservationId;
+      const { data: ctxData, error: ctxErr } = await safeRpc(service, 'tweet_ai_resolve_context', {
+        p_actor_kind: 'member',
+        p_actor_user_id: user.id,
+        p_team_id: teamId,
+        p_event_id: quotaEventId,
+        p_portal_token: null,
+      });
+      if (ctxErr || !isRecord(ctxData)) {
+        throw new HttpError(503, 'unavailable', 'Team AI governance context is unavailable.');
       }
+      if (ctxData.canUseAi !== true || ctxData.allowVision !== true) {
+        throw new HttpError(403, 'policy_disabled', 'AI vision is disabled by team or platform policy.');
+      }
+      const { data: resv, error: resvErr } = await safeRpc(service, 'tweet_ai_reserve_quota', {
+        p_actor_kind: 'member',
+        p_actor_user_id: user.id,
+        p_team_id: teamId,
+        p_event_id: quotaEventId,
+        p_portal_token: null,
+        p_model_id: 'gemini',
+        p_include_vision: true,
+      });
+      if (resvErr) {
+        if (resvErr.code === '23514') {
+          throw new HttpError(429, 'quota_exceeded', 'Team AI quota exceeded.');
+        }
+        if (resvErr.code === '42501') {
+          throw new HttpError(403, 'policy_disabled', 'AI vision is disabled by policy.');
+        }
+        throw new HttpError(503, 'unavailable', 'Unable to reserve team AI quota.');
+      }
+      if (!isRecord(resv) || typeof resv.reservationId !== 'string') {
+        throw new HttpError(503, 'unavailable', 'Invalid quota reservation response.');
+      }
+      reservationId = resv.reservationId;
 
       const routes = resolveGeminiRoutes(env, settingsData);
       if (!routes.length) {
