@@ -166,7 +166,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     const epoch = marketplaceMutationEpoch.current;
     void (async () => {
       const map = new Map<string, MarketplaceListingSummary>();
-      for (let offset = 0; offset < 500; offset += 100) {
+      for (let offset = 0; ; offset += 100) {
         const result = await listMapMarketplace(client, userId, { limit: 100, offset }, controller.signal);
         if (controller.signal.aborted || marketplaceMutationEpoch.current !== epoch) return;
         for (const item of result.items) {

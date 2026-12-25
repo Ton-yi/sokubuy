@@ -645,19 +645,22 @@ begin
       from private.media_objects m
       where m.logical_bucket = 'stallrun-map-drafts'
         and m.logical_path = v_listing.background_path
+        and m.provider = 's3'
         and m.status = 'ready'
       limit 1;
       if found then
         insert into private.media_objects (
           logical_bucket, logical_path, provider, storage_bucket, object_key,
-          mime_type, byte_size, owner_id, status, finalized_at
+          region, storage_class, owner_id, team_id, mime_type, byte_size,
+          sha256, etag, status, verified_at
         ) values (
           'stallrun-map-drafts', v_target_image_path, v_s3_media.provider, v_s3_media.storage_bucket, v_s3_media.object_key,
-          v_s3_media.mime_type, v_s3_media.byte_size, v_actor, 'ready', v_now
+          v_s3_media.region, v_s3_media.storage_class, v_actor, p_target_team_id, v_s3_media.mime_type, v_s3_media.byte_size,
+          v_s3_media.sha256, v_s3_media.etag, 'ready', v_now
         ) on conflict (logical_bucket, logical_path) do nothing;
         v_image_path := v_target_image_path;
       else
-        v_image_path := v_listing.background_path;
+        raise exception 'Target team background copy is required before importing this marketplace map.' using errcode = '23503';
       end if;
     else
       v_file := v_file - 'background';

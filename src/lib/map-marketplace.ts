@@ -264,6 +264,26 @@ export async function unpublishMarketplaceMap(
   });
 }
 
+async function bridgeMarketplaceBackground(
+  client: SupabaseClient,
+  targetTeamId: string,
+  backgroundPath: string | null | undefined,
+  signal: AbortSignal,
+  bearer: string,
+): Promise<void> {
+  if (!backgroundPath) return;
+  const parts = backgroundPath.split('/');
+  const hash = parts.length === 4 ? parts[3] : '';
+  const sourceTeam = parts.length === 4 ? parts[1] : '';
+  if (!/^[0-9a-f]{64}$/.test(hash) || sourceTeam === targetTeamId.toLowerCase()) return;
+  const targetPath = `${targetTeamId.toLowerCase()}/${targetTeamId.toLowerCase()}/template/${hash}`;
+  const blob = await downloadManagedMediaBlob(client, 'stallrun-map-drafts', backgroundPath, signal, bearer);
+  await uploadManagedMedia(client, 'stallrun-map-drafts', targetPath, blob, signal, {
+    contentType: blob.type || 'image/png',
+    headers: { Authorization: bearer },
+  });
+}
+
 export async function importMarketplaceMapToTeam(
   client: SupabaseClient,
   input: ImportMarketplaceInput,
@@ -271,20 +291,9 @@ export async function importMarketplaceMapToTeam(
 ): Promise<ImportMarketplaceResult> {
   const active = signal ?? new AbortController().signal;
   const bearer = await mapRequestBearer(client, input.userId, active);
-  if (input.backgroundPath) {
-    const parts = input.backgroundPath.split('/');
-    const hash = parts.length === 4 ? parts[3] : '';
-    const sourceTeam = parts.length === 4 ? parts[1] : '';
-    if (/^[0-9a-f]{64}$/.test(hash) && sourceTeam !== input.targetTeamId.toLowerCase()) {
-      const targetPath = `${input.targetTeamId.toLowerCase()}/${input.targetTeamId.toLowerCase()}/template/${hash}`;
-      const blob = await downloadManagedMediaBlob(client, 'stallrun-map-drafts', input.backgroundPath, active, bearer);
-      await uploadManagedMedia(client, 'stallrun-map-drafts', targetPath, blob, active, {
-        contentType: blob.type || 'image/png',
-        headers: { Authorization: bearer },
-      });
-    }
-  }
-  return withFieldRequestDeadline(active, async deadline => {
+  await bridgeMarketplaceBackground(client, input.targetTeamId, input.backgroundPath, active, bearer);
+
+  const invokeImport = () => withFieldRequestDeadline(active, async deadline => {
     const { data, error } = await client
       .rpc('import_marketplace_map_to_team', {
         p_listing_id: input.listingId,
@@ -309,4 +318,17 @@ export async function importMarketplaceMapToTeam(
       importsCount: asNonNegativeInt(row.importsCount ?? 0, 'importsCount'),
     };
   });
+
+  try {
+    return await invokeImport();
+  } catch (failure) {
+    active.throwIfAborted();
+    const code = (failure as { code?: string } | null)?.code;
+    if (code !== '23503') throw failure;
+    // Publisher may have updated the listing's background between preview and import; sync latest path once.
+    const latest = await getMapMarketplaceDetail(client, input.userId, input.listingId, active);
+    if (!latest.backgroundPath || latest.backgroundPath === input.backgroundPath) throw failure;
+    await bridgeMarketplaceBackground(client, input.targetTeamId, latest.backgroundPath, active, bearer);
+    return invokeImport();
+  }
 }

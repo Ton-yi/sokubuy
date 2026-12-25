@@ -27,6 +27,7 @@ declare
   img_hash_b text := repeat('b', 64);
   img_path_a text := team_a::text || '/' || team_a::text || '/template/' || img_hash_a;
   img_path_b text := team_b::text || '/' || team_b::text || '/template/' || img_hash_b;
+  img_path_a_in_b text := team_b::text || '/' || team_b::text || '/template/' || img_hash_a;
 
   file_a jsonb := '{
     "format":"stallrun.map-template.v1",
@@ -111,6 +112,13 @@ begin
   insert into storage.objects(bucket_id, name, owner_id, metadata) values
     ('stallrun-map-drafts', img_path_a, owner_a::text, '{"mimetype":"image/png","size":123456}'::jsonb),
     ('stallrun-map-drafts', img_path_b, owner_b::text, '{"mimetype":"image/png","size":65432}'::jsonb);
+  insert into private.media_objects(
+    logical_bucket, logical_path, provider, storage_bucket, object_key,
+    owner_id, team_id, mime_type, byte_size, sha256, status, verified_at
+  ) values (
+    'stallrun-map-drafts', img_path_a, 's3', 'sokubuy-media-test', 'map-drafts/' || img_path_a,
+    owner_a, team_a, 'image/png', 123456, img_hash_a, 'ready', now()
+  );
 
   insert into private.map_drafts(owner_id, team_id, id, revision, hall_id) values
     (owner_a, team_a, draft_a, 1, hall_a),
@@ -211,10 +219,12 @@ begin
     raise exception 'get_map_marketplace_detail missing templatePayload: %', detail;
   end if;
 
-  -- 7. media_authorize_reads allows cross-team signed-in user (member_b) to read published marketplace background
+  -- 7. media_authorize_reads allows cross-team signed-in user (member_b) to read published marketplace background (S3 object)
   media_res := public.media_authorize_reads('stallrun-map-drafts', array[img_path_a]);
-  if not ((media_res->'fallbackPaths') @> to_jsonb(img_path_a)) then
-    raise exception 'Expected member_b to authorize published marketplace background read, got: %', media_res;
+  if not exists (
+    select 1 from jsonb_array_elements(media_res->'objects') elem where elem->>'logical_path' = img_path_a
+  ) then
+    raise exception 'Expected member_b to authorize published S3 marketplace background read, got: %', media_res;
   end if;
 
   -- Anonymous user must be rejected from marketplace RPCs and media read
@@ -241,7 +251,7 @@ begin
     null;
   end;
 
-  -- 9. Owner B imports listing into Team B library, incrementing imports_count atomically
+  -- 9. Owner B imports S3-backed listing into Team B library -> server bridges S3 media_objects into Team B scope
   perform set_config('request.jwt.claim.sub', owner_b::text, true);
   perform set_config('request.jwt.claims', jsonb_build_object('sub', owner_b, 'role', 'authenticated', 'is_anonymous', false)::text, true);
   imported := public.import_marketplace_map_to_team(listing_id, team_b, venue_b, hall_b, 'Team B Imported East');
@@ -249,9 +259,19 @@ begin
   if imported_draft_id is null or (imported->>'importsCount')::int <> 1
     or imported#>>'{draft,file,name}' <> 'Team B Imported East'
     or imported#>>'{draft,hall_id}' <> hall_b::text
-    or imported#>>'{draft,image_path}' <> img_path_a then
-    raise exception 'Unexpected import result: %', imported;
+    or imported#>>'{draft,image_path}' <> img_path_a_in_b then
+    raise exception 'Unexpected S3-bridged import result: %', imported;
   end if;
+
+  -- Legacy Storage-only listing (listing_b_id) without target-team copy must reject cleanly (23503) rather than storing a foreign path
+  perform set_config('request.jwt.claim.sub', owner_a::text, true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', owner_a, 'role', 'authenticated', 'is_anonymous', false)::text, true);
+  begin
+    perform public.import_marketplace_map_to_team(listing_b_id, team_a, venue_a, hall_a, 'Unbridged Legacy Import');
+    raise exception 'Legacy storage listing without target-team copy should reject with 23503';
+  exception when sqlstate '23503' then
+    null;
+  end;
 
   -- 10. Admin A re-publishes updated snapshot -> bumps version to 2 while preserving imports_count = 1
   perform set_config('request.jwt.claim.sub', admin_a::text, true);
@@ -286,20 +306,22 @@ begin
     raise exception 'Unpublished listing must disappear from list_map_marketplace: %', res;
   end if;
 
-  -- Team B owner_b still has authorized background read & can edit+re-save imported draft
+  -- Team B owner_b still has authorized background read & can edit+re-save imported draft under Team B scope
   perform set_config('request.jwt.claim.sub', owner_b::text, true);
   perform set_config('request.jwt.claims', jsonb_build_object('sub', owner_b, 'role', 'authenticated', 'is_anonymous', false)::text, true);
-  media_res := public.media_authorize_reads('stallrun-map-drafts', array[img_path_a]);
-  if not ((media_res->'fallbackPaths') @> to_jsonb(img_path_a)) then
+  media_res := public.media_authorize_reads('stallrun-map-drafts', array[img_path_a_in_b]);
+  if not exists (
+    select 1 from jsonb_array_elements(media_res->'objects') elem where elem->>'logical_path' = img_path_a_in_b
+  ) then
     raise exception 'Team B imported draft must retain background read access after unpublish: %', media_res;
   end if;
   saved_again := public.save_map_draft(
     team_b, null, imported_draft_id, 1,
     jsonb_set(file_a, '{name}', '"Team B Edited After Unpublish"'::jsonb, true),
     jsonb_build_object('venueId', venue_b, 'venueName', 'Big Sight Local', 'hallId', hall_b, 'hallName', 'East Hall Copy'),
-    img_hash_a, gen_random_uuid(), img_path_a
+    img_hash_a, gen_random_uuid(), img_path_a_in_b
   );
-  if (saved_again->>'revision')::int <> 2 or saved_again->>'image_path' <> img_path_a then
+  if (saved_again->>'revision')::int <> 2 or saved_again->>'image_path' <> img_path_a_in_b then
     raise exception 'Team B failed to re-save imported draft after unpublish: %', saved_again;
   end if;
 
