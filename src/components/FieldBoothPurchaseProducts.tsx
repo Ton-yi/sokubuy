@@ -9,6 +9,19 @@ import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 export type PurchaseProductField = 'price' | 'quantity';
 
+/** Rolls the number in from the tapped direction. It animates the mounted input, so focus and typing are untouched;
+    a rapid second tap simply starts a newer roll on top of the first. */
+function rollQuantity(button: HTMLElement, delta: -1 | 1) {
+  try {
+    navigator.vibrate?.(6);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    button.parentElement?.querySelector('input')?.animate(
+      [{ transform: `translateY(${delta * 4}px)`, opacity: 0.65 }, { transform: 'translateY(0)', opacity: 1 }],
+      { duration: 130, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    );
+  } catch { /* Tactile feedback is optional; the step itself has already run. */ }
+}
+
 export default function FieldBoothPurchaseProducts({ products, scope, input, disabled, focused, onFocus, onBlur, onChange, onStepQuantity }: {
   products: readonly FieldBoothProductGroup[];
   scope?: FieldTaskLocationScope;
@@ -45,7 +58,7 @@ export default function FieldBoothPurchaseProducts({ products, scope, input, dis
               onMouseDown={event => event.preventDefault()}
               disabled={disabled || qtyValue === 0}
               aria-label={t('boothProductsDecQtyAria', { name: label })}
-              onClick={() => onStepQuantity(product.key, -1)}>
+              onClick={event => { onStepQuantity(product.key, -1); rollQuantity(event.currentTarget, -1); }}>
               <Minus size={13} /></button>}
             <input data-product-field="quantity" inputMode="numeric" type="text" aria-label={t('boothPurchaseQtyAria', { name: label })}
               value={focused?.key === product.key && focused.field === 'quantity' ? focused.text : productQuantityInput(input, product)} autoComplete="off" placeholder="0" disabled={disabled}
@@ -55,7 +68,7 @@ export default function FieldBoothPurchaseProducts({ products, scope, input, dis
               onMouseDown={event => event.preventDefault()}
               disabled={disabled || (qtyValue !== null && qtyValue >= MAX_FIELD_PRODUCT_QUANTITY)}
               aria-label={t('boothProductsIncQtyAria', { name: label })}
-              onClick={() => onStepQuantity(product.key, 1)}>
+              onClick={event => { onStepQuantity(product.key, 1); rollQuantity(event.currentTarget, 1); }}>
               <Plus size={13} /></button>}
           </div>
             <small>／{product.quantity}{product.unitLabel}</small></td>

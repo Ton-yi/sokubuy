@@ -128,9 +128,21 @@
   box-shadow: inset 0 1px 0 color-mix(in oklch, var(--booth-seal-fg) 34%, transparent), 0 8px 16px -10px var(--booth-seal);
 }
 .booth-purchase-confirm[data-outcome]:not(:disabled):hover { background: var(--booth-seal); filter: brightness(1.06); }
-.booth-purchase-confirm[data-outcome]:not(:disabled):active { background: var(--booth-seal); transform: scale(0.96); }
+.booth-purchase-confirm[data-outcome]:not(:disabled):active { background: var(--booth-seal); transform: scale(0.97); transition-duration: 100ms; }
 /* After the outcome rule on purpose: equal specificity, and a disabled button drops its shadow. */
 .booth-purchase-confirm:disabled { opacity:.45; cursor:not-allowed; box-shadow:none; }
+/* Confirm feedback, held briefly by FieldBoothPurchaseEditor. It animates scale/translate and leaves
+   transform to the press above, so the next tap still responds. Saved recolours through the seal
+   variables, which also covers a sticky touch :hover, and stays opaque while the save winds down. */
+.booth-purchase-confirm[data-outcome][data-confirm-state='saved'] {
+  --booth-seal: var(--ui-ok-fg); --booth-seal-fg: var(--ui-ok-bg);
+  opacity: 1; transition-duration: 100ms; animation: booth-confirm-saved 220ms ease-out;
+}
+.booth-purchase-confirm[data-confirm-state='saved'] > svg { flex: none; animation: booth-confirm-check 220ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+.booth-purchase-confirm[data-outcome][data-confirm-state='error'] { animation: booth-confirm-error 260ms ease-in-out; }
+@keyframes booth-confirm-saved { 40% { scale: 1.03; } }
+@keyframes booth-confirm-check { from { opacity: 0; scale: 0.4; } }
+@keyframes booth-confirm-error { 20%, 60% { translate: -4px 0; } 40%, 80% { translate: 4px 0; } }
 .booth-purchase-route-confirm { min-height:44px; padding-inline:16px; }
 
 /* 全/少/无 seal: engraved inner rim, lit top edge and a springy press. Its colour is the outcome. */
@@ -181,13 +193,15 @@
 }
 .booth-purchase-qty-stepper:focus-within { outline:2px solid var(--ui-accent-ring); outline-offset:1px; border-color:var(--ui-accent); }
 .booth-purchase-qty-stepper button {
-  display:grid; place-items:center; flex:0 0 26px; width:26px; height:100%; min-height:0; padding:0;
+  position:relative; display:grid; place-items:center; flex:0 0 26px; width:26px; height:100%; min-height:0; padding:0;
   border:0; border-radius:0; background:var(--ui-surface-base); color:var(--ui-ink-secondary); cursor:pointer;
   -webkit-tap-highlight-color:transparent;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 .booth-purchase-qty-stepper button:hover:not(:disabled) { background:var(--ui-surface-high); color:var(--ui-ink); }
-.booth-purchase-qty-stepper button:active:not(:disabled) { background:var(--ui-surface-highest); color:var(--ui-ink); }
+.booth-purchase-qty-stepper button:active:not(:disabled) { background:var(--ui-surface-highest); color:var(--ui-ink); transform:scale(0.9); transition-duration:60ms; }
+/* The narrow cell shrinks under the finger; this keeps its original edge hittable so an edge press still clicks. */
+.booth-purchase-qty-stepper button:active:not(:disabled)::after { content:''; position:absolute; inset:-2px; }
 .booth-purchase-qty-stepper button:disabled { opacity:.35; cursor:default; }
 .booth-purchase-products td .booth-purchase-qty-stepper input {
   flex:1 1 0; min-width:28px; width:0; height:100%; padding:0 2px; margin:0;
@@ -275,7 +289,11 @@
   .booth-purchase-confirm, .booth-purchase-status, .booth-purchase-tools button, .booth-purchase-qty-stepper button,
   .booth-purchase-dialog .booth-purchase-note-link, .booth-purchase-dialog .booth-purchase-close,
   .booth-purchase-dialog .booth-purchase-close::before { transition:none; }
-  .booth-purchase-status:not(:disabled):active { transform: none; }
+  .booth-purchase-status:not(:disabled):active,
+  .booth-purchase-qty-stepper button:active:not(:disabled),
+  .booth-purchase-confirm[data-outcome]:not(:disabled):active { transform: none; }
+  .booth-purchase-confirm[data-outcome][data-confirm-state],
+  .booth-purchase-confirm[data-outcome][data-confirm-state] > svg { animation: none; }
 }
 @media(max-width:359px) {
   .booth-purchase-summary { --purchase-column-gap:5px; --note-column-share:.407; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(68px,.82fr); padding:7px 7px 8px; }

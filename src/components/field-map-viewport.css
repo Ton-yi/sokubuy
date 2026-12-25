@@ -101,6 +101,21 @@
   paint-order:stroke fill;
   text-rendering:geometricPrecision;
 }
+/* Next-stop beacon: two rings close in on the current route booth once and end
+   at opacity 0. The initial delay lets most of the 210ms camera flight pass,
+   so the rings land where the runner is already looking. */
+.field-map-target-beacon > circle {
+  opacity:0;
+  transform-box:fill-box;
+  transform-origin:center;
+  animation:field-map-beacon-ring 480ms cubic-bezier(0.22,1,0.36,1) 120ms forwards;
+}
+.field-map-target-beacon > circle + circle { animation-delay:210ms; }
+@keyframes field-map-beacon-ring {
+  from { opacity:0; transform:scale(2.2); }
+  20%,55% { opacity:.95; }
+  to { opacity:0; transform:scale(1); }
+}
 .field-map-camera-art > .field-background-note {
   position:absolute;
   inset:0 auto auto 0;
@@ -267,4 +282,5 @@
   .field-map-locate-button::before,
   .field-map-locate-button::after,
   .field-map-route-nav > button { transition:none; }
+  .field-map-target-beacon { display:none; }
 }

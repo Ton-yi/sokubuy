@@ -8,6 +8,10 @@ type Options = {
   onSingle?: (target: HTMLElement) => void;
   onDouble?: (target: HTMLElement) => void;
   onHold?: (target: HTMLElement) => void;
+  /** Runs on release of a tap that still has to wait out the double-tap window. For visual previews only. */
+  onPendingTap?: (target: HTMLElement) => void;
+  /** The waiting tap was dropped and `onSingle` will not run for it. Not called on unmount. */
+  onPendingTapCancel?: () => void;
   onSwipe?: (direction: FieldSide, target: HTMLElement, meta?: { pointerType: string }) => void;
   onOffset?: (x: number) => void;
   onSwipeRelease?: (info: { x: number; velocityX: number }) => void;
@@ -108,8 +112,10 @@ export function useFieldGesture(options: Options): Handlers {
   latest.current = options;
 
   const clearTap = useCallback(() => {
-    if (tap.current) clearTimeout(tap.current.timer);
+    if (!tap.current) return;
+    clearTimeout(tap.current.timer);
     tap.current = null;
+    latest.current.onPendingTapCancel?.();
   }, []);
 
   const resetPress = useCallback((active: Press) => {
@@ -120,9 +126,11 @@ export function useFieldGesture(options: Options): Handlers {
   }, []);
 
   useEffect(() => () => {
-    clearTap();
+    // Not clearTap: an unmounting owner has no preview left to revert.
+    clearTimeout(tap.current?.timer);
+    tap.current = null;
     if (press.current) resetPress(press.current);
-  }, [resetPress, clearTap]);
+  }, [resetPress]);
 
   const holdEnabled = Boolean(options.onHold);
   useEffect(() => {
@@ -284,7 +292,7 @@ export function useFieldGesture(options: Options): Handlers {
       const active = finish(event);
       if (!active || claimedPointerEvents.has(event.nativeEvent) || active.phase === 'held' || active.phase === 'cancelled' || latest.current.disabled
         || active.scope !== latest.current.scope || unavailable(event.currentTarget)) return;
-      const { onSingle, onDouble, onSwipe, onSwipeRelease, retainNativeClick, swipeClosingDirection, swipeWidth } = latest.current;
+      const { onDouble, onSwipe, onSwipeRelease, retainNativeClick, swipeClosingDirection, swipeWidth } = latest.current;
       const target = event.currentTarget;
       const x = event.clientX - active.x;
       const y = event.clientY - active.y;
@@ -292,6 +300,7 @@ export function useFieldGesture(options: Options): Handlers {
       const locked = active.phase === 'swipe';
       const releaseIntent = active.samples ? taskCardSwipeIntent(x, y) : null;
       if (locked || releaseIntent || Math.hypot(x, y) > movementTolerance) {
+        clearTap();
         if (retainNativeClick && !locked) suppressReleaseClick(target, active.id, active.pointerType, 'released');
         if (!onSwipe || !active.samples) return;
         addSwipeSample(active.samples, x, event.timeStamp);
@@ -313,15 +322,21 @@ export function useFieldGesture(options: Options): Handlers {
         return;
       }
       if (!onDouble) {
-        onSingle?.(target);
+        latest.current.onSingle?.(target);
         return;
       }
       clearTap();
       const timer = setTimeout(() => {
+        // Cleared first, so a tap that resolves normally never reports a cancel.
         tap.current = null;
-        if (!unavailable(target) && !latest.current.disabled && active.scope === latest.current.scope) onSingle?.(target);
+        if (unavailable(target) || latest.current.disabled || active.scope !== latest.current.scope) {
+          latest.current.onPendingTapCancel?.();
+          return;
+        }
+        latest.current.onSingle?.(target);
       }, doubleDelay);
       tap.current = { at: event.timeStamp, pointerType: event.pointerType, scope: active.scope, timer };
+      latest.current.onPendingTap?.(target);
     },
     onPointerCancel: finish,
     onLostPointerCapture(event) {

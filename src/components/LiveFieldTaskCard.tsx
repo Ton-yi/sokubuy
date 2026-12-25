@@ -48,11 +48,16 @@ type Props = {
   provisionalLabel?: string;
   assigneeLabel?: string;
   purchaseSyncLabel?: string;
+  disableCompletePreview?: boolean;
   busy?: boolean;
 };
 
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });
 const facePeekWidth = 52;
+/** Outlasts the longest completion animation (340ms) in live-field-task-card.css. */
+const justCompletedMs = 360;
+/** How long a tapped completion may show before the real status has to confirm it. */
+const optimisticStatusMs = 1800;
 const actionIcons: Partial<Record<FieldAction, typeof Check>> = {
   detail: ClipboardList,
   'view-current-image': ImageIcon,
@@ -170,7 +175,7 @@ function TaskCard({
   task, tasks, summary, status, states, priority, gestureVersion, preferences, scope,
   selected = false, selecting = false, onSelect, onStartSelect, swipeDirection, onSwipeDirectionChange, onSwipeStart,
   onAction, onImage, mapPreview, deferPanel,
-  deferredLabel, provisionalLabel, purchaseSyncLabel, assigneeLabel, busy = false,
+  deferredLabel, provisionalLabel, purchaseSyncLabel, assigneeLabel, disableCompletePreview = false, busy = false,
 }: Props) {
   const { locale, t } = useFieldDeepMessages();
   const actionLabels = fieldDeepActionLabels(locale);
@@ -203,11 +208,25 @@ function TaskCard({
   const focusRail = useRef(false);
   const pendingDirectRetryRef = useRef<(() => void) | undefined>(undefined);
   const prevSwipeDirectionRef = useRef(swipeDirection);
+  // Shown from the tap itself until `status` catches up. Visual only: every
+  // decision about what to write keeps using the real `status`.
+  const [optimisticStatus, setOptimisticStatus] = useState<Props['status']>();
+  const optimisticTimerRef = useRef<number | undefined>(undefined);
+  /** The preview belongs to a tap that a second tap can still turn into something else. */
+  const tapPreviewRef = useRef(false);
+  const effectiveStatus = optimisticStatus ?? status;
+  const prevStatusRef = useRef(effectiveStatus);
+  const prevOptimisticRef = useRef(optimisticStatus);
+  const [justCompleted, setJustCompleted] = useState(false);
   const showCheckbox = preferences.controls === 'checkbox' || preferences.controls === 'both';
   const showThumbnail = preferences.controls === 'image' || preferences.controls === 'both';
   const showMore = preferences.showMoreActions && !selecting;
   const defaultImage: ImageKind = preferences.thumbnail;
-  const gestureScope = [task.taskId, gestureVersion, selecting, busy].join(':');
+  const directFallbackOpen = Boolean(swipeDirection && directFallbackDirection === swipeDirection && isDirectSwipe(swipeDirection));
+  const activeDirection = !selecting && swipeDirection && canOpen(swipeDirection)
+    && (!isDirectSwipe(swipeDirection) || directFallbackOpen)
+    ? swipeDirection : undefined;
+  const gestureScope = [task.taskId, gestureVersion, selecting, busy, Boolean(activeDirection), preferences.checkbox.single].join(':');
   const imageKind = imageOverride?.preference === defaultImage ? imageOverride.kind : defaultImage;
   const image = showThumbnail && imageKind !== 'map' ? firstImage(tasks.flatMap(row => {
     if (imageKind === 'catalog') return taskCatalogImages(row);
@@ -215,10 +234,6 @@ function TaskCard({
     return boothPhoto ? [boothPhoto] : [];
   }), failedImages) : undefined;
   const nextImage = imageKind === 'catalog' ? 'booth' : 'catalog';
-  const directFallbackOpen = Boolean(swipeDirection && directFallbackDirection === swipeDirection && isDirectSwipe(swipeDirection));
-  const activeDirection = !selecting && swipeDirection && canOpen(swipeDirection)
-    && (!isDirectSwipe(swipeDirection) || directFallbackOpen)
-    ? swipeDirection : undefined;
   const menuVisible = menuOpen && showMore && !activeDirection;
   const heading = [task.boothCode, task.boothName].filter(Boolean).join(' · ');
   const pendingAllocation = tasks.some(row => {
@@ -264,6 +279,32 @@ function TaskCard({
     swipeFrame.current?.style.removeProperty('--task-defer-live-height');
     swipeFrame.current?.style.removeProperty('--task-defer-progress');
   }, [dragDirection]);
+
+  // Purely visual: plays when a mounted card becomes recorded, never on mount, and an undo cancels it.
+  // The layout effect puts the attribute in the same paint as the recorded look.
+  // It follows the shown status, so the real one catching up does not replay it. A dropped undo
+  // preview also returns to recorded, but nothing was completed then.
+  useLayoutEffect(() => {
+    const previous = prevStatusRef.current;
+    const undoPreviewed = prevOptimisticRef.current === 'pending';
+    prevStatusRef.current = effectiveStatus;
+    prevOptimisticRef.current = optimisticStatus;
+    if (previous !== effectiveStatus) setJustCompleted(effectiveStatus === 'recorded' && !undoPreviewed);
+  }, [effectiveStatus, optimisticStatus]);
+
+  useLayoutEffect(() => {
+    if (optimisticStatus !== undefined && status === optimisticStatus) clearOptimistic();
+  }, [status, optimisticStatus]);
+
+  useLayoutEffect(() => { clearOptimistic(); }, [selecting, task.taskId]);
+
+  useEffect(() => () => window.clearTimeout(optimisticTimerRef.current), []);
+
+  useEffect(() => {
+    if (!justCompleted) return;
+    const timer = window.setTimeout(() => setJustCompleted(false), justCompletedMs);
+    return () => window.clearTimeout(timer);
+  }, [justCompleted]);
 
   useEffect(() => () => {
     pendingDirectRetryRef.current?.();
@@ -332,6 +373,22 @@ function TaskCard({
     if (restoreFocus) requestAnimationFrame(() => (moreButton.current ?? body.current)?.focus({ preventScroll: true }));
   }
 
+  function clearOptimistic() {
+    window.clearTimeout(optimisticTimerRef.current);
+    optimisticTimerRef.current = undefined;
+    tapPreviewRef.current = false;
+    setOptimisticStatus(undefined);
+  }
+
+  function previewCompleteFull() {
+    if (selecting || activeDirection || busy || disableCompletePreview) return;
+    window.clearTimeout(optimisticTimerRef.current);
+    // A write that is refused never changes `status`, so the preview has to end by itself.
+    optimisticTimerRef.current = window.setTimeout(clearOptimistic, optimisticStatusMs);
+    // From the real status, not the shown one: previewing twice must not toggle back.
+    setOptimisticStatus(status === 'recorded' ? 'pending' : 'recorded');
+  }
+
   function perform(action: FieldAction, target: HTMLElement, options?: { directSwipe?: boolean }): boolean {
     if (action === 'none') return true;
     if (action === 'select') {
@@ -343,8 +400,14 @@ function TaskCard({
       onImage(resolveCurrentCardImageTarget(imageKind).kind, target);
       return true;
     }
-    if (!busy || !writeActions.has(action)) return onAction(action, target, options) !== false;
-    return true;
+    if (busy && writeActions.has(action)) return true;
+    if (action !== 'complete-full') return onAction(action, target, options) !== false;
+    // Committed from here on, so a later cancelled tap must not revert it mid-write.
+    tapPreviewRef.current = false;
+    previewCompleteFull();
+    const handled = onAction(action, target, options) !== false;
+    if (!handled) clearOptimistic();
+    return handled;
   }
 
   function reveal(direction: Direction, focus = false) {
@@ -531,15 +594,26 @@ function TaskCard({
     ...swipeGesture,
     scope: gestureScope,
     onSingle: activeDirection ? () => collapse() : target => selecting ? onSelect() : perform('detail', target),
-    onDouble: selecting || activeDirection ? undefined : target => perform(preferences.body.double, target),
-    onHold: activeDirection ? undefined : target => perform(selecting ? 'detail' : preferences.body.hold, target),
+    // An unset gesture is left out entirely: passing a no-op would still make every single tap wait for it.
+    onDouble: selecting || activeDirection || preferences.body.double === 'none' ? undefined
+      : target => perform(preferences.body.double, target),
+    onHold: activeDirection || (!selecting && preferences.body.hold === 'none') ? undefined
+      : target => perform(selecting ? 'detail' : preferences.body.hold, target),
   });
   const checkGesture = useFieldGesture({
     ...swipeGesture,
     scope: gestureScope,
     onSingle: activeDirection ? () => collapse() : target => selecting ? onSelect() : perform(preferences.checkbox.single, target),
-    onDouble: selecting || activeDirection ? undefined : target => perform(preferences.checkbox.double, target),
-    onHold: selecting || activeDirection ? undefined : target => perform(preferences.checkbox.hold, target),
+    onDouble: selecting || activeDirection || preferences.checkbox.double === 'none' ? undefined
+      : target => perform(preferences.checkbox.double, target),
+    onHold: selecting || activeDirection || preferences.checkbox.hold === 'none' ? undefined
+      : target => perform(preferences.checkbox.hold, target),
+    // Shows the result while the double-tap window is still open. Nothing is written until `onSingle`.
+    onPendingTap: selecting || activeDirection || busy || disableCompletePreview || preferences.checkbox.single !== 'complete-full' ? undefined : () => {
+      tapPreviewRef.current = true;
+      previewCompleteFull();
+    },
+    onPendingTapCancel: () => { if (tapPreviewRef.current) clearOptimistic(); },
   });
   const imageGesture = useFieldGesture({
     ...swipeGesture,
@@ -555,7 +629,7 @@ function TaskCard({
     disabled: selecting,
   });
   const selectionLabel = selected ? t('cardUnselect') : t('cardSelect');
-  const completionLabel = status === 'recorded' ? t('cardUndoDone') : t('cardMarkDone');
+  const completionLabel = effectiveStatus === 'recorded' ? t('cardUndoDone') : t('cardMarkDone');
   const actionLabel = (action: FieldAction) => action === 'complete-full' ? completionLabel : actionLabels[action];
   const checkActionLabel = selecting ? selectionLabel : actionLabel(preferences.checkbox.single);
   // Retain the last rail behind the face while the face animates closed.
@@ -592,12 +666,12 @@ function TaskCard({
     : firstImageAction === 'view' ? imageKind === 'map' ? t('cardThumbViewOnMap') : t('cardThumbViewImage')
     : actionLabel(firstImageAction);
   const thumbnailLabel = selecting ? `${selectionLabel} · ${heading}` : `${imageLabels[imageKind]} · ${thumbnailAction}`;
-  const completionPressed = preferences.checkbox.single === 'complete-full' ? status === 'recorded' : undefined;
+  const completionPressed = preferences.checkbox.single === 'complete-full' ? effectiveStatus === 'recorded' : undefined;
   const check = showCheckbox && <button type="button" className="live-field-task__check" aria-pressed={selecting ? selected : completionPressed}
     tabIndex={activeDirection ? -1 : undefined} aria-label={`${checkActionLabel} · ${heading}`}
     onKeyDown={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}
     {...checkGesture}>
-    <span className="live-field-task__check-mark">{status === 'partial' && !selecting
+    <span className="live-field-task__check-mark">{effectiveStatus === 'partial' && !selecting
       ? <Minus size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}</span>
   </button>;
   const thumbnailButton = showThumbnail && <button type="button" className="live-field-task__thumbnail"
@@ -629,7 +703,8 @@ function TaskCard({
   }
 
   return <article className="live-field-task" data-no-swipe data-density={preferences.density} data-check={showCheckbox} data-check-side={preferences.checkSide}
-    data-selecting={selecting || undefined} data-selected={selected} data-priority={priority} data-priority-tone={priorityTone} data-result={status} aria-busy={busy || undefined}
+    data-selecting={selecting || undefined} data-selected={selected} data-priority={priority} data-priority-tone={priorityTone} data-result={effectiveStatus}
+    data-just-completed={justCompleted || undefined} aria-busy={busy || undefined}
     onKeyDown={event => {
       if (event.key !== 'Escape' || !(activeDirection || menuVisible)) return;
       event.preventDefault();

@@ -10,7 +10,7 @@ function surface(retainNativeClick = false) {
   const offsets: number[] = [];
   const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: new EventTarget() });
   const target = { ownerDocument: doc, closest: () => null, isConnected: true };
-  let handlers: ReturnType<typeof useFieldGesture>;
+  let handlers!: ReturnType<typeof useFieldGesture>;
   function Button() {
     handlers = useFieldGesture({
       retainNativeClick, onSingle: () => actions.push('single'), onDouble: () => actions.push('double'),
@@ -63,7 +63,7 @@ test('onSwipeRelease reports velocity on horizontal swipe release', t => {
   const releases: { x: number; velocityX: number }[] = [];
   const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: new EventTarget() });
   const target = { ownerDocument: doc, closest: () => null, isConnected: true };
-  let handlers: ReturnType<typeof useFieldGesture>;
+  let handlers!: ReturnType<typeof useFieldGesture>;
   function Button() {
     handlers = useFieldGesture({
       onSwipe: () => {}, onOffset: () => {},
@@ -152,7 +152,7 @@ test('onSwipe passes pointerType metadata on touch and mouse swipes', () => {
   const swipes: { direction: string; pointerType?: string }[] = [];
   const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: new EventTarget() });
   const target = { ownerDocument: doc, closest: () => null, isConnected: true };
-  let handlers: ReturnType<typeof useFieldGesture>;
+  let handlers!: ReturnType<typeof useFieldGesture>;
   function Button() {
     handlers = useFieldGesture({
       onSwipe: (direction, _target, meta) => swipes.push({ direction, pointerType: meta?.pointerType }),
@@ -226,4 +226,62 @@ test('triggerCameraInput uses showPicker for directSwipe and reports blocked act
     click() { clicked += 1; },
   }, { directSwipe: true, userActivation: { isActive: true } }), true);
   assert.equal(clicked, 1);
+});
+
+test('onPendingTap fires immediately on first tap release and cancels on second tap without firing single', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const events: string[] = [];
+  const doc = Object.assign(new EventTarget(), { hidden: false, defaultView: new EventTarget() });
+  const target = { ownerDocument: doc, closest: () => null, isConnected: true };
+  let handlers!: ReturnType<typeof useFieldGesture>;
+  function Button() {
+    handlers = useFieldGesture({
+      onSingle: () => events.push('single'),
+      onDouble: () => events.push('double'),
+      onPendingTap: () => events.push('pending'),
+      onPendingTapCancel: () => events.push('cancel'),
+    });
+    return null;
+  }
+  renderToStaticMarkup(createElement(Button));
+  function tap(id: number) {
+    for (const type of ['pointerdown', 'pointerup'] as const) {
+      const nativeEvent = Object.assign(new Event(type), { pointerId: id, pointerType: 'touch', isPrimary: true, button: 0 });
+      nativeEvent.composedPath = () => [target as unknown as HTMLElement, doc];
+      doc.dispatchEvent(nativeEvent);
+      const event = { ...nativeEvent, nativeEvent, currentTarget: target, target, stopPropagation() {},
+        timeStamp: Date.now(), clientX: 0, clientY: 0 } as unknown as ReactPointerEvent<HTMLElement>;
+      (type === 'pointerdown' ? handlers.onPointerDown : handlers.onPointerUp)?.(event);
+    }
+  }
+  // Single tap: pending fires at t=0, resolves cleanly to single without cancel.
+  tap(1);
+  assert.deepEqual(events, ['pending']);
+  t.mock.timers.tick(300);
+  assert.deepEqual(events, ['pending', 'single']);
+
+  // Double tap: pending fires at t=0, second tap cancels pending and fires double.
+  events.length = 0;
+  tap(2);
+  assert.deepEqual(events, ['pending']);
+  t.mock.timers.tick(80);
+  tap(3);
+  t.mock.timers.tick(350);
+  assert.deepEqual(events, ['pending', 'cancel', 'double']);
+
+  // Fast flick past movementTolerance cancels any waiting pending tap.
+  events.length = 0;
+  tap(4);
+  assert.deepEqual(events, ['pending']);
+  t.mock.timers.tick(50);
+  const down = Object.assign(new Event('pointerdown'), { pointerId: 5, pointerType: 'touch', isPrimary: true, button: 0 });
+  down.composedPath = () => [target as unknown as HTMLElement, doc];
+  doc.dispatchEvent(down);
+  handlers.onPointerDown?.({ ...down, nativeEvent: down, currentTarget: target, target, stopPropagation() {}, timeStamp: Date.now(), clientX: 0, clientY: 0 } as unknown as ReactPointerEvent<HTMLElement>);
+  const up = Object.assign(new Event('pointerup'), { pointerId: 5, pointerType: 'touch', isPrimary: true, button: 0 });
+  up.composedPath = () => [target as unknown as HTMLElement, doc];
+  doc.dispatchEvent(up);
+  handlers.onPointerUp?.({ ...up, nativeEvent: up, currentTarget: target, target, stopPropagation() {}, timeStamp: Date.now() + 20, clientX: 60, clientY: 0 } as unknown as ReactPointerEvent<HTMLElement>);
+  t.mock.timers.tick(350);
+  assert.deepEqual(events, ['pending', 'cancel']);
 });

@@ -169,8 +169,13 @@ export function useFieldEdgePullGesture(scroller: RefObject<HTMLElement | null>,
     }
     function update(next: FieldEdgePullState) {
       if (next === state) return;
+      const prevArmed = state.armed;
       state = next;
       paint(state);
+      // One light tick as the search box reaches its detent; the bottom refresh pull stays silent.
+      if (next.edge === 'top' && next.armed && !prevArmed) {
+        try { navigator.vibrate?.(8); } catch { /* Haptics are optional. */ }
+      }
     }
     function reset() { update(createFieldEdgePullState()); }
     function begin(kind: 'pointer' | 'touch', target: EventTarget | null, id: number, x: number, y: number) {
