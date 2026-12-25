@@ -109,6 +109,13 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
     [teamTemplates, source.hall.id],
   );
 
+  // Saving back updates the team template this activity map was copied from. When that template is gone
+  // or belongs to another hall, suggest the most recently saved one for this hall instead.
+  const sourceTemplateId = source.kind === 'activity_draft' ? source.draft.source?.templateId : undefined;
+  const originalTemplate = sourceTemplateId ? sameHallTemplates.find(item => item.id === sourceTemplateId) : undefined;
+  const defaultUpdateTarget = originalTemplate ?? sameHallTemplates[0];
+  const defaultUpdateTitle = t(originalTemplate ? 'saveLibDefaultUpdateTitle' : 'saveLibDefaultUpdateExistingTitle');
+
   const [subPanel, setSubPanel] = useState<SubPanel>(null);
   const [selectedTargetId, setSelectedTargetId] = useState<string | undefined>(undefined);
   const [createName, setCreateName] = useState<string>(() => defaultSaveToLibraryName(sourceName, 'create_new'));
@@ -588,7 +595,7 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
           </button>
           <button
             type="button"
-            className="save-library-btn is-primary"
+            className={`save-library-btn ${sameHallTemplates.length > 0 ? 'is-secondary' : 'is-primary'}`}
             aria-label={t('saveLibNewTemplateAria')}
             onClick={openCreatePanel}
             disabled={submitting || disabled}
@@ -643,6 +650,35 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
       ) : null}
 
       <div className="save-library-grid-wrap">
+        {defaultUpdateTarget ? (
+          <section
+            className="mb-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-3 rounded-ui-md border border-accent-soft-border bg-accent-soft p-3.5"
+            data-default-mode="overwrite"
+            aria-label={defaultUpdateTitle}
+          >
+            <CheckCircle2 size={20} className="shrink-0 text-accent" aria-hidden="true" />
+            <div className="grid min-w-0 flex-1 basis-56 gap-1">
+              <p className="flex flex-wrap items-center gap-2 text-sm leading-snug">
+                <strong className="font-semibold text-ink">{defaultUpdateTitle}</strong>
+                <span className="save-library-mode-badge">{t('saveLibDefaultUpdateRecommended')}</span>
+              </p>
+              <p className="flex min-w-0 items-center gap-2 text-[13px] leading-snug text-ink">
+                <span className="truncate font-medium" title={defaultUpdateTarget.file.name}>{defaultUpdateTarget.file.name}</span>
+                <span className="save-library-rev-pill">{t('mgmtRevision', { revision: defaultUpdateTarget.revision })}</span>
+              </p>
+              <p className="text-xs leading-normal text-ink-secondary">{t('saveLibDefaultUpdateDesc')}</p>
+            </div>
+            <button
+              type="button"
+              className="save-library-btn is-primary"
+              onClick={() => handleCardClick(defaultUpdateTarget.id)}
+              disabled={submitting || disabled}
+            >
+              <Upload size={15} aria-hidden="true" />
+              <span>{t('saveLibDefaultUpdateBtn')}</span>
+            </button>
+          </section>
+        ) : null}
         {sameHallTemplates.length === 0 ? (
           <div className="save-library-empty">
             <MapIcon size={28} aria-hidden="true" />
@@ -676,11 +712,13 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
           <ul className="save-library-grid">
             {filteredTemplates.map(template => {
               const isSelected = subPanel === 'overwrite' && selectedTargetId === template.id;
+              const isOriginal = template.id === originalTemplate?.id;
               return (
                 <li key={template.id} className="save-library-grid-item">
                   <button
                     type="button"
                     className={`save-library-card${isSelected ? ' is-selected' : ''}`}
+                    data-origin-template={isOriginal ? 'true' : undefined}
                     aria-pressed={isSelected}
                     onClick={() => handleCardClick(template.id)}
                     disabled={submitting || disabled}
@@ -691,6 +729,11 @@ export default function TeamLibrarySaveModePanel(props: TeamLibrarySaveModePanel
                     <div className="save-library-card-body">
                       <div className="save-library-card-head">
                         <strong className="save-library-card-name" title={template.file.name}>{template.file.name}</strong>
+                        {isOriginal ? (
+                          <span className="ml-auto shrink-0 rounded-ui-pill border border-accent-soft-border bg-accent-soft px-1.5 py-px text-[11px] font-medium text-accent-soft-fg">
+                            {t('saveLibSourceTemplateTag')}
+                          </span>
+                        ) : null}
                         <span className="save-library-rev-pill">{t('mgmtRevision', { revision: template.revision })}</span>
                       </div>
                       <p className="save-library-card-meta">

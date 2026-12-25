@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Building2, ChevronDown, MapPin, Search, Star, X } from 'lucide-react';
 import { useMapsMessages } from '../../i18n/maps.ts';
 import type { FilterableHall } from '../../lib/team-venue-pins.ts';
@@ -49,11 +49,13 @@ export type TeamVenueListProps = {
   onOthersOpenChange: (open: boolean) => void;
   onSelect: (venueId: string) => void;
   onTogglePin: (venueId: string) => void;
+  /** Optional row-right overflow menu; when provided, replaces the standalone pin button. */
+  renderRowActions?: (venue: Venue, isPinned: boolean) => ReactNode;
 };
 
-/** Team venue rows with a sibling pin button; group headings appear only once something is pinned. */
+/** Team venue rows with a sibling pin or overflow menu; group headings appear only once something is pinned. */
 export function TeamVenueList({ groups, halls, query, selectedId, disabled, pinnedOpen, othersOpen,
-  onPinnedOpenChange, onOthersOpenChange, onSelect, onTogglePin }: TeamVenueListProps) {
+  onPinnedOpenChange, onOthersOpenChange, onSelect, onTogglePin, renderRowActions }: TeamVenueListProps) {
   const { t } = useMapsMessages();
   // Pinning moves the row to the other group and remounts it, so hand focus back to the same star.
   const refocusId = useRef<string | undefined>(undefined);
@@ -70,11 +72,13 @@ export function TeamVenueList({ groups, halls, query, selectedId, disabled, pinn
             {address && <small className="map-management-row-address" title={address}><MapPin size={10} aria-hidden="true" /><span>{address}</span></small>}
             <small className="map-management-count">{t('mgmtHallCount', { count: halls.filter(hall => hall.venue_id === venue.id).length })}</small></span>
         </button>
-        <button type="button" className="map-management-pin-btn" aria-pressed={isPinned} aria-label={pinLabel} title={pinLabel} disabled={disabled}
-          ref={node => { if (node && refocusId.current === venue.id) node.focus({ preventScroll: true }); }}
-          onClick={() => { refocusId.current = venue.id; onTogglePin(venue.id); }}>
-          <Star size={13} aria-hidden="true" />
-        </button>
+        {renderRowActions ? renderRowActions(venue, isPinned) : (
+          <button type="button" className="map-management-pin-btn" aria-pressed={isPinned} aria-label={pinLabel} title={pinLabel} disabled={disabled}
+            ref={node => { if (node && refocusId.current === venue.id) node.focus({ preventScroll: true }); }}
+            onClick={() => { refocusId.current = venue.id; onTogglePin(venue.id); }}>
+            <Star size={13} aria-hidden="true" />
+          </button>
+        )}
       </div>
     );
   };

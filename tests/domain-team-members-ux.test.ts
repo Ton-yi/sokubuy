@@ -131,7 +131,7 @@ test('team map library shows venue addresses, template counts, card metadata and
     assert.match(library, /class="map-management-meta-chip">.*2 个摊位</, 'double booths count twice');
     assert.match(library, /class="map-management-meta-chip is-revision">团队模板库（修订 4）</);
     assert.match(library, /class="map-management-link is-edit"/);
-    assert.match(library, /class="map-management-link map-management-danger is-delete"[^>]*aria-label="从团队删除地图模板 東１２３ 基本"/);
+    assert.match(library, /aria-label="模板 東１２３ 基本 的更多操作"/);
 
     const empty = renderToStaticMarkup(createElement(MapManagement, { ...base, venues: [], halls: [], templates: [] }));
     assert.match(empty, /团队目录还没有会场/);

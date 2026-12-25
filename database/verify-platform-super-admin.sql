@@ -77,7 +77,7 @@ begin
     ('public.tweet_ai_get_platform_settings()', true, 's', false, false, true),
     ('public.tweet_ai_check_platform_super_admin(uuid)', true, 's', false, false, true),
     ('private.is_current_user_platform_suspended()', true, 's', false, false, false),
-    ('private.is_platform_super_admin_user(uuid)', false, 's', false, false, false),
+    ('private.is_platform_super_admin_user(uuid)', true, 's', false, false, false),
     ('public.platform_admin_list_users(text,text,integer,integer)', true, 's', false, true, false),
     ('public.platform_admin_get_user_detail(uuid)', true, 's', false, true, false),
     ('public.platform_admin_update_user_governance(uuid,integer,boolean,text,text)', true, 'v', false, true, false)

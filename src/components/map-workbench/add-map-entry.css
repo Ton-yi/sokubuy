@@ -1,0 +1,238 @@
+/* 添加地图 entry, shared by the header popover and the empty-hall card.
+   Colours come from --ui-* tokens only. Element-level selectors are doubled up
+   (`.add-map-entry .x`) to outrank `.map-management button` and
+   `.map-management-empty p`, which load after this file. */
+.add-map-entry-trigger { white-space: nowrap; }
+.add-map-entry-trigger > svg:last-child { transition: transform var(--ui-dur-fast) var(--ui-ease-snappy); }
+.add-map-entry-trigger[data-popup-open] > svg:last-child { transform: rotate(180deg); }
+
+.add-map-entry-popover {
+  width: min(400px, calc(100vw - 24px));
+  max-height: min(620px, var(--available-height, 80dvh));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Inline-size containment removes the intrinsic width, so the width is explicit. */
+.add-map-entry {
+  container: add-map-entry / inline-size;
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  color: var(--ui-ink);
+  text-align: left;
+}
+
+.add-map-entry[data-variant='inline'] {
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-surface-low);
+  box-shadow: var(--ui-specular-top);
+}
+
+.add-map-entry-head { display: grid; gap: 4px; }
+
+.add-map-entry .add-map-entry-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.add-map-entry[data-variant='inline'] .add-map-entry-title { font-size: 16px; }
+
+.add-map-entry .add-map-entry-subtitle,
+.add-map-entry .add-map-entry-note {
+  max-width: none;
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* Choices: stacked by default, two columns once the card itself is wide enough. */
+.add-map-entry-choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+@container add-map-entry (min-width: 560px) {
+  .add-map-entry-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .add-map-entry-choices > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+
+.add-map-entry .add-map-entry-choice,
+.add-map-entry .add-map-entry-upload {
+  min-width: 0;
+  padding: 13px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-card-bg);
+  color: var(--ui-ink);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.add-map-entry .add-map-entry-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  width: 100%;
+  min-height: 64px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.add-map-entry .add-map-entry-choice[data-primary] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+}
+
+.add-map-entry .add-map-entry-choice:hover:not(:disabled) {
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-card-shadow-hover);
+  transform: translateY(-1px);
+}
+
+.add-map-entry .add-map-entry-choice:active:not(:disabled) { transform: scale(var(--ui-press-scale)); }
+
+.add-map-entry button:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.add-map-entry button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.add-map-entry-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+}
+
+.add-map-entry-choice[data-primary] .add-map-entry-icon { background-color: var(--ui-accent); color: var(--ui-accent-fg); }
+
+.add-map-entry-copy { display: grid; flex: 1; gap: 4px; min-width: 0; }
+
+.add-map-entry-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.add-map-entry-desc { color: var(--ui-ink-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.add-map-entry-choice[data-primary] .add-map-entry-desc { color: var(--ui-ink-secondary); }
+
+.add-map-entry-badge {
+  padding: 1px 7px;
+  border: 1px solid var(--ui-ok-border);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.add-map-entry-arrow { flex: none; align-self: center; color: var(--ui-ink-muted); }
+
+/* Upload choice: file picker, drop target and saved hall backgrounds. */
+.add-map-entry .add-map-entry-upload { display: grid; align-content: start; gap: 11px; border-style: dashed; border-color: var(--ui-border-strong); }
+.add-map-entry .add-map-entry-upload[data-dragging] { border-color: var(--ui-accent); background-color: var(--ui-accent-soft); box-shadow: 0 0 0 3px var(--ui-accent-ring); }
+.add-map-entry-upload-head { display: flex; align-items: flex-start; gap: 11px; }
+.add-map-entry .add-map-entry-file { display: none; }
+
+.add-map-entry .add-map-entry-pick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 14px;
+  border: 1px solid var(--ui-btn-secondary-border);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-btn-secondary-bg);
+  box-shadow: var(--ui-btn-secondary-shadow);
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.add-map-entry .add-map-entry-pick:hover:not(:disabled) { border-color: var(--ui-accent); background-color: var(--ui-btn-secondary-hover-bg); }
+
+.add-map-entry .add-map-entry-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  max-width: none;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-danger-border);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.add-map-entry-alert > svg { flex: none; margin-top: 2px; }
+
+.add-map-entry-bgs { display: grid; gap: 7px; min-width: 0; }
+
+.add-map-entry .add-map-entry-strip {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 3px 3px 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  list-style: none;
+}
+
+.add-map-entry .add-map-entry-thumb { display: grid; gap: 4px; width: 88px; padding: 0; background-color: transparent; color: var(--ui-ink-secondary); text-align: left; cursor: pointer; }
+
+.add-map-entry-thumb-image {
+  display: grid;
+  place-items: center;
+  height: 56px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-muted);
+  overflow: hidden;
+}
+
+.add-map-entry-thumb:hover:not(:disabled) .add-map-entry-thumb-image { border-color: var(--ui-accent); }
+.add-map-entry-thumb-image > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.add-map-entry-thumb-name { overflow: hidden; font-size: 11px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Blank canvas stays a quiet text link under the choices. */
+.add-map-entry-footer { display: flex; justify-content: center; }
+.add-map-entry .add-map-entry-blank { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 10px; border-radius: var(--ui-r-xs); background-color: transparent; color: var(--ui-ink-muted); font-size: 12px; cursor: pointer; }
+.add-map-entry .add-map-entry-blank:hover:not(:disabled) { color: var(--ui-accent); text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 859px), (pointer: coarse) {
+  .add-map-entry .add-map-entry-pick,
+  .add-map-entry .add-map-entry-blank { min-height: 44px; }
+  .add-map-entry[data-variant='inline'] { padding: 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .add-map-entry .add-map-entry-choice, .add-map-entry .add-map-entry-upload, .add-map-entry-trigger > svg:last-child { transition: none; }
+  .add-map-entry .add-map-entry-choice:hover:not(:disabled) { transform: none; }
+}

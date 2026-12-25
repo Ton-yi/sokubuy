@@ -218,8 +218,7 @@ test('decoupled map template UX renders smart tabs, independent activity sync ba
     assert.match(unsyncedActivityMarkup, /更新现场地图/);
     assert.match(unsyncedActivityMarkup, /活动独立模板（修订 2）/);
     assert.match(unsyncedActivityMarkup, /第1天现场生效中（修订 1）/);
-    assert.match(unsyncedActivityMarkup, /编辑活动地图/);
-    assert.match(unsyncedActivityMarkup, /回存至模板库/);
+    assert.match(unsyncedActivityMarkup, /aria-label="模板 模板 1 的更多操作"/);
     assert.doesNotMatch(unsyncedActivityMarkup, /从团队删除地图模板/);
 
     // 4. Activity-only manager (canEdit: false, canEditActivity: true) can edit activity map but CANNOT reverse-save to team library or delete team templates.
@@ -251,7 +250,7 @@ test('decoupled map template UX renders smart tabs, independent activity sync ba
     assert.match(legacyFallbackMarkup, /历史活动地图/);
     assert.match(legacyFallbackMarkup, /点击「编辑活动地图」将自动转为本活动独立模板/);
     assert.match(legacyFallbackMarkup, /编辑活动地图/);
-    assert.match(legacyFallbackMarkup, /回存至模板库/);
+    assert.match(legacyFallbackMarkup, /aria-label="模板 東１２３ 的更多操作"/);
 
     // 6. Catalogue error / missing team templates never falsely displays 团队模板已删除.
     const loadFailedMarkup = renderToStaticMarkup(createElement(MapManagement, {
@@ -282,9 +281,9 @@ test('decoupled map template UX renders smart tabs, independent activity sync ba
     }));
     assert.match(teamLibraryAllMarkup, /团队模板库（修订 3）/);
     assert.match(teamLibraryAllMarkup, /map-management-template-actions is-single-row/);
-    assert.match(teamLibraryAllMarkup, /map-management-template-preview-icon/);
+    assert.doesNotMatch(teamLibraryAllMarkup, /map-management-template-preview-icon/);
     assert.match(teamLibraryAllMarkup, /套用活动地图/);
-    assert.match(teamLibraryAllMarkup, /aria-label="从团队删除地图模板 模板 6"[^>]*>.*删除<\/button>/);
+    assert.match(teamLibraryAllMarkup, /aria-label="模板 模板 6 的更多操作"/);
 
     const readOnlyMarkup = renderToStaticMarkup(createElement(MapManagement, {
       ...baseManagementProps,
@@ -316,6 +315,7 @@ test('decoupled map template UX renders smart tabs, independent activity sync ba
       onCreateBlank() {},
       onClose() {},
       onSave() {},
+      canSave: false,
       applyAction: { label: '保存并更新本活动地图', enabled: true, onClick() {} },
       children: createElement('div', null, 'canvas'),
     }));

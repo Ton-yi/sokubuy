@@ -18,6 +18,8 @@ export type SortableLocationRowProps = {
   onDragOver: (event: DragEvent<HTMLDivElement>) => void;
   onDrop: (event: DragEvent<HTMLDivElement>) => void;
   onDragEnd: () => void;
+  /** Optional trailing action (such as a row MoreMenu) rendered inside the shell. */
+  trailingAction?: ReactNode;
   children: ReactNode;
 };
 
@@ -45,6 +47,7 @@ export default function SortableLocationRow({
   onDragOver,
   onDrop,
   onDragEnd,
+  trailingAction,
   children,
 }: SortableLocationRowProps) {
   const { t } = useMapsMessages();
@@ -130,6 +133,7 @@ export default function SortableLocationRow({
           <ChevronRight size={15} aria-hidden="true" className="map-order-icon-h" />
         </button>
       </div>
+      {trailingAction}
     </div>
   );
 }

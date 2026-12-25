@@ -5,7 +5,7 @@ import {
   type DesktopPurchaseStatusFilter, type DesktopQueueKind,
 } from '../../lib/desktop-reconciliation.ts';
 import { comparisonDiffLabels, type ComparisonDiffFilter } from '../../lib/comparison-filters.ts';
-import { Button, SegmentedControl, SegmentedControlItem } from '../../ui/index.ts';
+import { Button, MoreMenu, SegmentedControl, SegmentedControlItem, type MoreMenuItem } from '../../ui/index.ts';
 import { useTasksMessages, tasksPurchaseStatusLabel, tasksQueueKindLabel } from '../../i18n/tasks.ts';
 import FilterPopoverSelect, { type FilterPopoverGroup, type FilterPopoverOption } from '../FilterPopoverSelect.tsx';
 import ReconciliationCustomerSelect, { type ReconciliationCustomerOption } from '../ReconciliationCustomerSelect.tsx';
@@ -70,6 +70,34 @@ export function ReconciliationTopbar({
   const diffLabelFor = (value: ComparisonDiffFilter) => locale === 'zh-CN'
     ? comparisonDiffLabels[value]
     : value === 'all' ? t('enumDiffAll') : value === 'diff-only' ? t('enumDiffDifferent') : t('enumDiffSame');
+  const hasPendingAllocation = allocationAvailable && pendingAllocationCount > 0;
+  const moreItems: MoreMenuItem[] = [
+    {
+      id: 'allocation',
+      group: 'common',
+      label: t('recMenuOpenAllocation', { count: pendingAllocationCount }),
+      icon: <Boxes size={14} aria-hidden="true" />,
+      hidden: !hasPendingAllocation,
+      onSelect: onOpenAllocation,
+    },
+    {
+      id: 'reset-filters',
+      group: 'organize',
+      label: t('recMenuResetFilters'),
+      icon: <RotateCcw size={14} aria-hidden="true" />,
+      hidden: !filtersDirty,
+      onSelect: onResetFilters,
+    },
+    {
+      id: 'share-long-image',
+      group: 'share',
+      label: t('recMenuShareLongImage'),
+      icon: <ImageDown size={14} aria-hidden="true" />,
+      disabled: !canShareVisible,
+      disabledReason: !canShareVisible ? t('recMenuShareDisabledReason') : undefined,
+      onSelect: onShareVisible,
+    },
+  ];
 
   return (
     <header className="desktop-ledger-topbar desktop-ledger-surface">
@@ -109,20 +137,14 @@ export function ReconciliationTopbar({
             {diffFilters.map(value => <SegmentedControlItem key={value} value={value}
               data-tone={value === 'diff-only' ? 'warn' : value === 'identical' ? 'ok' : undefined}>{diffLabelFor(value)}</SegmentedControlItem>)}
           </SegmentedControl>
-          {filtersDirty && <button type="button" className="desktop-ledger-filter-reset" onClick={onResetFilters}>
-            <RotateCcw size={12} aria-hidden="true" /><span>{t('commonReset')}</span>
-          </button>}
         </div>
         <div className="desktop-ledger-toolbar-actions">
-          {allocationAvailable && pendingAllocationCount > 0 && <button type="button" className="desktop-ledger-alloc-button"
+          {/* Stays outside the menu while it has work: unallocated receipts block settlement. */}
+          {hasPendingAllocation && <button type="button" className="desktop-ledger-alloc-button"
             aria-haspopup="dialog" aria-label={t('recPendingAllocBtnTitle', { count: pendingAllocationCount })} onClick={onOpenAllocation}>
             <Boxes size={14} aria-hidden="true" /><span>{t('commonPendingAllocation')}</span>
             <span className="desktop-ledger-alloc-count ui-num" aria-hidden="true">{pendingAllocationCount}</span>
           </button>}
-          <Button variant="secondary" size="sm" scene="crisp" className="desktop-ledger-share-btn" aria-haspopup="dialog"
-            disabled={!canShareVisible} onClick={onShareVisible}>
-            <ImageDown size={15} aria-hidden="true" /><span>{t('recGenerateLongImageBtn')}</span>
-          </Button>
           <Button variant="tonal" size="sm" scene="crisp" className="desktop-ledger-settlement-button" aria-haspopup="dialog"
             onClick={onOpenSettlement}>
             <CalendarCheck size={15} aria-hidden="true" /><span>{t('recSettleByDayBtn')}</span>
@@ -130,6 +152,7 @@ export function ReconciliationTopbar({
               {settlementBadgeFrozen && <LockKeyhole size={11} aria-hidden="true" />}{settlementBadge}
             </span>}
           </Button>
+          <MoreMenu ariaLabel={t('recToolbarMoreAria')} items={moreItems} variant="secondary" size="sm" scene="crisp" align="end" />
         </div>
       </div>
       {diff !== 'all' && <p className="desktop-ledger-topbar-hint" data-diff={diff}>{t('recUnrecordedDiffNote')}</p>}

@@ -2,14 +2,15 @@ import { NOTICE_DURATION_MS } from './useNoticeTimeout.ts';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import {
   ArrowLeft, Check, ChevronDown, ChevronsUpDown, CircleHelp, Copy, Download, FolderOpen, Grip, ImagePlus,
-  History, Layers2, MapPin, Minus, PanelBottom, PanelLeft, PanelRight, PanelTop, Pencil, Plus, Save, Upload, UsersRound, X, ZoomIn,
+  History, Layers2, MapPin, Minus, PanelBottom, PanelLeft, PanelRight, PanelTop, Pencil, Plus, RefreshCw, Save, Settings2, Trash2, Upload, UsersRound, X, ZoomIn,
 } from 'lucide-react';
 import { mapZoomPercentMax, mapZoomPercentMin } from '../domain/map-zoom-rule.ts';
 import { validMapEditorZoomPercent, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
 import { useMapsMessages } from '../i18n/maps.ts';
+import { MoreMenu, type MoreMenuItem } from '../ui/index.ts';
 import './map-workspace-shell.css';
 
-type Popup = 'main' | 'current' | 'templates' | 'members' | 'dock' | 'zoom' | 'mainZoom' | `tool:${string}`;
+type Popup = 'main' | 'current' | 'members' | 'dock' | 'zoom' | 'mainZoom' | `tool:${string}`;
 type TemplateOption = { id: string; name: string; detail?: string };
 type WorkspaceMember = { id: string; name: string; status: 'editing' | 'previous'; detail?: string };
 export type WorkspaceTool = { id: string; label: string; shortcut?: string; icon: ReactNode; active?: boolean; disabled?: boolean; onClick: () => void; popup?: ReactNode; subtools?: readonly WorkspaceTool[] };
@@ -158,7 +159,7 @@ export default function MapWorkspaceShell({
   const shell = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const popupTrigger = useRef<HTMLButtonElement>(null);
-  const mainMenuButton = useRef<HTMLButtonElement>(null);
+  const moreMenu = useRef<HTMLDivElement>(null);
   const guide = useRef<HTMLDialogElement>(null);
   const focusPopup = useRef(false);
   const [popup, setPopupState] = useState<Popup | null>(() => (mainMenuOpen ? 'main' : null));
@@ -226,10 +227,16 @@ export default function MapWorkspaceShell({
   }, [onViewportResize]);
 
   useEffect(() => {
-    if (!popup) return;
+    // The ⋯ menu is portaled out of `data-map-ws-popup` and handles its own outside clicks and Escape.
+    if (!popup || popup === 'main') return;
+    let focusFrame: number | undefined;
     if (focusPopup.current) {
       focusPopup.current = false;
-      document.getElementById(`${popupId}-${popup}`)?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled)')?.focus();
+      const moveFocus = () => {
+        document.getElementById(`${popupId}-${popup}`)?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled)')?.focus();
+      };
+      if (popup === 'mainZoom' || popup === 'dock') focusFrame = window.requestAnimationFrame(moveFocus);
+      else moveFocus();
     }
     function dismiss(event: globalThis.PointerEvent) {
       if (event.target instanceof Element && event.target.closest('[data-map-ws-popup]')) return;
@@ -248,13 +255,14 @@ export default function MapWorkspaceShell({
     window.addEventListener('pointerdown', dismiss);
     window.addEventListener('keydown', onEscape, true);
     return () => {
+      if (focusFrame !== undefined) window.cancelAnimationFrame(focusFrame);
       window.removeEventListener('pointerdown', dismiss);
       window.removeEventListener('keydown', onEscape, true);
     };
   }, [popup, popupId]);
 
-  function togglePopup(next: Popup, event: MouseEvent<HTMLButtonElement>, returnFocus = event.currentTarget) {
-    popupTrigger.current = returnFocus;
+  function togglePopup(next: Popup, event: MouseEvent<HTMLButtonElement>) {
+    popupTrigger.current = event.currentTarget;
     focusPopup.current = popup !== next && event.detail === 0;
     setRename(null);
     setPopup(popup === next ? null : next);
@@ -265,6 +273,20 @@ export default function MapWorkspaceShell({
     setRename(null);
     popupTrigger.current?.focus();
     action();
+  }
+
+  /** The menu also reports "closed" right after an item runs, which must not close a popover that item just opened. */
+  function changeMainMenu(open: boolean) {
+    setRename(null);
+    setPopupState(current => open ? 'main' : current === 'main' ? null : current);
+    onMainMenuOpenChange?.(open);
+  }
+
+  function openFromMenu(next: 'mainZoom' | 'dock') {
+    popupTrigger.current = moreMenu.current?.querySelector('button') ?? null;
+    focusPopup.current = true;
+    if (next === 'dock') setTucked(false);
+    setPopup(next);
   }
 
   function saveClick(event: MouseEvent<HTMLButtonElement>) {
@@ -352,10 +374,40 @@ export default function MapWorkspaceShell({
   }
 
   const zoomPanel = (popup === 'zoom' || popup === 'mainZoom') && zoom?.onRuleChange &&
-    <div id={`${popupId}-${popup}`} className={`map-ws-popover map-ws-zoom-popover${popup === 'mainZoom' ? ' map-ws-file-popover' : ''}`}>
+    <div id={`${popupId}-${popup}`} className="map-ws-popover map-ws-zoom-popover"
+      style={popup === 'mainZoom' ? { top: 'calc(100% + 7px)', right: 0 } : undefined}>
       <ZoomRuleChoices key={currentTemplateId} value={zoom.rule} onChange={zoom.onRuleChange} />
     </div>;
   const saveTitle = onToggleAutoSave ? (autoSave ? t('wsSaveDraftAutoOnTitle') : t('wsSaveDraftAutoOffTitle')) : t('wsSaveDraftTitle');
+  // "Up to date" is only claimed for a loaded template with nothing pending; otherwise Save stays visible but disabled.
+  const primary = canSave ? 'save' : !busy && applyAction?.enabled && liveStatus?.tone !== 'current' ? 'apply'
+    : busy || onDiscard || !currentTemplateId ? 'save' : 'synced';
+  const menuItems: MoreMenuItem[] = [];
+  if (applyAction && primary !== 'apply') menuItems.push({ id: 'apply', group: 'common', label: applyAction.label, icon: <MapPin size={15} />,
+    title: applyAction.hint, disabled: busy || !applyAction.enabled, disabledReason: !applyAction.enabled ? applyAction.hint : undefined, onSelect: applyAction.onClick });
+  if (saveToLibraryAction) menuItems.push({ id: 'save-to-library', group: 'common', label: saveToLibraryAction.label, icon: <Upload size={15} />,
+    title: saveToLibraryAction.hint, disabled: busy || !saveToLibraryAction.enabled,
+    disabledReason: !saveToLibraryAction.enabled ? saveToLibraryAction.hint : undefined, onSelect: saveToLibraryAction.onClick });
+  if (onToggleAutoSave) menuItems.push({ id: 'auto-save', group: 'common', label: t('wsMenuAutoSave'), icon: <RefreshCw size={15} />,
+    checked: Boolean(autoSave), onSelect: toggleAutoSave });
+  if (onReplaceBackground) menuItems.push({ id: 'replace-background', group: 'common', label: t('wbReplaceBgButton'), icon: <ImagePlus size={15} />,
+    disabled: busy, onSelect: onReplaceBackground });
+  if (onImport) menuItems.push({ id: 'import', group: 'common', label: t('wsMenuImport'), icon: <FolderOpen size={15} />, disabled: locked,
+    disabledReason: navigationLocked && !busy ? t('wsLockedMenuHint', { closeLabel: resolvedCloseLabel }) : undefined, onSelect: () => onImport(true) });
+  if (onShowVersions) menuItems.push({ id: 'versions', group: 'organize', label: t('wsMenuVersions'), icon: <History size={15} />,
+    disabled: busy, onSelect: onShowVersions });
+  if (onOpenPreferences) menuItems.push({ id: 'preferences', group: 'organize', label: t('wsMenuPreferences'), icon: <Settings2 size={15} />,
+    onSelect: onOpenPreferences });
+  if (zoom?.onRuleChange) menuItems.push({ id: 'zoom-rule', group: 'organize', label: zoomRuleLabel, icon: <ZoomIn size={15} />,
+    onSelect: () => openFromMenu('mainZoom') });
+  if (tools) menuItems.push({ id: 'dock', group: 'organize', label: t('wsMenuDockPosition'), icon: <PanelBottom size={15} />,
+    onSelect: () => openFromMenu('dock') });
+  if (onExport && hasBackgroundImage) menuItems.push({ id: 'export-zip', group: 'share', label: t('wsMenuExportZip'), icon: <Download size={15} />,
+    disabled: busy, onSelect: () => onExport(true) });
+  if (onExport) menuItems.push({ id: 'export-json', group: 'share', label: t('wsMenuExportJson'), icon: <Download size={15} />,
+    disabled: busy, onSelect: () => onExport(false) });
+  if (onDiscard) menuItems.push({ id: 'discard', group: 'danger', label: resolvedDiscardLabel, icon: <Trash2 size={15} />,
+    disabled: busy, onSelect: onDiscard });
   const locationContent = locationBadge && <>
     <MapPin size={13} aria-hidden="true" className={locationBadge.assigned ? undefined : 'map-ws-location-compact-icon'} />
     <span className="map-ws-location-label">{locationBadge.label}</span>
@@ -373,45 +425,14 @@ export default function MapWorkspaceShell({
       <div className="map-ws-top-lead">
       <div className="map-ws-surface map-ws-file" data-map-ws-popup>
         <button type="button" className="map-ws-icon map-ws-exit" disabled={closeDisabled}
-          aria-label={resolvedCloseLabel} title={resolvedCloseLabel} onClick={handleClose}>
+          aria-label={resolvedCloseLabel} title={navigationLocked && !busy ? t('wsLockedMenuHint', { closeLabel: resolvedCloseLabel }) : resolvedCloseLabel}
+          onClick={event => { popupTrigger.current = event.currentTarget; runPopupAction(handleClose); }}>
           <ArrowLeft size={16} aria-hidden="true" /><span className="map-ws-exit-label">{t('wsBackShort')}</span>
         </button>
-        <button ref={mainMenuButton} type="button" className="map-ws-icon map-ws-app-menu" aria-label={t('wsMainMenu')} title={t('wsMainMenu')} {...popupAttrs('main')}
-          onClick={event => togglePopup('main', event)}><img src="/icon.svg" alt="" /><ChevronDown size={13} /></button>
         <button type="button" className="map-ws-file-title" title={title} {...popupAttrs('current')}
           onClick={event => togglePopup('current', event)}>
           <span><strong>{title}</strong><small>{subtitle || t('mgmtMapTemplates')}</small></span><ChevronsUpDown size={14} />
         </button>
-        <button type="button" className="map-ws-icon map-ws-template-menu" aria-label={t('wsTemplateListAndNew')} title={t('wsTemplateListAndNew')} {...popupAttrs('templates')}
-          onClick={event => togglePopup('templates', event)}><Layers2 size={19} /><Plus size={11} className="map-ws-template-plus" /></button>
-
-        {popup === 'main' && <div id={`${popupId}-main`} className="map-ws-popover map-ws-file-popover">
-          <div className="map-ws-pop-title">{t('wsTitleWorkbench')}</div>
-          <div className="map-ws-menu-group">
-            <button type="button" disabled={closeDisabled} onClick={() => runPopupAction(handleClose)}><ArrowLeft size={16} /> {resolvedCloseLabel}</button>
-            {onImport && <button type="button" disabled={locked} onClick={() => runPopupAction(() => onImport(true))}><FolderOpen size={16} /> {t('wsMenuImport')}</button>}
-            {onReplaceBackground && <button type="button" disabled={busy} onClick={() => runPopupAction(onReplaceBackground)}><ImagePlus size={16} /> {t('wbReplaceBgButton')}</button>}
-            {onExport && <>
-              <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(false))}><Download size={16} /> {t('wsMenuExportJson')}</button>
-              {hasBackgroundImage && <button type="button" disabled={busy} onClick={() => runPopupAction(() => onExport(true))}><Download size={16} /> {t('wsMenuExportZip')}</button>}
-            </>}
-            {zoom && <button type="button" disabled={!zoom.onRuleChange} {...popupAttrs('mainZoom')}
-              onClick={event => togglePopup('mainZoom', event, mainMenuButton.current ?? event.currentTarget)}><ZoomIn size={16} /> {zoomRuleLabel}</button>}
-            {onShowVersions && <button type="button" disabled={busy} onClick={() => runPopupAction(onShowVersions)}><History size={16} /> {t('wsMenuVersions')}</button>}
-            {saveToLibraryAction && <button type="button" disabled={busy || !saveToLibraryAction.enabled} title={saveToLibraryAction.hint ?? saveToLibraryAction.label}
-              onClick={() => runPopupAction(saveToLibraryAction.onClick)}><Upload size={16} /> {saveToLibraryAction.label}</button>}
-            {onDiscard && <button type="button" disabled={busy} onClick={() => runPopupAction(onDiscard)}><X size={16} /> {resolvedDiscardLabel}</button>}
-            {onToggleAutoSave && <button type="button" className="map-ws-autosave-choice" aria-pressed={Boolean(autoSave)} onClick={() => runPopupAction(toggleAutoSave)}>
-              <Save size={16} /> {t('wsMenuAutoSave')} <small>{autoSave ? t('wsAutoSaveOn') : t('wsAutoSaveOff')}</small>
-            </button>}
-          </div>
-          {navigationLocked && !busy && <p className="map-ws-empty">{t('wsLockedMenuHint', { closeLabel: resolvedCloseLabel })}</p>}
-          <div className="map-ws-pop-title map-ws-section-title">{t('wsToolbarPositionTitle')}</div>
-          <DockChoices value={dock} onChange={side => runPopupAction(() => chooseDock(side))} />
-          {onOpenPreferences && <div className="map-ws-menu-group"><button type="button" onClick={() => runPopupAction(onOpenPreferences)}>{t('wsMenuPreferences')}</button></div>}
-        </div>}
-
-        {popup === 'mainZoom' && zoomPanel}
         {popup === 'current' && <div id={`${popupId}-current`} className="map-ws-popover map-ws-current-popover">
           <div className="map-ws-pop-title">{t('wsCurrentTemplateTitle')}</div>
           {rename === null ? <div className="map-ws-menu-group">
@@ -425,14 +446,9 @@ export default function MapWorkspaceShell({
           </form>}
           <div className="map-ws-pop-title map-ws-section-title">{t('wsSwitchTemplateTitle')}</div>
           {templateList()}
-        </div>}
-
-        {popup === 'templates' && <div id={`${popupId}-templates`} className="map-ws-popover map-ws-current-popover">
-          <div className="map-ws-pop-title">{t('mgmtMapTemplates')}</div>
-          {templateList()}
           <div className="map-ws-menu-group map-ws-separated">
-            <button type="button" disabled={locked} onClick={() => runPopupAction(onCreateBlank)}><Plus size={17} /> {t('wbAddBlankBgButton')}</button>
-            <button type="button" disabled={locked} onClick={() => runPopupAction(onUploadBackground)}><ImagePlus size={17} /> {t('wsMenuUploadBgNew')}</button>
+            <button type="button" disabled={locked} onClick={() => runPopupAction(onCreateBlank)}><Plus size={16} /> {t('wsMenuNewTemplate')}</button>
+            <button type="button" disabled={locked} onClick={() => runPopupAction(onUploadBackground)}><ImagePlus size={16} /> {t('wsMenuNewFromImage')}</button>
           </div>
         </div>}
       </div>
@@ -462,16 +478,22 @@ export default function MapWorkspaceShell({
           {liveStatus && <span className="map-ws-live-status" data-tone={liveStatus.tone} title={liveStatus.hint ?? liveStatus.label}>
             <i aria-hidden="true" />{liveStatus.label}</span>}
           {savedLabel && <span className="map-ws-saved-label">{savedLabel}</span>}
-          <button type="button" className="map-ws-save" disabled={!onToggleAutoSave && (busy || !canSave)} data-can-save={canSave && !busy}
-            onClick={saveClick} onDoubleClick={onToggleAutoSave ? toggleAutoSave : undefined} aria-label={t('wsSaveDraftTitle')} title={saveTitle}>
-            <Save size={15} /><span>{t('bgLibSave')}</span>{onToggleAutoSave && <i className="map-ws-autosave-indicator" data-enabled={Boolean(autoSave)} aria-hidden="true" />}
-          </button>
-          {saveToLibraryAction && <button type="button" className="map-ws-library-save" disabled={busy || !saveToLibraryAction.enabled}
-            onClick={saveToLibraryAction.onClick} title={saveToLibraryAction.hint ?? saveToLibraryAction.label} aria-label={saveToLibraryAction.label}>
-            <Upload size={15} aria-hidden="true" /><span>{saveToLibraryAction.label}</span>
-          </button>}
-          {applyAction && <button type="button" className="map-ws-apply" disabled={busy || !applyAction.enabled}
-            onClick={applyAction.onClick} title={applyAction.hint ?? applyAction.label}><MapPin size={15} /><span>{applyAction.label}</span></button>}
+          {primary === 'apply' && applyAction
+            ? <button type="button" className="map-ws-apply" onClick={applyAction.onClick} title={applyAction.hint ?? applyAction.label}>
+              <MapPin size={15} aria-hidden="true" /><span>{applyAction.label}</span></button>
+            : primary === 'synced'
+              ? <button type="button" className="map-ws-save is-up-to-date" disabled aria-label={t('wsPrimaryUpToDate')} title={t('wsPrimaryUpToDate')}>
+                <Check size={15} aria-hidden="true" /><span>{t('wsPrimaryUpToDate')}</span></button>
+              : <button type="button" className="map-ws-save is-primary" disabled={busy || !canSave} data-can-save={canSave && !busy}
+                onClick={saveClick} onDoubleClick={onToggleAutoSave ? toggleAutoSave : undefined} aria-label={t('wsSaveDraftTitle')} title={saveTitle}>
+                <Save size={15} aria-hidden="true" /><span>{t('wsPrimarySave')}</span>
+                {onToggleAutoSave && <i className="map-ws-autosave-indicator" data-enabled={Boolean(autoSave)} aria-hidden="true" />}
+              </button>}
+          <div ref={moreMenu} className="relative flex" data-map-ws-popup>
+            <MoreMenu ariaLabel={t('wsMoreMenuAria')} title={t('wsMoreMenuAria')} open={popup === 'main'} onOpenChange={changeMainMenu}
+              variant="ghost" size="sm" scene="crisp" align="end" items={menuItems} />
+            {popup === 'mainZoom' && zoomPanel}
+          </div>
         </div>
       </div>
     </header>

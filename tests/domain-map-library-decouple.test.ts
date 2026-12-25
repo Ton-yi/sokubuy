@@ -493,8 +493,10 @@ test('TeamLibrarySaveModePanel and EventMaps SSR render wide save mode, backgrou
       applyAction: { label: '更新本活动地图', enabled: true, onClick() {} },
       children: createElement('div', null, 'canvas'),
     }));
-    assert.match(editorShellMarkup, /class="map-ws-library-save"[^>]*>.*回存至模板库/);
+    assert.match(editorShellMarkup, /aria-label="编辑器更多操作"/);
     assert.match(editorShellMarkup, /class="[^"]*\bmap-ws-exit\b"/);
+    const wsShellSource = readFileSync(new URL('../src/components/MapWorkspaceShell.tsx', import.meta.url), 'utf8');
+    assert.match(wsShellSource, /id:\s*'save-to-library'[\s\S]*?saveToLibraryAction\.onClick/);
 
     const workbenchSource = readFileSync(new URL('../src/components/MapDraftWorkbench.tsx', import.meta.url), 'utf8');
     assert.match(workbenchSource, /onEditActivityMap=\{capabilities\?\.canEditActivity \? editActivityMap : undefined\}/);

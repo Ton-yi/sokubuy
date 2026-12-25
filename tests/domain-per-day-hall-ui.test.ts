@@ -104,7 +104,7 @@ test('activity sync can publish an unassociated day on request; only associated 
   const ui = await mount(t, true);
   const tabs = ui.find(el => typeof el.props.renderTemplate === 'function');
   const card = tabs.props.renderTemplate({ ...template, eventId: 'event', id: 'draft' }, [], { tab: 'applied' });
-  await act(async () => card.props.extras.find((action: { label: string }) => action.label.startsWith('同步／复制')).onClick());
+  await act(async () => card.props.moreItems.find((item: { id: string; hidden?: boolean }) => item.id === 'sync-days' && !item.hidden).onSelect());
   const labels = ui.nodes().filter(el => el.type === 'label' && el.props.className === 'map-management-day-option');
   const boxes = labels.map(label => [...elements(label)].find(el => el.type === 'input')!);
   assert.deepEqual(boxes.map(el => el.props.checked), [true, false]);
@@ -117,8 +117,8 @@ test('activity sync can publish an unassociated day on request; only associated 
 
 test('shared hall removal defaults to the displayed date and requires explicit selection for all dates', async t => {
   const ui = await mount(t);
-  const open = async () => { const del = ui.find(el => el.props.action?.label === '从本活动移除展厅 东4');
-    await act(async () => del.props.action.onClick()); };
+  const open = async () => { const menu = ui.find(el => el.props.ariaLabel === '展厅 东4 的更多操作');
+    await act(async () => menu.props.items.find((item: { id: string; hidden?: boolean }) => item.id === 'remove' && !item.hidden).onSelect()); };
   await open();
   const option = (pattern: RegExp) => ui.find(el => el.type === 'label' && pattern.test(words(el)));
   const radio = (label: El) => [...elements(label)].find(el => el.props.type === 'radio')!;
