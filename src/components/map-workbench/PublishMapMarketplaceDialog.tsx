@@ -176,6 +176,7 @@ export default function PublishMapMarketplaceDialog({ client, userId, teamId, te
       </button>
     </header>
     <form className="map-marketplace-form" onSubmit={submit}>
+      <div className="mkt-pub-scroll">
       <div className="mkt-pub-layout">
         <section className="mkt-pub-preview-col">
           <h3>{t('mktPubPreviewHeading')}</h3>
@@ -264,14 +265,15 @@ export default function PublishMapMarketplaceDialog({ client, userId, teamId, te
 
           {!hasCells && <p className="map-marketplace-error" role="alert">{t('mktPublishNoCellsError')}</p>}
           {error && <p className="map-marketplace-error" role="alert">{error}</p>}
-          <footer className="map-marketplace-form-foot">
-            <button type="button" className="map-marketplace-quiet" disabled={locked} onClick={onClose}>{t('bgLibCancel')}</button>
-            <button type="submit" className="map-marketplace-primary" disabled={locked || !hasCells || !title.trim()}>
-              {t(busy === 'publish' ? 'mktPublishing' : existingListing ? 'mktPublishUpdateSubmit' : 'mktPublishSubmit')}
-            </button>
-          </footer>
         </div>
       </div>
+      </div>
+      <footer className="map-marketplace-form-foot">
+        <button type="button" className="map-marketplace-quiet" disabled={locked} onClick={onClose}>{t('bgLibCancel')}</button>
+        <button type="submit" className="map-marketplace-primary" disabled={locked || !hasCells || !title.trim()}>
+          {t(busy === 'publish' ? 'mktPublishing' : existingListing ? 'mktPublishUpdateSubmit' : 'mktPublishSubmit')}
+        </button>
+      </footer>
     </form>
   </dialog>;
 }

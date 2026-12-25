@@ -36,8 +36,8 @@ export const mapsV081F2Ja: Record<keyof typeof mapsV081F2Zh, string> = {
   orgSyncFallbackNotice: '現在はローカル表示のみに反映されています（DB同期未有効）',
 
   mktTabExplore: 'さがす',
-  mktTabMine: 'チームが共有中 ({count})',
-  mktShareOursBtn: '自分たちのマップを共有',
+  mktTabMine: '共有済み ({count})',
+  mktShareOursBtn: 'マップを共有',
   mktSharePickerTitle: 'マーケットに共有するチームテンプレートを選択',
   mktSharePickerSubtitle: 'チームのオーナー・管理者のみ公開できます。選択後にプレビューと背景画像の公開有無を確認できます。',
   mktSharePickerEmpty: 'スペースが登録された保存済みチームテンプレートがありません。',

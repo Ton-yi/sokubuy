@@ -36,8 +36,8 @@ export const mapsV081F2En: Record<keyof typeof mapsV081F2Zh, string> = {
   orgSyncFallbackNotice: 'Saved locally for this view while database sync is unavailable',
 
   mktTabExplore: 'Explore',
-  mktTabMine: 'Shared by us ({count})',
-  mktShareOursBtn: 'Share our map',
+  mktTabMine: 'Shared ({count})',
+  mktShareOursBtn: 'Share map',
   mktSharePickerTitle: 'Choose a team template to share',
   mktSharePickerSubtitle: 'Team owners and admins can publish. You can review the preview and toggle background sharing next.',
   mktSharePickerEmpty: 'No saved team templates with booths are ready to share.',

@@ -886,12 +886,6 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     </details>;
   }
 
-  function unapplyCurrentDraft() {
-    const draft = selectedConfiguration?.draft;
-    if (!activity || !selectedHall || !draft?.source) return;
-    openModal({ kind: 'unapply', hall: selectedHall, draft, dayNumber: activity.dayNumber, day: activity.day ?? null });
-  }
-
   function previewActivityTemplate(template: CloudMapDraft, hall: HallRow, targetDay?: string) {
     if (!activity) return;
     const targetEntry = targetDay ? activityDays.find(entry => entry.date === targetDay) : undefined;
@@ -972,20 +966,6 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
         { id: 'remove-from-activity', group: 'danger', label: t('cardRemoveFromActivityAction'), icon: <Trash2 size={15} />,
           hidden: !(canEditActivity && onUnapplyActivityMap),
           onSelect: () => openModal({ kind: 'unapply-activity-map', hall, eventDay, dayLabel: currentDayLabel, mapName: published.name }) },
-      ])}
-    </>;
-  }
-
-  function renderDraftActions(draft: CloudMapDraft) {
-    const edit = canEditActivity && onOpenActivityDraft ? () => void act(() => onOpenActivityDraft(draft)) : undefined;
-    const preview = () => openModal({ kind: 'preview', template: draft, activityDraft: true });
-    return <>
-      {edit ? toolbarCta(t('mgmtEditActivityDraft'), t('mgmtEditDraftShort'), <Pencil size={14} aria-hidden="true" />, edit)
-        : toolbarCta(t('mgmtPreviewActivityDraft'), t('mgmtPreviewDraftShort'), <Eye size={14} aria-hidden="true" />, preview)}
-      {toolbarMenu(draft.file.name, [
-        { id: 'preview', group: 'common', label: t('cardPreviewAction'), icon: <Eye size={15} />, hidden: !edit, onSelect: preview },
-        { id: 'discard', group: 'danger', label: t('mgmtDiscardActivityDraft'), icon: <Trash2 size={15} />,
-          hidden: !(canEditActivity && onUnapplyTemplate && draft.source), onSelect: unapplyCurrentDraft },
       ])}
     </>;
   }
@@ -1147,6 +1127,9 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
       const removable = canEditActivity && onUnapplyActivityMap && selectedHall && (cardPublishedMap || isActivityDraft)
         ? () => openModal({ kind: 'unapply-activity-map', hall: selectedHall, eventDay: draftEventDay, dayLabel: draftDayLabel,
           mapName: cardPublishedMap?.name ?? template.file.name })
+        : !onUnapplyActivityMap && isActivityDraft && canEditActivity && onUnapplyTemplate && selectedHall && template.source &&
+          selectedConfiguration?.draft?.id === template.id && !selectedConfiguration.published
+          ? () => openModal({ kind: 'unapply', hall: selectedHall, draft: template, dayNumber: activity?.dayNumber ?? 1, day: activity?.day ?? null })
         : !onUnapplyActivityMap && !isActivityDraft && canEditActivity && onRemoveActivityTemplate && pendingTemplateIds.has(template.id) && !liveTemplateIds.has(template.id)
           ? () => openModal({ kind: 'remove-activity-template', template }) : undefined;
       const canApplyDraftToDay = Boolean(isActivityDraft && selectedHall && selectedConfiguration?.draft?.id === template.id &&
@@ -1570,10 +1553,6 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
         })}</div>
         {!showUnassigned && selectedVenue && !venueHalls.length && !loading && <p className="map-management-empty-copy">{t('mgmtEmptyVenueHalls')}</p>}
         {hallFeedback && <RemovalFeedback id={hallRemovalHintId} reason={hallFeedback.reason} onDismiss={() => setRemovalFeedback(null)} />}
-        {activityView && (selectedConfiguration?.published || selectedConfiguration?.draft) && <div className="map-management-hall-actions map-ux-actions map-card-toolbar">
-          {selectedConfiguration.published ? renderLiveMapActions(selectedConfiguration.published, false)
-            : selectedConfiguration.draft && renderDraftActions(selectedConfiguration.draft)}
-        </div>}
       </aside>
       <main className="map-management-main" onDragEnter={event => {
         if (!carriesFiles(event)) return;
