@@ -73,6 +73,7 @@ import './map-draft-workbench.css';
 
 const MapMarketplaceModal = lazy(() => import('./map-workbench/MapMarketplaceModal.tsx'));
 const PublishMapMarketplaceDialog = lazy(() => import('./map-workbench/PublishMapMarketplaceDialog.tsx'));
+const MapAiStudioModal = lazy(() => import('./map-workbench/MapAiStudioModal.tsx'));
 
 type Props = {
   scope: string;
@@ -136,6 +137,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   const [lastParsedImport, setLastParsedImport] = useState<ParsedTemplatePackageSummary | null>(null);
   const pendingImportLocationRef = useRef<TemplateLocation | null>(null);
   const [marketplaceOpen, setMarketplaceOpen] = useState(false);
+  const [aiStudioHall, setAiStudioHall] = useState<HallRow | null | undefined>(undefined);
   const [publishTarget, setPublishTarget] = useState<CloudMapDraft | null>(null);
   const [teamMarketplaceListings, setTeamMarketplaceListings] = useState<ReadonlyMap<string, MarketplaceListingSummary>>(() => new Map());
   const [marketplaceSyncTick, setMarketplaceSyncTick] = useState(0);
@@ -156,9 +158,9 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
     lastCloudSave: edit?.savedAt });
 
   useEffect(() => {
-    onOpenChange(workspaceOpen || dialog !== null || pendingImport !== null || marketplaceOpen || publishTarget !== null);
+    onOpenChange(workspaceOpen || dialog !== null || pendingImport !== null || marketplaceOpen || publishTarget !== null || aiStudioHall !== undefined);
     return () => onOpenChange(false);
-  }, [workspaceOpen, dialog, pendingImport, marketplaceOpen, publishTarget, onOpenChange]);
+  }, [workspaceOpen, dialog, pendingImport, marketplaceOpen, publishTarget, aiStudioHall, onOpenChange]);
 
   useEffect(() => {
     setTeamMarketplaceListings(new Map());
@@ -199,7 +201,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   useEffect(() => {
     setMode('template'); setEdit(null); setLocation(null); setCreateLocation(null);
     setDialog(null); setExitConfirm(null); setEditorSaveToLibrarySource(null); setEditingCell(false); resetHistory();
-    setPendingImport(null); setLastParsedImport(null); setMarketplaceOpen(false); setPublishTarget(null);
+    setPendingImport(null); setLastParsedImport(null); setMarketplaceOpen(false); setPublishTarget(null); setAiStudioHall(undefined);
   }, [templateScope, activityScope]);
 
   const activeDirectory = catalogLoading ? undefined : catalog;
@@ -1078,6 +1080,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
         onSyncActivityMapDays={canApplyActivity ? extras.syncActivityMapAcrossDays : undefined}
         onPrepareActivityTemplate={canApplyActivity && capabilities?.canEditTemplates ? extras.prepareManagedActivityTemplate : undefined}
         onOpenMarketplace={() => setMarketplaceOpen(true)}
+        onOpenAiStudio={capabilities?.canEditTemplates ? (hall => setAiStudioHall(hall ?? null)) : undefined}
         onPublishTemplateToMarketplace={capabilities?.canEditTemplates ? setPublishTarget : undefined}
         publishedMarketplaceDraftIds={publishedMarketplaceDraftIds}
         onBusyChange={onManagementBusyChange} onDialogOpenChange={onManagementDialogChange} />
@@ -1096,6 +1099,19 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       }}
       onCatalogChanged={() => setMarketplaceSyncTick(tick => tick + 1)}
       onClose={() => setMarketplaceOpen(false)}
+    /></Suspense>}
+    {aiStudioHall !== undefined && <Suspense fallback={null}><MapAiStudioModal
+      key={`${userId}:${teamId}:${aiStudioHall?.id ?? 'none'}`}
+      client={client} userId={userId} teamId={teamId} eventId={eventId}
+      venues={venues} halls={halls} scope={scope}
+      defaultLocation={aiStudioHall ? (() => {
+        const venue = venues.find(v => v.id === aiStudioHall.venue_id);
+        return venue ? { venueId: venue.id, venueName: venue.name, hallId: aiStudioHall.id, hallName: aiStudioHall.name } : null;
+      })() : null}
+      defaultHyphenated={mapBoothHyphenated ?? true}
+      onCreateVenue={selectors.onCreateVenue} onCreateHall={selectors.onCreateHall}
+      onConfirmDraft={(imported, targetLoc) => { setAiStudioHall(undefined); openImportedInEditor(imported, targetLoc); }}
+      onClose={() => setAiStudioHall(undefined)}
     /></Suspense>}
     {publishTarget && <Suspense fallback={null}><PublishMapMarketplaceDialog
       key={`${teamId}:${publishTarget.id}`}
