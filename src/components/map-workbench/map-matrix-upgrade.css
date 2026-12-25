@@ -319,3 +319,31 @@
   .map-replace-card[data-state='checking'] svg,
   .map-apply-sep-preview code[data-flash], .map-apply-sep-token { animation: none; }
 }
+
+/* Team venue column: search, pinned groups and quiet secondary actions. This file is capped at 350 lines. */
+.team-venue-filter { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 34px; margin-bottom: 10px; padding: 0 4px 0 10px; border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm); background: var(--ui-surface-base); color: var(--ui-ink-muted); }
+.team-venue-filter:focus-within { border-color: var(--ui-accent); background: var(--ui-surface-lowest); box-shadow: 0 0 0 3px var(--ui-accent-ring); }
+.team-venue-filter > input { flex: 1 1 0; width: 0; min-width: 0; height: 32px; padding: 0; border: 0; outline: none; background: transparent; box-shadow: none; color: var(--ui-ink); font: inherit; font-size: 12px; text-overflow: ellipsis; }
+.team-venue-filter > input::-webkit-search-cancel-button { display: none; }
+.team-venue-filter-count { flex: none; font-size: 10.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.team-venue-filter > button { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border-radius: var(--ui-r-xs); background: transparent; }
+.map-management-venue-group + .map-management-venue-group { margin-top: 12px; }
+.map-management .map-management-venue-group-toggle { display: flex; align-items: center; gap: 5px; width: 100%; min-height: 30px; padding: 4px 8px; border-radius: var(--ui-r-xs); background: transparent; color: var(--ui-ink-muted); font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-align: left; text-transform: uppercase; }
+.map-management-venue-group-toggle[aria-expanded='false'] > svg { transform: rotate(-90deg); }
+.map-management-venue-group-toggle > small { margin-inline-start: auto; font-size: 10.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.map-management-venue-item { display: flex; flex: none; align-items: center; gap: 2px; min-width: 0; }
+.map-management-venue-item > .map-management-row { flex: 1 1 auto; min-width: 0; }
+.map-management-venue-item > .map-management-pin-btn { display: grid; flex: none; place-items: center; width: 26px; height: 30px; border-radius: var(--ui-r-xs); background: transparent; color: var(--ui-ink-muted); opacity: 0; transition: opacity var(--ui-dur-fast) var(--ui-ease-snappy); }
+.map-management-venue-item:hover > .map-management-pin-btn, .map-management-venue-item > .map-management-pin-btn:focus-visible { opacity: 1; }
+.map-management-venue-item[data-pinned] > .map-management-pin-btn, .map-management-venue-item > .map-management-pin-btn:hover:not(:disabled) { color: var(--ui-accent); opacity: 1; }
+.map-management-venue-item[data-pinned] > .map-management-pin-btn > svg { fill: currentColor; }
+.map-management :is(.map-management-venue-group-toggle, .map-management-pin-btn, .team-venue-filter > button):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -1px; }
+.map-management-button.is-quiet { border-color: transparent; background-color: color-mix(in oklch, var(--ui-ink) 4%, transparent); box-shadow: none; color: var(--ui-ink-secondary); }
+.map-management-button.is-quiet:hover:not(:disabled), .team-venue-filter > button:hover:not(:disabled) { border-color: transparent; background-color: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+.map-management-column, .map-management-template { border-color: var(--ui-border-hairline); }
+@media (min-width: 860px) and (max-width: 1200px) { .team-venue-filter-count { display: none; } }
+@media (hover: none), (pointer: coarse) {
+  .team-venue-filter, .map-management .map-management-venue-group-toggle { min-height: 44px; }
+  .team-venue-filter > input, .team-venue-filter > button { min-width: 40px; height: 42px; font-size: 16px; }
+  .map-management-venue-item > .map-management-pin-btn { width: 34px; height: 44px; opacity: 1; }
+}

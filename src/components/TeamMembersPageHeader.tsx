@@ -10,11 +10,13 @@ const sections: readonly { id: string; labelKey: WorkspaceMessageKey; icon: type
 ];
 
 /** Page heading for 团队 · 正式成员与合言葉 with in-page shortcuts to each management card. */
-export default function TeamMembersPageHeader({ teamLabel, teamName, canManage }: {
+export default function TeamMembersPageHeader({ teamLabel, teamName, canManage, hideGuide = false }: {
   teamLabel: string;
   teamName: string;
   /** Route permissions and team passphrases are only rendered for team managers. */
   canManage: boolean;
+  /** Drops the jump links when the page renders its own segmented sub-tabs instead. */
+  hideGuide?: boolean;
 }) {
   const { t } = useWorkspaceMessages();
   const shown = sections.filter(section => canManage || !section.managed);
@@ -23,7 +25,7 @@ export default function TeamMembersPageHeader({ teamLabel, teamName, canManage }
       <p>{teamLabel}</p>
       <h1>{t('tmHeaderTitle', { teamName })}</h1>
       <p className="team-page-intro">{canManage ? t('tmHeaderSubtitleManager') : t('tmHeaderSubtitleMember')}</p>
-      {shown.length > 1 && <nav className="team-page-guide" aria-label={t('tmHeaderNavAria')}>
+      {!hideGuide && shown.length > 1 && <nav className="team-page-guide" aria-label={t('tmHeaderNavAria')}>
         {shown.map(({ id, labelKey, icon: Icon }) => <button key={id} type="button" className="team-page-guide-link" onClick={() => {
           const target = document.getElementById(id);
           if (!target) return;

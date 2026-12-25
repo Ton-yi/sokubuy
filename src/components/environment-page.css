@@ -990,3 +990,36 @@
   font-weight: 500;
   color: var(--ui-ok-fg);
 }
+
+/* Team members & assets: segmented sub-tabs under the page heading. The bottom
+   gap comes from the cards below (`.team-card` margin-block). */
+.team-members-subnav {
+  display: flex;
+  min-width: 0;
+  margin-block: 18px 0;
+}
+
+.team-members-subnav > [role='group'] {
+  max-width: 100%;
+}
+
+/* Phones: three equal columns. Long labels wrap instead of scrolling sideways. */
+@media (max-width: 640px) {
+  .team-members-subnav > [role='group'] {
+    display: flex;
+    width: 100%;
+    border-radius: var(--ui-r-lg);
+  }
+
+  .team-members-subnav > [role='group'] > button {
+    flex: 1 1 0;
+    min-width: 0;
+    height: auto;
+    min-height: 40px;
+    padding: 4px 6px;
+    border-radius: var(--ui-r-md);
+    line-height: 1.25;
+    text-align: center;
+    white-space: normal;
+  }
+}

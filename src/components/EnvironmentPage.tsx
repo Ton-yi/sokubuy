@@ -58,7 +58,7 @@ import {
   type TeamWorkspaceSection,
   type WorkspaceScope,
 } from '../lib/workspace-shell.ts';
-import { AppearanceSwitcher, Button } from '../ui/index.ts';
+import { AppearanceSwitcher, Button, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
 import ActivityCalendar, { type ActivityDayContext } from './ActivityCalendar.tsx';
 import { ActivitySettingsPanel } from './ActivityManagementPanel.tsx';
 import EventMembers from './EventMembers.tsx';
@@ -696,6 +696,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   // Workspace Shell navigation & multi-day synchronization state
   const [personalSection, setPersonalSection] = useState<PersonalWorkspaceSection>('home');
   const [teamSection, setTeamSection] = useState<Exclude<TeamWorkspaceSection, 'maps'>>('events');
+  const [teamMembersSubTab, setTeamMembersSubTab] = useState<'members' | 'customers' | 'priorities'>('members');
   const pendingEventForSelectedTeam = Boolean(pendingEvent && selectedTeam && pendingEvent.input.teamId === selectedTeam.id);
   const createModalOpen = Boolean(
     teamPage && teamSection === 'events' && canCreateEvent && selectedTeam
@@ -740,6 +741,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   useEffect(() => {
     setTeamSection('events');
+    setTeamMembersSubTab('members');
   }, [accessTeamId]);
 
   useEffect(() => {
@@ -1179,6 +1181,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       return;
     }
     setTeamSection(section);
+    if (section === 'members') setTeamMembersSubTab('members');
     if (teamMapsTeamId || selectedEvent || taskManagement) {
       onOpenWorkspace({ teamId: selectedTeam.id, eventId: null });
     }
@@ -1760,8 +1763,21 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               </Suspense>
               </RouteErrorBoundary>
             )}
-          </> : <TeamMembersPageHeader teamLabel={workspaceTeamLabel(selectedTeam)} teamName={selectedTeam.name}
-            canManage={canCreateEvent && cloudConfig.status === 'configured'} />
+          </> : <>
+            <TeamMembersPageHeader teamLabel={workspaceTeamLabel(selectedTeam)} teamName={selectedTeam.name}
+              canManage={canCreateEvent && cloudConfig.status === 'configured'}
+              hideGuide={selectedTeam.membershipKind !== 'event_guest'} />
+            {teamSection === 'members' && selectedTeam.membershipKind !== 'event_guest' && (
+              <div className="team-members-subnav">
+                <SegmentedControl scene="crisp" aria-label={t('teamSubNavAria')} value={teamMembersSubTab}
+                  disabled={!canSwitchSection} onValueChange={value => setTeamMembersSubTab(value)}>
+                  <SegmentedControlItem value="members">{t('teamSubTabMembers')}</SegmentedControlItem>
+                  <SegmentedControlItem value="customers">{t('teamSubTabCustomers')}</SegmentedControlItem>
+                  <SegmentedControlItem value="priorities">{t('teamSubTabPriorities')}</SegmentedControlItem>
+                </SegmentedControl>
+              </div>
+            )}
+          </>
         ) : selectedEvent && selectedTeam ? (
           (canManageEvent && eventSection === 'portal') || (!managementOnly && eventSection === 'overview') ? null : <ActivityWorkspaceHeading teamName={selectedTeam.name} event={selectedEvent}
             canManage={canManageEvent} busy={busy}
@@ -1777,13 +1793,13 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         teamId={selectedTeam.id} eventId={selectedEvent.id} hasDayAccess disabled={busy && !directoryBusy}
         onJoined={joinedByPassphrase} onRefresh={refreshWorkspace} onBusyChange={onDirectoryBusy} />}
     {!loading && !readError && user && client && selectedTeam && (managementOnly || teamPage || selectedEvent) && cloudConfig.status === 'configured' && <>
-      {teamPage && teamSection === 'members' && <TeamMembers key={`${user.id}:${selectedTeam.id}`}
+      {teamPage && teamSection === 'members' && teamMembersSubTab === 'members' && <TeamMembers key={`${user.id}:${selectedTeam.id}`}
         client={client} projectRef={cloudConfig.projectRef} userId={user.id} teamId={selectedTeam.id}
         disabled={busy && !teamBusy} onAccessChange={refreshWorkspace} onBusyChange={onTeamBusy} />}
-      {teamPage && teamSection === 'members' && canCreateEvent && <TeamRoutePermissions key={`route-perms:${user.id}:${selectedTeam.id}`}
+      {teamPage && teamSection === 'members' && teamMembersSubTab === 'members' && canCreateEvent && <TeamRoutePermissions key={`route-perms:${user.id}:${selectedTeam.id}`}
         client={client} userId={user.id} teamId={selectedTeam.id}
         disabled={busy && !routePermsBusy} onAccessChange={refreshWorkspace} onBusyChange={onRoutePermsBusy} />}
-      {teamPage && teamSection === 'members' && selectedTeam.membershipKind !== 'event_guest' && (
+      {teamPage && teamSection === 'members' && teamMembersSubTab === 'customers' && selectedTeam.membershipKind !== 'event_guest' && (
         <RouteErrorBoundary variant="panel" resetKey={`customer-presets:${user.id}:${selectedTeam.id}`}>
           <Suspense fallback={<p className="environment-loading" role="status">{t('envLoadingCustomerPresets')}</p>}>
             <TeamCustomerPresetsManager
@@ -1797,7 +1813,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           </Suspense>
         </RouteErrorBoundary>
       )}
-      {teamPage && teamSection === 'members' && selectedTeam.membershipKind !== 'event_guest' && (
+      {teamPage && teamSection === 'members' && teamMembersSubTab === 'priorities' && selectedTeam.membershipKind !== 'event_guest' && (
         <RouteErrorBoundary variant="panel" resetKey={`priority-styles:${user.id}:${selectedTeam.id}`}>
           <Suspense fallback={<p className="environment-loading" role="status">{t('envLoadingPriorityStyles')}</p>}>
             <TeamPriorityStyleManager
@@ -1993,7 +2009,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         </RouteErrorBoundary>
       </details>}
     </>}
-    {!managementOnly && client && user && !loading && ((profilePage && personalSection === 'home') || (teamPage && teamSection === 'members' && canCreateEvent)) &&
+    {!managementOnly && client && user && !loading && ((profilePage && personalSection === 'home') || (teamPage && teamSection === 'members' && teamMembersSubTab === 'members' && canCreateEvent)) &&
       <TeamEventAccessPanel key={`access:${user.id}:${workspaceLocation?.eventId ?? workspaceLocation?.teamId ?? 'profile'}`}
         client={client} userId={user.id} mode={profilePage ? 'join' : 'settings'}
         settingsDraftCache={accessSettingsDraftCache.current}

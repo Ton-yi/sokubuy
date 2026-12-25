@@ -2851,3 +2851,69 @@ img.activity-create-head-thumb {
 .rehearsal-dock__preferences .activity-preferences { margin: .5rem 0 0; }
 .rehearsal-dock__preferences legend { position: absolute; clip-path: inset(50%); }
 .rehearsal-dock__preferences .activity-preference-switch { padding: 6px 8px; }
+
+/* ==========================================================================
+   Activity settings: one frame only
+   `.activity-panel` always sits inside a bordered `.panel`, so its sections
+   drop their own card and are separated by a single hairline. The modal body
+   (`.activity-modal-scroll`) is already flat and only gains spacing here.
+   ========================================================================== */
+.activity-panel > .activity-panel-section {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.activity-panel > .activity-panel-section + .activity-panel-section {
+  margin-top: 28px;
+  padding-top: 28px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+/* Hairlines separate sections only; groups and the save row rely on spacing. */
+.activity-panel .activity-flat-section + .activity-flat-section {
+  padding-top: 6px;
+  border-top: 0;
+}
+
+.activity-panel .activity-action-bar {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.activity-modal-scroll .activity-banner-section {
+  padding-bottom: 20px;
+}
+
+.activity-modal-scroll .activity-panel-section + .activity-panel-section {
+  margin-top: 20px;
+}
+
+/* Unselected status choices recede. `:where` keeps this below the shared hover rule. */
+.activity-panel-section .activity-status-grid button:where(:not([aria-pressed='true'])) {
+  border-color: var(--ui-border-hairline);
+  background-color: transparent;
+}
+
+/* Secondary actions stay outlined but lose fill and lift, leaving Save as the only solid button. */
+.activity-panel-section .activity-title-row-actions > button,
+.activity-panel-section .activity-danger-row:not([data-tone='danger']) > button {
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--ui-ink-secondary);
+}
+
+.activity-panel-section .activity-title-row-actions > button:hover:not(:disabled),
+.activity-panel-section .activity-danger-row:not([data-tone='danger']) > button:hover:not(:disabled) {
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+@media (max-width: 640px) {
+  .activity-panel > .activity-panel-section + .activity-panel-section {
+    margin-top: 22px;
+    padding-top: 22px;
+  }
+}

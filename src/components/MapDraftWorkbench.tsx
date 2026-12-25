@@ -983,7 +983,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
 
   return <>
     <div className="map-management-workspace" onKeyDown={blankShortcut}>
-      <MapManagement key={`${userId}:${teamId}:${eventId ?? ''}`} teamName={resolvedTeamName} venues={venues} halls={halls} templates={drafts?.template ?? []}
+      <MapManagement key={`${userId}:${teamId}:${eventId ?? ''}`} teamId={teamId} teamName={resolvedTeamName} venues={venues} halls={halls} templates={drafts?.template ?? []}
         appliedActivityTemplates={appliedActivityTemplates}
         activityMapDrafts={activeDrafts}
         publishedActivityRevisions={publishedActivityRevisions}
