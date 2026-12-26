@@ -6,6 +6,7 @@ import {
   type CopilotDesktopEntryMode, type CopilotExecutedResult, type CopilotNavAction,
 } from '../../lib/ai-copilot.ts';
 import { CopilotFloatingTrigger, isAppleKeyboard } from './CopilotEntryControls.tsx';
+import type { CopilotJoinEventOutcome, CopilotJoinEventRequest, CopilotPreviewEventInfo } from './CopilotJoinGuidance.tsx';
 import type { CopilotEventOption } from './CopilotProposalCard.tsx';
 
 /** A failed `lazy` stays failed, so a retry needs a fresh one. */
@@ -131,12 +132,15 @@ export type CopilotWorkspaceHostProps = {
   onChangeDesktopEntryMode: (next: CopilotDesktopEntryMode) => void;
   activeTeamId?: string | null;
   activeEventId?: string | null;
+  previewEvent?: CopilotPreviewEventInfo | null;
   events: readonly CopilotEventOption[];
   isFieldRoute?: boolean;
   isMapEditorRoute?: boolean;
   showDesktopModeToggle?: boolean;
   onNavigate?: (action: CopilotNavAction) => void;
   onTasksMutated?: (result: CopilotExecutedResult) => void;
+  onJoinEvent?: (request: CopilotJoinEventRequest) => Promise<CopilotJoinEventOutcome>;
+  onOpenDemandImport?: (teamId: string, eventId: string) => void;
 };
 
 /** Floating trigger plus the drawer, whose code is only requested once the user first opens it. */

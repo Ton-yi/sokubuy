@@ -76,9 +76,11 @@ import {
   formatAuthRestoreError,
   formatWorkspaceReadError,
   isAbortError,
+  joinByScopedPassphrase,
   resolveCleanRouteTarget,
   type JoinedScopedAccess,
 } from '../lib/access-passphrases.ts';
+import { joinDirectoryActivity } from '../lib/workspace-directory.ts';
 import { loadTeamMembers, type TeamMember } from '../lib/team-members.ts';
 import {
   accountAvatarPath,
@@ -92,7 +94,8 @@ import type { TaskManagementLeaveGuard } from './TaskManagementPage.tsx';
 import PersonalProfile from './PersonalProfile.tsx';
 import WorkspaceShell, { type WorkspaceShellNavItem } from './WorkspaceShell.tsx';
 import { CopilotWorkspaceHost, useCopilotEntryState } from './copilot/CopilotWorkspaceHost.tsx';
-import type { CopilotNavAction } from '../lib/ai-copilot.ts';
+import type { CopilotJoinEventOutcome, CopilotJoinEventRequest, CopilotPreviewEventInfo } from './copilot/CopilotJoinGuidance.tsx';
+import { createCopilotUuid, type CopilotNavAction } from '../lib/ai-copilot.ts';
 import { ActivityJoinPreview, ProfileDirectory, TeamDirectory } from './WorkspaceDirectory.tsx';
 import {
   clearAuthReturn,
@@ -215,6 +218,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const copilotNavHandlerRef = useRef<((action: CopilotNavAction) => void) | null>(null);
   const verifiedUserId = useRef<string | null>(null);
   const setupUserId = useRef<string | null>(null);
+  const silentRefreshRef = useRef<(() => Promise<{ teams: TeamRow[]; events: EventRow[] } | null>) | null>(null);
+  const [previewEventInfo, setPreviewEventInfo] = useState<CopilotPreviewEventInfo | null>(null);
   const mounted = useRef(false);
   const authVersion = useRef(0);
   const mutation = useRef(false);
@@ -295,17 +300,19 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     let timer: ReturnType<typeof setTimeout> | undefined;
     let restoreRead: AbortController | undefined;
     let foregroundRead: AbortController | undefined;
+    let silentRead: AbortController | undefined;
+    let directoryReadSeq = 0;
     let lastDirectoryCheck = -Infinity;
     const workspaceClient = client;
 
     async function readDirectory(userId: string, current: () => boolean, signal?: AbortSignal) {
       const workspace = await loadAuthorizedWorkspace(workspaceClient, userId, signal);
-      if (!current()) return;
+      if (!current()) return null;
       setTeams(workspace.teams);
       setEvents(workspace.events);
       setPlatformSuspension(workspace.platformSuspended ? { reason: workspace.suspendReason ?? '' } : null);
       setReadError('');
-      if (cloudConfig.status !== 'configured') return;
+      if (cloudConfig.status !== 'configured') return workspace;
       let candidate: WorkspaceSelection | null = null;
       try {
         candidate = retainedSelection.current?.userId === userId ? retainedSelection.current.value
@@ -319,7 +326,22 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, userId, authorized); }
         catch { /* The unauthorized choice stays cleared in memory. */ }
       }
+      return workspace;
     }
+    silentRefreshRef.current = async () => {
+      const userId = verifiedUserId.current;
+      if (!active || !userId) return null;
+      silentRead?.abort();
+      const req = new AbortController();
+      silentRead = req;
+      const seq = ++directoryReadSeq;
+      const current = () => active && !req.signal.aborted && verifiedUserId.current === userId && seq === directoryReadSeq;
+      try {
+        return await withFieldRequestDeadline(req.signal, signal => readDirectory(userId, current, signal));
+      } finally {
+        if (silentRead === req) silentRead = undefined;
+      }
+    };
 
     // Returning from the OS file picker also fires focus. Defer background reads while editing.
     const canRefreshDirectory = () => document.visibilityState === 'visible' && !mutation.current && !Object.values(childBusy.current).some(Boolean)
@@ -331,8 +353,9 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       if (!userId || foregroundRead || now - lastDirectoryCheck < foregroundRefreshInterval || !canRefreshDirectory()) return;
       const request = new AbortController();
       foregroundRead = request;
+      const seq = ++directoryReadSeq;
       lastDirectoryCheck = now;
-      const current = () => active && !request.signal.aborted && verifiedUserId.current === userId && canRefreshDirectory();
+      const current = () => active && !request.signal.aborted && verifiedUserId.current === userId && seq === directoryReadSeq && canRefreshDirectory();
       void withFieldRequestDeadline(request.signal, signal => readDirectory(userId, current, signal))
         .catch(cause => {
           if (!request.signal.aborted && !isAbortError(cause)) {
@@ -520,10 +543,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     return () => {
       active = false;
       mounted.current = false;
+      silentRefreshRef.current = null;
       generation += 1;
       if (timer) clearTimeout(timer);
       restoreRead?.abort();
       foregroundRead?.abort();
+      silentRead?.abort();
       window.removeEventListener('focus', refreshDirectoryOnReturn);
       document.removeEventListener('visibilitychange', refreshDirectoryOnReturn);
       subscription.unsubscribe();
@@ -708,6 +733,13 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   }, [accessTeamId, accessEventId, managementOnly]);
   const accessUserId = user?.id;
   const refreshWorkspace = useCallback(() => setReload(value => value + 1), []);
+  const refreshDirectorySilently = useCallback(() => {
+    void silentRefreshRef.current?.().catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!previewEventId) setPreviewEventInfo(null);
+    else if (previewEventInfo && previewEventInfo.eventId !== previewEventId) setPreviewEventInfo(null);
+  }, [previewEventId, previewEventInfo]);
   const { createTeam, recoverLegacyWorkspace } = createTeamCreationActions({
     client, user, busy, mutation, authVersion, mounted, verifiedUserId, retainedSelection, teamCreateAttempt, uncertainTeamAttempt,
     teamCreateInput, legacyRecoveryPassphrase, setUncertainTeamAttempt, setTeamCreateInput, setTeamCreateOpen, setTeamCreating,
@@ -1195,7 +1227,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   function openEventSection(section: EnvironmentEventSection) {
     if (!canSwitchSection || !selectedTeam || !selectedEvent) return;
-    if (section === 'schedule' && eventSection !== 'schedule') refreshWorkspace();
+    if (section === 'schedule' && eventSection !== 'schedule') refreshDirectorySilently();
     setSuperAdminOpen(false);
     setEventSection(section);
     if (taskManagement) {
@@ -1421,7 +1453,76 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     name: activity.name,
     canManage: isEventManager(activity.role),
     priorityMode: activity.priorityMode,
+    joined: true,
+    teamSlug: activity.teamSlug ?? null,
+    eventSlug: activity.slug ?? null,
   }));
+
+  async function handleCopilotJoinEvent(request: CopilotJoinEventRequest): Promise<CopilotJoinEventOutcome> {
+    if (!client || !user) return { ok: false, reason: 'error' };
+    const controller = new AbortController();
+    try {
+      if (request.mode === 'direct') {
+        await withFieldRequestDeadline(controller.signal, signal =>
+          joinDirectoryActivity(client, user.id, request.teamId, request.eventId, signal));
+      } else {
+        const displayName = request.displayName?.trim() || accountDisplayName(user) || user.email || 'Member';
+        const res = await withFieldRequestDeadline(controller.signal, signal =>
+          joinByScopedPassphrase(client, user.id, {
+            scope: 'event',
+            passphrase: request.passphrase,
+            displayName,
+            operationId: createCopilotUuid(),
+            teamKey: request.teamSlug ?? request.teamId,
+            eventKey: request.eventSlug ?? request.eventId,
+          }, signal));
+        if (!res.ok) {
+          return { ok: false, reason: res.reason === 'rate_limited' ? 'rate_limited' : 'invalid' };
+        }
+      }
+      if (verifiedUserId.current !== user.id) return { ok: false, reason: 'error' };
+      const nextChoice = { teamId: request.teamId, eventId: request.eventId };
+      retainedSelection.current = { userId: user.id, value: nextChoice };
+      if (cloudConfig.status === 'configured') {
+        try { saveWorkspaceSelection(window.localStorage, cloudConfig.projectRef, user.id, nextChoice); } catch { /* ignore */ }
+      }
+      let refreshed: Awaited<ReturnType<NonNullable<typeof silentRefreshRef.current>>> = null;
+      try {
+        refreshed = await silentRefreshRef.current?.() ?? null;
+      } catch {
+        // Join already succeeded on server; keep flowing with fallback metadata rather than falsely reporting join failure.
+      }
+      if (verifiedUserId.current !== user.id) return { ok: false, reason: 'error' };
+      const joinedRow = refreshed?.events.find(item => item.id === request.eventId && item.team_id === request.teamId)
+        ?? events.find(item => item.id === request.eventId && item.team_id === request.teamId);
+      setPreviewEventInfo(null);
+      return {
+        ok: true,
+        event: {
+          id: request.eventId,
+          teamId: request.teamId,
+          name: joinedRow?.name ?? previewEventInfo?.name ?? request.eventId,
+          canManage: joinedRow ? isEventManager(joinedRow.role) : (previewEventInfo?.joinRole ? isEventManager(previewEventInfo.joinRole) : false),
+          priorityMode: joinedRow?.priorityMode,
+          joined: true,
+        },
+      };
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : undefined;
+      return { ok: false, reason: 'error', message: msg };
+    }
+  }
+
+  function handleCopilotOpenDemandImport(teamId: string, eventId: string) {
+    if (!canSwitchSection) return;
+    setSuperAdminOpen(false);
+    if (selectedEvent?.id === eventId) {
+      openEventSection('import');
+    } else {
+      pendingEventSectionRef.current = 'import';
+      onOpenWorkspace({ teamId, eventId });
+    }
+  }
 
   function handleCopilotNavigate(action: CopilotNavAction) {
     if (!canSwitchSection) return;
@@ -1526,11 +1627,14 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             onChangeDesktopEntryMode={copilot.changeDesktopEntryMode}
             activeTeamId={selectedTeam?.id ?? null}
             activeEventId={selectedEvent?.id ?? null}
+            previewEvent={previewEventId ? previewEventInfo : null}
             events={copilotEvents}
             isMapEditorRoute={mapWorkspace || workspaceHidden}
             showDesktopModeToggle
             onNavigate={handleCopilotNavigate}
-            onTasksMutated={() => refreshWorkspace()}
+            onTasksMutated={() => refreshDirectorySilently()}
+            onJoinEvent={handleCopilotJoinEvent}
+            onOpenDemandImport={handleCopilotOpenDemandImport}
           />
         ) : undefined}
       >
@@ -1603,6 +1707,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             teamName={team.name}
             eventId={activity.id}
             eventName={activity.name}
+            eventSearchKeywords={activity.searchKeywords ?? null}
+            onEventSearchKeywordsSaved={refreshDirectorySilently}
             priorityDisplayStyle={activity.priorityDisplayStyle}
             leaveGuard={taskLeaveGuard}
             embedded
@@ -1909,7 +2015,11 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             onOpenChatRooms={client && user && cloudConfig.status === 'configured' ? () => setChatRoomsModalOpen(true) : undefined} />
         ) : previewEventId && selectedTeam && client ? <ActivityJoinPreview key={`${user.id}:${selectedTeam.id}:${previewEventId}`}
           client={client} userId={user.id} teamId={selectedTeam.id} eventId={previewEventId} disabled={busy && !directoryBusy}
-          onJoined={joinedByPassphrase} onRefresh={refreshWorkspace} onBusyChange={onDirectoryBusy} />
+          onJoined={joinedByPassphrase} onRefresh={refreshWorkspace} onBusyChange={onDirectoryBusy}
+          onPreviewLoaded={({ teamId: loadedTeamId, teamName, teamSlug, activity }) => setPreviewEventInfo({
+            teamId: loadedTeamId, eventId: activity.id, name: activity.name, teamName, teamSlug,
+            eventSlug: activity.slug ?? null, canJoinDirectly: activity.canJoin, joinRole: activity.joinRole,
+          })} />
           : <section className="panel"><h1>{teamPage ? t('shellScopeTeam') : t('shellScopeEvent')}</h1><p role="alert">{t('envErrCannotEnterPage')}</p></section>}
     </>}
     {!managementOnly && !loading && !readError && user && client && selectedEvent && dayScope && !dayScope.full && selectedTeam?.membershipKind === 'member' &&
@@ -2001,7 +2111,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             }}
             disabled={busy}
             showScheduleEditor={false}
-            onUpdated={refreshWorkspace}
+            onUpdated={refreshDirectorySilently}
             onDeleted={() => {
               setEventMessage(t('envMsgEventDeleted'));
               refreshWorkspace();

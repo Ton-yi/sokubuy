@@ -102,6 +102,35 @@
       gap: 12px;
     }
   }
+  /* A docked AI Copilot leaves 540px to 680px here: the folder column gives way to the one-line filter bar that
+     small windows use. The doubled class keeps these switches above the page's own display rules. */
+  @container ws-main (max-width: 680px) {
+    .ws-body-scroll .dir-c[data-has-folders='true'] { grid-template-columns: minmax(0, 1fr); }
+    .ws-body-scroll.ws-body-scroll .dir-c-side,
+    .ws-body-scroll.ws-body-scroll .dir-quick,
+    .ws-body-scroll.ws-body-scroll .dir-c-head .dir-q-timeline { display: none; }
+    .ws-body-scroll.ws-body-scroll .dir-c-mbar { display: flex; }
+    .ws-body-scroll.ws-body-scroll .dir-c-mtags:not(:empty) { display: block; }
+  }
+}
+
+/* The same docked column from 860px up. Phones are just as narrow but keep the page's own small-screen layout. */
+@media (min-width: 860px) {
+  @container ws-main (max-width: 680px) {
+    .ws-body-scroll .workspace-directory-heading-right {
+      flex-wrap: wrap;
+      max-width: 100%;
+      margin-left: 0;
+    }
+    .ws-body-scroll .team-hero-actions,
+    .ws-body-scroll .team-hero-actions-end {
+      flex-wrap: wrap;
+      max-width: 100%;
+    }
+  }
+  @container ws-main (max-width: 540px) {
+    .ws-body-scroll .dir-grid { grid-template-columns: minmax(0, 1fr); }
+  }
 }
 
 /* ==================== Activities ==================== */

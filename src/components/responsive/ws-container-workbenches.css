@@ -35,11 +35,24 @@
   }
 }
 
-/* 2 -> 1. The phone rules turn the venue and hall lists into swipeable chips at this width. */
+/* 2 -> 1. On phones the page rules turn the venue and hall lists into swipeable chips at this width. */
 @container ws-main (max-width: 720px) {
   .ws-body-scroll .map-management-columns {
     display: block;
     min-height: 0;
+  }
+}
+/* A desktop viewport keeps them as lists, so the stacked hall list gets its own scroll and the templates stay in reach. */
+@media (min-width: 860px) {
+  @container ws-main (max-width: 720px) {
+    .ws-body-scroll .map-management-halls { border-bottom: 1px solid var(--ui-border-hairline); }
+    .ws-body-scroll .map-management-halls .map-management-navigation-list {
+      max-height: min(30dvh, 260px);
+      padding: 3px;
+      overflow: hidden auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+    }
   }
 }
 
@@ -242,6 +255,41 @@
   .ws-body-scroll .rv2-handoff { grid-template-columns: minmax(0, 1fr); }
   .ws-body-scroll .rv2-portal { flex-wrap: wrap; }
   .ws-body-scroll .rv2-portal > code { flex-basis: 180px; }
+}
+
+/* ==================== Page toolbars beside a docked Copilot ==================== */
+/* The docked panel leaves `ws-main` about 500-760px while the page keeps its desktop markup. Bars wrap first, then stack.
+   The page root in the selectors adds specificity, because the lazy page chunks load later and win ties. */
+@media (min-width: 860px) {
+  @container ws-main (max-width: 760px) {
+    .ws-body-scroll .task-management :is(.task-management-header, .task-management-meta, .desktop-ledger-toolbar, .desktop-ledger-list-toolbar),
+    .ws-body-scroll .map-management :is(.map-management-header, .map-management-main-heading) {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+    }
+    .ws-body-scroll .task-management :is(.task-management-header-controls, .task-management-nav-row, .task-management-heading-actions, .task-management-meta-count, .task-management-meta-actions, .desktop-ledger-toolbar-filters, .desktop-ledger-toolbar-actions, .desktop-ledger-group-head, .desktop-ledger-group-totals),
+    .ws-body-scroll .map-management :is(.map-management-tabs, .map-management-actions, .map-management-day-switch, .map-management-day-pills) {
+      flex-wrap: wrap;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .ws-body-scroll .task-management :is(.task-management-header-lead, .desktop-ledger-search),
+    .ws-body-scroll .map-management :is(.map-management-brand, .map-management-main-heading > div:first-child) { flex: 1 1 220px; min-width: 0; }
+    .ws-body-scroll .task-management .task-management-heading-actions > .task-ai-quick-bar { flex: 1 1 280px; min-width: 0; max-width: 100%; }
+
+    /* Filters: search on its own line, the fields share the next ones. */
+    .ws-body-scroll .task-management .task-management-filters[data-filter-count] { display: flex; flex: 1 1 0; flex-wrap: wrap; gap: 8px; min-width: 0; }
+    .ws-body-scroll .task-management .task-management-filters > .task-management-filter-search { flex: 1 1 100%; }
+    .ws-body-scroll .task-management .task-management-filters > .task-management-filter-field { flex: 1 1 132px; min-width: 0; }
+  }
+
+  @container ws-main (max-width: 680px) {
+    .ws-body-scroll .task-management .task-management-header-controls { flex: 1 1 100%; align-items: stretch; }
+    .ws-body-scroll .task-management :is(.task-management-nav-row, .task-management-heading-actions) { justify-content: flex-start; }
+    .ws-body-scroll .task-management :is(.task-management-meta-count, .desktop-ledger-toolbar-filters) { flex: 1 1 100%; }
+    .ws-body-scroll .task-management :is(.task-management-meta-actions, .desktop-ledger-toolbar-actions, .desktop-ledger-group-totals) { margin-inline-start: auto; }
+  }
 }
 
 @container ws-main (max-width: 600px) {

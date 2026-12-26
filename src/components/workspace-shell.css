@@ -33,20 +33,57 @@ body:has(.ws-shell) {
    1. Two-Column Responsive Workspace Grid
    -------------------------------------------------------------------------- */
 .ws-shell {
+  --ws-copilot-dock-width: 0px;
   position: relative;
   display: grid;
   grid-template-columns: var(--ui-sidebar-width) minmax(0, 1fr);
+  box-sizing: border-box;
+  width: 100%;
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
   background-color: var(--ui-canvas);
   color: var(--ui-ink);
   overscroll-behavior-x: none;
-  transition: grid-template-columns var(--ui-dur-base) var(--ui-ease-spring);
+  transition: grid-template-columns var(--ui-dur-base) var(--ui-ease-spring),
+    padding-inline-end var(--ui-dur-base) var(--ui-ease-spring);
 }
 
 .ws-shell[data-sidebar-collapsed='true'] {
   grid-template-columns: var(--ui-sidebar-collapsed-width) minmax(0, 1fr);
+}
+
+/* Docked AI Copilot: the shell reserves a column for the panel, so `.ws-main` narrows and nothing sits behind it.
+   Cascading min-width overrides avoid fractional-DPR gaps and match `copilot-drawer.css`. */
+@media (min-width: 860px) {
+  .ws-shell[data-copilot-open='true'] {
+    --ws-copilot-dock-width: 360px;
+    padding-inline-end: var(--ws-copilot-dock-width);
+  }
+  body:has(.ws-shell[data-copilot-open='true']) .map-org-toast {
+    left: calc((100vw - 360px) / 2);
+    max-width: min(520px, calc(100vw - 384px));
+  }
+}
+
+@media (min-width: 1200px) {
+  .ws-shell[data-copilot-open='true'] {
+    --ws-copilot-dock-width: 380px;
+  }
+  body:has(.ws-shell[data-copilot-open='true']) .map-org-toast {
+    left: calc((100vw - 380px) / 2);
+    max-width: min(520px, calc(100vw - 404px));
+  }
+}
+
+@media (min-width: 1360px) {
+  .ws-shell[data-copilot-open='true'] {
+    --ws-copilot-dock-width: 420px;
+  }
+  body:has(.ws-shell[data-copilot-open='true']) .map-org-toast {
+    left: calc((100vw - 420px) / 2);
+    max-width: min(520px, calc(100vw - 444px));
+  }
 }
 
 .ws-edge-swipe-zone {
@@ -1165,6 +1202,30 @@ body:has(.ws-shell) {
   }
 }
 
+/* Drawer widths with the AI Copilot docked: the column is only 500px to 700px wide, so its chrome tightens.
+   The breadcrumb truncates before the controls move to a second row, and the controls wrap before they overflow. */
+@media (min-width: 860px) and (max-width: 1060px) {
+  .ws-shell[data-copilot-open='true'] .ws-topbar {
+    padding: 8px 14px;
+    gap: 8px 10px;
+  }
+
+  .ws-shell[data-copilot-open='true'] .ws-topbar__left {
+    flex-basis: 140px;
+  }
+
+  .ws-shell[data-copilot-open='true'] .ws-topbar__right {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 100%;
+    margin-inline-start: auto;
+  }
+
+  .ws-shell[data-copilot-open='true'] .ws-body {
+    padding-inline: 14px;
+  }
+}
+
 /* Side-by-side pages stack once the content column itself gets narrow, whatever the sidebar is doing. */
 @container ws-main (max-width: 780px) {
   .ws-profile-grid,
@@ -1333,7 +1394,8 @@ body:has(.ws-shell) {
     --ui-topbar-height: 44px;
   }
 
-  .ws-topbar {
+  .ws-topbar,
+  .ws-shell[data-copilot-open='true'] .ws-topbar {
     padding: 4px 12px;
     padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
   }

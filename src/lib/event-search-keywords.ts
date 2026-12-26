@@ -23,6 +23,23 @@ export function isValidEventSearchKeywordsInput(raw: string | null | undefined):
   return !CONTROL_CHARS.test(raw) && trimmed.length <= EVENT_SEARCH_KEYWORDS_MAX_LENGTH;
 }
 
+/** Split stored event search aliases into deduplicated display capsules. */
+export function splitEventSearchKeywords(raw: string | null | undefined): string[] {
+  const normalized = normalizeEventSearchKeywords(raw);
+  if (!normalized) return [];
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  for (const part of normalized.split(/[\s,，、/|;；]+/u)) {
+    const clean = part.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tokens.push(clean);
+  }
+  return tokens;
+}
+
 export interface SetEventSearchKeywordsResult {
   teamId: string;
   eventId: string;

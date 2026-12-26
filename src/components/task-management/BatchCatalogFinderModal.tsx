@@ -1,17 +1,21 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { Check, Clock, ExternalLink, ImageOff, Loader2, Pause, Play, RotateCcw, Sparkles } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { Check, Pause, Play, Sparkles } from 'lucide-react';
 import {
   buildCatalogFinderDraft, catalogFinderImageDataUrl, findBoothCatalog, runConcurrentCatalogQueue, sortBatchCatalogJobsForReview,
-  type BatchCatalogJob, type CatalogFinderConfidence, type CatalogFinderSourceTier, type MissingCatalogBooth,
+  type BatchCatalogJob, type CatalogFinderConfidence, type MissingCatalogBooth,
 } from '../../lib/booth-catalog-finder.ts';
-import { normalizeBoothInfoUrl } from '../../lib/booth-info-url.ts';
 import { BoothManagementConflictError, type BoothManagementDraft } from '../../lib/booth-management.ts';
+import { setEventSearchKeywords } from '../../lib/event-search-keywords.ts';
 import type { TaskManagementScope } from '../../lib/task-management.ts';
 import { useTasksMessages, type TasksMessageKey } from '../../i18n/tasks.ts';
 import {
   Button, Dialog, DialogCompactHeader, DialogContent, DialogDescription, DialogScrollBody, DialogStickyFooter, DialogTitle,
 } from '../../ui/index.ts';
 import type { ImageViewerEntry } from '../FieldImageViewer.tsx';
+import {
+  CatalogFinderCard, catalogFinderErrorKey, catalogJobBucket, isCatalogJobSaveable, type CatalogFinderBucket,
+} from './CatalogFinderCard.tsx';
+import { CatalogKeywordsBar } from './CatalogKeywordsBar.tsx';
 import './batch-catalog-finder.css';
 
 const FieldImageViewer = lazy(() => import('../FieldImageViewer.tsx'));
@@ -20,6 +24,9 @@ export type BatchCatalogFinderModalProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   scope: TaskManagementScope;
+  eventName?: string;
+  eventSearchKeywords?: string | null;
+  onEventSearchKeywordsSaved?: (next: string | null) => void;
   /** Pass the live list: a booth that leaves it (someone else added images) is neither searched nor overwritten. */
   booths: readonly MissingCatalogBooth[];
   /** Optional single-booth focus mode: auto-starts search for just this booth when opened. */
@@ -30,7 +37,6 @@ export type BatchCatalogFinderModalProps = {
   onBatchSaved: (summary: { savedCount: number; failedCount: number }) => void;
 };
 
-type Bucket = CatalogFinderConfidence | 'queued' | 'searching' | 'error' | 'saved';
 type Filter = 'all' | CatalogFinderConfidence;
 type Viewer = { entries: ImageViewerEntry[]; id: string; trigger: HTMLElement };
 
@@ -39,101 +45,23 @@ const VIEWER_GRACE_MS = 300;
 const FILTERS = [
   ['all', 'cfBatchFilterAll'], ['medium', 'cfBatchFilterMedium'], ['high', 'cfBatchFilterHigh'], ['none', 'cfBatchFilterNone'],
 ] as const satisfies readonly (readonly [Filter, TasksMessageKey])[];
-const BUCKET_KEYS: Record<Bucket, TasksMessageKey> = {
-  high: 'cfBatchConfHigh', medium: 'cfBatchConfMedium', none: 'cfBatchConfNone', queued: 'cfBatchStatusQueued',
-  searching: 'cfBatchStatusSearching', error: 'cfBatchStatusError', saved: 'cfBatchStatusSaved',
-};
-const TIER_KEYS: Record<Exclude<CatalogFinderSourceTier, 'none'>, TasksMessageKey> = {
-  booth_url: 'cfBatchTierBoothUrl', x_profile: 'cfBatchTierXProfile', x_search: 'cfBatchTierXSearch',
-  pixiv: 'cfBatchTierPixiv', public_web: 'cfBatchTierPublicWeb',
-};
-const ERROR_KEYS: Partial<Record<string, TasksMessageKey>> = {
-  QUOTA_EXCEEDED: 'cfQuotaExceeded', FORBIDDEN: 'cfForbidden', UNAVAILABLE: 'cfUnavailable',
-};
 
-const errorKey = (code = ''): TasksMessageKey => ERROR_KEYS[code] ?? 'cfSingleFailed';
 const boothIds = (jobs: readonly BatchCatalogJob[]) => jobs.map(job => job.booth.boothId);
-const isSaveable = (job: BatchCatalogJob) => !job.saved && job.status === 'done' && Boolean(job.result?.images.length);
-const bucketOf = (job: BatchCatalogJob): Bucket =>
-  job.saved ? 'saved' : job.status === 'done' ? job.result?.confidence ?? 'none' : job.status;
 /** The page snapshot can lag behind our own last save, so continue from whichever revision is higher. */
 const newerRevision = (saved: string, current: string) =>
   /^\d+$/.test(saved) && /^\d+$/.test(current) && BigInt(saved) > BigInt(current) ? saved : current;
 
-type CardProps = {
-  job: BatchCatalogJob;
-  locked: boolean;
-  onPatch: (id: string, next: Partial<BatchCatalogJob>) => void;
-  onRetry: (ids: readonly string[]) => void;
-  onPreview: (job: BatchCatalogJob, index: number, trigger: HTMLElement) => void;
-};
-
-/** Memoised because image data URLs run to megabytes: a progress tick must not re-render every card. */
-const CatalogCard = memo(function CatalogCard({ job, locked, onPatch, onRetry, onPreview }: CardProps) {
-  const { t } = useTasksMessages();
-  const { booth, result } = job;
-  const id = booth.boothId;
-  const bucket = bucketOf(job);
-  const thumbs = useMemo(() => (result?.images ?? []).slice(0, 3).map(image => catalogFinderImageDataUrl(image)), [result]);
-  const sourceHref = normalizeBoothInfoUrl(result?.sourceUrl);
-  const place = [booth.hallName, booth.eventDay].filter(Boolean).join(' · ');
-  return <li className="bcf-card" data-tone={bucket} data-selected={job.selected || undefined}>
-    <label className="bcf-card-head">
-      <input type="checkbox" checked={job.selected} disabled={locked || !isSaveable(job)}
-        aria-label={t('cfBatchSelectCardAria', { code: booth.boothCode })}
-        onChange={event => onPatch(id, { selected: event.target.checked })} />
-      <span className="bcf-card-title">
-        <span className="bcf-code ui-mono">{booth.boothCode}</span>
-        {booth.boothName && <span className="bcf-name">{booth.boothName}</span>}
-      </span>
-      <span className="bcf-badge" data-tone={bucket}>
-        {bucket === 'searching' && <Loader2 className="bcf-spin" size={12} aria-hidden="true" />}
-        {bucket === 'saved' && <Check size={12} aria-hidden="true" />}
-        {t(BUCKET_KEYS[bucket])}
-      </span>
-    </label>
-    {place && <span className="bcf-place ui-num">{place}</span>}
-    {thumbs.length > 0
-      ? <div className="bcf-thumbs" data-count={thumbs.length}>
-        {thumbs.map((src, index) => <button key={index} type="button" className="bcf-thumb"
-          aria-label={`${t('cfBatchPreviewImageAria')} ${booth.boothCode} ${index + 1}/${thumbs.length}`}
-          onClick={event => onPreview(job, index, event.currentTarget)}>
-          <img src={src} alt="" loading="lazy" decoding="async" draggable={false} />
-        </button>)}
-      </div>
-      : <div className="bcf-blank" aria-hidden="true">
-        {bucket === 'searching' ? <Loader2 className="bcf-spin" size={20} /> : bucket === 'queued' ? <Clock size={20} /> : <ImageOff size={20} />}
-      </div>}
-    {result?.editionMismatch && result.detectedEventLabel && <p className="bcf-text" data-tone="medium">
-      {t('cfSingleEditionMismatch', { edition: result.detectedEventLabel })}
-    </p>}
-    {result?.reason && <p className="bcf-text" data-clamp="" title={result.reason}>{result.reason}</p>}
-    {job.status === 'error' && <p className="bcf-text" data-tone="error">{t(errorKey(job.error))}</p>}
-    {result && (result.sourceTier !== 'none' || sourceHref) && <div className="bcf-source">
-      {result.sourceTier !== 'none' && <span className="bcf-pill">{t('cfBatchTierLabel', { tier: t(TIER_KEYS[result.sourceTier]) })}</span>}
-      {sourceHref && <a className="bcf-link" href={sourceHref} target="_blank" rel="noopener noreferrer">
-        {t('cfBatchOpenSource')}<ExternalLink size={12} aria-hidden="true" />
-      </a>}
-    </div>}
-    {!booth.boothInfoUrl && sourceHref && isSaveable(job) && <label className="bcf-apply">
-      <input type="checkbox" checked={job.applySourceUrl} disabled={locked}
-        onChange={event => onPatch(id, { applySourceUrl: event.target.checked })} />
-      <span>{t('cfBatchApplyUrlLabel')}</span>
-    </label>}
-    {job.saveError && <p className="bcf-text" data-tone="error" role="alert">{job.saveError}</p>}
-    {(bucket === 'error' || bucket === 'none') && <Button variant="ghost" size="sm" className="bcf-retry" disabled={locked}
-      onClick={() => onRetry([id])}>
-      <RotateCcw size={13} aria-hidden="true" />{t('cfBatchSingleRetry')}
-    </Button>}
-  </li>;
-});
-
 type WorkbenchProps = BatchCatalogFinderModalProps & { canClose: RefObject<() => boolean> };
 
-function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSaveBooth, onBatchSaved, canClose }: WorkbenchProps) {
+function Workbench({
+  onOpenChange, scope, eventName, eventSearchKeywords = null, onEventSearchKeywordsSaved,
+  booths, initialBoothId, revision, onSaveBooth, onBatchSaved, canClose,
+}: WorkbenchProps) {
   const { t, locale } = useTasksMessages();
   // Captured once: the host may clear `initialBoothId` while the dialog is still animating out.
   const [single] = useState(() => Boolean(initialBoothId));
+  const [activeKeywords, setActiveKeywords] = useState<string | null>(eventSearchKeywords);
+  useEffect(() => { setActiveKeywords(eventSearchKeywords); }, [eventSearchKeywords]);
   const [jobs, setJobs] = useState<BatchCatalogJob[]>(() => booths
     .filter(booth => !initialBoothId || booth.boothId === initialBoothId)
     .map((booth): BatchCatalogJob => ({ booth, status: 'queued', selected: false, applySourceUrl: true })));
@@ -150,6 +78,7 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
   const backlog = useRef<string[]>([]);
   const searchAbort = useRef<AbortController | null>(null);
   const saveAbort = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
   const savedRevision = useRef('');
   const live = { scope, booths, revision, onSaveBooth, onBatchSaved, locale, t };
   const latest = useRef(live);
@@ -174,15 +103,15 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
     patch(id, { status: 'searching' });
     try {
       const result = await findBoothCatalog(scope, { ...booth, locale }, signal);
-      if (!signal.aborted) patch(id, { status: 'done', result, selected: result.confidence === 'high' && result.images.length > 0 });
+      const autoSelect = result.confidence === 'high' && result.boothCodeVerified !== false && result.images.length > 0;
+      if (!signal.aborted) patch(id, { status: 'done', result, selected: autoSelect });
     } catch (cause) {
       if (signal.aborted) return;
       const code = cause instanceof Error ? cause.message : '';
       patch(id, { status: 'error', error: code });
-      // Every remaining booth would fail the same way, so hold the queue until someone resumes it.
       if (code === 'QUOTA_EXCEEDED' || code === 'FORBIDDEN') {
         setPause(true);
-        setNotice({ text: t(errorKey(code)), error: true });
+        setNotice({ text: t(catalogFinderErrorKey(code)), error: true });
       }
     }
   }, [patch, setPause]);
@@ -221,9 +150,10 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
   }, [search, setPause, update]);
 
   useEffect(() => {
-    // Deferred so StrictMode's mount / unmount / mount pass does not spend quota on a discarded request.
+    mountedRef.current = true;
     const timer = single ? setTimeout(() => void enqueue(boothIds(jobsRef.current)), 0) : undefined;
     return () => {
+      mountedRef.current = false;
       clearTimeout(timer);
       searchAbort.current?.abort();
       searchAbort.current = null;
@@ -239,10 +169,9 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
     })) });
   }, []);
 
-  // Booths that gained images elsewhere drop out; held steady mid-save, when the host refreshes after every booth.
   const missing = useMemo(() => new Set(booths.map(booth => booth.boothId)), [booths]);
   const visible = saving ? jobs : jobs.filter(job => job.saved || missing.has(job.booth.boothId));
-  const inBucket = (bucket: Bucket) => visible.filter(job => bucketOf(job) === bucket);
+  const inBucket = (bucket: CatalogFinderBucket) => visible.filter(job => catalogJobBucket(job) === bucket);
   const queued = inBucket('queued');
   const failed = inBucket('error');
   const notFound = inBucket('none');
@@ -251,7 +180,7 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
   };
   const activeFilter = counts[filter] ? filter : 'all';
   const shown = sortBatchCatalogJobsForReview(activeFilter === 'all' ? visible : inBucket(activeFilter));
-  const selected = visible.filter(job => job.selected && isSaveable(job));
+  const selected = visible.filter(job => job.selected && isCatalogJobSaveable(job));
   const searched = visible.filter(job => job.status === 'done' || job.status === 'error').length;
   const progress = t('cfBatchProgress', { done: searched, total: visible.length });
   const locked = saving !== null;
@@ -270,7 +199,6 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
     let skippedCount = 0;
     let failedCount = 0;
     setNotice(null);
-    // Strictly one at a time: the server only accepts the exact event revision left by the previous save.
     for (const [index, { booth: { boothId }, result, applySourceUrl }] of selected.entries()) {
       if (signal.aborted) return;
       setSaving({ done: index + 1, total });
@@ -287,7 +215,6 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
       } catch (cause) {
         if (signal.aborted) return;
         patch(boothId, { saveError: cause instanceof Error && cause.message ? cause.message : t('cfBatchStatusError') });
-        // A stale revision fails every later booth too; they stay selected for the next attempt.
         if (cause instanceof BoothManagementConflictError) { failedCount = total - savedCount - skippedCount; break; }
         failedCount++;
       }
@@ -306,11 +233,41 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
     return false;
   };
 
+  const backendKeywords = useMemo(() => [...new Set(jobs.flatMap(job => job.result?.effectiveKeywords ?? []))], [jobs]);
+  const saveEventKeywords = useCallback(async (nextKeywords: string | null, shouldRerun: boolean) => {
+    const saved = await setEventSearchKeywords(scope.client, scope.userId, scope.teamId, scope.eventId, nextKeywords);
+    if (!mountedRef.current) return;
+    setActiveKeywords(saved.searchKeywords);
+    onEventSearchKeywordsSaved?.(saved.searchKeywords);
+    setNotice({ text: t('cfKeywordsSavedNotice') });
+    if (shouldRerun) {
+      // Abort any active or paused queue so in-flight booths are cleanly re-searched with the updated aliases.
+      searchAbort.current?.abort();
+      searchAbort.current = null;
+      backlog.current = [];
+      setPause(false);
+      setRunning(false);
+      update(job => job.status === 'searching' ? { ...job, status: 'queued' } : job);
+      const retryTargets = jobsRef.current.filter(job => !job.saved && (job.status !== 'done' || job.result?.confidence !== 'high' || job.result?.boothCodeVerified === false));
+      const rerunIds = retryTargets.length > 0 ? boothIds(retryTargets) : boothIds(jobsRef.current.filter(job => !job.saved));
+      if (rerunIds.length > 0) void enqueue(rerunIds);
+    }
+  }, [scope.client, scope.userId, scope.teamId, scope.eventId, onEventSearchKeywordsSaved, t, enqueue, setPause, update]);
+
   return <>
     <DialogCompactHeader>
       <DialogTitle>{t(single ? 'cfSingleBtn' : 'cfBatchTitle')}</DialogTitle>
       <DialogDescription className="bcf-subtitle">{t(single ? 'cfSingleBtnTitle' : 'cfBatchSubtitle')}</DialogDescription>
     </DialogCompactHeader>
+    <CatalogKeywordsBar
+      eventName={eventName}
+      keywords={activeKeywords}
+      extraKeywords={backendKeywords}
+      hasSearchResults={searched > 0}
+      locked={locked}
+      canEdit
+      onSaveKeywords={saveEventKeywords}
+    />
     {visible.length > 0 && <div className="bcf-queue">
       <div className="bcf-progress">
         <span className="ui-num">{progress}</span>
@@ -339,13 +296,13 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
           {([[failed, 'cfBatchRetryFailed'], [notFound, 'cfBatchRetryNotFound']] as const).map(([group, label]) => group.length > 0
             && <Button key={label} size="sm" disabled={locked} onClick={() => void enqueue(boothIds(group))}>{t(label, { count: group.length })}</Button>)}
           <Button variant="ghost" size="sm" disabled={locked || !counts.high}
-            onClick={() => selectWhere(job => job.selected || (isSaveable(job) && bucketOf(job) === 'high'))}>{t('cfBatchSelectAllHigh')}</Button>
+            onClick={() => selectWhere(job => job.selected || (isCatalogJobSaveable(job) && catalogJobBucket(job) === 'high'))}>{t('cfBatchSelectAllHigh')}</Button>
           <Button variant="ghost" size="sm" disabled={locked || !selected.length} onClick={() => selectWhere(() => false)}>{t('cfBatchDeselectAll')}</Button>
         </div>
       </div>}
       {visible.length > 0
         ? <ul className="bcf-grid">
-          {shown.map(job => <CatalogCard key={job.booth.boothId} job={job} locked={locked} onPatch={patch} onRetry={enqueue} onPreview={openPreview} />)}
+          {shown.map(job => <CatalogFinderCard key={job.booth.boothId} job={job} locked={locked} onPatch={patch} onRetry={enqueue} onPreview={openPreview} />)}
         </ul>
         : <p className="bcf-empty"><Check size={20} aria-hidden="true" />{t('cfBatchEmpty')}</p>}
     </DialogScrollBody>

@@ -6,6 +6,7 @@ import { downloadManagedMediaBlob, signManagedMediaPaths, uploadManagedMedia } f
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 import { fileToManualTweetImageInput } from './tweet-ai-cropper.ts';
 import type { SupportedLocale } from '../i18n/index.ts';
+import { unpackCopilotProposals } from './ai-copilot-batch.ts';
 
 import {
   resolveFieldCopilotNavigation,
@@ -21,7 +22,7 @@ export {
 };
 
 export const COPILOT_IMAGE_BUCKET = 'stallrun-copilot-images';
-export const COPILOT_MAX_IMAGES = 4;
+export const COPILOT_MAX_IMAGES = 8;
 
 export type CopilotDesktopEntryMode = 'floating' | 'sidebar';
 export type CopilotAttachment = {
@@ -40,12 +41,15 @@ export type CopilotBoothMatch = {
   boothCode: string | null; existingBoothName: string | null;
 };
 
+export type CopilotProposalAccessStatus = 'manageable' | 'runner_only' | 'unjoined_joinable' | 'unjoined_passphrase';
 export type CopilotProposal = {
   kind: 'task_batch_proposal'; teamId: string | null; eventId: string | null;
-  eventName: string | null; canManageEvent?: boolean; eventDay: string | null;
+  eventName: string | null; canManageEvent?: boolean; eventAccessStatus?: CopilotProposalAccessStatus;
+  canJoinDirectly?: boolean; eventDay: string | null;
   hallName: string | null; boothCode: string | null; boothName: string | null;
   boothInfoUrl: string | null; customerName: string | null; priority: DemandPriority;
   orderNote: string | null; items: CopilotProposalItem[]; boothMatch?: CopilotBoothMatch | null;
+  extraProposals?: CopilotProposal[];
 };
 
 export type CopilotProposalStatus = 'pending' | 'executed' | 'dismissed';
@@ -74,6 +78,7 @@ export type CopilotMessage = {
   attachments: CopilotAttachment[];
   navActions: CopilotNavAction[];
   proposal: CopilotProposal | null;
+  proposals?: CopilotProposal[];
   proposalStatus: CopilotProposalStatus | null;
   executedResult: CopilotExecutedResult | null;
   createdAt: string;
@@ -84,6 +89,7 @@ export type CopilotInvokeResult = {
   reply: string;
   navActions: CopilotNavAction[];
   proposal: CopilotProposal | null;
+  proposals?: CopilotProposal[];
   quota?: unknown;
 };
 
@@ -147,20 +153,16 @@ function normalizeNavActions(raw: unknown): CopilotNavAction[] {
 }
 
 function normalizeMessage(raw: Record<string, unknown>): CopilotMessage {
-  const status = raw.proposalStatus === 'pending' || raw.proposalStatus === 'executed' || raw.proposalStatus === 'dismissed'
-    ? raw.proposalStatus : null;
+  const status = raw.proposalStatus === 'pending' || raw.proposalStatus === 'executed' || raw.proposalStatus === 'dismissed' ? raw.proposalStatus : null;
+  const { proposal, proposals } = unpackCopilotProposals(raw.proposal, raw.proposals);
   return {
-    id: String(raw.id ?? ''),
-    threadId: String(raw.threadId ?? ''),
+    id: String(raw.id ?? ''), threadId: String(raw.threadId ?? ''),
     role: raw.role === 'assistant' ? 'assistant' : 'user',
     content: typeof raw.content === 'string' ? raw.content : '',
-    attachments: asArray<CopilotAttachment>(raw.attachments),
-    navActions: normalizeNavActions(raw.navActions),
-    proposal: raw.proposal && typeof raw.proposal === 'object' ? (raw.proposal as CopilotProposal) : null,
-    proposalStatus: status,
+    attachments: asArray<CopilotAttachment>(raw.attachments), navActions: normalizeNavActions(raw.navActions),
+    proposal, ...(proposals.length > 0 ? { proposals } : {}), proposalStatus: status,
     executedResult: raw.executedResult && typeof raw.executedResult === 'object' ? (raw.executedResult as CopilotExecutedResult) : null,
-    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
-    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '', updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
   };
 }
 
@@ -341,11 +343,11 @@ export async function invokeSokubuyCopilot(
       throw Object.assign(new Error('COPILOT_FAILED'), { status });
     }
     const rec = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+    const { proposal, proposals } = unpackCopilotProposals(rec.proposal, rec.proposals);
     return {
       reply: typeof rec.reply === 'string' ? rec.reply : '',
       navActions: normalizeNavActions(rec.navActions),
-      proposal: rec.proposal && typeof rec.proposal === 'object' ? (rec.proposal as CopilotProposal) : null,
-      quota: rec.quota,
+      proposal, ...(proposals.length > 0 ? { proposals } : {}), quota: rec.quota,
     };
   }, 60_000);
 }

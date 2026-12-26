@@ -1,0 +1,216 @@
+/* Copilot add-ons: join guidance, multi-booth batches and the chat import bar above the composer.
+   Colours come from the --ui-* tokens. Dark mode only adjusts the glass edge and the menu border. */
+
+/* ---------- Join and permission guidance ---------- */
+.copilot-guide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-surface-low);
+  box-shadow: inset 0 1px 0 color-mix(in oklch, var(--ui-surface-lowest) 80%, transparent);
+  color: var(--ui-ink);
+}
+.copilot-guide[data-tone='info'] { border-color: var(--ui-info-border); background-color: color-mix(in oklch, var(--ui-info-bg) 70%, var(--ui-surface-lowest)); }
+.copilot-guide[data-tone='warn'] { border-color: var(--ui-warn-border); background-color: color-mix(in oklch, var(--ui-warn-bg) 70%, var(--ui-surface-lowest)); }
+.copilot-guide[data-tone='ok'] { border-color: var(--ui-ok-border); background-color: color-mix(in oklch, var(--ui-ok-bg) 70%, var(--ui-surface-lowest)); }
+
+.copilot-guide__row { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.copilot-guide__copy { display: grid; flex: 1 1 auto; gap: 3px; min-width: 0; }
+.copilot-guide__icon { flex: none; margin-top: 2px; color: var(--ui-ink-muted); }
+.copilot-guide[data-tone='info'] .copilot-guide__icon { color: var(--ui-info-fg); }
+.copilot-guide[data-tone='warn'] .copilot-guide__icon { color: var(--ui-warn-fg); }
+.copilot-guide[data-tone='ok'] .copilot-guide__icon { color: var(--ui-ok-fg); }
+
+.copilot-guide :is(.copilot-guide__title, .copilot-guide__body, .copilot-guide__error) { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.copilot-guide .copilot-guide__title { color: var(--ui-ink); font-size: 13px; font-weight: 650; line-height: 1.45; }
+.copilot-guide .copilot-guide__body { color: var(--ui-ink-secondary); font-size: 12px; line-height: 1.5; }
+.copilot-guide .copilot-guide__error { color: var(--ui-danger-fg); font-size: 12px; font-weight: 600; line-height: 1.5; }
+
+.copilot-guide__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.copilot-guide__actions:empty { display: none; }
+
+/* Labels carry the full event name, so these buttons wrap instead of pushing the panel wider. */
+:is(.copilot-guide__actions, .copilot-batch-head, .copilot-paste-sheet__foot) > button {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding-block: 5px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.copilot-guide__passphrase {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+.copilot-guide .copilot-guide__passphrase > input,
+.copilot-paste-sheet .copilot-paste-sheet__input {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.copilot-guide .copilot-guide__passphrase > input::placeholder,
+.copilot-paste-sheet .copilot-paste-sheet__input::placeholder { color: var(--ui-ink-muted); }
+
+/* ---------- Multi-booth batch ---------- */
+.copilot-batch-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; width: 100%; min-width: 0; }
+.copilot-batch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+.copilot-batch-head__meta { display: inline-flex; flex: 1 1 auto; align-items: center; gap: 7px; min-width: 0; font-size: 12px; font-weight: 650; line-height: 1.4; }
+.copilot-batch-head__meta > svg { flex: none; }
+
+/* The top edge separates the booths and shows which of them are already saved. */
+.copilot-batch-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.copilot-batch-stack > .copilot-proposal[data-status] { min-width: 0; border-top: 2px solid var(--ui-accent-soft-border); }
+.copilot-batch-stack > .copilot-proposal[data-status='executed'] { border-top-color: var(--ui-ok-border); }
+.copilot-batch-stack > .copilot-proposal[data-status='dismissed'] { border-top-color: var(--ui-border-subtle); }
+
+/* ---------- Attachment menu and chat import, inside the composer's top slot ---------- */
+.copilot-import-bar { display: grid; flex: 1 1 100%; grid-template-columns: minmax(0, 1fr); gap: 6px; width: 100%; min-width: 0; }
+.copilot-import-bar__row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.copilot-import-menu-wrap { position: relative; min-width: 0; }
+
+.copilot-import-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.copilot-import-trigger > svg { flex: none; }
+.copilot-import-trigger > span { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+.copilot-import-trigger[aria-expanded='true'] { border-color: var(--ui-accent-soft-border); background-color: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+
+.copilot-import-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(320px, calc(100cqi - 32px));
+  padding: 5px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-surface-lowest);
+  box-shadow: var(--ui-popup-shadow);
+  transform-origin: left bottom;
+  animation: copilot-import-menu-in var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+@keyframes copilot-import-menu-in { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
+
+.copilot-import-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  margin: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--ui-r-sm);
+  background-color: transparent;
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: start;
+  cursor: pointer;
+}
+.copilot-import-menu__item > svg { flex: none; color: var(--ui-ink-muted); }
+:is(.copilot-import-trigger, .copilot-import-menu__item, .copilot-chat-chip__clear):disabled { opacity: 0.5; cursor: default; }
+
+.copilot-import-count { flex: none; padding: 2px 8px; border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-pill); background-color: var(--ui-surface-high); color: var(--ui-ink-secondary); font-size: 11px; font-weight: 600; line-height: 1.5; white-space: nowrap; }
+
+.copilot-paste-sheet { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 8px 10px 10px; border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-lg); background-color: var(--ui-surface-low); }
+.copilot-paste-sheet__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.copilot-paste-sheet__head > strong { min-width: 0; color: var(--ui-ink); font-size: 13px; font-weight: 650; line-height: 1.4; }
+.copilot-paste-sheet .copilot-paste-sheet__input { max-height: 28dvh; resize: vertical; }
+.copilot-paste-sheet__foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.copilot-paste-sheet__meta { flex: 1 1 120px; min-width: 0; color: var(--ui-ink-muted); font-size: 12px; line-height: 1.4; }
+
+.copilot-forward-pill,
+.copilot-chat-chip { display: flex; align-items: center; gap: 4px 8px; min-width: 0; padding: 4px 6px 4px 12px; border: 1px solid var(--ui-border-subtle); border-radius: var(--ui-r-lg); background-color: var(--ui-surface-low); color: var(--ui-ink-secondary); font-size: 12px; font-weight: 600; line-height: 1.4; }
+.copilot-forward-pill { flex-wrap: wrap; border-color: var(--ui-accent-soft-border); background-color: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+.copilot-forward-pill > span { flex: 1 1 160px; min-width: 0; }
+.copilot-chat-chip > svg { flex: none; }
+
+/* Two lines: a long file name must not hide the message and booth counts after it. */
+.copilot-chat-chip__text { display: -webkit-box; flex: 1 1 auto; overflow: hidden; min-width: 0; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.copilot-chat-chip__clear { display: inline-grid; flex: none; place-items: center; width: 26px; height: 26px; margin: 0; padding: 0; border: 0; border-radius: var(--ui-r-pill); background-color: transparent; color: var(--ui-ink-muted); cursor: pointer; }
+
+/* ---------- Interaction, dark mode, narrow panel, touch ---------- */
+:is(.copilot-import-trigger, .copilot-import-menu__item, .copilot-chat-chip__clear, .copilot-guide__passphrase > input, .copilot-paste-sheet__input):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+
+@media (hover: hover) {
+  .copilot-import-trigger:not(:disabled, [aria-expanded='true']):hover { border-color: var(--ui-border-strong); background-color: var(--ui-surface-high); }
+  :is(.copilot-import-menu__item, .copilot-chat-chip__clear):not(:disabled):hover { background-color: var(--ui-surface-high); color: var(--ui-ink); }
+}
+
+[data-ui-resolved-mode='dark'] .copilot-guide { box-shadow: inset 0 1px 0 color-mix(in oklch, var(--ui-ink) 8%, transparent); }
+[data-ui-resolved-mode='dark'] .copilot-import-menu { border-color: var(--ui-border-strong); }
+
+@container copilot-panel (max-width: 380px) {
+  .copilot-batch-head { flex-direction: column; align-items: stretch; padding: 10px; }
+  .copilot-guide { padding: 10px; }
+  .copilot-guide__actions > button { flex: 1 1 auto; }
+}
+
+@media (max-width: 859.98px), (pointer: coarse) {
+  :is(.copilot-guide__actions, .copilot-batch-head, .copilot-paste-sheet__foot) > button,
+  .copilot-guide .copilot-guide__passphrase > input,
+  .copilot-forward-pill > .copilot-text-btn,
+  .copilot-import-trigger,
+  .copilot-import-menu__item { min-height: 44px; }
+  .copilot-chat-chip__clear,
+  .copilot-paste-sheet__head > .copilot-icon-btn { width: 44px; height: 44px; }
+  /* 16px keeps iOS from zooming the page when a field gets focus. */
+  .copilot-guide .copilot-guide__passphrase > input,
+  .copilot-paste-sheet .copilot-paste-sheet__input { font-size: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .copilot-import-menu { animation: none; }
+  .copilot-import-trigger { transition: none; }
+}

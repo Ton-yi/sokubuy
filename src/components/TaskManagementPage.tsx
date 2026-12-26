@@ -81,7 +81,7 @@ const ExcelIoModals = lazy(() => import('./excel-io/ExcelIoModals.tsx'));
 
 export type TaskManagementLeaveGuard = (label: string, proceed: () => void) => void;
 type Props = TaskManagementScope & {
-  eventName: string;
+  eventName: string; eventSearchKeywords?: string | null; onEventSearchKeywordsSaved?: (next: string | null) => void;
   teamName?: string;
   priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   leaveGuard?: Ref<TaskManagementLeaveGuard>;
@@ -97,7 +97,7 @@ type Props = TaskManagementScope & {
 };
 
 function ManagementWorkspace({
-  client, teamId, eventId, userId, eventName, teamName, priorityDisplayStyle: providedPriorityDisplayStyle, onBack, leaveGuard,
+  client, teamId, eventId, userId, eventName, eventSearchKeywords, onEventSearchKeywordsSaved, teamName, priorityDisplayStyle: providedPriorityDisplayStyle, onBack, leaveGuard,
   controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, onOpenPortalLinks, initialFilter, embedded = false,
 }: Props) {
   const { locale, t } = useTasksMessages();
@@ -836,7 +836,7 @@ function ManagementWorkspace({
     </div>
   </div>;
   const catalogFinder = useTaskCatalogFinderHost({
-    scope, tasks, lockedDays: lockedDates, revision: data?.snapshot.revision, writable, authorized, scene: viewport.scene,
+    scope, eventName, eventSearchKeywords, onEventSearchKeywordsSaved, tasks, lockedDays: lockedDates, revision: data?.snapshot.revision, writable, authorized, scene: viewport.scene,
     onRefreshTasks: coordinator.refreshTasks,
     onBatchSavedNotice: msg => { setNotice(msg); setMetadataAttempt(v => v + 1); void Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog()]); },
   });
