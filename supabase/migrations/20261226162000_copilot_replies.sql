@@ -91,7 +91,7 @@ begin
     where m.source_message_id = p_source_message_id and m.user_id = actor and m.thread_id = p_thread_id;
   return jsonb_build_object('messages', replies);
 end;
-$;
+$$;
 revoke all on function public.ai_copilot_append_reply(uuid,uuid,text,jsonb,jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.ai_copilot_append_reply(uuid,uuid,text,jsonb,jsonb) to authenticated;
 
