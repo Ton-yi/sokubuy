@@ -131,6 +131,7 @@ export type CopilotWorkspaceHostProps = {
   onChangeDesktopEntryMode: (next: CopilotDesktopEntryMode) => void;
   activeTeamId?: string | null;
   activeEventId?: string | null;
+  previewEventId?: string | null;
   events: readonly CopilotEventOption[];
   isFieldRoute?: boolean;
   isMapEditorRoute?: boolean;
