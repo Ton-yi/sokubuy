@@ -6,8 +6,16 @@ const migrations = new URL('../supabase/migrations/', import.meta.url);
 const migrationFiles = [
   '20261226120000_ai_copilot_cloud_sync.sql',
   '20261226150000_ai_copilot_proposal_claim.sql',
+  '20261226162000_copilot_replies.sql',
+  '20261226163000_copilot_preview.sql',
+  '20261226164000_copilot_commit.sql',
 ];
-const verifyFile = new URL('../database/verify-ai-copilot.sql', import.meta.url);
+const verifications = [
+  ['verify-ai-copilot.sql', 'ai_copilot_cloud_sync_verified'],
+  ['verify-copilot-replies.sql', 'copilot_replies_verified'],
+  ['verify-copilot-preview.sql', 'copilot_preview_verified'],
+  ['verify-copilot-commit.sql', 'ai_copilot_commit_verified'],
+];
 
 let stage = 'migration encoding check';
 let db;
@@ -19,20 +27,17 @@ try {
     assert.ok(!migrationBytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), `${migrationFile} must omit the UTF-8 BOM.`);
   }
 
-  stage = 'verify SQL encoding check';
-  const verifyBytes = await readFile(verifyFile);
-  assert.ok(!verifyBytes.includes(13), 'verify-ai-copilot.sql requires LF line endings.');
-  assert.ok(!verifyBytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), 'verify-ai-copilot.sql must omit the UTF-8 BOM.');
-
   stage = 'open migrated database';
   db = await openFullMigratedDatabase();
 
-  stage = 'verify-ai-copilot.sql';
-  const results = await db.exec(verifyBytes.toString('utf8'));
-  assert.ok(
-    results.some(({ rows }) => rows.some(row => row.verification === 'ai_copilot_cloud_sync_verified')),
-    'Expected verification summary row.',
-  );
+  for (const [file, marker] of verifications) {
+    stage = file;
+    const bytes = await readFile(new URL(`../database/${file}`, import.meta.url));
+    assert.ok(!bytes.includes(13), `${file} requires LF line endings.`);
+    assert.ok(!bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), `${file} must omit the UTF-8 BOM.`);
+    const results = await db.exec(bytes.toString('utf8'));
+    assert.ok(results.some(({ rows }) => rows.some(row => row.verification === marker)), `Expected ${marker}.`);
+  }
 
   stage = 'check PT409 invariant';
   const badConflicts = await db.query(`

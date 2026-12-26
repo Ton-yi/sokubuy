@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import {
   BoothManagementConflictError,
@@ -46,6 +46,9 @@ export function useTaskCatalogFinderHost({
     initialBoothId: null,
   });
   const [showPostImportCta, setShowPostImportCta] = useState(false);
+  useEffect(() => {
+    if (!writable && modalState.open) setModalState({ open: false, initialBoothId: null });
+  }, [writable, modalState.open]);
 
   const missingBooths = useMemo(
     () => collectMissingCatalogBooths(tasks, { lockedDays }),
@@ -80,9 +83,10 @@ export function useTaskCatalogFinderHost({
   }, [writer, onRefreshTasks]);
 
   const openBatch = useCallback(() => {
+    if (!writable || !missingBooths.length) return;
     setShowPostImportCta(false);
     setModalState({ open: true, initialBoothId: null });
-  }, []);
+  }, [writable, missingBooths.length]);
 
   const openSingle = useCallback((boothId: string) => {
     if (!writable || !missingBoothIds.has(boothId)) return;
@@ -98,7 +102,7 @@ export function useTaskCatalogFinderHost({
     </Button>
   ) : null;
 
-  const modal = authorized && modalState.open && revision ? (
+  const modal = authorized && writable && modalState.open && revision ? (
     <RouteErrorBoundary variant="panel" resetKey={`catalog-finder-${modalState.initialBoothId ?? 'batch'}`}>
       <Suspense fallback={null}>
         <BatchCatalogFinderModal

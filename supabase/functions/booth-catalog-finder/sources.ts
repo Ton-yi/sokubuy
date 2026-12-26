@@ -77,6 +77,14 @@ export function parsePixivArtworkId(rawUrl: string | null | undefined): string |
   return m ? m[1]! : null;
 }
 
+/** Resolve numbered editions consistently for search aliases and the Vision result. */
+export function numberedEditions(text: string) {
+  const normalized = text.normalize('NFKC');
+  const comiket = /\bC(\d{2,3})\b/i.exec(normalized) ?? /(?:コミケ|コミックマーケット|Comiket)\s*(\d{2,3})(?!\d)/i.exec(normalized);
+  const comitia = /(?:COMITIA|コミティア)\s*(\d{2,3})(?!\d)/i.exec(normalized);
+  return { comiket: comiket?.[1], comitia: comitia?.[1] };
+}
+
 /** Build normalized search aliases from eventName + optional searchKeywords. */
 export function buildEventSearchTerms(eventName: string, searchKeywords: string | null): string[] {
   const raw: string[] = [];
@@ -89,16 +97,9 @@ export function buildEventSearchTerms(eventName: string, searchKeywords: string 
   if (trimmedName) raw.push(trimmedName);
 
   const combined = `${searchKeywords ?? ''} ${trimmedName}`;
-  const comiket = /\bC(\d{2,3})\b/i.exec(combined) ?? /コミケ\s*(\d{2,3})/i.exec(combined) ?? /コミックマーケット\s*(\d{2,3})/i.exec(combined);
-  if (comiket) {
-    const n = comiket[1]!;
-    raw.push(`C${n}`, `コミケ${n}`);
-  }
-  const comitia = /COMITIA\s*(\d{2,3})/i.exec(combined) ?? /コミティア\s*(\d{2,3})/i.exec(combined);
-  if (comitia) {
-    const n = comitia[1]!;
-    raw.push(`COMITIA${n}`, `コミティア${n}`);
-  }
+  const { comiket, comitia } = numberedEditions(combined);
+  if (comiket) raw.push(`C${comiket}`, `コミケ${comiket}`);
+  if (comitia) raw.push(`COMITIA${comitia}`, `コミティア${comitia}`);
   const m3 = /\bM3[-\s]?(20\d{2})\s*(春|秋|spring|autumn)?/i.exec(combined);
   if (m3) raw.push(`M3-${m3[1]}${m3[2] ? m3[2] : ''}`);
 
@@ -258,6 +259,7 @@ export async function searchXApiV2Recent(
   xQuery: string,
   tier: CatalogSourceTier,
   deps: SourceDeps,
+  onFailure?: () => void,
 ): Promise<CatalogCandidateImage[]> {
   const token = deps.env.get('X_BEARER_TOKEN')?.trim();
   if (!token) return [];
@@ -270,20 +272,21 @@ export async function searchXApiV2Recent(
     'user.fields': 'username,name',
   });
   const timeoutSignal = AbortSignal.any([deps.signal, AbortSignal.timeout(8_000)]);
-  let res: Response;
+  let payload: unknown;
   try {
-    res = await deps.fetchImpl(`https://api.twitter.com/2/tweets/search/recent?${params.toString()}`, {
+    const res = await deps.fetchImpl(`https://api.twitter.com/2/tweets/search/recent?${params.toString()}`, {
       method: 'GET',
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
       signal: timeoutSignal,
     });
+    if (res.ok) payload = await res.json();
   } catch {
+    // Report an unavailable source separately from a successful, empty search.
+  }
+  if (!isRecord(payload) || !Array.isArray(payload.data)) {
+    if (!(isRecord(payload) && isRecord(payload.meta) && payload.meta.result_count === 0)) onFailure?.();
     return [];
   }
-  if (!res.ok) return [];
-  let payload: unknown;
-  try { payload = await res.json(); } catch { return []; }
-  if (!isRecord(payload) || !Array.isArray(payload.data)) return [];
 
   const includes = isRecord(payload.includes) ? payload.includes : {};
   const mediaByKey = new Map<string, string>();
@@ -326,7 +329,7 @@ export async function searchXApiV2Recent(
     const postUrl = handle
       ? `https://x.com/${handle}/status/${item.tweet.id}`
       : `https://x.com/i/web/status/${item.tweet.id}`;
-    const targetPhotoCount = Math.min(item.urls.length, 3);
+    const targetPhotoCount = item.urls.length;
     const remainingSlots = MAX_CANDIDATE_IMAGES - results.length;
     const fetched = await fetchTweetImagesSafe(item.urls.slice(0, Math.min(targetPhotoCount, remainingSlots)), {
       fetchImpl: deps.fetchImpl,
@@ -366,9 +369,9 @@ export async function fetchCandidatesFromTweetUrl(
     signal: deps.signal,
   });
   if (!scraped || scraped.mediaUrls.length === 0) return [];
-  const images = await fetchTweetImagesSafe(scraped.mediaUrls.slice(0, 3), {
+  const images = await fetchTweetImagesSafe(scraped.mediaUrls, {
     fetchImpl: deps.fetchImpl,
-    maxImages: 3,
+    maxImages: MAX_CANDIDATE_IMAGES,
     maxBytesPerImage: MAX_IMAGE_BYTES,
     timeoutMs: 7_000,
     signal: deps.signal,
@@ -380,6 +383,7 @@ export async function fetchCandidatesFromTweetUrl(
     postText: scraped.text.slice(0, 1000),
     authorHandle: scraped.authorHandle,
     sourceTier: tier,
+    tweetTotalPhotos: scraped.mediaUrls.length,
   }));
 }
 
@@ -495,8 +499,10 @@ export type CatalogStageBatch = {
 };
 
 export type CatalogWaterfall = {
+  readonly hasSearchSource: boolean;
+  readonly effectiveSearchTerms: string[];
   nextBatch(): Promise<CatalogStageBatch | null>;
-  getState(): { searchedTiers: string[]; usedGrounding: boolean; groundingFailed: boolean };
+  getState(): { searchedTiers: string[]; usedGrounding: boolean; groundingFailed: boolean; xSearchFailed: boolean };
 };
 
 /**
@@ -516,6 +522,10 @@ export function createCatalogWaterfall(
   const seenTweetIds = new Set<string>();
   let usedGrounding = false;
   let groundingFailed = false;
+  let xSearchFailed = false;
+  const recordXFailure = () => { xSearchFailed = true; };
+  const canSearchX = Boolean(deps.env.get('X_BEARER_TOKEN')?.trim());
+  const canGround = deps.allowDirectGrounding !== false && Boolean(deps.env.get('GEMINI_API_KEY')?.trim());
   let stageIndex = 0;
 
   const markTier = (tier: string) => {
@@ -523,13 +533,17 @@ export function createCatalogWaterfall(
   };
 
   const eventTerms = buildEventSearchTerms(ctx.eventName, ctx.searchKeywords);
-  const primaryEventTerm = eventTerms[0] ?? ctx.eventName.trim();
+  const quoted = (s: string) => '"' + s.replace(/"/g, ' ') + '"';
+  const aliasQuery = (terms: string[]) => terms.length > 1 ? '(' + terms.join(' OR ') + ')' : terms.join('');
+  const aliases = eventTerms.map(quoted);
+  const eventQuery = aliasQuery(aliases);
   const boothVariants = buildBoothCodeVariants(ctx.boothCode);
   const circleTerm = ctx.boothName?.trim() || '';
 
   const tweetParsed = ctx.boothInfoUrl ? parseStrictTweetUrl(ctx.boothInfoUrl) : null;
   const xHandle = ctx.boothInfoUrl ? parseXProfileHandle(ctx.boothInfoUrl) : null;
   const pixivId = ctx.boothInfoUrl ? parsePixivArtworkId(ctx.boothInfoUrl) : null;
+  const directSource = Boolean(!xHandle && ctx.boothInfoUrl && validatePublicHttpUrl(ctx.boothInfoUrl));
 
   const collectInto = (target: CatalogCandidateImage[], items: readonly CatalogCandidateImage[], limit = MAX_CANDIDATE_IMAGES): Set<string> => {
     let batchBytes = target.reduce((sum, item) => sum + item.byteSize, 0);
@@ -566,8 +580,15 @@ export function createCatalogWaterfall(
     }
   };
 
+  const collectTweet = async (batch: CatalogCandidateImage[], url: string, tier: CatalogSourceTier) => {
+    const images = await fetchCandidatesFromTweetUrl(url, tier, deps);
+    markFullyIncludedTweets(images, collectInto(batch, images));
+  };
+
   return {
-    getState: () => ({ searchedTiers: [...searchedTiers], usedGrounding, groundingFailed }),
+    hasSearchSource: canSearchX || canGround || directSource,
+    effectiveSearchTerms: eventTerms,
+    getState: () => ({ searchedTiers: [...searchedTiers], usedGrounding, groundingFailed, xSearchFailed }),
     async nextBatch(): Promise<CatalogStageBatch | null> {
       while (stageIndex < 4) {
         if (deps.signal?.aborted) return null;
@@ -579,13 +600,13 @@ export function createCatalogWaterfall(
           if (!ctx.boothInfoUrl) continue;
           if (tweetParsed) {
             markTier('booth_url');
-            seenTweetIds.add(tweetParsed.statusId);
-            collectInto(batch, await fetchCandidatesFromTweetUrl(tweetParsed.canonicalUrl, 'booth_url', deps));
+            await collectTweet(batch, tweetParsed.canonicalUrl, 'booth_url');
             if (batch.length > 0) return { candidates: batch, isExplicitDirectLink: true };
           } else if (xHandle) {
+            if (!canSearchX) continue;
             markTier('x_profile');
             const profileXQuery = `from:${xHandle} has:images -is:retweet`;
-            const profileImgs = await searchXApiV2Recent(profileXQuery, 'x_profile', deps);
+            const profileImgs = await searchXApiV2Recent(profileXQuery, 'x_profile', deps, recordXFailure);
             const addedUrls = collectInto(batch, profileImgs);
             markFullyIncludedTweets(profileImgs, addedUrls);
             if (batch.length > 0) return { candidates: batch, isExplicitDirectLink: false };
@@ -620,9 +641,9 @@ export function createCatalogWaterfall(
 
         if (current === 1) {
           // If booth linked to an X profile, search that specific handle with event/catalog keywords first.
-          if (xHandle) {
+          if (xHandle && canGround) {
             markTier('x_profile');
-            const gq = `site:x.com/${xHandle}/status ${primaryEventTerm} ${boothVariants[0] ?? ''} お品書き OR 品書 OR 新刊`;
+            const gq = `site:x.com/${xHandle}/status ${eventQuery} ${boothVariants[0] ?? ''} お品書き OR 品書 OR 新刊`;
             const grounded = await searchUrlsViaGeminiGrounding(gq, deps);
             if (grounded.grounded) usedGrounding = true;
             if (grounded.failed) groundingFailed = true;
@@ -631,28 +652,29 @@ export function createCatalogWaterfall(
               .filter((tp): tp is NonNullable<typeof tp> => Boolean(tp && !seenTweetIds.has(tp.statusId)))
               .slice(0, 3);
             for (const tp of tweetTargets) {
-              seenTweetIds.add(tp.statusId);
-              collectInto(batch, await fetchCandidatesFromTweetUrl(tp.canonicalUrl, 'x_profile', deps));
+              await collectTweet(batch, tp.canonicalUrl, 'x_profile');
               if (batch.length >= 3) break;
             }
           }
 
-          if (batch.length < 2) {
+          if (batch.length < 2 && (canSearchX || canGround)) {
             markTier('x_search');
-            const queryParts = [
-              primaryEventTerm ? `"${primaryEventTerm}"` : '',
-              circleTerm ? `"${circleTerm}"` : (boothVariants[0] ? `"${boothVariants[0]}"` : ''),
-              'has:images -is:retweet',
-            ].filter(Boolean);
-            if (queryParts.length >= 2) {
-              const found = await searchXApiV2Recent(queryParts.join(' '), 'x_search', deps);
+            if (canSearchX) {
+              const suffix = quoted(circleTerm || boothVariants[0] || ctx.boothCode) + ' has:images -is:retweet';
+              // Fit complete alternatives within X's query budget rather than cutting an expression mid-quote.
+              const included: string[] = [];
+              for (const alias of aliases) {
+                if (aliasQuery([...included, alias]).length + suffix.length + 1 <= 500) included.push(alias);
+              }
+              const query = [aliasQuery(included), suffix].filter(Boolean).join(' ');
+              const found = await searchXApiV2Recent(query, 'x_search', deps, recordXFailure);
               const addedUrls = collectInto(batch, found);
               markFullyIncludedTweets(found, addedUrls);
             }
-            if (batch.length < 2) {
+            if (batch.length < 2 && canGround) {
               const groundingQuery = [
                 '(site:x.com OR site:twitter.com)',
-                eventTerms.slice(0, 2).join(' '),
+                eventQuery,
                 circleTerm,
                 boothVariants[0] ?? '',
                 '(お品書き OR 品書 OR 新刊)',
@@ -666,8 +688,7 @@ export function createCatalogWaterfall(
                 .filter((tp): tp is NonNullable<typeof tp> => Boolean(tp && !seenTweetIds.has(tp.statusId)))
                 .slice(0, 4);
               for (const tp of tweetTargets) {
-                seenTweetIds.add(tp.statusId);
-                collectInto(batch, await fetchCandidatesFromTweetUrl(tp.canonicalUrl, 'x_search', deps));
+                await collectTweet(batch, tp.canonicalUrl, 'x_search');
                 if (batch.length >= 4) break;
               }
             }
@@ -676,11 +697,12 @@ export function createCatalogWaterfall(
           continue;
         }
 
+        if (!canGround) return null;
         if (current === 2) {
           markTier('pixiv');
           const pixivQuery = [
             'site:pixiv.net/artworks',
-            eventTerms.slice(0, 2).join(' '),
+            eventQuery,
             circleTerm,
             boothVariants[0] ?? '',
             '(お品書き OR 新刊)',
@@ -704,7 +726,7 @@ export function createCatalogWaterfall(
         if (current === 3) {
           markTier('public_web');
           const webQuery = [
-            eventTerms.slice(0, 2).join(' '),
+            eventQuery,
             circleTerm,
             boothVariants[0] ?? '',
             'お品書き OR 新刊',

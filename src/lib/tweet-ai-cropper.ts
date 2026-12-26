@@ -333,30 +333,33 @@ export async function cropImageFileByBox(
 export async function fileToManualTweetImageInput(
   file: File,
   signal?: AbortSignal,
+  maxOutputBytes = MAX_MANUAL_HARD_BYTES,
 ): Promise<TweetAiManualImageInput> {
   signal?.throwIfAborted();
   if (!file || file.size <= 0) {
     throw new Error('收到的品书图片文件为空。');
   }
 
-  const rawBytes = new Uint8Array(await file.arrayBuffer());
-  signal?.throwIfAborted();
-  const sniffedRaw = sniffStrictImageMime(rawBytes);
-  const trimmedName = typeof file.name === 'string' && file.name.trim()
-    ? file.name.trim().slice(0, 120)
-    : undefined;
-
+  const byteLimit = Math.min(MAX_MANUAL_HARD_BYTES, maxOutputBytes);
   const canUseCanvas = typeof document !== 'undefined'
     && typeof Image !== 'undefined'
     && typeof URL !== 'undefined'
     && typeof URL.createObjectURL === 'function';
+  if (!canUseCanvas && file.size > byteLimit) {
+    throw new Error('品书图片体积过大，请缩小后重试。');
+  }
+  // Large originals are decoded via object URL. Do not keep a second copy during encoding.
+  const canPassThrough = !canUseCanvas || file.size <= Math.min(MAX_MANUAL_PASSTHROUGH_BYTES, byteLimit);
+  const rawBytes = canPassThrough ? new Uint8Array(await file.arrayBuffer()) : null;
+  signal?.throwIfAborted();
+  const sniffedRaw = rawBytes && sniffStrictImageMime(rawBytes);
+  const trimmedName = typeof file.name === 'string' && file.name.trim()
+    ? file.name.trim().slice(0, 120)
+    : undefined;
 
   if (!canUseCanvas) {
-    if (!sniffedRaw) {
+    if (!rawBytes || !sniffedRaw) {
       throw new Error('仅支持 JPEG、PNG 或 WebP 格式的品书图片。');
-    }
-    if (rawBytes.byteLength > MAX_MANUAL_HARD_BYTES) {
-      throw new Error('品书图片体积过大，请缩小后重试。');
     }
     return {
       mimeType: sniffedRaw,
@@ -369,12 +372,7 @@ export async function fileToManualTweetImageInput(
   const canvas = document.createElement('canvas');
   try {
     const longEdge = Math.max(image.naturalWidth, image.naturalHeight);
-    const fitsPassthrough = Boolean(
-      sniffedRaw
-      && longEdge <= MAX_MANUAL_IMAGE_LONG_EDGE
-      && rawBytes.byteLength <= MAX_MANUAL_PASSTHROUGH_BYTES,
-    );
-    if (fitsPassthrough && sniffedRaw) {
+    if (rawBytes && sniffedRaw && longEdge <= MAX_MANUAL_IMAGE_LONG_EDGE) {
       return {
         mimeType: sniffedRaw,
         dataBase64: bytesToBase64(rawBytes),
@@ -419,10 +417,8 @@ export async function fileToManualTweetImageInput(
         throw new Error('仅支持 JPEG、PNG 或 WebP 格式的品书图片。');
       }
 
-      if (encodedBytes.byteLength <= MAX_MANUAL_TARGET_BYTES || (width <= 640 && height <= 640)) {
-        if (encodedBytes.byteLength > MAX_MANUAL_HARD_BYTES) {
-          throw new Error('品书图片体积过大，请缩小后重试。');
-        }
+      if (encodedBytes.byteLength <= byteLimit
+        && (encodedBytes.byteLength <= MAX_MANUAL_TARGET_BYTES || (width <= 640 && height <= 640))) {
         return {
           mimeType: sniffed,
           dataBase64: bytesToBase64(encodedBytes),

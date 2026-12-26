@@ -1,10 +1,11 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useImperativeHandle, useState, type ReactNode, type Ref } from 'react';
 import { CircleCheck, Link2, MapPin, Plus, X } from 'lucide-react';
 import {
   FIVE_TIER_PRIORITIES, STANDARD_PRIORITY_DISPLAY_LABELS, THREE_TIER_PRIORITIES,
   isDemandPriority, type DemandPriority, type EventPriorityMode,
 } from '../../domain/priority.ts';
 import { useWorkspaceMessages, type WorkspaceMessageKey } from '../../i18n/workspace.ts';
+import { priorityForMode } from '../../lib/copilot-replies.ts';
 import { validateCopilotProposal } from '../../lib/ai-copilot-exec.ts';
 import type {
   CopilotExecutedResult, CopilotProposal, CopilotProposalItem, CopilotProposalStatus,
@@ -19,7 +20,9 @@ export type CopilotEventOption = {
   id: string; teamId: string; name: string; canManage?: boolean; priorityMode?: EventPriorityMode;
   joined?: boolean; canJoinDirectly?: boolean; teamSlug?: string | null; eventSlug?: string | null;
 };
+export type DraftReader = () => { proposal: CopilotProposal; attachCatalogImages: boolean } | null;
 export type CopilotProposalCardProps = {
+  readerRef?: Ref<DraftReader>;
   proposal: CopilotProposal; status: CopilotProposalStatus; executedResult: CopilotExecutedResult | null;
   events: readonly CopilotEventOption[]; previewEvent?: CopilotPreviewEventInfo | null;
   externalJoinedEvent?: CopilotEventOption | null; indexLabel?: string;
@@ -34,6 +37,10 @@ export type CopilotProposalCardProps = {
 
 /** Validation and executor error codes mapped to their messages. */
 export const COPILOT_PROPOSAL_ERRORS: Readonly<Record<string, WorkspaceMessageKey>> = {
+  NO_PERMISSION: 'copilotProposalErrNoPermission',
+  PROPOSAL_CONFLICT: 'copilotProposalConflict',
+  IMAGE_UNAVAILABLE: 'copilotImageUnavailable',
+  BATCH_JOIN_REQUIRED: 'copilotBatchJoinRequired',
   MISSING_EVENT: 'copilotProposalErrMissingEvent', MISSING_BOOTH: 'copilotProposalErrMissingBooth',
   MISSING_CUSTOMER: 'copilotProposalErrMissingCustomer', MISSING_ITEMS: 'copilotProposalErrMissingItems',
   BOOTH_NOT_FOUND: 'copilotProposalErrBoothNotFound',
@@ -43,9 +50,6 @@ const MAX_ITEMS = 30;
 const MAX_QUANTITY = 999;
 const MAX_PRICE = 10_000_000;
 const formatYen = (minor: number) => `¥${minor.toLocaleString('en-US')}`;
-
-const clampPriorityForMode = (priority: DemandPriority, mode?: EventPriorityMode): DemandPriority =>
-  mode !== 'three_tier' ? priority : priority === 'must' ? 'high' : priority === 'casual' ? 'low' : priority;
 
 /** The Edge Function answers `urgent` / `optional`; stored tasks only accept `must` / `casual`. */
 const toDemandPriority = (value: string): DemandPriority =>
@@ -85,7 +89,7 @@ function ItemList({ items }: { items: readonly CopilotProposalItem[] }) {
 }
 
 export function CopilotProposalCard({
-  proposal, status, executedResult, events, previewEvent = null, externalJoinedEvent = null, indexLabel,
+  readerRef, proposal, status, executedResult, events, previewEvent = null, externalJoinedEvent = null, indexLabel,
   hasSourceImages, busy = false, error = null, onConfirm, onDismiss, onJoinEvent, onOpenDemandImport,
   onDraftChange, onJoinedPropagate,
 }: CopilotProposalCardProps) {
@@ -97,19 +101,31 @@ export function CopilotProposalCard({
   const [justJoinedName, setJustJoinedName] = useState<string | null>(null);
 
   const grouped = buildProposalEventGroups(proposal, events, previewEvent);
-  const selectedOption = grouped.all.find(item => item.id === draft.eventId);
-  const selectedEventMode = selectedOption?.priorityMode;
+  const selectedId = draft.eventId ?? draft.previewEventId ?? null;
+  const selectedOption = grouped.all.find(item => item.id === selectedId);
+  const selectedEventMode = selectedOption?.priorityMode ?? draft.priorityMode;
   const selectablePriorities = selectedEventMode === 'three_tier' ? THREE_TIER_PRIORITIES : FIVE_TIER_PRIORITIES;
-  const effectivePriority = clampPriorityForMode(draft.priority, selectedEventMode);
+  const effectivePriority = priorityForMode(draft.priority, selectedEventMode);
   const heading = indexLabel ? `${indexLabel} · ${t('copilotProposalTitle')}` : t('copilotProposalTitle');
+
+  useImperativeHandle(readerRef, () => () => {
+    const edited = normalizeDraft(draft, effectivePriority);
+    const code = validateCopilotProposal(edited);
+    setLocalError(code ? t(COPILOT_PROPOSAL_ERRORS[code] ?? 'copilotErrGeneric') : null);
+    return code ? null : { proposal: edited, attachCatalogImages: hasSourceImages && attachCatalog };
+  });
 
   useEffect(() => {
     if (!externalJoinedEvent || status !== 'pending') return;
-    const currentOpt = grouped.all.find(item => item.id === draft.eventId);
+    if (selectedId && selectedId !== externalJoinedEvent.id) return;
+    const currentOpt = grouped.all.find(item => item.id === selectedId);
     if (currentOpt && currentOpt.joined !== false && currentOpt.canManage !== false) return;
     setDraft(current => ({
-      ...current, eventId: externalJoinedEvent.id, teamId: externalJoinedEvent.teamId, eventName: externalJoinedEvent.name,
-      canManageEvent: externalJoinedEvent.canManage, eventAccessStatus: externalJoinedEvent.canManage === false ? 'runner_only' : 'manageable',
+      ...(selectedId ? current : dropBoothMatch(current)),
+      eventId: externalJoinedEvent.id, previewEventId: null, teamId: externalJoinedEvent.teamId, eventName: externalJoinedEvent.name,
+      canManageEvent: externalJoinedEvent.canManage, canJoinToWrite: false, priorityMode: externalJoinedEvent.priorityMode,
+      targetEventAccess: externalJoinedEvent.canManage === false ? 'readonly_member' : 'writable',
+      eventAccessStatus: externalJoinedEvent.canManage === false ? 'runner_only' : 'manageable',
     }));
     setJustJoinedName(externalJoinedEvent.name);
   }, [externalJoinedEvent?.id]);
@@ -150,21 +166,29 @@ export function CopilotProposalCard({
   }
   function changeEvent(eventId: string) {
     const next = grouped.all.find(item => item.id === eventId);
+    const isUnjoined = next?.joined === false;
     setJustJoinedName(null);
     edit(current => ({
-      ...(current.eventId === next?.id ? current : dropBoothMatch(current)),
-      eventId: next?.id ?? null, teamId: next?.teamId ?? null, eventName: next?.name ?? null, canManageEvent: next?.canManage,
-      eventAccessStatus: !next ? undefined : next.joined === false
+      ...(selectedId === next?.id ? current : dropBoothMatch(current)),
+      eventId: isUnjoined ? null : (next?.id ?? null),
+      previewEventId: isUnjoined ? (next?.id ?? null) : null,
+      teamId: next?.teamId ?? null, eventName: next?.name ?? null, canManageEvent: next?.canManage,
+      priorityMode: next?.priorityMode,
+      canJoinToWrite: isUnjoined ? Boolean(next?.canJoinDirectly) : false,
+      targetEventAccess: !next ? 'unknown' : isUnjoined ? 'unjoined_team_event' : next.canManage === false ? 'readonly_member' : 'writable',
+      eventAccessStatus: !next ? undefined : isUnjoined
         ? (next.canJoinDirectly ? 'unjoined_joinable' : 'unjoined_passphrase')
         : next.canManage === false ? 'runner_only' : 'manageable',
-      ...(current.eventId === next?.id ? {} : { eventDay: null, hallName: null }),
+      ...(selectedId === next?.id ? {} : { eventDay: null, hallName: null }),
     }));
   }
   function handleJoinedEvent(joinedEvent: CopilotEventOption) {
     setLocalError(null); setJustJoinedName(joinedEvent.name);
     setDraft(current => ({
-      ...current, eventId: joinedEvent.id, teamId: joinedEvent.teamId, eventName: joinedEvent.name,
-      canManageEvent: joinedEvent.canManage, eventAccessStatus: joinedEvent.canManage === false ? 'runner_only' : 'manageable',
+      ...current, eventId: joinedEvent.id, previewEventId: null, teamId: joinedEvent.teamId, eventName: joinedEvent.name,
+      canManageEvent: joinedEvent.canManage, canJoinToWrite: false, priorityMode: joinedEvent.priorityMode,
+      targetEventAccess: joinedEvent.canManage === false ? 'readonly_member' : 'writable',
+      eventAccessStatus: joinedEvent.canManage === false ? 'runner_only' : 'manageable',
     }));
     onJoinedPropagate?.(joinedEvent);
   }
@@ -204,8 +228,8 @@ export function CopilotProposalCard({
       )}
       <fieldset className="copilot-proposal__fields" disabled={busy}>
         <Field label={t('copilotProposalEventLabel')} wide>
-          <select value={draft.eventId ?? ''} onChange={event => changeEvent(event.currentTarget.value)}>
-            {!draft.eventId && <option value="">{t('copilotProposalErrMissingEvent')}</option>}
+          <select value={selectedId ?? ''} onChange={event => changeEvent(event.currentTarget.value)}>
+            {!selectedId && <option value="">{t('copilotProposalErrMissingEvent')}</option>}
             {grouped.manageable.length > 0 && <optgroup label={t('copilotEventGroupManageable')}>{grouped.manageable.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</optgroup>}
             {grouped.runner.length > 0 && <optgroup label={t('copilotEventGroupRunner')}>{grouped.runner.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</optgroup>}
             {grouped.unjoined.length > 0 && <optgroup label={t('copilotEventGroupUnjoined')}>{grouped.unjoined.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</optgroup>}

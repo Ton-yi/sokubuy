@@ -7,8 +7,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import {
   COPILOT_MAX_IMAGES,
+  listCopilotMessages,
   type CopilotProposal,
 } from '../src/lib/ai-copilot.ts';
+import {
+  confirmCopilotBatchAtomically,
+} from '../src/lib/ai-copilot-exec.ts';
 import {
   confirmCopilotProposalBatch,
   deriveBatchProposalOperationId,
@@ -65,7 +69,7 @@ test('Wave H: Schedule & Settings uses silent directory refresh to prevent flash
   assert.match(envSrc, /section === 'schedule' && eventSection !== 'schedule'\)\s*refreshDirectorySilently\(\)/);
   assert.doesNotMatch(envSrc, /section === 'schedule' && eventSection !== 'schedule'\)\s*refreshWorkspace\(\)/);
   assert.match(envSrc, /onUpdated=\{refreshDirectorySilently\}/);
-  assert.match(envSrc, /onTasksMutated=\{\(\)\s*=>\s*refreshDirectorySilently\(\)\}/);
+  assert.match(envSrc, /onTasksMutated=\{result => \{[\s\S]{0,120}refreshTasksRef\.current\?\.\(result\.eventId\);\s*refreshDirectorySilently\(\);\s*\}\}/);
 });
 
 test('Wave H: Copilot docked split-pane layout eliminates 860px–1200px+ occlusion with OKLCH-only CSS', () => {
@@ -155,6 +159,27 @@ test('Wave H: Multi-booth proposals[], 8-image cap, deterministic operationId, a
   const unpackedFromArray = unpackCopilotProposals(p1, [p1, p2, p3]);
   assert.deepEqual(unpackedFromArray.proposals.map(p => p.boothCode), ['A-12a', 'B-05b', 'C-08a']);
 
+  // listCopilotMessages must unpack pre-migration legacy extraProposals rows so sibling cards are never hidden
+  const listUid = '11111111-1111-4111-8111-111111111111';
+  const packedListClient = {
+    auth: {
+      async getSession() { return { data: { session: { access_token: 'tok', user: { id: listUid } } }, error: null }; },
+      async getUser() { return { data: { user: { id: listUid } }, error: null }; },
+    },
+    rpc() {
+      const exec = async () => ({
+        data: { messages: [{ id: 'm-legacy', threadId: 't1', role: 'assistant', content: 'drafts', attachments: [], navActions: [], proposal: packed, proposalStatus: 'pending', executedResult: null, createdAt: '', updatedAt: '' }] },
+        error: null,
+      });
+      const req = { setHeader() { return req; }, abortSignal() { return exec(); }, then(res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) { return exec().then(res, rej); } };
+      return req;
+    },
+  };
+  const listedLegacy = await listCopilotMessages(packedListClient as never, listUid, 't1');
+  assert.equal(listedLegacy.length, 1);
+  assert.deepEqual(listedLegacy[0]?.proposals?.map(p => p.boothCode), ['A-12a', 'B-05b', 'C-08a']);
+  assert.equal(listedLegacy[0]?.proposal?.extraProposals, undefined);
+
   const msgId = '44444444-4444-4444-8444-444444444444';
   const op0 = deriveBatchProposalOperationId(msgId, 0, true);
   const op1 = deriveBatchProposalOperationId(msgId, 1, true);
@@ -236,7 +261,7 @@ test('Wave H: Multi-booth proposals[], 8-image cap, deterministic operationId, a
       batchRpcLog.push(fn);
       const execute = async () => {
         if (fn === 'ai_copilot_claim_proposal_execution') {
-          return { data: { claimed: true, claimToken: 'ct-1', operationId: params.p_message_id }, error: null };
+          return { data: { claimed: true, claimToken: params.p_claim_token, operationId: params.p_message_id }, error: null };
         }
         if (fn === 'ai_copilot_release_proposal_claim') return { data: { released: true }, error: null };
         if (fn === 'task_entry_catalog_sparse') return { data: null, error: { code: 'PGRST202', message: 'missing' } };
@@ -297,6 +322,79 @@ test('Wave H: Multi-booth proposals[], 8-image cap, deterministic operationId, a
   assert.equal(invalidBatch.allSucceeded, false);
   assert.equal(invalidBatch.outcomes.length, 1);
   assert.equal(invalidBatch.outcomes[0]?.index, 1);
+
+  // Atomic batch commit targeting the SAME booth twice must deduplicate boothName/boothInfoUrl/boothNote writes to prevent PT409
+  const commitCommands: Array<Record<string, unknown>> = [];
+  const sameBoothClient = {
+    auth: legacyClient.auth,
+    rpc(fn: string, params: Record<string, unknown>) {
+      const execute = async () => {
+        if (fn === 'ai_copilot_claim_proposal_execution') {
+          return { data: { claimed: true, claimToken: params.p_claim_token, operationId: params.p_message_id }, error: null };
+        }
+        if (fn === 'ai_copilot_release_proposal_claim') return { data: { released: true }, error: null };
+        if (fn === 'task_entry_catalog_sparse') return { data: null, error: { code: 'PGRST202', message: 'missing' } };
+        if (fn === 'task_entry_catalog') {
+          return {
+            data: {
+              days: ['2026-12-30'],
+              halls: [{
+                id: 'h1', day: '2026-12-30', name: '东1', venueName: 'BigSight', mapId: 'm1', boothCount: 1, canAdd: true, boothsLoaded: true,
+                booths: [{
+                  id: 'b-same', code: 'A-12a', prefix: 'A', number: 12, suffix: 'a',
+                  boothName: 'Old Circle', boothInfoUrl: null, note: { text: 'old note', version: 3 },
+                  catalogImages: [], existingProducts: [],
+                }],
+              }],
+              customers: ['小明'], canAdd: true,
+            },
+            error: null,
+          };
+        }
+        if (fn === 'ai_copilot_commit_batch') {
+          const entries = params.p_entries as Array<{ operationId: string; eventId: string; command: Record<string, unknown> }>;
+          entries.forEach(entry => commitCommands.push(entry.command));
+          return {
+            data: {
+              results: entries.map(entry => ({
+                id: entry.operationId,
+                executedResult: {
+                  taskIds: ((entry.command.items as Array<{ taskId: string }>) ?? []).map(i => i.taskId),
+                  eventId: entry.eventId,
+                  boothCode: 'A-12a',
+                  customerName: String(entry.command.customerName ?? '小明'),
+                  itemCount: ((entry.command.items as unknown[]) ?? []).length,
+                  executedAt: new Date().toISOString(),
+                  items: [],
+                },
+              })),
+            },
+            error: null,
+          };
+        }
+        return { data: {}, error: null };
+      };
+      const req = {
+        setHeader() { return req; },
+        abortSignal() { return execute(); },
+        then(res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) { return execute().then(res, rej); },
+      };
+      return req;
+    },
+  };
+  const sameA = makeProposal({ boothCode: 'A-12a', boothName: 'New Circle', boothInfoUrl: 'https://x.com/circle/status/1', customerName: '小明' });
+  const sameB = makeProposal({ boothCode: 'A-12a', boothName: 'New Circle', boothInfoUrl: 'https://x.com/circle/status/1', customerName: '小红' });
+  const batchOut = await confirmCopilotBatchAtomically([
+    { client: sameBoothClient as never, userId: uid, messageId: '55555555-5555-4555-8555-555555555551', proposal: sameA, attachCatalogImages: false },
+    { client: sameBoothClient as never, userId: uid, messageId: '55555555-5555-4555-8555-555555555552', proposal: sameB, attachCatalogImages: false },
+  ]);
+  assert.equal(batchOut.length, 2);
+  assert.equal(commitCommands.length, 2);
+  assert.equal(commitCommands[0]?.boothName, 'New Circle');
+  assert.equal(commitCommands[0]?.expectedBoothName, 'Old Circle');
+  assert.equal(commitCommands[0]?.boothInfoUrl, 'https://x.com/circle/status/1');
+  assert.equal(commitCommands[1]?.boothName, undefined, 'second same-booth card must not resend expectedBoothName and trigger PT409');
+  assert.equal(commitCommands[1]?.boothInfoUrl, undefined, 'second same-booth card must not overwrite boothInfoUrl');
 });
 
 test('Wave H: QQ/WeChat chat forward parser handles .txt, .html, .json, full-width codes, and multi-booth split', () => {
@@ -361,6 +459,12 @@ test('Wave H: QQ/WeChat chat forward parser handles .txt, .html, .json, full-wid
   const parsedJson = parseImportedChatContent(jsonExport, { fileName: 'chat.json' });
   assert.equal(parsedJson.messageCount, 2);
   assert.deepEqual(extractBoothCodesFromText(parsedJson.cleanedText), ['A-12a', 'C-09a']);
+
+  // Field labels like "时间:" / "商品:" must not overwrite sender, and Traditional Chinese noise tokens are stripped
+  const labeledTxt = '2026-12-26 14:20:01 小明(10086)\n[圖片]\n时间: 14:20\n商品: A-12a 新刊\n[撤回了一條消息]';
+  const parsedLabeled = parseImportedChatContent(labeledTxt, { fileName: 'qq.txt' });
+  assert.deepEqual(parsedLabeled.senders, ['小明']);
+  assert.doesNotMatch(parsedLabeled.cleanedText, /\[圖片\]|撤回了一條消息/);
 });
 
 test('Wave H: G1 catalog keywords splitting and dual persistence of catalogImages + blank boothInfoUrl', () => {

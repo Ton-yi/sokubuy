@@ -1,14 +1,17 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { normalizeBoothInfoUrl } from './booth-info-url.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryDraft, TaskEntryHall } from './task-entry.ts';
-import { createTaskEntryWriter, loadTaskEntryCatalog, TaskEntryConflictError } from './task-entry.ts';
+import { loadTaskEntryCatalog, prepareTaskEntryCommand } from './task-entry.ts';
 import { catalogLookupIndex, taskEntryBoothCandidates } from './task-entry-booth.ts';
-import type { TaskManagementScope } from './task-management.ts';
+import { priorityForMode } from './copilot-replies.ts';
+import { withFieldRequestDeadline } from './field-operations.ts';
+import { mapRequestBearer } from './map-request-auth.ts';
+import { rpcAsMember, MemberRpcFailure } from './member-operations.ts';
 import { cropImageFileByBox } from './tweet-ai-cropper.ts';
 import type { TweetAiCropBox } from './tweet-ai-autofill.ts';
 import {
-  COPILOT_MAX_IMAGES, claimCopilotProposalExecution, createCopilotUuid, downloadCopilotAttachmentFile,
-  releaseCopilotProposalClaim, updateCopilotProposalStatus,
+  claimCopilotProposalExecution, createCopilotUuid, downloadCopilotAttachmentFile,
+  releaseCopilotProposalClaim, COPILOT_MAX_IMAGES,
   type CopilotAttachment, type CopilotCropBox, type CopilotExecutedResult,
   type CopilotProposal, type CopilotProposalStatus,
 } from './ai-copilot.ts';
@@ -19,32 +22,6 @@ export type ResolvedProposalBooth = {
   joinedPartner?: TaskEntryBooth;
   resolvedCode: string;
 };
-
-type CachedExecutionEntry = {
-  writer: ReturnType<typeof createTaskEntryWriter>;
-  sourceFilesByPath: Map<string, File>;
-  croppedFiles: Map<string, File>;
-};
-
-const execCacheByClient = new WeakMap<SupabaseClient, Map<string, CachedExecutionEntry>>();
-
-function getExecutionCache(scope: TaskManagementScope, writerKey?: string, fixedOperationId?: string): CachedExecutionEntry {
-  if (!writerKey) {
-    return { writer: createTaskEntryWriter(scope, { fixedOperationId }), sourceFilesByPath: new Map(), croppedFiles: new Map() };
-  }
-  let byKey = execCacheByClient.get(scope.client);
-  if (!byKey) {
-    byKey = new Map();
-    execCacheByClient.set(scope.client, byKey);
-  }
-  const fullKey = `${scope.userId}:${scope.teamId}:${scope.eventId}:${writerKey}:${fixedOperationId ?? ''}`;
-  let entry = byKey.get(fullKey);
-  if (!entry) {
-    entry = { writer: createTaskEntryWriter(scope, { fixedOperationId }), sourceFilesByPath: new Map(), croppedFiles: new Map() };
-    byKey.set(fullKey, entry);
-  }
-  return entry;
-}
 
 export function copilotCropBoxToTweetAiCropBox(box: CopilotCropBox, imageIndex: number): TweetAiCropBox | null {
   if (!Number.isFinite(box.x) || !Number.isFinite(box.y) || !Number.isFinite(box.width) || !Number.isFinite(box.height)) {
@@ -61,8 +38,12 @@ export function validateCopilotProposal(proposal: CopilotProposal): string | nul
   if (!proposal.teamId || !proposal.eventId) return 'MISSING_EVENT';
   if (!proposal.boothCode || !proposal.boothCode.trim()) return 'MISSING_BOOTH';
   if (!proposal.customerName || !proposal.customerName.trim()) return 'MISSING_CUSTOMER';
-  const validItems = proposal.items.filter(it => it.itemName.trim().length > 0 && Number.isInteger(it.quantity) && it.quantity >= 1);
-  if (validItems.length === 0) return 'MISSING_ITEMS';
+  if (proposal.canManageEvent === false || proposal.targetEventAccess === 'readonly_member'
+    || proposal.targetEventAccess === 'unjoined_team_event'
+    || proposal.eventAccessStatus === 'runner_only'
+    || proposal.eventAccessStatus === 'unjoined_joinable'
+    || proposal.eventAccessStatus === 'unjoined_passphrase') return 'NO_PERMISSION';
+  if (!proposal.items.length || proposal.items.some(it => !it.itemName.trim() || !Number.isInteger(it.quantity) || it.quantity < 1)) return 'MISSING_ITEMS';
   return null;
 }
 
@@ -76,18 +57,11 @@ function normalizeJoinedResolution(
   if (jb) {
     const left = index.byId.get(jb.boothIds[0])?.booth ?? booth;
     const right = index.byId.get(jb.boothIds[1])?.booth;
-    return {
-      hall,
-      booth: left,
-      ...(right && right.id !== left.id ? { joinedPartner: right } : {}),
-      resolvedCode: jb.code,
-    };
+    return { hall, booth: left, joinedPartner: right?.id !== left.id ? right : undefined, resolvedCode: jb.code };
   }
   if (explicitPartnerId && explicitPartnerId !== booth.id) {
     const partner = index.byId.get(explicitPartnerId)?.booth;
-    if (partner) {
-      return { hall, booth, joinedPartner: partner, resolvedCode: booth.code };
-    }
+    if (partner) return { hall, booth, joinedPartner: partner, resolvedCode: booth.code };
   }
   return { hall, booth, resolvedCode: booth.code };
 }
@@ -119,194 +93,225 @@ export function findCatalogBoothForProposal(
   const tiers = preferredHalls.length > 0 ? [preferredHalls, eligibleHalls] : [eligibleHalls];
 
   for (const halls of tiers) {
-    const matches: ResolvedProposalBooth[] = [];
-    const seenIds = new Set<string>();
+    const matches = new Map<string, ResolvedProposalBooth>();
     for (const hall of halls) {
-      const candidates = taskEntryBoothCandidates(hall.booths, rawCode, hall.numbering);
-      let resolved: ResolvedProposalBooth | null = null;
-      if (candidates.joined) {
-        resolved = {
-          hall,
-          booth: candidates.joined.left,
-          joinedPartner: candidates.joined.right,
-          resolvedCode: candidates.joined.code,
-        };
-      } else if (candidates.match) {
-        resolved = normalizeJoinedResolution(index, hall, candidates.match);
-      }
-      if (resolved) {
-        const key = `${resolved.booth.id}:${resolved.joinedPartner?.id ?? ''}`;
-        if (!seenIds.has(key)) {
-          seenIds.add(key);
-          matches.push(resolved);
-        }
-      }
+      const { joined, match } = taskEntryBoothCandidates(hall.booths, rawCode, hall.numbering);
+      const resolved = joined
+        ? { hall, booth: joined.left, joinedPartner: joined.right, resolvedCode: joined.code }
+        : match ? normalizeJoinedResolution(index, hall, match) : null;
+      if (resolved) matches.set(resolved.booth.id, resolved);
     }
-    if (matches.length === 1) return matches[0]!;
-    if (matches.length > 1) return null; // Ambiguous across multiple halls/days: require user to specify day/code.
+    if (matches.size) return matches.size === 1 ? [...matches.values()][0] : null;
   }
   return null;
 }
 
-/** Keeps index alignment `(File | null)[]` so a single failed fetch never shifts cropBox imageIndex. */
-async function resolveProposalSourceFiles(
-  client: SupabaseClient, userId: string, cache: CachedExecutionEntry,
-  options: { sourceFiles?: readonly File[]; sourceAttachments?: readonly CopilotAttachment[] }, signal: AbortSignal,
-): Promise<Array<File | null>> {
-  if (options.sourceFiles && options.sourceFiles.length > 0) return [...options.sourceFiles];
-  if (!options.sourceAttachments || options.sourceAttachments.length === 0) return [];
-  const files: Array<File | null> = [];
-  for (const attachment of options.sourceAttachments.slice(0, COPILOT_MAX_IMAGES)) {
-    const cached = cache.sourceFilesByPath.get(attachment.path);
-    if (cached) { files.push(cached); continue; }
-    try {
-      const downloaded = await downloadCopilotAttachmentFile(client, userId, attachment, signal);
-      cache.sourceFilesByPath.set(attachment.path, downloaded);
-      files.push(downloaded);
-    } catch { files.push(null); }
+type ProposalInput = {
+  client: SupabaseClient; userId: string; messageId: string; proposal: CopilotProposal;
+  sourceFiles?: readonly File[]; sourceAttachments?: readonly CopilotAttachment[]; attachCatalogImages?: boolean; signal?: AbortSignal;
+};
+type TouchedBooth = { wroteNote?: boolean; wroteName?: boolean; wroteUrl?: boolean };
+type ExecutionCache = { catalogs: Map<string, TaskEntryCatalog>; downloads: Map<string, File>; touched: Map<string, TouchedBooth> };
+type Claimed = { input: ProposalInput; claimToken: string; operationId: string };
+type Completed = { id: string; executedResult: CopilotExecutedResult };
+export type AtomicProposalConfirmOutcome =
+  | { status: 'executed'; executedResult: CopilotExecutedResult }
+  | { status: 'already_resolved'; proposalStatus: CopilotProposalStatus; executedResult: CopilotExecutedResult | null }
+  | { status: 'in_progress' };
+
+/** Indices always refer to the original question, even when a booth uses only one of eight images. */
+async function prepareImages(
+  input: ProposalInput, attach: boolean, batch: boolean, cache: ExecutionCache, signal: AbortSignal,
+) {
+  const { proposal, sourceFiles, sourceAttachments, client, userId } = input;
+  const count = Math.max(sourceFiles?.length ?? 0, sourceAttachments?.length ?? 0);
+  const allowed = new Set(proposal.imageIndices ?? (batch
+    ? proposal.items.flatMap(it => it.imageIndex == null ? [] : [it.imageIndex])
+    : Array.from({ length: count }, (_, i) => i)));
+  const selected = new Map<number, File>();
+  async function read(index: number) {
+    if (!Number.isInteger(index) || index < 0 || index >= COPILOT_MAX_IMAGES || !allowed.has(index)) throw new Error('IMAGE_UNAVAILABLE');
+    const attachment = sourceAttachments?.[index];
+    let file = selected.get(index) ?? sourceFiles?.[index];
+    if (!file && attachment) {
+      file = cache.downloads.get(attachment.path) ?? await downloadCopilotAttachmentFile(client, userId, attachment, signal);
+      cache.downloads.set(attachment.path, file);
+    }
+    if (!file) throw new Error('IMAGE_UNAVAILABLE');
+    selected.set(index, file);
+    return file;
   }
-  return files;
+  const catalogImages: File[] = [];
+  const items: TaskEntryDraft['items'] = [];
+  try {
+    if (attach) for (const index of allowed) catalogImages.push(await read(index));
+    for (const raw of proposal.items) {
+      const name = raw.itemName.trim();
+      const productImages: File[] = [];
+      if (raw.cropBox) {
+        const index = raw.imageIndex ?? -1;
+        const box = copilotCropBoxToTweetAiCropBox(raw.cropBox, index);
+        if (!box) throw new Error('IMAGE_UNAVAILABLE');
+        productImages.push(await cropImageFileByBox(await read(index), box, { outputName: name, signal }));
+      }
+      items.push({ name, quantity: raw.quantity, referenceUnitPriceMinor: raw.unitPriceMinor ?? null,
+        maxUnitPriceMinor: raw.maxUnitPriceMinor ?? null, productImages });
+    }
+  } catch (cause) {
+    signal.throwIfAborted();
+    throw new Error('IMAGE_UNAVAILABLE', { cause });
+  }
+  return { catalogImages, items };
+}
+
+async function stageProposal({ input, operationId, claimToken }: Claimed, batch: boolean, cache: ExecutionCache, signal: AbortSignal) {
+  const { proposal, client, userId } = input;
+  const teamId = proposal.teamId!, eventId = proposal.eventId!;
+  const scope = { client, userId, teamId, eventId };
+  const activeDay = proposal.eventDay?.trim() || undefined;
+  const key = JSON.stringify([teamId, eventId, activeDay]);
+  const catalog = cache.catalogs.get(key) ?? await loadTaskEntryCatalog(scope, signal, { activeDay, loadAllDays: !activeDay });
+  cache.catalogs.set(key, catalog);
+  const resolved = findCatalogBoothForProposal(catalog, proposal);
+  if (!resolved) throw new Error('BOOTH_NOT_FOUND');
+  if (!catalog.canAdd || resolved.hall.canAdd === false) throw new Error('NO_PERMISSION');
+  const meta = resolved.joinedPartner ? resolved.booth.joinedBooth : resolved.booth;
+  const boothKey = `${teamId}:${eventId}:${resolved.booth.id}:${resolved.joinedPartner?.id ?? ''}`;
+  const prior = batch ? cache.touched.get(boothKey) : undefined;
+  const existingName = meta?.boothName ?? null;
+  const nextName = proposal.boothName?.trim();
+  const writeName = Boolean(!prior?.wroteName && nextName && nextName !== existingName);
+  const url = !prior?.wroteUrl && !meta?.boothInfoUrl && !meta?.boothURL && proposal.boothInfoUrl ? normalizeBoothInfoUrl(proposal.boothInfoUrl) : null;
+  const attach = !prior?.wroteNote && input.attachCatalogImages !== false && !meta?.catalogImages?.length;
+  const { catalogImages, items } = await prepareImages(input, attach, batch, cache, signal);
+  if (batch && (writeName || url || catalogImages.length)) {
+    cache.touched.set(boothKey, {
+      wroteName: Boolean(prior?.wroteName || writeName),
+      wroteUrl: Boolean(prior?.wroteUrl || url),
+      wroteNote: Boolean(prior?.wroteNote || catalogImages.length),
+    });
+  }
+  const draft: TaskEntryDraft = {
+    boothId: resolved.booth.id,
+    ...(resolved.joinedPartner ? { joinedBoothId: resolved.joinedPartner.id } : {}),
+    ...(writeName ? { boothName: nextName, expectedBoothName: existingName } : {}),
+    ...(url ? { boothInfoUrl: url } : {}),
+    ...(catalogImages.length ? {
+      catalogImages, catalogImagesHd: true,
+      ...(meta?.note ? { boothNote: { text: meta.note.text, version: meta.note.version ?? null } } : {}),
+    } : {}),
+    customerName: proposal.customerName!.trim(), priority: priorityForMode(proposal.priority ?? 'normal', proposal.priorityMode),
+    ...(proposal.orderNote?.trim() ? { orderNote: { text: proposal.orderNote.trim(), images: [] } } : {}),
+    items,
+  };
+  const prepared = await prepareTaskEntryCommand(scope, operationId, draft, signal);
+  const command = { ...prepared, copilot: { claimToken, boothCode: resolved.resolvedCode } };
+  return { teamId, eventId, operationId, command };
+}
+
+async function commitProposals(claims: Claimed[], signal: AbortSignal): Promise<Completed[]> {
+  const { client, userId } = claims[0].input;
+  const batch = claims.length > 1;
+  const cache: ExecutionCache = { catalogs: new Map(), downloads: new Map(), touched: new Map() };
+  const entries: Awaited<ReturnType<typeof stageProposal>>[] = [];
+  for (const claim of claims) entries.push(await stageProposal(claim, batch, cache, signal));
+  const entry = entries[0];
+  const { data: raw, error, status } = await withFieldRequestDeadline(signal, deadline => rpcAsMember(
+    client, userId, batch ? 'ai_copilot_commit_batch' : 'task_entry_add',
+    batch ? { p_entries: entries } : {
+      p_team_id: entry.teamId, p_event_id: entry.eventId, p_operation_id: entry.operationId, p_command: entry.command,
+    }, deadline,
+  ));
+  await mapRequestBearer(client, userId, signal);
+  if (error) {
+    if (error.code === 'PT409') throw new Error('PROPOSAL_CONFLICT');
+    if (error.code === '42501') throw new Error('NO_PERMISSION');
+    if (error.code === '23503') throw new Error('IMAGE_UNAVAILABLE');
+    throw new MemberRpcFailure('COPILOT_COMMIT_FAILED', error.code, status);
+  }
+  const data = raw as { taskIds?: string[]; executedResult?: CopilotExecutedResult; results?: Completed[] } | null;
+  const results: Completed[] = batch ? data?.results ?? [] : [];
+  if (!batch && data?.executedResult) results.push({ id: entry.operationId, executedResult: data.executedResult });
+  if (!batch && !data?.executedResult && Array.isArray(data?.taskIds)) {
+    const { proposal } = claims[0].input;
+    const executedResult = {
+      taskIds: data.taskIds, eventId: entry.eventId, boothCode: entry.command.copilot.boothCode,
+      customerName: proposal.customerName!.trim(), itemCount: proposal.items.length, executedAt: new Date().toISOString(),
+      items: proposal.items.map(({ itemName, quantity, unitPriceMinor }) => ({ itemName: itemName.trim(), quantity, unitPriceMinor })),
+    };
+    results.push({ id: entry.operationId, executedResult });
+  }
+  if (!Array.isArray(results) || results.length !== claims.length) throw new Error('COPILOT_COMMIT_FAILED');
+  return entries.map(({ operationId, eventId, command }) => {
+    const result = results.find(row => row?.id === operationId);
+    const ids = result?.executedResult?.taskIds;
+    const items = 'items' in command ? command.items : [];
+    if (!result || result.executedResult?.eventId !== eventId || !Array.isArray(ids)
+      || ids.length !== items.length || !ids.every((id, i) => id === items[i].taskId)) {
+      throw new Error('COPILOT_COMMIT_FAILED');
+    }
+    return result;
+  });
+}
+
+async function confirmProposals(inputs: ProposalInput[]): Promise<Completed[] | Exclude<AtomicProposalConfirmOutcome, { status: 'executed' }>> {
+  const { userId, client } = inputs[0];
+  if (new Set(inputs.map(it => it.messageId)).size !== inputs.length) throw new Error('PROPOSAL_CONFLICT');
+  for (const input of inputs) {
+    if (input.userId !== userId || input.client !== client) throw new Error('NO_PERMISSION');
+    const issue = validateCopilotProposal(input.proposal);
+    if (issue) throw new Error(issue);
+  }
+  const signals = inputs.flatMap(it => it.signal ? [it.signal] : []);
+  const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0] ?? new AbortController().signal;
+  const claimed: Claimed[] = [];
+  try {
+    for (const input of inputs) {
+      const { messageId, proposal } = input;
+      const token = createCopilotUuid();
+      // Keep our token even if the server grants the claim and its acknowledgement is lost.
+      claimed.push({ input, claimToken: token, operationId: messageId });
+      const claim = await withFieldRequestDeadline(signal, deadline =>
+        claimCopilotProposalExecution(client, userId, messageId, token, 300,
+          { teamId: proposal.teamId, eventId: proposal.eventId }, deadline));
+      if (!claim.claimed) {
+        claimed.pop();
+        if (inputs.length > 1) throw new Error('PROPOSAL_CONFLICT');
+        return claim.reason === 'already_resolved'
+          ? { status: 'already_resolved', proposalStatus: claim.proposalStatus, executedResult: claim.executedResult }
+          : { status: 'in_progress' };
+      }
+      if (claim.operationId !== messageId || token !== claim.claimToken) throw new Error('PROPOSAL_CONFLICT');
+    }
+    return await commitProposals(claimed, signal);
+  } catch (cause) {
+    // The commit RPC validates and resolves each lease in the same transaction as its task write.
+    const cleanup = AbortSignal.timeout(5_000);
+    await Promise.all(claimed.map(({ input, claimToken }) =>
+      releaseCopilotProposalClaim(client, userId, input.messageId, claimToken, cleanup)));
+    throw cause;
+  }
+}
+
+export async function confirmCopilotProposalAtomically(input: ProposalInput): Promise<AtomicProposalConfirmOutcome> {
+  const result = await confirmProposals([input]);
+  return Array.isArray(result) ? { status: 'executed', executedResult: result[0].executedResult } : result;
+}
+
+export async function confirmCopilotBatchAtomically(inputs: ProposalInput[]): Promise<Completed[]> {
+  if (inputs.length < 2 || inputs.length > 8) throw new Error('PROPOSAL_CONFLICT');
+  const results = await confirmProposals(inputs);
+  if (!Array.isArray(results)) throw new Error('PROPOSAL_CONFLICT');
+  return results;
 }
 
 export async function executeCopilotTaskProposal(
   client: SupabaseClient, userId: string, proposal: CopilotProposal,
-  options: {
-    writerKey?: string; operationId?: string; sourceFiles?: readonly File[];
-    sourceAttachments?: readonly CopilotAttachment[]; attachCatalogImages?: boolean; signal?: AbortSignal;
-  } = {},
+  options: Omit<ProposalInput, 'client' | 'userId' | 'proposal' | 'messageId'> & { writerKey?: string; operationId?: string } = {},
 ): Promise<CopilotExecutedResult> {
-  const errCode = validateCopilotProposal(proposal);
-  if (errCode) throw new Error(errCode);
-  const active = options.signal ?? new AbortController().signal;
-  const scope: TaskManagementScope = { client, userId, teamId: proposal.teamId!, eventId: proposal.eventId! };
-  const cache = getExecutionCache(scope, options.writerKey, options.operationId);
-  const requestedDay = proposal.eventDay?.trim() || null;
-  const catalog = await loadTaskEntryCatalog(scope, active, { activeDay: requestedDay ?? undefined, loadAllDays: !requestedDay });
-  const resolved = findCatalogBoothForProposal(catalog, proposal);
-  if (!resolved) throw new Error('BOOTH_NOT_FOUND');
-
-  const sourceFiles = await resolveProposalSourceFiles(client, userId, cache, options, active);
-  const items: TaskEntryDraft['items'] = [];
-  const persistedItems: Array<{ itemName: string; quantity: number; unitPriceMinor: number | null }> = [];
-  for (let idx = 0; idx < proposal.items.length; idx += 1) {
-    const raw = proposal.items[idx]!;
-    const name = raw.itemName.trim();
-    if (!name || !Number.isInteger(raw.quantity) || raw.quantity < 1) continue;
-    const productImages: File[] = [];
-    const srcFile = typeof raw.imageIndex === 'number' && raw.imageIndex >= 0 && raw.imageIndex < sourceFiles.length
-      ? sourceFiles[raw.imageIndex]
-      : null;
-    if (raw.cropBox && srcFile) {
-      const box = copilotCropBoxToTweetAiCropBox(raw.cropBox, raw.imageIndex!);
-      if (box) {
-        const cropKey = `${idx}:${box.imageIndex}:${box.xmin},${box.ymin},${box.xmax},${box.ymax}`;
-        const cachedCrop = cache.croppedFiles.get(cropKey);
-        if (cachedCrop) {
-          productImages.push(cachedCrop);
-        } else {
-          try {
-            const cropped = await cropImageFileByBox(srcFile, box, { outputName: name, signal: active });
-            cache.croppedFiles.set(cropKey, cropped);
-            productImages.push(cropped);
-          } catch { /* Headless/decode fallback: skip cropped product thumbnail. */ }
-        }
-      }
-    }
-    items.push({
-      name,
-      quantity: raw.quantity,
-      referenceUnitPriceMinor: raw.unitPriceMinor ?? null,
-      maxUnitPriceMinor: raw.maxUnitPriceMinor ?? null,
-      productImages,
-    });
-    persistedItems.push({ itemName: name, quantity: raw.quantity, unitPriceMinor: raw.unitPriceMinor ?? null });
-  }
-  if (items.length === 0) throw new Error('MISSING_ITEMS');
-
-  // Joined booths store metadata, notes, and catalog images on `booth.joinedBooth`.
-  const existingMeta = resolved.joinedPartner ? resolved.booth.joinedBooth : resolved.booth;
-  const existingName = existingMeta?.boothName ?? null;
-  const nextBoothName = proposal.boothName?.trim() || undefined;
-  const existingUrl = existingMeta?.boothInfoUrl ?? existingMeta?.boothURL ?? null;
-  const normalizedUrl = !existingUrl && proposal.boothInfoUrl ? normalizeBoothInfoUrl(proposal.boothInfoUrl) : null;
-  const existingCatalogPaths = (existingMeta?.catalogImages ?? []).map(img => img.path).filter(Boolean);
-  const existingNote = existingMeta?.note;
-  const referencedFiles = [...new Set(proposal.items.map(it => it.imageIndex).filter((i): i is number => typeof i === 'number' && i >= 0 && i < sourceFiles.length))]
-    .map(i => sourceFiles[i]).filter((file): file is File => file !== null);
-  const catalogSourceFiles = referencedFiles.length > 0 ? referencedFiles : sourceFiles.filter((file): file is File => file !== null);
-  const attachCatalog = options.attachCatalogImages !== false && catalogSourceFiles.length > 0 && existingCatalogPaths.length === 0;
-
-  const draft: TaskEntryDraft = {
-    boothId: resolved.booth.id,
-    ...(resolved.joinedPartner ? { joinedBoothId: resolved.joinedPartner.id } : {}),
-    ...(nextBoothName && nextBoothName !== existingName ? { boothName: nextBoothName, expectedBoothName: existingName } : {}),
-    ...(normalizedUrl ? { boothInfoUrl: normalizedUrl } : {}),
-    ...(attachCatalog ? {
-      catalogImages: catalogSourceFiles.slice(0, 3),
-      catalogImagesHd: true,
-      ...(existingNote ? { boothNote: { text: existingNote.text, version: existingNote.version ?? null } } : {}),
-    } : {}),
-    customerName: proposal.customerName!.trim(),
-    priority: proposal.priority ?? 'normal',
-    ...(proposal.orderNote?.trim() ? { orderNote: { text: proposal.orderNote.trim(), images: [] } } : {}),
-    items,
-  };
-
-  const taskIds = await cache.writer(draft, active);
-  return {
-    taskIds, eventId: scope.eventId, boothCode: resolved.resolvedCode, itemCount: items.length,
-    customerName: draft.customerName, executedAt: new Date().toISOString(), items: persistedItems,
-  };
-}
-
-export type AtomicProposalConfirmOutcome =
-  | { status: 'executed'; executedResult: CopilotExecutedResult; statusSaveError?: unknown }
-  | { status: 'already_resolved'; proposalStatus: CopilotProposalStatus; executedResult: CopilotExecutedResult | null }
-  | { status: 'in_progress' };
-
-function isDefinitePreCommitFailure(cause: unknown): boolean {
-  if (cause instanceof TaskEntryConflictError) return true;
-  const msg = cause instanceof Error ? cause.message : '';
-  return /^(?:MISSING_EVENT|MISSING_BOOTH|MISSING_CUSTOMER|MISSING_ITEMS|BOOTH_NOT_FOUND)$/.test(msg)
-    || msg.startsWith('当前账号无法') || msg.startsWith('活动或该活动日当前无法接收新任务')
-    || msg.startsWith('有图片尚未保存成功') || msg.startsWith('请核对摊位')
-    || msg.startsWith('暂时无法读取活动摊位');
-}
-
-/** Atomically claims a cloud-synced proposal lease before writing tasks with a proposal-keyed operationId. */
-export async function confirmCopilotProposalAtomically(input: {
-  client: SupabaseClient; userId: string; messageId: string; proposal: CopilotProposal;
-  sourceFiles?: readonly File[]; sourceAttachments?: readonly CopilotAttachment[]; attachCatalogImages?: boolean; signal?: AbortSignal;
-}): Promise<AtomicProposalConfirmOutcome> {
-  const preErr = validateCopilotProposal(input.proposal);
-  if (preErr) throw new Error(preErr);
-  const claimToken = createCopilotUuid();
-  const claim = await claimCopilotProposalExecution(
-    input.client, input.userId, input.messageId, claimToken, 90,
-    { teamId: input.proposal.teamId, eventId: input.proposal.eventId }, input.signal,
-  );
-  if (!claim.claimed) {
-    return claim.reason === 'already_resolved'
-      ? { status: 'already_resolved', proposalStatus: claim.proposalStatus, executedResult: claim.executedResult }
-      : { status: 'in_progress' };
-  }
-  let executedResult: CopilotExecutedResult;
-  try {
-    executedResult = await executeCopilotTaskProposal(input.client, input.userId, input.proposal, {
-      writerKey: input.messageId, operationId: claim.operationId, sourceFiles: input.sourceFiles,
-      sourceAttachments: input.sourceAttachments, attachCatalogImages: input.attachCatalogImages, signal: input.signal,
-    });
-  } catch (cause) {
-    // Only release on definite pre-commit rejections; uncertain timeouts keep the lease until expiry or receipt reconciliation.
-    if (isDefinitePreCommitFailure(cause)) {
-      await releaseCopilotProposalClaim(input.client, input.userId, input.messageId, claim.claimToken);
-    }
-    throw cause;
-  }
-  try {
-    await updateCopilotProposalStatus(input.client, input.userId, input.messageId, 'executed', executedResult, input.signal);
-    return { status: 'executed', executedResult };
-  } catch (statusSaveError) {
-    return { status: 'executed', executedResult, statusSaveError };
-  }
+  const messageId = options.operationId ?? options.writerKey;
+  if (!messageId) throw new Error('PROPOSAL_CONFLICT');
+  const outcome = await confirmCopilotProposalAtomically({ ...options, client, userId, proposal, messageId });
+  if (outcome.status === 'in_progress' || !outcome.executedResult) throw new Error('PROPOSAL_CONFLICT');
+  return outcome.executedResult;
 }

@@ -3,8 +3,10 @@ import type { BoothManagementDraft } from './booth-management.ts';
 import { taskCatalogImages } from './field-task-images.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
+import type { TaskEntryBoothMeta } from './task-entry.ts';
 import type { ManagedTask, TaskManagementScope } from './task-management.ts';
 import type { SupportedLocale } from '../i18n/index.ts';
+import type { getTasksTranslator } from '../i18n/tasks.ts';
 
 export type CatalogFinderConfidence = 'high' | 'medium' | 'none';
 export type CatalogFinderSourceTier = 'booth_url' | 'x_profile' | 'x_search' | 'pixiv' | 'public_web' | 'none';
@@ -24,10 +26,12 @@ export type CatalogFinderResult = {
   sourceTier: CatalogFinderSourceTier;
   detectedEventLabel: string | null;
   editionMismatch: boolean;
-  boothCodeVerified?: boolean;
-  effectiveKeywords?: string[];
   images: CatalogFinderImage[];
   searchedTiers: string[];
+  boothCodeVerified?: boolean;
+  circleVerified?: boolean;
+  effectiveSearchTerms?: string[];
+  effectiveKeywords?: string[];
 };
 
 export type MissingCatalogBooth = {
@@ -68,6 +72,48 @@ export type FindBoothCatalogRequest = {
 
 const VALID_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const VALID_TIERS = new Set(['booth_url', 'x_profile', 'x_search', 'pixiv', 'public_web', 'none']);
+
+type SearchTarget = FindBoothCatalogRequest & { boothId: string; physicalBoothId?: string };
+
+/** The group ID survives a correction to the circle, address or requested products. */
+export function catalogTargetMatches(before: SearchTarget, current: SearchTarget): boolean {
+  return before.boothId === current.boothId && before.physicalBoothId === current.physicalBoothId
+    && before.boothCode === current.boothCode
+    && before.boothName === current.boothName && before.boothInfoUrl === current.boothInfoUrl
+    && before.hallName === current.hallName && before.eventDay === current.eventDay
+    && JSON.stringify(before.existingItems) === JSON.stringify(current.existingItems);
+}
+
+export function reconcileCatalogJob(job: BatchCatalogJob, live?: MissingCatalogBooth): BatchCatalogJob {
+  if (job.saved || job.status === 'queued' || (live && catalogTargetMatches(job.booth, live))) return job;
+  return {
+    booth: live ?? job.booth, status: 'error', error: 'STALE', selected: false, applySourceUrl: job.applySourceUrl,
+  };
+}
+
+/** A point read returns the metadata and revision together. The writer uses that same revision for its conditional edit. */
+export function catalogWriteMatches(draft: BoothManagementDraft, point: TaskEntryBoothMeta | null): boolean {
+  const expected = draft.catalogGuard;
+  if (!expected || !point || point.revision !== draft.expectedEventRevision || point.day !== expected.eventDay) return false;
+  const booth = point.booth.id === draft.boothId ? point.booth : point.booth.joinedBooth;
+  if (!booth || booth.id !== draft.boothId || booth.code !== expected.boothCode
+    || (booth.boothName?.trim() || null) !== expected.boothName
+    || !Array.isArray(booth.catalogImages) || booth.catalogImages.length > 0) return false;
+  const existingUrl = resolveBoothInfoUrl(booth);
+  if (!existingUrl && (booth.boothInfoUrl || booth.boothURL)) return false;
+  return existingUrl === expected.boothInfoUrl;
+}
+
+export function catalogReviewDetails(result: CatalogFinderResult, t: ReturnType<typeof getTasksTranslator>): string {
+  const details: string[] = [];
+  if (result.images.length) {
+    if (result.detectedEventLabel) details.push(t('cfDetectedEvent', { edition: result.detectedEventLabel }));
+    details.push(t(result.boothCodeVerified ? 'cfBoothVerified' : 'cfBoothUnverified'));
+    details.push(t(result.circleVerified ? 'cfCircleVerified' : 'cfCircleUnverified'));
+  }
+  if (result.effectiveSearchTerms?.length) details.push(t('cfSearchTerms', { terms: result.effectiveSearchTerms.join(' / ') }));
+  return details.join(' · ');
+}
 
 export function catalogFinderImageDataUrl(img: Pick<CatalogFinderImage, 'mimeType' | 'dataBase64'>): string {
   return `data:${img.mimeType};base64,${img.dataBase64}`;
@@ -132,7 +178,7 @@ export function collectMissingCatalogBooths(
 
 /** Build a non-destructive BoothManagementDraft: writes ONLY catalogImages and (if blank) boothInfoUrl. */
 export function buildCatalogFinderDraft(input: {
-  booth: Pick<MissingCatalogBooth, 'boothId' | 'boothCode' | 'boothInfoUrl'>;
+  booth: Pick<MissingCatalogBooth, 'boothId' | 'boothCode' | 'boothInfoUrl'> & Partial<Pick<MissingCatalogBooth, 'boothName' | 'eventDay'>>;
   result: CatalogFinderResult;
   expectedEventRevision: string;
   applySourceUrl: boolean;
@@ -145,6 +191,10 @@ export function buildCatalogFinderDraft(input: {
   const draft: BoothManagementDraft = {
     boothId: input.booth.boothId,
     expectedEventRevision: input.expectedEventRevision,
+    catalogGuard: {
+      boothCode: input.booth.boothCode, boothName: input.booth.boothName ?? null,
+      boothInfoUrl: input.booth.boothInfoUrl, eventDay: input.booth.eventDay ?? null,
+    },
     catalogImages: files,
     catalogImagesHd: true,
   };
@@ -245,7 +295,12 @@ export async function findBoothCatalog(
     if (error) {
       const response = (error as { context?: unknown }).context;
       const status = response instanceof Response ? response.status : 0;
-      if (status === 429) throw Object.assign(new Error('QUOTA_EXCEEDED'), { status });
+      const body = response instanceof Response ? await response.json().catch(() => null) : null;
+      if (status === 503 && body?.error === 'quota_refund_unconfirmed') throw new Error('REFUND_PENDING');
+      if (status === 503 && body?.error === 'search_unavailable') throw new Error('SEARCH_UNAVAILABLE');
+      if (status === 429) {
+        throw Object.assign(new Error(body?.error === 'rate_limited' ? 'RATE_LIMITED' : 'QUOTA_EXCEEDED'), { status });
+      }
       if (status === 403) throw Object.assign(new Error('FORBIDDEN'), { status });
       if (status === 401) throw Object.assign(new Error('UNAUTHORIZED'), { status });
       if (status === 404 || status === 503) throw Object.assign(new Error('UNAVAILABLE'), { status });
@@ -278,18 +333,23 @@ export async function findBoothCatalog(
     const sourceTier = typeof row.sourceTier === 'string' && VALID_TIERS.has(row.sourceTier)
       ? row.sourceTier as CatalogFinderSourceTier
       : 'none';
-    const effectiveKeywords = Array.isArray(row.effectiveKeywords)
-      ? row.effectiveKeywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 0).map(k => k.trim())
-      : undefined;
+    const boothCodeVerified = row.boothCodeVerified === true;
+    const detectedEventLabel = typeof row.detectedEventLabel === 'string' && row.detectedEventLabel.trim()
+      ? row.detectedEventLabel.trim() : null;
+    const verified = boothCodeVerified && detectedEventLabel && row.editionMismatch === false;
+    const effectiveSearchTerms = Array.isArray(row.effectiveSearchTerms)
+      ? row.effectiveSearchTerms.flatMap(term => typeof term === 'string' && term.trim() ? [term.trim()] : []) : [];
+    if (row.editionMismatch === true || confidence === 'none') images.length = 0;
     return {
-      confidence: images.length > 0 ? confidence : 'none',
+      confidence: !images.length ? 'none' : confidence === 'high' && !verified ? 'medium' : confidence,
+      boothCodeVerified,
+      circleVerified: row.circleVerified === true,
+      effectiveSearchTerms,
       reason: typeof row.reason === 'string' ? row.reason : '',
       sourceUrl: typeof row.sourceUrl === 'string' && row.sourceUrl.trim() ? row.sourceUrl.trim() : null,
       sourceTier,
-      detectedEventLabel: typeof row.detectedEventLabel === 'string' ? row.detectedEventLabel : null,
+      detectedEventLabel,
       editionMismatch: row.editionMismatch === true,
-      ...(typeof row.boothCodeVerified === 'boolean' ? { boothCodeVerified: row.boothCodeVerified } : {}),
-      ...(effectiveKeywords && effectiveKeywords.length > 0 ? { effectiveKeywords } : {}),
       images,
       searchedTiers: Array.isArray(row.searchedTiers)
         ? row.searchedTiers.filter((t): t is string => typeof t === 'string')

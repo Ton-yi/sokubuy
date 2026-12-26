@@ -1,35 +1,37 @@
 import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { ArrowUpRight, X } from 'lucide-react';
+import { ArrowUpRight, Layers, X } from 'lucide-react';
 import { useFieldDeepMessages } from '../../i18n/field-deep.ts';
 import { useLocale } from '../../i18n/index.ts';
 import { useWorkspaceMessages } from '../../i18n/workspace.ts';
-import { confirmCopilotProposalBatch, packProposalsForStorage, type BatchProposalEntryInput } from '../../lib/ai-copilot-batch.ts';
-import { confirmCopilotProposalAtomically } from '../../lib/ai-copilot-exec.ts';
 import {
-  COPILOT_IMAGE_BUCKET, COPILOT_MAX_IMAGES, appendCopilotMessage, createCopilotThread, deleteCopilotThread,
-  invokeSokubuyCopilot, listCopilotMessages, listCopilotThreads, signCopilotAttachmentUrls, updateCopilotProposalStatus,
-  uploadCopilotAttachment, type CopilotDesktopEntryMode, type CopilotExecutedResult, type CopilotMessage,
-  type CopilotNavAction, type CopilotProposal, type CopilotThread,
+  COPILOT_MAX_IMAGES, createCopilotThread, deleteCopilotThread, invokeSokubuyCopilot,
+  listCopilotMessages, listCopilotThreads, signCopilotAttachmentUrls,
+  uploadCopilotImages, type CopilotDesktopEntryMode, type CopilotExecutedResult, type CopilotMessage,
+  type CopilotNavAction, type CopilotThread,
 } from '../../lib/ai-copilot.ts';
+import { createReplyAttempt, pendingReplyGroup } from '../../lib/copilot-replies.ts';
 import { parseImportedChatFile, type ParsedChatImport } from '../../lib/copilot-chat-import.ts';
+import { Button } from '../../ui/index.ts';
 import { UnifiedChatComposer } from '../chat-composer/UnifiedChatComposer.tsx';
 import { useChatComposerViewport } from '../chat-composer/useChatComposerViewport.ts';
 import { CopilotChatImportControl } from './CopilotChatImportControl.tsx';
 import { CopilotDrawerChrome, CopilotThumbs, type CopilotThumbItem } from './CopilotDrawerChrome.tsx';
 import {
-  CHAT_EXT_RE, OTHER_OPEN_LAYERS, QUICK_ASKS, SEND_ERRORS,
-  appendCopilotUserMessageCompat, errorCode, hasFinePointer, isCompactViewport, resolveProposalSourceContext,
+  CHAT_EXT_RE, NON_RETRYABLE_SEND_ERRORS, OTHER_OPEN_LAYERS, QUICK_ASKS, SEND_ERRORS,
+  appendCopilotReplyCompat, appendCopilotUserMessageCompat, errorCode, hasFinePointer,
+  isCompactViewport, resolveAssignedAttachments, resolveProposalSourceContext,
 } from './copilot-drawer-helpers.ts';
 import type { CopilotJoinEventOutcome, CopilotJoinEventRequest, CopilotPreviewEventInfo } from './CopilotJoinGuidance.tsx';
 import { CopilotMultiProposalStack } from './CopilotMultiProposalStack.tsx';
 import { COPILOT_PROPOSAL_ERRORS, type CopilotEventOption } from './CopilotProposalCard.tsx';
+import { useCopilotDrawerActions } from './useCopilotDrawerActions.ts';
 import './copilot-drawer.css';
 
 export type CopilotDrawerProps = {
   open: boolean; onClose: () => void; client: SupabaseClient; userId: string;
-  activeTeamId?: string | null; activeEventId?: string | null;
+  activeTeamId?: string | null; activeEventId?: string | null; previewEventId?: string | null;
   previewEvent?: CopilotPreviewEventInfo | null;
   events: readonly CopilotEventOption[]; desktopEntryMode: CopilotDesktopEntryMode;
   onChangeDesktopEntryMode?: (next: CopilotDesktopEntryMode) => void;
@@ -48,7 +50,7 @@ export default function CopilotDrawer(props: CopilotDrawerProps) {
 }
 
 function CopilotDrawerBody({
-  open, onClose, client, userId, activeTeamId = null, activeEventId = null, previewEvent = null,
+  open, onClose, client, userId, activeTeamId = null, activeEventId = null, previewEventId = null, previewEvent = null,
   events, desktopEntryMode, onChangeDesktopEntryMode, showDesktopModeToggle = false,
   onNavigate, onTasksMutated, onJoinEvent, onOpenDemandImport,
 }: CopilotDrawerProps) {
@@ -67,8 +69,7 @@ function CopilotDrawerBody({
   const [banner, setBanner] = useState<{ text: string; retry?: () => void } | null>(null);
   const [deleteArmed, setDeleteArmed] = useState(false);
   const [signedUrls, setSignedUrls] = useState<ReadonlyMap<string, string>>(new Map());
-  const [busyCards, setBusyCards] = useState<readonly string[]>([]);
-  const [cardErrors, setCardErrors] = useState<Readonly<Record<string, string | null>>>({});
+  const [sharedJoinedBySource, setSharedJoinedBySource] = useState<Readonly<Record<string, CopilotEventOption>>>({});
   const panelRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -79,8 +80,10 @@ function CopilotDrawerBody({
   const objectUrlsRef = useRef(new Set<string>());
   const localUrlsRef = useRef(new Map<string, string>());
   const localFilesRef = useRef(new Map<string, File[]>());
-  const busyCardsRef = useRef(new Set<string>());
   const executedRef = useRef(new Map<string, Partial<CopilotMessage>>());
+  const activeThreadIdRef = useRef<string | null>(threadId);
+  activeThreadIdRef.current = threadId;
+  const effectivePreviewEventId = activeEventId ? null : (previewEventId ?? previewEvent?.eventId ?? null);
   const { keyboardOffset } = useChatComposerViewport({ enabled: open, containerRef: panelRef, targetRef: panelRef });
   const markSending = (next: boolean) => { sendingRef.current = next; setSending(next); };
   const sendErrorText = (cause: unknown) => t(SEND_ERRORS[errorCode(cause)] ?? 'copilotErrGeneric');
@@ -134,7 +137,8 @@ function CopilotDrawerBody({
     };
   }, [open]);
 
-  const unsignedPaths = messages.flatMap(item => item.attachments.map(file => file.path))
+  const unsignedPaths = [...new Set(messages.flatMap(item =>
+    [...item.attachments, ...(item.sourceAttachments ?? [])].map(file => file.path)))]
     .filter(path => !localUrlsRef.current.has(path)).join('\n');
   useEffect(() => {
     if (!open || !unsignedPaths) return undefined;
@@ -152,7 +156,9 @@ function CopilotDrawerBody({
   }, [open, messages.length, outgoing, sending]);
 
   function showThread(id: string | null) {
+    if (sendingRef.current) return;
     loadRef.current?.abort();
+    activeThreadIdRef.current = id;
     setBanner(null); setDeleteArmed(false); setThreadId(id); setMessages([]);
     if (id) void sync(id);
     else { setSyncing(false); inputRef.current?.focus({ preventScroll: true }); }
@@ -199,24 +205,29 @@ function CopilotDrawerBody({
     });
   }
 
-  async function requestReply(id: string, message: string, inline: InlineImages, history: History) {
-    markSending(true); setBanner(null);
-    try {
-      const res = await invokeSokubuyCopilot(client, userId, {
-        message, images: inline, history, activeTeamId, activeEventId: activeEventId ?? previewEvent?.eventId ?? null, locale,
-      });
-      const list = res.proposals && res.proposals.length > 0 ? res.proposals : (res.proposal ? [res.proposal] : []);
-      const storedProposal = packProposalsForStorage(list);
-      const saved = await appendCopilotMessage(client, userId, {
-        threadId: id, role: 'assistant', content: res.reply, navActions: res.navActions,
-        proposal: storedProposal, proposalStatus: storedProposal ? 'pending' : null,
-      });
-      setMessages(prev => [...prev, { ...saved, ...(list.length > 0 ? { proposals: list, proposal: list[0]! } : {}) }]);
-    } catch (cause) {
-      setBanner({ text: sendErrorText(cause), retry: () => void requestReply(id, message, inline, history) });
-    } finally {
-      markSending(false);
+  function requestReply(id: string, sourceId: string, message: string, inline: InlineImages, history: History) {
+    const submit = createReplyAttempt(
+      () => invokeSokubuyCopilot(client, userId, {
+        message, images: inline, history, activeTeamId, activeEventId, previewEventId: effectivePreviewEventId, locale,
+      }),
+      answer => appendCopilotReplyCompat(client, userId, id, sourceId, answer),
+    );
+    async function attempt() {
+      markSending(true); setBanner(null);
+      try {
+        const rows = await submit();
+        if (activeThreadIdRef.current === id) {
+          const ids = new Set(rows.map(row => row.id));
+          setMessages(prev => [...prev.filter(row => !ids.has(row.id)), ...rows]);
+        }
+      } catch (cause) {
+        const code = errorCode(cause);
+        setBanner({ text: sendErrorText(cause), retry: NON_RETRYABLE_SEND_ERRORS.has(code) ? undefined : () => void attempt() });
+      } finally {
+        markSending(false);
+      }
     }
+    return attempt();
   }
   async function send(raw: string, picked: PendingImage[]) {
     const content = raw.trim();
@@ -225,25 +236,26 @@ function CopilotDrawerBody({
     setOutgoing({ content, thumbs: picked.map(({ url, file }) => ({ url, name: file.name })) });
     try {
       const thread = threads.find(item => item.id === threadId)
-        ?? await createCopilotThread(client, userId, { activeTeamId, activeEventId: activeEventId ?? previewEvent?.eventId ?? null });
+        ?? await createCopilotThread(client, userId, { activeTeamId, activeEventId });
+      activeThreadIdRef.current = thread.id;
       setThreadId(thread.id);
       setThreads(prev => [thread, ...prev.filter(item => item.id !== thread.id)]);
-      const uploads = await Promise.all(picked.map(({ file }) => uploadCopilotAttachment(client, userId, thread.id, file)));
-      const attachments = uploads.map(({ attachment }) => ({ ...attachment, bucket: COPILOT_IMAGE_BUCKET }));
+      const uploads = await uploadCopilotImages(client, userId, thread.id, picked.map(({ file }) => file));
+      const attachments = uploads.map(({ attachment }) => attachment);
       const saved = await appendCopilotUserMessageCompat(client, userId, { threadId: thread.id, content, attachments });
       localFilesRef.current.set(saved.id, picked.map(({ file }) => file));
       picked.forEach(({ url }, index) => localUrlsRef.current.set(attachments[index]!.path, url));
-      setMessages(prev => [...prev, saved]);
+      if (activeThreadIdRef.current === thread.id) setMessages(prev => [...prev, saved]);
       setThreads(prev => prev.map(item => (item.id === thread.id ? { ...item, title: saved.threadTitle ?? item.title } : item)));
       setOutgoing(null);
-      await requestReply(thread.id, content, uploads.map(({ inlineImage }) => inlineImage), history);
+      await requestReply(thread.id, saved.id, content, uploads.map(({ inlineImage }) => inlineImage), history);
     } catch (cause) {
       setText(prev => prev || raw); setImages(prev => (prev.length > 0 ? prev : picked));
       setBanner({ text: sendErrorText(cause) }); setOutgoing(null); markSending(false);
     }
   }
   function submitComposer() {
-    if (sendingRef.current || syncing || (!text.trim() && images.length === 0)) return;
+    if (sendingRef.current || locked || (!text.trim() && images.length === 0)) return;
     const outgoingText = text; const outgoingImages = images;
     setText(''); setImages([]); setImportedChat(null);
     void send(outgoingText, outgoingImages);
@@ -255,62 +267,14 @@ function CopilotDrawerBody({
     if (!event.repeat) submitComposer();
   }
 
-  const patchMessage = (id: string, patch: Partial<CopilotMessage>) =>
-    setMessages(prev => prev.map(item => (item.id === id ? { ...item, ...patch } : item)));
-  async function runCardAction(msgId: string, action: () => Promise<void>) {
-    if (busyCardsRef.current.has(msgId)) return;
-    busyCardsRef.current.add(msgId); setBusyCards(prev => [...prev, msgId]);
-    setCardErrors(prev => ({ ...prev, [msgId]: null }));
-    try { await action(); }
-    catch (cause) { setCardErrors(prev => ({ ...prev, [msgId]: proposalErrorText(cause) })); }
-    finally { busyCardsRef.current.delete(msgId); setBusyCards(prev => prev.filter(id => id !== msgId)); }
-  }
-  async function saveExecuted(id: string, thread: string, result: CopilotExecutedResult, patchLocal = false) {
-    try {
-      await updateCopilotProposalStatus(client, userId, id, 'executed', result);
-      if (patchLocal) { const p: Partial<CopilotMessage> = { proposalStatus: 'executed', executedResult: result }; executedRef.current.set(id, p); patchMessage(id, p); }
-    } catch (cause) {
-      if ((cause as { code?: string })?.code === 'PT409') { void sync(thread); return; }
-      setBanner({ text: t('copilotErrGeneric'), retry: () => void saveExecuted(id, thread, result, patchLocal) });
-    }
-  }
-  type SourceCtx = { attachments: CopilotMessage['attachments']; files: File[] | undefined };
-  const confirmCard = (msg: CopilotMessage, src: SourceCtx, edited: CopilotProposal, attachCatalogImages: boolean) =>
-    runCardAction(msg.id, async () => {
-      const outcome = await confirmCopilotProposalAtomically({
-        client, userId, messageId: msg.id, proposal: edited, sourceFiles: src.files, sourceAttachments: src.attachments, attachCatalogImages,
-      });
-      if (outcome.status === 'already_resolved') { patchMessage(msg.id, { proposalStatus: outcome.proposalStatus, executedResult: outcome.executedResult }); return; }
-      if (outcome.status === 'in_progress') { setBanner({ text: t('copilotSyncing') }); void sync(msg.threadId); return; }
-      const patch: Partial<CopilotMessage> = { proposal: edited, proposalStatus: 'executed', executedResult: outcome.executedResult };
-      executedRef.current.set(msg.id, patch); patchMessage(msg.id, patch);
-      if (outcome.statusSaveError) {
-        if ((outcome.statusSaveError as { code?: string })?.code === 'PT409') void sync(msg.threadId);
-        else setBanner({ text: t('copilotErrGeneric'), retry: () => void saveExecuted(msg.id, msg.threadId, outcome.executedResult) });
-      }
-      onTasksMutated?.(outcome.executedResult);
-    });
-  const confirmBatch = async (msg: CopilotMessage, src: SourceCtx, totalProposalCount: number, entries: readonly BatchProposalEntryInput[], alreadyExecuted: readonly CopilotExecutedResult[], remainingPendingAfter: number) => {
-    const res = await confirmCopilotProposalBatch({
-      client, userId, messageId: msg.id, totalProposalCount, remainingPendingAfter, entries, alreadyExecuted, sourceFiles: src.files, sourceAttachments: src.attachments,
-    });
-    if (res.inProgress) { setBanner({ text: t('copilotSyncing') }); void sync(msg.threadId); return res; }
-    if (res.combinedResult) {
-      if (res.messageFinalized) { const p: Partial<CopilotMessage> = { proposalStatus: 'executed', executedResult: res.combinedResult }; executedRef.current.set(msg.id, p); patchMessage(msg.id, p); }
-      if (res.statusSaveError) setBanner({ text: t('copilotErrGeneric'), retry: () => void saveExecuted(msg.id, msg.threadId, res.combinedResult!, true) });
-      onTasksMutated?.(res.combinedResult);
-    }
-    return res;
-  };
-  const dismissCard = (msg: CopilotMessage) => runCardAction(msg.id, async () => {
-    try {
-      const updated = await updateCopilotProposalStatus(client, userId, msg.id, 'dismissed', null);
-      patchMessage(msg.id, { proposalStatus: updated.proposalStatus, executedResult: updated.executedResult });
-    } catch (cause) { if ((cause as { code?: string })?.code === 'PT409') void sync(msg.threadId); else throw cause; }
+  const {
+    busyCards, cardErrors, readersRef, saveExecuted, confirmCard, confirmLinkedGroup, confirmBatch, dismissCard,
+  } = useCopilotDrawerActions({
+    client, userId, messages, setMessages, localFilesRef, executedRef, sync, setBanner, onTasksMutated, t, proposalErrorText,
   });
 
   const inSidebar = desktopEntryMode === 'sidebar';
-  const locked = sending || syncing;
+  const locked = sending || syncing || busyCards.length > 0;
   const content = (
     <div className="copilot-root" data-ui-root="" data-ui-scene="crisp" data-open={open ? '' : undefined} inert={!open}>
       <div className="copilot-scrim" aria-hidden="true" onClick={onClose} />
@@ -341,33 +305,53 @@ function CopilotDrawerBody({
           {messages.map((msg, index) => {
             const proposals = msg.proposals && msg.proposals.length > 0 ? msg.proposals : (msg.proposal ? [msg.proposal] : []);
             const src = proposals.length > 0 ? resolveProposalSourceContext(messages, index, localFilesRef.current) : { attachments: [], files: undefined };
+            const assigned = proposals.length === 1 && msg.proposal?.imageIndices ? resolveAssignedAttachments(src.attachments, msg.proposal.imageIndices) : null;
+            const group = msg.proposalStatus === 'pending' ? pendingReplyGroup(messages, msg) : [];
+            const sourceKey = msg.sourceMessageId ?? '';
             return (
               <article key={msg.id} className="copilot-msg" data-role={msg.role}>
                 <CopilotThumbs items={msg.attachments.map(({ path, name }) => ({ url: localUrlsRef.current.get(path) ?? signedUrls.get(path), name: name ?? '' }))} />
                 {msg.content && <p>{msg.content}</p>}
                 {msg.navActions.length > 0 && (
                   <div className="copilot-chips">{msg.navActions.map((action, chip) => (
-                    <button key={chip} type="button" title={`${t('copilotNavChipPrefix')}${action.label}`}
+                    <button key={chip} type="button" disabled={locked} title={`${t('copilotNavChipPrefix')}${action.label}`}
                       onClick={() => { onNavigate?.(action); if (isCompactViewport() || action.route === 'field') onClose(); }}>{action.label}<ArrowUpRight size={14} aria-hidden="true" /></button>
                   ))}</div>
                 )}
+                {assigned && assigned.length > 0 && msg.proposalStatus === 'pending' && (
+                  <CopilotThumbs items={assigned.map(({ path, name }) => ({ url: localUrlsRef.current.get(path) ?? signedUrls.get(path), name: name ?? '' }))} />
+                )}
                 {proposals.length > 0 && (
                   <CopilotMultiProposalStack
+                    readerRef={read => { if (read) readersRef.current.set(msg.id, read); else readersRef.current.delete(msg.id); }}
                     proposals={proposals} status={msg.proposalStatus ?? 'pending'} executedResult={msg.executedResult}
-                    events={events} previewEvent={previewEvent} hasSourceImages={src.attachments.length > 0}
-                    busy={busyCards.includes(msg.id)} error={cardErrors[msg.id]} formatError={proposalErrorText}
+                    events={events} previewEvent={previewEvent} externalJoinedEvent={sourceKey ? sharedJoinedBySource[sourceKey] ?? null : null}
+                    onJoinedPropagate={sourceKey ? joined => setSharedJoinedBySource(prev => ({ ...prev, [sourceKey]: joined })) : undefined}
+                    hasSourceImages={(assigned ?? src.attachments).length > 0}
+                    busy={locked} error={cardErrors[msg.id]} formatError={proposalErrorText}
                     onConfirmSingle={(edited, attach) => confirmCard(msg, src, edited, attach)}
                     onConfirmBatch={(entries, already, rem) => confirmBatch(msg, src, proposals.length, entries, already, rem)}
-                    onFinalizePartialBatch={result => saveExecuted(msg.id, msg.threadId, result, true)}
+                    onFinalizePartialBatch={result => saveExecuted(msg.id, msg.threadId, result)}
                     onDismissAll={() => dismissCard(msg)}
                     onJoinEvent={onJoinEvent} onOpenDemandImport={onOpenDemandImport}
                   />
+                )}
+                {group.length > 1 && group[group.length - 1]!.id === msg.id && (
+                  <div className="copilot-batch-head">
+                    <span className="copilot-batch-head__meta ui-num">
+                      <Layers size={14} aria-hidden="true" />
+                      {t('copilotBatchHeader', { booths: group.length, items: group.reduce((s, r) => s + (r.proposal?.items.length ?? 0), 0) })}
+                    </span>
+                    <Button variant="primary" size="sm" scene="crisp" loading={busyCards.includes(msg.id)} disabled={locked} onClick={() => void confirmLinkedGroup(group)}>
+                      {t('copilotConfirmBatch', { count: group.length })}
+                    </Button>
+                  </div>
                 )}
               </article>
             );
           })}
           {outgoing && <article className="copilot-msg" data-role="user" data-pending=""><CopilotThumbs items={outgoing.thumbs} />{outgoing.content && <p>{outgoing.content}</p>}</article>}
-          {locked && <div className="copilot-status">{t(sending ? 'copilotThinking' : 'copilotSyncing')}</div>}
+          {(sending || syncing) && <div className="copilot-status">{t(sending ? 'copilotThinking' : 'copilotSyncing')}</div>}
         </div>
         {banner && (
           <div className="copilot-banner" role="alert">
@@ -378,7 +362,7 @@ function CopilotDrawerBody({
         )}
         <div className="copilot-foot" onDragOver={event => { if (Array.from(event.dataTransfer?.items ?? []).some(i => i.kind === 'file')) event.preventDefault(); }} onDrop={handleFootDrop}>
           <UnifiedChatComposer className="copilot-composer" scene="crisp" value={text} onChange={setText} onSend={submitComposer} sending={sending}
-            canSendOverride={syncing ? false : undefined} placeholder={t('copilotComposerPlaceholder')} maxLength={8000} textareaRef={inputRef} onKeyDown={composeKey}
+            canSendOverride={locked ? false : undefined} placeholder={t('copilotComposerPlaceholder')} maxLength={8000} textareaRef={inputRef} onKeyDown={composeKey}
             showAttach maxImages={COPILOT_MAX_IMAGES} onAttachFiles={attachFiles} keepFocusOnActions
             topSlot={
               <CopilotChatImportControl
