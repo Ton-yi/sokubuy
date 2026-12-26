@@ -52,14 +52,20 @@ test('Gemini thinking budgets retain non-Copilot defaults and allow minimal reas
     assert.deepEqual(buildGeminiThinkingConfig('gemini-2.5-pro', { thinkingBudget: n }), { thinkingBudget: 1024 });
   }
   assert.deepEqual(buildGeminiThinkingConfig('gemini-2.5-flash'), { thinkingBudget: 1024 });
+  assert.deepEqual(buildGeminiThinkingConfig('gemini-2.5-pro', { thinkingBudget: 0 }), { thinkingBudget: 128 });
+  assert.deepEqual(buildGeminiThinkingConfig('google/gemini-2.5-pro-preview', { thinkingBudget: 127.9 }), { thinkingBudget: 128 });
+  assert.deepEqual(buildGeminiThinkingConfig('gemini-2.5-pro', { thinkingBudget: 512 }), { thinkingBudget: 512 });
+  assert.deepEqual(buildGeminiThinkingConfig('gemini-3.5-pro', { thinkingBudget: 0 }), { thinkingLevel: 'LOW' });
+  assert.deepEqual(buildGeminiThinkingConfig('pro/gemini-2.5-flash', { thinkingBudget: 0 }), { thinkingBudget: 0 });
   assert.deepEqual(buildGeminiThinkingConfig('gemini-3.5-flash', { thinkingBudget: 0 }), { thinkingLevel: 'MINIMAL' });
   assert.deepEqual(buildGeminiThinkingConfig('google/gemini-3-flash', { thinkingBudget: 512 }), { thinkingLevel: 'LOW' });
   assert.equal(buildGeminiThinkingConfig('gemini-2.0-flash'), null);
 });
 
 test('client and Edge distinguish short questions from booth, order, price, image and forwarded chat inputs', () => {
-  const yes = ['你好', 'C109 进度怎么样？', 'C108\n还有多少任务？', 'a'.repeat(220)];
+  const yes = ['你好', 'C109 进度怎么样？', 'C108\n还有多少任务？', 'gpt-5 怎么配置', 'gemini-2.5', 'a'.repeat(220)];
   const no = ['', '  ', 'a'.repeat(221), 'a\nb\nc', 'https://example.test', 'https://x.com/name/status/111',
+    'A12', 'B05', 'A12 小明 两本', 'Ａ１２', 'B05b',
     'https://twitter.com/name/status/123', 'A-01a', 'B-41', 'A12a', 'シ01ab', 'め-04b', '东1 A12',
     '¥1500', '￥ 800', '1000 円', '500 JPY', '单价', '价格上限', '帮小明记新刊', '帮我记录', '新增任务',
     '要 2', 'x3', '2 本', '登録', 'タスク作成', 'Add a task', 'import orders', 'draft a proposal'];
@@ -68,6 +74,7 @@ test('client and Edge distinguish short questions from booth, order, price, imag
     assert.equal(estimateCopilotWorkload({ text, imageCount: 0 }).isLightweight, yes.includes(text), text);
   }
   assert.equal(isLightweightCopilotQuery('你好', 1), false);
+  assert.equal(estimateCopilotWorkload({ text: 'C109 A12 B05 gpt-5 gemini-2.5', imageCount: 0 }).detectedBoothCount, 2);
 });
 
 const images = Array.from({ length: 8 }, (_, i) => ({ mimeType: 'image/jpeg' as const, dataBase64: String(i) }));
@@ -102,13 +109,16 @@ test('balanced slices preserve image order and estimate workload at each thresho
 
 test('index remapping drops invalid references and their crops without mutating the source', () => {
   const item = proposal.items[0];
+  const cropBox = { x: 0, y: 0, width: 1, height: 1 };
   const original = { ...proposal, imageIndices: [1,1,-1,0,2,0.5],
-    items: [item, { ...item, imageIndex: 2, cropBox: { x: 0, y: 0, width: 1, height: 1 } }] };
+    items: [item, { ...item, imageIndex: 2, cropBox }, { ...item, imageIndex: null, cropBox }] };
   const [mapped] = remapProposalImageIndices([original], 3, 2);
   assert.deepEqual(mapped.imageIndices, [4,3]);
   assert.equal(mapped.items[0].imageIndex, 3);
   assert.equal(mapped.items[1].imageIndex, undefined);
   assert.equal(mapped.items[1].cropBox, undefined);
+  assert.equal(mapped.items[2].imageIndex, null);
+  assert.equal(mapped.items[2].cropBox, undefined);
   assert.equal(item.imageIndex, 0);
 });
 
@@ -133,6 +143,28 @@ function turn(overrides: Partial<RunCopilotBatchedInferenceOptions>): RunCopilot
   };
 }
 
+test('later batches remove tweet links, preserve unrelated text, and limit drafting to their own image range', async () => {
+  const x = 'https://x.com/artist/status/123?s=20';
+  const twitter = 'https://mobile.twitter.com/artist/status/456';
+  const instruction = 'Draft ONLY booths/items visible in these attached images; do not repeat earlier batches or pasted links.]';
+  for (const [message, prefix] of [
+    ['  Alice  ' + x + '  第二天\r\n\r\n' + twitter + '\n   https://example.com/catalog  ',
+      'Alice 第二天\nhttps://example.com/catalog\n\n'],
+    [x + '\n' + twitter, ''],
+    ['draft', 'draft\n\n'],
+  ]) {
+    const sent: string[] = [];
+    await runCopilotBatchedInference(turn({
+      message, invokeBatch: async ctx => { sent.push(ctx.message); return answer; },
+    }));
+    assert.deepEqual(sent, [
+      message,
+      prefix + '[Batch 2/3: images 4-6 of 8. ' + instruction,
+      prefix + '[Batch 3/3: images 7-8 of 8. ' + instruction,
+    ]);
+  }
+});
+
 test('inference displays every chunk before slow saves, remaps indices, and returns persisted rows in batch order', async () => {
   const chunks: CopilotBatchChunkEvent[] = [];
   const progress: number[] = [];
@@ -140,7 +172,7 @@ test('inference displays every chunk before slow saves, remaps indices, and retu
   const result = await runCopilotBatchedInference(turn({
     invokeBatch: async ctx => {
       assert.equal(chunks.length, ctx.batchIndex);
-      assert.equal(ctx.message, 'draft');
+      assert.equal(ctx.images[0].dataBase64, String(ctx.imageOffset));
       return answer;
     },
     persistBatch: (index, remapped, count) => {

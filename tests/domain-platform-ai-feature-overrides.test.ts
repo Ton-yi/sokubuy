@@ -259,7 +259,7 @@ test('sokubuy-copilot fixes 19:29 JST 502: omits bloated responseSchema, filters
   assert.equal((await res2.json()).reply, 'OpenAI Copilot 回复');
   assert.ok(openaiUrl.startsWith('https://api.tokenrouter.com/v1/chat/completions'));
   assert.equal(openaiBody.model, 'openai/gpt-5.4-mini');
-  assert.equal(openaiBody.max_completion_tokens, 2048);
+  assert.equal(openaiBody.max_completion_tokens, 8192);
   assert.deepEqual(billedModels, ['openai']);
 });
 

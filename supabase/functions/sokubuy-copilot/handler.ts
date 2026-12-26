@@ -78,16 +78,25 @@ async function safeRpc(client: Pick<CopilotSupabaseLike, 'rpc'>, fn: string, par
   catch (err) { return { data: null, error: { code: 'RPC_THROW', message: err instanceof Error ? err.message : 'RPC failed' } }; }
 }
 
-const BOOTH_CODE = /(?<![a-z])[a-z]\s*-\s*\d+[ab]*|(?<![a-z])[a-z]\d{2}[ab]+(?![a-z])|[ぁ-んァ-ヶ]\s*-?\s*\d+[ab]*|[东東西南北]\s*\d+\s*(?:馆|館|ホール)?\s*[a-z]\d+/iu;
+const BOOTH_CODE = /(?<![a-z])[a-z]\s*-\s*\d+[ab]*|(?<![a-z])[a-z]\d{2}[ab]*(?![a-z0-9])|[ぁ-んァ-ヶ]\s*-?\s*\d+[ab]*|[东東西南北]\s*\d+\s*(?:馆|館|ホール)?\s*[a-z]\d+/iu;
 const PRICE = /[¥￥]\s*\d|\d+\s*(?:円|日元|块|元|jpy)|单价|价格上限/i;
 const DRAFT_REQUEST = /拆单|建单|下单|录入|帮.{0,12}[记录]|记到|记一下|添加任务|新增任务|加任务|创建任务|草稿|品书|新刊|既刊|立牌|徽章|挂画|色纸|画集|套装|要\s*\d+|(?:×|(?<![a-z])x)\s*\d+|\d+\s*[套本份个张枚点]|登録|追加|下書き|お品書き|タスク作成|注文|依頼|\b(?:create|add|draft|import|log|record)\s+(?:a\s+)?(?:task|tasks|order|orders|proposal|booth|item|items)\b/iu;
+
+function hasDraftSignals(text: string): boolean {
+  return /https?:\/\//i.test(text) || BOOTH_CODE.test(text) || PRICE.test(text) || DRAFT_REQUEST.test(text);
+}
+
+function historyHasDraftingContext(history: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>): boolean {
+  return history.slice(-4).some(({ content }) => {
+    const text = content.normalize('NFKC');
+    return hasDraftSignals(text) || /task_batch_proposal|确认入库|确认写入|摊位|スペース|お品書き|\bproposal\b|\bdraft\b/iu.test(text);
+  });
+}
 
 export function isLightweightCopilotQuery(message: string, imageCount: number): boolean {
   const text = message.trim();
   if (imageCount !== 0 || !text || text.length > 220 || text.split(/\r\n?|\n/, 3).length > 2) return false;
-  const normalized = text.normalize('NFKC');
-  return !/https?:\/\//i.test(normalized) && !BOOTH_CODE.test(normalized)
-    && !PRICE.test(normalized) && !DRAFT_REQUEST.test(normalized);
+  return !hasDraftSignals(text.normalize('NFKC'));
 }
 
 async function workspaceSummary(client: CopilotSupabaseLike, args: Record<string, unknown>, skip: boolean): Promise<RpcOutcome> {
@@ -392,9 +401,11 @@ export function createSokubuyCopilotHandler({
           .map(m => ({ role: m.role as 'user' | 'assistant', content: cleanText(m.content, 2000) }))
         : [];
 
-      // Only the caller-scoped summary can authorize the speculative context.
+      const draftingHistory = historyHasDraftingContext(history);
+      const lightweightQuery = !draftingHistory && isLightweightCopilotQuery(message, images.length);
       const skipHallPrefixes = body.skipHallPrefixes === true
-        || (body.skipHallPrefixes !== false && isLightweightCopilotQuery(message, images.length));
+        || (body.skipHallPrefixes !== false && lightweightQuery);
+      // Only the caller-scoped summary can authorize the speculative context.
       const member = { p_actor_kind: 'member', p_actor_user_id: user.id, p_portal_token: null };
       const canSpeculateContext = Boolean(activeTeamId && activeEventId && !previewEventId);
       const [{ data: summaryData, error: summaryErr }, settings, speculative] = await Promise.all([
@@ -477,9 +488,8 @@ export function createSokubuyCopilotHandler({
       }
 
       const vision = activeImages.length > 0;
-      const isLightweight = !vision && !scrapedTweetUrl && isLightweightCopilotQuery(message, 0);
+      const isLightweight = !vision && !scrapedTweetUrl && lightweightQuery;
       const thinkingBudget = isLightweight ? 0 : 512;
-      const maxOutputTokens = isLightweight ? 2048 : (activeImages.length >= 3 || message.length >= 800) ? 8192 : 4096;
       if (!allowsCopilot(ctxData, vision, featureConfig.modelId)) {
         throw new HttpError(403, 'policy_disabled', 'AI Copilot is disabled by team or platform policy.');
       }
@@ -532,7 +542,12 @@ export function createSokubuyCopilotHandler({
       let result: ReturnType<typeof sanitizeCopilotResponse> | null = null;
       let lastErr = 'Copilot AI upstream failed.';
       for (const [routeIndex, route] of routes.entries()) {
-        const timeoutMs = isLightweight ? (routeIndex === 0 ? 10_000 : 14_000) : 22_000;
+        const isNonGeminiReasoning = route.format !== 'gemini_rest' && (featureConfig.modelId === 'kimi'
+          || (featureConfig.modelId === 'openai' && isOpenAiReasoningModel(route.model)));
+        const applyLightweightProfile = isLightweight && !isNonGeminiReasoning;
+        const timeoutMs = applyLightweightProfile ? (routeIndex === 0 ? 10_000 : 14_000) : 22_000;
+        const maxOutputTokens = isNonGeminiReasoning ? 8192 : applyLightweightProfile ? 2048
+          : vision || message.length >= 800 ? 8192 : 4096;
         const attemptSignal = AbortSignal.any([budgetSignal, AbortSignal.timeout(timeoutMs)]);
         try {
           let res: Response;

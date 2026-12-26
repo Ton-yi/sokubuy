@@ -1359,13 +1359,15 @@ export function shouldSendTemperature(specId: TweetAiModelId, model: string): bo
 
 export function buildGeminiThinkingConfig(model: string, options?: { thinkingBudget?: number }): Record<string, unknown> | null {
   const leafModel = (model.split('/').pop() ?? model).trim().toLowerCase();
+  const isPro = /(?:^|[.-])pro(?:$|[.-])/.test(leafModel);
   if (/^gemini-2\.5(?:$|[.-])/.test(leafModel)) {
     const budget = options?.thinkingBudget;
-    return { thinkingBudget: typeof budget === 'number' && Number.isFinite(budget) && budget >= 0
-      ? Math.floor(budget) : GEMINI_25_THINKING_BUDGET_TOKENS };
+    const requested = typeof budget === 'number' && Number.isFinite(budget) && budget >= 0
+      ? Math.floor(budget) : GEMINI_25_THINKING_BUDGET_TOKENS;
+    return { thinkingBudget: isPro ? Math.max(128, requested) : requested };
   }
   if (/^gemini-[3-9](?:$|[.-])/.test(leafModel)) {
-    return { thinkingLevel: options?.thinkingBudget === 0 ? 'MINIMAL' : GEMINI_3_THINKING_LEVEL };
+    return { thinkingLevel: !isPro && options?.thinkingBudget === 0 ? 'MINIMAL' : GEMINI_3_THINKING_LEVEL };
   }
   return null;
 }
