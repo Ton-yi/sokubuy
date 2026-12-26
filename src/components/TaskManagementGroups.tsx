@@ -46,6 +46,7 @@ type Props = {
   onSelectBooth?: (task: ManagedTask) => void;
   onQuickAddBooth?: (hall: TaskEntryHall, booth: TaskEntryBooth, joinedBoothCode?: string) => void;
   onAddHall?: (hall: TaskEntryHall) => void;
+  onFindBoothCatalog?: (boothId: string) => void;
   /** 受控折叠状态；省略时组件自行维护（客户入口沿用）。 */
   collapsed?: ReadonlySet<string>;
   onCollapsedChange?: Dispatch<SetStateAction<Set<string>>>;
@@ -80,7 +81,7 @@ export function collectDesktopCollapsibleGroups(groups: DesktopGroups, hideCusto
 
 export default function TaskManagementGroups({ layout = 'table', groups, priorityMode = 'three_tier', tasks, catalog, colSpan = 5, dayLabel, renderTask, selectedDay, selectedHall,
   showEmptyHalls = true, hideCustomerRows = false, activeTaskId, activeBoothId, lockedDays,
-  onSelectBooth, onQuickAddBooth, onAddHall, collapsed: controlledCollapsed, onCollapsedChange, revealActiveTask = true,
+  onSelectBooth, onQuickAddBooth, onAddHall, onFindBoothCatalog, collapsed: controlledCollapsed, onCollapsedChange, revealActiveTask = true,
   assignmentEnabled = true, memberNames = noMembers, selected = noSelection, review, onSelectTask, onSelectTasks, onConfirmTasks }: Props) {
   const { t } = useTasksMessages();
   const resolvedGroups = useMemo(() => groups ?? buildDesktopTaskGroups(tasks, visibleTaskEntryHalls(catalog, selectedDay, selectedHall), showEmptyHalls),
@@ -112,7 +113,7 @@ export default function TaskManagementGroups({ layout = 'table', groups, priorit
       assignmentEnabled={assignmentEnabled} memberNames={memberNames} selected={selected} review={review} lockedDays={lockedDays}
       activeTaskId={activeTaskId} activeBoothId={activeBoothId} hideCustomerRows={hideCustomerRows} showEmptyHalls={showEmptyHalls}
       collapsed={collapsed} onCollapsedChange={updateCollapsed} onSelectBooth={onSelectBooth ?? noop} onSelectTask={onSelectTask ?? noop}
-      onSelectTasks={onSelectTasks ?? noop} onConfirmTasks={onConfirmTasks} onQuickAddBooth={onQuickAddBooth} onAddHall={onAddHall} />;
+      onSelectTasks={onSelectTasks ?? noop} onConfirmTasks={onConfirmTasks} onQuickAddBooth={onQuickAddBooth} onAddHall={onAddHall} onFindBoothCatalog={onFindBoothCatalog} />;
   }
 
   function toggle(id: string) {

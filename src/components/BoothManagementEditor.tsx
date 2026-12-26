@@ -2,7 +2,8 @@ import { type EventPriorityMode } from '../domain/priority.ts';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useMobileSheetHost } from './MobileBottomSheet.tsx';
-import { ArrowUpRight, ChevronRight, Lock, Plus, X } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Lock, Plus, Sparkles, X } from 'lucide-react';
+import { catalogFinderImageToFile, findBoothCatalog } from '../lib/booth-catalog-finder.ts';
 import { normalizeBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { BoothManagementConflictError, type BoothManagementDraft, type BoothManagementItem } from '../lib/booth-management.ts';
 import { mergeBoothExistingProducts, type BoothExistingProduct, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
@@ -289,6 +290,9 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
   const [aiHasDraft, setAiHasDraft] = useState(false);
   const [dismissedTriggerUrl, setDismissedTriggerUrl] = useState<string | null>(null);
   const [aiNotice, setAiNotice] = useState('');
+  const [findingCatalog, setFindingCatalog] = useState(false);
+  const catalogFinderAbort = useRef<AbortController>(undefined);
+  const canApplyFinderRef = useRef(false);
   const [pendingAiDemands, setPendingAiDemands] = useState<{
     payload: TweetAiApplyPayload;
     metadataSaved: boolean;
@@ -303,6 +307,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
   useEffect(() => { onDirtyChangeRef.current = onDirtyChange; });
   useEffect(() => () => {
     request.current?.abort();
+    catalogFinderAbort.current?.abort();
     if (urlToastTimer.current !== undefined) window.clearTimeout(urlToastTimer.current);
     onDirtyChangeRef.current?.(false);
   }, []);
@@ -452,6 +457,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
   if (!first) return <p className="task-management-empty">{t('bmeNoTasksLeft')}</p>;
   const boothPhoto = taskBoothPhoto(first);
   const inputsDisabled = !canEdit || busy || stale || conflict;
+  canApplyFinderRef.current = !inputsDisabled;
   const supportsBoothInfoUrl = Object.hasOwn(first, 'boothInfoUrl');
   const urlEditable = !inputsDisabled && supportsBoothInfoUrl;
   const navigationDisabled = busy;
@@ -622,12 +628,94 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
     onAiApplied?.();
   }
 
+  async function handleSingleFindCatalog() {
+    if (!first || inputsDisabled || findingCatalog || first.boothIsMapped === false) return;
+    catalogFinderAbort.current?.abort();
+    const ctrl = new AbortController();
+    catalogFinderAbort.current = ctrl;
+    setFindingCatalog(true);
+    setAiNotice(t('cfSingleSearching'));
+    setError('');
+    try {
+      const result = await findBoothCatalog(scope, {
+        boothCode: first.boothCode,
+        boothName: values.boothName.trim() || first.boothName,
+        hallName: first.hallName,
+        eventDay: first.eventDay ?? null,
+        boothInfoUrl: values.boothInfoUrl.trim() || resolveBoothInfoUrl(first),
+        existingItems: base.tasks.map(item => item.row.itemName).filter(Boolean),
+        locale,
+      }, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      if (result.editionMismatch) {
+        setAiNotice(t('cfSingleEditionMismatch', { edition: result.detectedEventLabel || '—' }));
+        return;
+      }
+      if (result.confidence === 'none' || result.images.length === 0) {
+        setAiNotice(t('cfSingleNotFound', { reason: result.reason || t('cfBatchConfNone') }));
+        return;
+      }
+      if (!canApplyFinderRef.current) return;
+      const files = result.images.slice(0, 3).map((img, i) => catalogFinderImageToFile(img, first.boothCode, i));
+      let addedCount = 0;
+      let filledUrl = false;
+      update(previous => {
+        const usedSlots = previous.catalogImages.filter(countsTowardCatalogLimit).length;
+        const room = Math.max(0, maxCatalogImages - usedSlots);
+        const accepted = files.slice(0, room);
+        addedCount = accepted.length;
+        const nextUrl = !previous.boothInfoUrl.trim() && result.sourceUrl && normalizeBoothInfoUrl(result.sourceUrl)
+          ? normalizeBoothInfoUrl(result.sourceUrl)!
+          : undefined;
+        filledUrl = Boolean(nextUrl);
+        return {
+          ...previous,
+          catalogImages: [...previous.catalogImages, ...accepted],
+          catalogImagesHd: previous.catalogImages.length > 0 ? (previous.catalogImagesHd ?? true) : true,
+          ...(nextUrl ? { boothInfoUrl: nextUrl } : {}),
+        };
+      });
+      if (addedCount > 0 || filledUrl) {
+        setBoothNoteExpanded(true);
+        setAiNotice(t(result.confidence === 'high' ? 'cfSingleFoundHigh' : 'cfSingleFoundMedium', { count: addedCount }));
+      } else {
+        setAiNotice(t('bmeMaxCatalogImages', { max: maxCatalogImages }));
+      }
+    } catch (cause) {
+      if (ctrl.signal.aborted) return;
+      const code = cause instanceof Error ? cause.message : '';
+      if (code === 'QUOTA_EXCEEDED') setError(t('cfQuotaExceeded'));
+      else if (code === 'FORBIDDEN') setError(t('cfForbidden'));
+      else if (code === 'UNAVAILABLE') setError(t('cfUnavailable'));
+      else setError(t('cfSingleFailed'));
+      setAiNotice('');
+    } finally {
+      if (catalogFinderAbort.current === ctrl) catalogFinderAbort.current = undefined;
+      if (!ctrl.signal.aborted) setFindingCatalog(false);
+    }
+  }
+
   const aiTrigger = canEdit && (
     <TweetAiHeaderTrigger expanded={aiExpanded} hasDraft={aiHasDraft} disabled={inputsDisabled}
       scene={mobileSheet.scene} onClick={() => setAiExpanded(prev => !prev)} />
   );
+  const findCatalogTrigger = canEdit && first.boothIsMapped !== false && values.catalogImages.length === 0 && (
+    <Button
+      type="button"
+      variant="tonal"
+      size="sm"
+      scene={mobileSheet.scene}
+      loading={findingCatalog}
+      disabled={inputsDisabled || findingCatalog}
+      title={t('cfSingleBtnTitle')}
+      onClick={() => void handleSingleFindCatalog()}
+    >
+      <Sparkles size={13} aria-hidden="true" />
+      {t('cfSingleBtn')}
+    </Button>
+  );
   return <div className="booth-edit-shell" ref={shell}>
-    {mobileSheet.actionSlot && createPortal(aiTrigger, mobileSheet.actionSlot)}
+    {mobileSheet.actionSlot && createPortal(<>{findCatalogTrigger}{aiTrigger}</>, mobileSheet.actionSlot)}
     <header className="booth-edit-header">
       <div>
         {!mobileSheet.inSheet && <h2>{t('bmeEditBoothHeading')}</h2>}
@@ -638,6 +726,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
         <p className="booth-edit-hint">{[first.eventDay, first.venueName, first.hallName].filter(Boolean).join(' · ')}</p>
       </div>
       {!mobileSheet.inSheet && <div className="booth-edit-header-actions">
+        {findCatalogTrigger}
         {aiTrigger}
         <button type="button" className="task-entry-icon" disabled={busy} aria-label={t('bmeCloseEditAria')} onClick={() => {
           if (onDirtyChange) onClose();

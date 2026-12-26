@@ -11,6 +11,7 @@ import { isValidEventBannerPath } from './event-banner.ts';
 import { isValidRouteSlug, normalizeSlugInput } from './clean-routes.ts';
 import { parseTeamProfileSummary, type TeamProfileSummary } from './team-profile.ts';
 import { normalizeEventOfficialUrl } from './event-official-url.ts';
+import { normalizeEventSearchKeywords } from './event-search-keywords.ts';
 import { isEventManager, isEventRole, type EventRole, type TeamRole, type WorkspaceSelection } from './workspace-selection.ts';
 
 export type OutsiderPrivacy = 'low' | 'high';
@@ -94,7 +95,7 @@ export type AccessEventSpace = Partial<EventPreferences> & { priorityMode?: Even
   status: string; storedStatus?: string; startsAt: string | null; effectiveStartsAt?: string | null; effectiveEndsAt?: string | null;
   isMine: boolean; canManage: boolean; isGuest: boolean; membershipKind: 'member' | 'event_guest';
   privacy: OutsiderPrivacy; canViewMemberProfiles: boolean; bannerPath?: string | null;
-  bannerCrop?: DualAspectBannerCrop | null; officialUrl?: string | null; joinedAt?: string | null;
+  bannerCrop?: DualAspectBannerCrop | null; officialUrl?: string | null; searchKeywords?: string | null; joinedAt?: string | null;
   days?: string[]; venueNames?: string[]; hallCount?: number; taskCount?: number };
 export type MyAccessSpaces = {
   teams: AccessTeamSpace[];
@@ -559,6 +560,7 @@ export function parseMyAccessSpaces(data: unknown): MyAccessSpaces {
       (row.bannerCrop !== undefined && row.bannerCrop !== null && !isValidDualAspectBannerCrop(row.bannerCrop)) ||
       (row.bannerCrop != null && row.bannerPath == null) ||
       (row.officialUrl !== undefined && row.officialUrl !== null && typeof row.officialUrl !== 'string') ||
+      (row.searchKeywords !== undefined && row.searchKeywords !== null && typeof row.searchKeywords !== 'string') ||
       (row.joinedAt !== undefined && row.joinedAt !== null && !isDate(row.joinedAt)) ||
       (row.days !== undefined && (!Array.isArray(row.days) || !row.days.every(isIsoDay) || new Set(row.days).size !== row.days.length)) ||
       (row.venueNames !== undefined && (!Array.isArray(row.venueNames) || !row.venueNames.every(isName))) ||
@@ -581,6 +583,7 @@ export function parseMyAccessSpaces(data: unknown): MyAccessSpaces {
       ...(row.bannerPath !== undefined ? { bannerPath: row.bannerPath as string | null } : {}),
       ...(row.bannerCrop !== undefined ? { bannerCrop: row.bannerCrop ? cloneDualAspectBannerCrop(row.bannerCrop) : null } : {}),
       ...(row.officialUrl !== undefined ? { officialUrl: row.officialUrl === null ? null : normalizeEventOfficialUrl(row.officialUrl as string) } : {}),
+      ...(row.searchKeywords !== undefined ? { searchKeywords: row.searchKeywords === null ? null : normalizeEventSearchKeywords(row.searchKeywords as string) } : {}),
       ...(row.joinedAt !== undefined ? { joinedAt: row.joinedAt as string | null } : {}),
       ...(row.days !== undefined ? { days: [...(row.days as string[])].sort() } : {}),
       ...(row.venueNames !== undefined ? { venueNames: [...(row.venueNames as string[])] } : {}),

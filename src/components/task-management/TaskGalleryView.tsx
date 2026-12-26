@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { ExternalLink, ImageOff, ZoomIn } from 'lucide-react';
+import { ExternalLink, ImageOff, Sparkles, ZoomIn } from 'lucide-react';
 import type { EventPriorityMode } from '../../domain/priority.ts';
 import { tasksPurchaseStatusLabel, useTasksMessages } from '../../i18n/tasks.ts';
 import { openBoothInfoUrl } from '../../lib/booth-info-url.ts';
@@ -30,25 +30,42 @@ export type TaskGalleryViewProps = {
   onSelectBooth: (task: ManagedTask) => void;
   onSelectTasks?: (tasks: ManagedTask[], checked: boolean) => void;
   onConfirmTasks?: (tasks: ManagedTask[], checked: boolean) => void;
+  onFindBoothCatalog?: (boothId: string) => void;
   empty: ReactNode;
 };
 
 type ViewerState = { entries: FieldImageGalleryEntry[]; trigger: HTMLButtonElement };
 
-function GalleryCover({ card, code, scope, onPreview }: {
+function GalleryCover({ card, code, scope, onPreview, onFindBoothCatalog }: {
   card: TaskGalleryCard;
   code: string;
   scope: TaskManagementScope;
   onPreview: (card: TaskGalleryCard, trigger: HTMLButtonElement) => void;
+  onFindBoothCatalog?: (boothId: string) => void;
 }) {
   const { t } = useTasksMessages();
   const [failedKey, setFailedKey] = useState('');
   const image = card.coverImage;
   const imageKey = image ? image.path || image.url : '';
+  const targetEventBoothId = !card.unmatched && card.representativeTask.row.boothIsMapped !== false
+    ? card.representativeTask.row.eventBoothId
+    : '';
   const placeholder = (
     <span className="tm-gallery-cover-placeholder">
       <ImageOff size={22} strokeWidth={1.6} aria-hidden="true" />
       <span>{t('tmGalleryNoImage')}</span>
+      {!image && onFindBoothCatalog && targetEventBoothId && (
+        <button
+          type="button"
+          className="tm-gallery-find-catalog-btn"
+          data-stop-row
+          title={t('cfSingleBtnTitle')}
+          onClick={event => { event.stopPropagation(); onFindBoothCatalog(targetEventBoothId); }}
+        >
+          <Sparkles size={13} aria-hidden="true" />
+          <span>{t('cfSingleBtn')}</span>
+        </button>
+      )}
     </span>
   );
   if (!image) return <div className="tm-gallery-cover">{placeholder}</div>;
@@ -106,12 +123,12 @@ function GalleryReviewCheck({ card, code, review, onConfirmTasks }: {
   );
 }
 
-function GalleryCard({ card, isActive, isSelected, scope, priorityMode, dayLabel, review, onSelectBooth, onConfirmTasks, onPreview }: {
+function GalleryCard({ card, isActive, isSelected, scope, priorityMode, dayLabel, review, onSelectBooth, onConfirmTasks, onFindBoothCatalog, onPreview }: {
   card: TaskGalleryCard;
   isActive: boolean;
   isSelected: boolean;
   onPreview: (card: TaskGalleryCard, trigger: HTMLButtonElement) => void;
-} & Pick<TaskGalleryViewProps, 'scope' | 'priorityMode' | 'dayLabel' | 'review' | 'onSelectBooth' | 'onConfirmTasks'>) {
+} & Pick<TaskGalleryViewProps, 'scope' | 'priorityMode' | 'dayLabel' | 'review' | 'onSelectBooth' | 'onConfirmTasks' | 'onFindBoothCatalog'>) {
   const { locale, t } = useTasksMessages();
   const { boothInfoUrl } = card;
   const code = card.boothCode || t('commonUnmatchedBooth');
@@ -131,7 +148,7 @@ function GalleryCard({ card, isActive, isSelected, scope, priorityMode, dayLabel
     <li className="tm-gallery-card" data-active={isActive || undefined} data-status={card.purchaseStatus}
       data-selected={isSelected || undefined} data-has-image={Boolean(card.coverImage) || undefined}
       onClick={event => { if (!isInteractiveRowTarget(event.target)) openBooth(); }}>
-      <GalleryCover card={card} code={code} scope={scope} onPreview={onPreview} />
+      <GalleryCover card={card} code={code} scope={scope} onPreview={onPreview} onFindBoothCatalog={onFindBoothCatalog} />
       <div className="tm-gallery-body">
         <div className="tm-gallery-meta">
           <ProductPriorityBadge priority={card.priority} mode={priorityMode} />
@@ -199,7 +216,7 @@ function GalleryCard({ card, isActive, isSelected, scope, priorityMode, dayLabel
 
 export default function TaskGalleryView({
   cards, scope, priorityMode, isMobile, dayLabel, selected, activeBoothId, activeTaskId,
-  review, onSelectBooth, onConfirmTasks, empty,
+  review, onSelectBooth, onConfirmTasks, onFindBoothCatalog, empty,
 }: TaskGalleryViewProps) {
   const { t } = useTasksMessages();
   const [viewer, setViewer] = useState<ViewerState>();
@@ -237,6 +254,7 @@ export default function TaskGalleryView({
               review={review}
               onSelectBooth={onSelectBooth}
               onConfirmTasks={onConfirmTasks}
+              onFindBoothCatalog={onFindBoothCatalog}
               onPreview={handlePreview}
             />
           ))}

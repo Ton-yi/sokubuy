@@ -41,6 +41,7 @@ export interface EventRow extends Partial<EventPreferences> {
   bannerPath?: string | null;
   bannerCrop?: DualAspectBannerCrop | null;
   officialUrl?: string | null;
+  searchKeywords?: string | null;
   joinedAt?: string | null;
   days?: string[];
   venueNames?: string[];
@@ -118,6 +119,7 @@ export function workspaceFromAccessSpaces(spaces: MyAccessSpaces): {
     ...(activity.bannerPath !== undefined ? { bannerPath: activity.bannerPath } : {}),
     ...(activity.bannerCrop !== undefined ? { bannerCrop: activity.bannerCrop ? cloneDualAspectBannerCrop(activity.bannerCrop) : null } : {}),
     ...(activity.officialUrl !== undefined ? { officialUrl: activity.officialUrl } : {}),
+    ...(activity.searchKeywords !== undefined ? { searchKeywords: activity.searchKeywords } : {}),
     ...(activity.joinedAt !== undefined ? { joinedAt: activity.joinedAt } : {}),
     ...(activity.days !== undefined ? { days: [...activity.days] } : {}),
     ...(activity.venueNames !== undefined ? { venueNames: [...activity.venueNames] } : {}),

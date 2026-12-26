@@ -530,3 +530,90 @@
   .esu-wizard :is(.activity-create-status-card, .activity-review-card, .activity-schedule-row) { transition: none; }
   .esu-wizard .activity-create-status-card:is(:hover, :active):not(:disabled) { transform: none; }
 }
+
+/* ---------- Search aliases, folded under the event name ----------
+     .esu-kw[data-open] > .esu-kw-toggle + .esu-kw-panel > .esu-kw-clip > .esu-kw-body(.esu-kw-box > input + .esu-kw-count, .esu-kw-help)
+   The input rules carry an extra class so they also win inside .activity-panel-field. */
+.esu-kw { min-width: 0; color: var(--ui-ink); }
+.activity-create-step > .esu-kw { margin-top: -10px; }
+.esu-kw > .esu-kw-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 28px;
+  margin-inline-start: -5px;
+  padding: 3px 8px 3px 5px;
+  border: 0;
+  border-radius: var(--ui-r-xs);
+  background: transparent;
+  color: var(--ui-ink-muted);
+  font: 550 12px/1.45 var(--ui-font-sans);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.esu-kw > .esu-kw-toggle:hover { background: var(--ui-surface-base); color: var(--ui-ink); }
+.esu-kw > .esu-kw-toggle:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; box-shadow: none; }
+.esu-kw[data-open] > .esu-kw-toggle { color: var(--ui-ink-secondary); }
+.esu-kw-toggle > svg { flex: none; }
+.esu-kw-chevron { transition: transform var(--ui-dur-base) var(--ui-ease-spring); }
+.esu-kw[data-open] .esu-kw-chevron { transform: rotate(90deg); }
+.esu-kw-spark { color: var(--ui-accent); opacity: 0.8; }
+.esu-kw-title { min-width: 0; overflow-wrap: anywhere; }
+.esu-kw-pill { flex: none; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); font-size: 11px; font-weight: 680; line-height: 17px; text-align: center; }
+
+.esu-kw-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  grid-template-columns: minmax(0, 1fr);
+  opacity: 0;
+  transition: grid-template-rows var(--ui-dur-slow) var(--ui-ease-spring), opacity var(--ui-dur-base) var(--ui-ease-snappy);
+}
+.esu-kw[data-open] > .esu-kw-panel { grid-template-rows: 1fr; opacity: 1; }
+/* Bleeds 4px sideways so the clip does not cut the focus ring */
+.esu-kw-clip { min-width: 0; min-height: 0; margin-inline: -4px; padding-inline: 4px; overflow: hidden; }
+.esu-kw-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-block: 5px 2px; }
+.esu-kw-box {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-inline-end: 11px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-lowest);
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy), box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.esu-kw-box:hover { border-color: var(--ui-border-strong); }
+.esu-kw-box:focus-within { border-color: var(--ui-accent); box-shadow: 0 0 0 3px var(--ui-accent-ring); }
+.esu-kw-box[data-invalid] { border-color: var(--ui-danger-fg); }
+.esu-kw-box:has(> input:disabled) { border-color: var(--ui-border-subtle); background: var(--ui-surface-low); }
+.esu-kw .esu-kw-box > input[type='text'] {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px 0 11px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ui-ink);
+  font: 500 13px/1.4 var(--ui-font-sans);
+  text-overflow: ellipsis;
+}
+.esu-kw .esu-kw-box > input::placeholder { color: var(--ui-ink-muted); font-weight: 450; }
+.esu-kw .esu-kw-box > input:disabled { color: var(--ui-ink-muted); cursor: not-allowed; }
+.esu-kw-count { flex: none; color: var(--ui-ink-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
+.esu-kw-box[data-invalid] > .esu-kw-count { color: var(--ui-danger-fg); }
+.esu-kw-help { margin: 0; color: var(--ui-ink-muted); font-size: 12px; line-height: 1.55; text-wrap: pretty; }
+.esu-kw-help[data-tone='danger'] { color: var(--ui-danger-fg); }
+
+@media (max-width: 560px) {
+  .esu-kw > .esu-kw-toggle { min-height: 36px; }
+  .esu-kw .esu-kw-box > input[type='text'] { height: 42px; font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .esu-kw-panel, .esu-kw-chevron, .esu-kw-box, .esu-kw > .esu-kw-toggle { transition: none; }
+}

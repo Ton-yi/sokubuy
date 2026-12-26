@@ -1,0 +1,312 @@
+/* Batch AI catalog finder workbench. Colours come from the --ui-* tokens, so dark mode needs no overrides. */
+.bcf-subtitle { max-width: 72ch; }
+
+/* ---------- Queue bar: always visible under the header ---------- */
+.bcf-queue {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-low);
+}
+
+.bcf-progress {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  color: var(--ui-ink-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.bcf-track {
+  flex: 1 1 100%;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background-color: var(--ui-surface-highest);
+}
+
+.bcf-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background-color: var(--ui-accent);
+  transform-origin: left center;
+  transition: transform var(--ui-dur-slow) var(--ui-ease-spring);
+}
+
+.bcf-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+/* ---------- Filters and bulk actions ---------- */
+.bcf-scroll { padding: 0; overscroll-behavior: contain; scrollbar-width: thin; }
+
+.bcf-tools {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-lowest);
+}
+
+.bcf-filters,
+.bcf-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+
+.bcf-filter {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.bcf-filter:not([data-tone='all'])::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--ui-ink-subtle);
+}
+
+.bcf-filter[data-tone='medium']::before { background-color: var(--ui-warn-fg); }
+.bcf-filter[data-tone='high']::before { background-color: var(--ui-ok-fg); }
+.bcf-filter[aria-pressed='true'] { border-color: var(--ui-accent-soft-border); background-color: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
+.bcf-filter:disabled { cursor: default; }
+
+/* ---------- Review grid ---------- */
+.bcf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 16px 20px 20px;
+  list-style: none;
+}
+
+.bcf-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--ui-card-bg);
+  color: var(--ui-ink);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy), box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.bcf-card[data-tone='medium'] { border-color: var(--ui-warn-border); }
+.bcf-card[data-tone='error'] { border-color: var(--ui-danger-border); }
+.bcf-card[data-tone='saved'] { border-color: var(--ui-ok-border); background-color: var(--ui-surface-low); }
+.bcf-card[data-selected='true'] { border-color: var(--ui-accent); box-shadow: 0 0 0 2px var(--ui-accent-ring); }
+
+.bcf-card-head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 32px;
+  margin: 0;
+  color: inherit;
+  cursor: pointer;
+}
+
+.bcf-card-head:has(input:disabled) { cursor: default; }
+.bcf-card-title { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; }
+.bcf-code { color: var(--ui-accent); font-size: 0.92rem; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+
+.bcf-name {
+  overflow: hidden;
+  color: var(--ui-ink);
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bcf-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.bcf-badge[data-tone='medium'] { border-color: var(--ui-warn-border); background-color: var(--ui-warn-bg); color: var(--ui-warn-fg); }
+.bcf-badge:is([data-tone='high'], [data-tone='saved']) { border-color: var(--ui-ok-border); background-color: var(--ui-ok-bg); color: var(--ui-ok-fg); }
+.bcf-badge[data-tone='searching'] { border-color: var(--ui-info-border); background-color: var(--ui-info-bg); color: var(--ui-info-fg); }
+.bcf-badge[data-tone='error'] { border-color: var(--ui-danger-border); background-color: var(--ui-danger-bg); color: var(--ui-danger-fg); }
+
+.bcf-place { align-self: flex-start; max-width: 100%; color: var(--ui-ink-muted); font-size: 0.74rem; line-height: 1.4; overflow-wrap: anywhere; }
+
+/* ---------- Candidate images ---------- */
+.bcf-thumbs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.bcf-thumbs[data-count='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.bcf-thumbs[data-count='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+.bcf-thumb,
+.bcf-blank {
+  height: 176px;
+  overflow: hidden;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-base);
+}
+
+.bcf-thumb { display: block; width: 100%; padding: 0; cursor: zoom-in; }
+
+/* Contain, not cover: booth numbers and event names often sit at the very edge of a menu. */
+.bcf-thumb > img { display: block; width: 100%; height: 100%; object-fit: contain; }
+
+.bcf-blank { display: grid; place-items: center; color: var(--ui-ink-subtle); }
+.bcf-card:is([data-tone='none'], [data-tone='error']) > .bcf-blank { height: 72px; }
+
+/* ---------- Findings ---------- */
+.bcf-text { margin: 0; color: var(--ui-ink-secondary); font-size: 0.78rem; line-height: 1.55; overflow-wrap: anywhere; }
+.bcf-text[data-tone='medium'] { color: var(--ui-warn-fg); }
+.bcf-text[data-tone='error'] { color: var(--ui-danger-fg); }
+
+.bcf-text[data-clamp] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+.bcf-source { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
+
+.bcf-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  border-radius: var(--ui-r-xs);
+  color: var(--ui-accent);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.bcf-apply {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin: 0;
+  color: var(--ui-ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.bcf-apply > input { --ui-checkbox-size: 16px; }
+.bcf-retry { align-self: flex-start; margin-top: auto; }
+
+.bcf-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 240px;
+  margin: 0;
+  padding: 24px 20px;
+  color: var(--ui-ink-muted);
+  font-size: 0.86rem;
+  text-align: center;
+}
+
+/* ---------- Footer ---------- */
+.bcf-footer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+.bcf-footer-copy { flex: 1 1 240px; min-width: 0; color: var(--ui-ink-muted); font-size: 0.76rem; }
+.bcf-notice { font-weight: 600; }
+.bcf-notice[data-tone='high'] { color: var(--ui-ok-fg); }
+.bcf-notice[data-tone='medium'] { color: var(--ui-warn-fg); }
+.bcf-notice[data-tone='error'] { color: var(--ui-danger-fg); }
+
+/* ---------- Interaction ---------- */
+.bcf-spin { animation: bcf-spin 0.9s linear infinite; }
+@keyframes bcf-spin { to { transform: rotate(360deg); } }
+
+@media (hover: hover) {
+  .bcf-filter:not(:disabled, [aria-pressed='true']):hover { border-color: var(--ui-border-strong); background-color: var(--ui-surface-low); }
+  .bcf-thumb:hover { border-color: var(--ui-accent); }
+  .bcf-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+
+@media (pointer: coarse) {
+  .bcf-dialog :is(.bcf-queue, .bcf-tools, .bcf-card, .bcf-footer) button:not(.bcf-thumb),
+  .bcf-card-head,
+  .bcf-apply,
+  .bcf-link { min-height: 44px; }
+  .bcf-card-head > input { --ui-checkbox-size: 22px; }
+  .bcf-apply > input { --ui-checkbox-size: 20px; }
+}
+
+/* ---------- Phones: only the queue bar and footer stay fixed, so cards keep most of the height ---------- */
+@media (max-width: 640px) {
+  .bcf-subtitle { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .bcf-queue { gap: 10px; padding: 8px 16px; }
+  .bcf-tools { position: static; padding: 10px 16px; }
+  .bcf-filters { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .bcf-filters::-webkit-scrollbar { display: none; }
+  .bcf-grid { gap: 12px; padding: 12px 16px 16px; }
+  .bcf-footer { padding-inline: 16px; }
+  .bcf-footer-copy { flex-basis: 100%; }
+  .bcf-footer > button { flex: 1 1 auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bcf-track > span,
+  .bcf-filter,
+  .bcf-card { transition: none; }
+  .bcf-spin { animation-duration: 2.4s; }
+}

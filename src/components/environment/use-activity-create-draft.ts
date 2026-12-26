@@ -15,6 +15,7 @@ export function useActivityCreateDraft() {
   const [newEventBannerFile, setNewEventBannerFile] = useState<File | null>(null);
   const [newEventBannerCrop, setNewEventBannerCrop] = useState<DualAspectBannerCrop | null>(null);
   const [eventName, setEventName] = useState('');
+  const [eventSearchKeywords, setEventSearchKeywords] = useState('');
   const [eventSlug, setEventSlug] = useState('');
   const [eventOfficialUrl, setEventOfficialUrl] = useState('');
   const [eventPassphrase, setEventPassphrase] = useState('');
@@ -29,6 +30,7 @@ export function useActivityCreateDraft() {
     || eventDates.some(day => Boolean(day && eventDayPassphrases[day]?.trim()))
     || hasActivityCreateDraft({
       eventName,
+      searchKeywords: eventSearchKeywords,
       officialUrl: eventOfficialUrl,
       bannerFile: newEventBannerFile,
       initialStatus: newEventInitialStatus,
@@ -41,13 +43,14 @@ export function useActivityCreateDraft() {
       memberIds: eventMemberIds,
     })
   ), [
-    eventName, eventSlug, eventOfficialUrl, newEventBannerFile, newEventInitialStatus, eventDates, eventHours,
+    eventName, eventSearchKeywords, eventSlug, eventOfficialUrl, newEventBannerFile, newEventInitialStatus, eventDates, eventHours,
     eventLocations, newEventPriorityMode, newEventPortalDefaults, eventPassphrase, eventDayPassphrases, eventMemberIds,
   ]);
 
   /** Restores every draft field except the selected members (callers clear those explicitly where needed). */
   const clearDraftFields = useCallback(() => {
     setEventName('');
+    setEventSearchKeywords('');
     setEventSlug('');
     setEventOfficialUrl('');
     setEventPassphrase('');
@@ -66,7 +69,7 @@ export function useActivityCreateDraft() {
     newEventInitialStatus, setNewEventInitialStatus, newEventPriorityMode, setNewEventPriorityMode,
     newEventPortalDefaults, setNewEventPortalDefaults, newEventBannerFile, setNewEventBannerFile,
     newEventBannerCrop, setNewEventBannerCrop,
-    eventName, setEventName, eventSlug, setEventSlug, eventOfficialUrl, setEventOfficialUrl,
+    eventName, setEventName, eventSearchKeywords, setEventSearchKeywords, eventSlug, setEventSlug, eventOfficialUrl, setEventOfficialUrl,
     eventPassphrase, setEventPassphrase, eventDayPassphrases, setEventDayPassphrases, eventDates, setEventDates,
     eventHours, setEventHours, eventLocations, setEventLocations, eventMemberIds, setEventMemberIds,
     hasCreateDraft, clearDraftFields,

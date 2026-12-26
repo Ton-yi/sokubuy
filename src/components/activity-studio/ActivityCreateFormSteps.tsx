@@ -9,6 +9,7 @@ import {
 import type { ActivityLocationsInput } from '../../lib/activity-locations.ts';
 import { validEventDates, type DayHours } from '../../lib/event-calendar.ts';
 import type { EventAttempt, InitialEventStatus } from '../../lib/event-attempt.ts';
+import { isValidEventSearchKeywordsInput } from '../../lib/event-search-keywords.ts';
 import type { DualAspectBannerCrop } from '../../lib/dual-aspect-crop.ts';
 import type { MapCatalog } from '../../lib/map-management.ts';
 import type { TeamMember } from '../../lib/team-members.ts';
@@ -24,6 +25,7 @@ import { ActivityNameWithBanner } from './ActivityCreateNameBanner.tsx';
 import { PortalDefaultsEditor } from './ActivityCreatePortalEditor.tsx';
 import { ActivityCreateScheduleEditor } from './ActivityCreateSchedulePresets.tsx';
 import { ActivityCreateSlugField, WizardPassphraseField, pickCopy, useWizardMessages } from './ActivityCreateSlugField.tsx';
+import { ActivitySearchKeywordsField } from './ActivitySearchKeywordsField.tsx';
 import { PriorityModeLivePreview, RunnerSelectorPreview } from './EventStudioPreviewWidgets.tsx';
 
 const MEMBER_FILTER_MIN = 6;
@@ -45,6 +47,8 @@ export type ActivityCreateFormStepsProps = {
   resetSignal: number;
   eventName: string;
   onEventNameChange: (value: string) => void;
+  searchKeywords?: string;
+  onSearchKeywordsChange?: (value: string) => void;
   officialUrl: string;
   officialUrlInvalid: boolean;
   onOfficialUrlChange?: (value: string) => void;
@@ -105,7 +109,8 @@ export function ActivityCreateFormSteps(props: ActivityCreateFormStepsProps) {
   const [memberQuery, setMemberQuery] = useState('');
   const {
     client, userId, teamId, busy, creating, editLocked, pendingEvent, resetSignal,
-    eventName, onEventNameChange, officialUrl, officialUrlInvalid, onOfficialUrlChange,
+    eventName, onEventNameChange, searchKeywords = '', onSearchKeywordsChange,
+    officialUrl, officialUrlInvalid, onOfficialUrlChange,
     teamSlug, eventSlug, onEventSlugChange,
     bannerFile, bannerCrop, bannerPreviewUrl, onBannerFileChange, onBannerCropChange,
     initialStatus, onInitialStatusChange, statusMatchesPlan, effectiveStatusText,
@@ -162,6 +167,11 @@ export function ActivityCreateFormSteps(props: ActivityCreateFormStepsProps) {
             invalid={showIssues('basics') && !eventName.trim()}
             bannerFile={bannerFile} bannerCrop={bannerCrop} previewUrl={bannerPreviewUrl}
             onBannerFileChange={onBannerFileChange} onBannerCropChange={onBannerCropChange} />
+          {onSearchKeywordsChange && (
+            <ActivitySearchKeywordsField id="activity-create-search-keywords"
+              value={searchKeywords} onChange={onSearchKeywordsChange} disabled={editLocked}
+              invalid={Boolean(searchKeywords) && !isValidEventSearchKeywordsInput(searchKeywords)} />
+          )}
 
           {onOfficialUrlChange && (
             <div className="activity-panel-field">

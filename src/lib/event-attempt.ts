@@ -5,6 +5,7 @@ import { inspectSlugInput } from './clean-routes.ts';
 import { sameEventDates, sameEventHours, validEventDates, validEventHours, type DayHours } from './event-calendar.ts';
 import { normalizeActivityLocations, type ActivityLocationsInput } from './activity-locations.ts';
 import { isValidEventOfficialUrl } from './event-official-url.ts';
+import { normalizeEventSearchKeywords } from './event-search-keywords.ts';
 
 export type InitialEventStatus = 'draft' | 'prepared';
 
@@ -12,6 +13,7 @@ export interface EventInput {
   teamId: string;
   eventName: string;
   officialUrl?: string;
+  searchKeywords?: string;
   initialStatus?: InitialEventStatus;
   priorityMode?: EventPriorityMode;
   portalDefaults?: ActivityInitialPortalDefaults;
@@ -50,6 +52,9 @@ function checked(value: unknown, userId: string): EventAttempt {
   if (attempt.input.officialUrl !== undefined && !isValidEventOfficialUrl(attempt.input.officialUrl)) {
     throw new Error('活动官方网址无效。');
   }
+  if (attempt.input.searchKeywords !== undefined && !normalizeEventSearchKeywords(attempt.input.searchKeywords)) {
+    throw new Error('活动搜索关键词无效。');
+  }
   if (attempt.input.priorityMode !== undefined && !isEventPriorityMode(attempt.input.priorityMode)) throw new Error('活动优先级模式无效。');
   if (attempt.input.portalDefaultsOpId !== undefined && (typeof attempt.input.portalDefaultsOpId !== 'string' || !uuid.test(attempt.input.portalDefaultsOpId))) {
     throw new Error('活动创建进度无法恢复。');
@@ -79,6 +84,7 @@ function checked(value: unknown, userId: string): EventAttempt {
     : undefined;
   return { id: attempt.id, userId, input: { teamId: attempt.input.teamId, eventName: attempt.input.eventName,
     ...(attempt.input.officialUrl ? { officialUrl: attempt.input.officialUrl } : {}),
+    ...(attempt.input.searchKeywords ? { searchKeywords: normalizeEventSearchKeywords(attempt.input.searchKeywords)! } : {}),
     ...(attempt.input.initialStatus ? { initialStatus: attempt.input.initialStatus } : {}),
     ...(attempt.input.priorityMode ? { priorityMode: attempt.input.priorityMode } : {}),
     ...(attempt.input.portalDefaults ? { portalDefaults: structuredClone(attempt.input.portalDefaults) } : {}),
@@ -103,6 +109,7 @@ export function saveEventAttempt(storage: StorageLike, projectRef: string, attem
   const previous = readEventAttempt(storage, projectRef, attempt.userId);
   if (previous && (previous.id !== value.id || previous.input.teamId !== value.input.teamId || previous.input.eventName !== value.input.eventName ||
     previous.input.officialUrl !== value.input.officialUrl ||
+    previous.input.searchKeywords !== value.input.searchKeywords ||
     !sameEventDates(previous.input.eventDays, value.input.eventDays) || !sameEventHours(previous.input.eventHours, value.input.eventHours) ||
     previous.input.memberIds?.join(',') !== value.input.memberIds?.join(',') ||
     previous.input.initialStatus !== value.input.initialStatus ||

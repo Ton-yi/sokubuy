@@ -1,4 +1,4 @@
-import { ClipboardCheck, FileSpreadsheet, FileUp, Link2 } from 'lucide-react';
+import { ClipboardCheck, FileSpreadsheet, FileUp, Link2, Sparkles } from 'lucide-react';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import { MoreMenu, type MoreMenuItem } from '../../ui/index.ts';
 
@@ -11,6 +11,8 @@ export interface TaskToolbarMoreMenuProps {
   onExportExcel: () => void;
   onImportExcel: () => void;
   onOpenPortalLinks?: () => void;
+  missingCatalogCount?: number;
+  onOpenBatchCatalogFinder?: () => void;
   reviewActive?: boolean;
   reviewDisabled?: boolean;
   /** Pass only when the toolbar has no review button of its own. */
@@ -20,6 +22,7 @@ export interface TaskToolbarMoreMenuProps {
 /** Low-frequency task toolbar actions: Excel import/export, customer sharing and, optionally, review mode. */
 export default function TaskToolbarMoreMenu({
   scene, isMobile, writable, hasCatalog, onExportExcel, onImportExcel, onOpenPortalLinks,
+  missingCatalogCount = 0, onOpenBatchCatalogFinder,
   reviewActive = false, reviewDisabled = false, onToggleReview,
 }: TaskToolbarMoreMenuProps) {
   const { t } = useTasksMessages();
@@ -41,6 +44,17 @@ export default function TaskToolbarMoreMenu({
       hidden: !onToggleReview,
       disabled: reviewDisabled,
       onSelect: () => onToggleReview?.(),
+    },
+    {
+      id: 'batch-catalog-finder',
+      group: 'common',
+      label: t('cfBatchMenuBtn', { count: missingCatalogCount }),
+      title: t('cfBatchMenuTitle'),
+      icon: <Sparkles size={14} aria-hidden="true" />,
+      hidden: !onOpenBatchCatalogFinder,
+      disabled: !writable || missingCatalogCount === 0,
+      disabledReason: !writable ? t('tmCannotWriteTasks') : missingCatalogCount === 0 ? t('cfBatchEmpty') : undefined,
+      onSelect: () => onOpenBatchCatalogFinder?.(),
     },
     {
       id: 'export-excel',

@@ -14,6 +14,7 @@ import { updateCustomerPortalEventSettings } from '../../lib/customer-portal-eve
 import type { DualAspectBannerCrop } from '../../lib/dual-aspect-crop.ts';
 import { uploadAndSaveDualAspectEventBanner, uploadAndSaveEventBanner } from '../../lib/event-banner.ts';
 import { normalizeEventOfficialUrl, setEventOfficialUrl } from '../../lib/event-official-url.ts';
+import { normalizeEventSearchKeywords, setEventSearchKeywords } from '../../lib/event-search-keywords.ts';
 import {
   canClearRejectedEventAttempt,
   clearEventAttempt,
@@ -49,6 +50,7 @@ export type ActivityCreationContext = {
   canCreateEvent: boolean;
   roster: { key: string; members?: TeamMember[]; error?: string } | undefined;
   eventName: string;
+  eventSearchKeywords?: string;
   eventSlug?: string;
   eventOfficialUrl?: string;
   eventPassphrase: string;
@@ -97,7 +99,7 @@ async function requestTeamEventCreation(client: SupabaseClient, attempt: EventAt
 
 export function createActivityCreationAction({
   client, user, busy, mutation, authVersion, mounted, verifiedUserId, retainedSelection, selectedTeam, canCreateEvent, roster,
-  eventName, eventSlug = '', eventOfficialUrl = '', eventPassphrase, eventDayPassphrases = {}, eventDates, eventHours, eventLocations, eventMemberIds, newEventInitialStatus,
+  eventName, eventSearchKeywords = '', eventSlug = '', eventOfficialUrl = '', eventPassphrase, eventDayPassphrases = {}, eventDates, eventHours, eventLocations, eventMemberIds, newEventInitialStatus,
   newEventPriorityMode, newEventPortalDefaults, newEventBannerFile, newEventBannerCrop = null, clearDraftFields, setEventName, setEventPassphrase,
   setEventMemberIds, setPendingEvent, setPendingEventMinimized, setEventOpen, setEventCreating, setEventError,
   setEventMessage, setSelectionMessage, reloadRoster, reloadWorkspace, onOpenWorkspace,
@@ -127,6 +129,16 @@ export function createActivityCreationAction({
       if (!retry && !validEventDates(eventDates)) { setEventError(t('actCreateErrInvalidDates')); return; }
       if (!retry && !roster?.members) { setEventError(t('actCreateErrNeedRoster')); return; }
       if ((!retry || retry.input.configurePassphrase) && eventPassphrase.trim()) passphrase = normalizeAccessPassphrase(eventPassphrase);
+      const trimmedSearchKeywords = eventSearchKeywords.trim();
+      let normalizedSearchKeywords: string | undefined;
+      if (!retry && trimmedSearchKeywords) {
+        const checkedKeywords = normalizeEventSearchKeywords(trimmedSearchKeywords);
+        if (!checkedKeywords) {
+          setEventError(t('actSearchKeywordsTooLong'));
+          return;
+        }
+        normalizedSearchKeywords = checkedKeywords;
+      }
       const trimmedOfficialUrl = eventOfficialUrl.trim();
       let normalizedOfficialUrl: string | undefined;
       if (!retry && trimmedOfficialUrl) {
@@ -144,6 +156,7 @@ export function createActivityCreationAction({
         ? eventDates.filter(day => Boolean(day && eventDayPassphrases[day]?.trim()))
         : [];
       attempt = retry ?? { id: operationId(), userId, input: { teamId: selectedTeam!.id, eventName: eventName.trim(),
+        ...(normalizedSearchKeywords ? { searchKeywords: normalizedSearchKeywords } : {}),
         ...(normalizedOfficialUrl ? { officialUrl: normalizedOfficialUrl } : {}),
         ...(newEventInitialStatus !== 'draft' ? { initialStatus: newEventInitialStatus } : {}),
         priorityMode: newEventPriorityMode,
@@ -241,6 +254,14 @@ export function createActivityCreationAction({
         if (!current()) return;
       }
       let extraNotice = '';
+      if (attempt.input.searchKeywords) {
+        try {
+          await setEventSearchKeywords(client, userId, value.teamId, value.eventId, attempt.input.searchKeywords, AbortSignal.timeout(30_000));
+        } catch {
+          extraNotice += t('actCreateWarnKeywordsFailed');
+        }
+        if (!current()) return;
+      }
       if (attempt.input.officialUrl) {
         try {
           await setEventOfficialUrl(client, userId, value.teamId, value.eventId, attempt.input.officialUrl, AbortSignal.timeout(30_000));

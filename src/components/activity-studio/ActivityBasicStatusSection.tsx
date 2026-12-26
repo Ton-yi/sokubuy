@@ -14,6 +14,9 @@ import type { EventPriorityMode } from '../../domain/priority.ts';
 import { normalizeEventOfficialUrl, setEventOfficialUrl } from '../../lib/event-official-url.ts';
 import { readEventPreferences, type EventPreferences } from '../../lib/event-preferences.ts';
 import { saveEventPreference } from '../../lib/event-preference-write.ts';
+import {
+  isValidEventSearchKeywordsInput, normalizeEventSearchKeywords, setEventSearchKeywords,
+} from '../../lib/event-search-keywords.ts';
 import { getLocale } from '../../i18n/index.ts';
 import {
   getWorkspaceTranslator,
@@ -26,6 +29,7 @@ import { EventPreferenceSwitches } from '../EventPreferenceSwitches.tsx';
 import EventSlugField from '../EventSlugField.tsx';
 import { EventPriorityStyleSelector } from '../PriorityStyleManager.tsx';
 import { LifecycleBar, type ActivitySettingsPanelProps } from './ActivityMgmtTypes.tsx';
+import { ActivitySearchKeywordsField } from './ActivitySearchKeywordsField.tsx';
 import { PriorityModeLivePreview } from './EventStudioPreviewWidgets.tsx';
 
 export function ActivityBasicStatusSection({ client, userId, teamId, event, disabled, onUpdated, onPartialUpdated, onBusy }: {
@@ -42,41 +46,57 @@ export function ActivityBasicStatusSection({ client, userId, teamId, event, disa
   const initialStatus: ActivityStatus = isActivityStatus(event.status) ? event.status : (event.storedStatus ?? 'draft');
   const initialPriorityMode: EventPriorityMode = event.priorityMode ?? 'three_tier';
   const initialOfficialUrl = event.officialUrl ?? '';
+  const initialSearchKeywords = event.searchKeywords ?? '';
   const [baseline, setBaseline] = useState({
     name: event.name,
     status: initialStatus,
     priorityMode: initialPriorityMode,
     officialUrl: initialOfficialUrl,
+    searchKeywords: initialSearchKeywords,
   });
   const [name, setName] = useState(event.name);
   const [officialUrl, setOfficialUrl] = useState(initialOfficialUrl);
+  const [searchKeywords, setSearchKeywords] = useState(initialSearchKeywords);
   const [status, setStatus] = useState<ActivityStatus>(initialStatus);
   const [priorityMode, setPriorityMode] = useState<EventPriorityMode>(initialPriorityMode);
-  const preserveUrlDraftRef = useRef(false);
+  // Track which secondary field failed during a partial save so only failed drafts survive refresh.
+  const failedDraftsRef = useRef({ officialUrl: false, searchKeywords: false });
+  const saveAbortRef = useRef<AbortController | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const lastEventIdRef = useRef(event.id);
 
+  useEffect(() => () => {
+    saveAbortRef.current?.abort();
+    saveAbortRef.current = null;
+  }, []);
+
   useEffect(() => {
     const eventChanged = lastEventIdRef.current !== event.id;
     lastEventIdRef.current = event.id;
+    if (eventChanged) {
+      saveAbortRef.current?.abort();
+      saveAbortRef.current = null;
+      failedDraftsRef.current = { officialUrl: false, searchKeywords: false };
+    }
     setBaseline({
       name: event.name,
       status: initialStatus,
       priorityMode: initialPriorityMode,
       officialUrl: initialOfficialUrl,
+      searchKeywords: initialSearchKeywords,
     });
     setName(event.name);
     setStatus(initialStatus);
     setPriorityMode(initialPriorityMode);
-    if (eventChanged || !preserveUrlDraftRef.current) {
-      setOfficialUrl(initialOfficialUrl);
-      preserveUrlDraftRef.current = false;
+    if (eventChanged || !failedDraftsRef.current.officialUrl) setOfficialUrl(initialOfficialUrl);
+    if (eventChanged || !failedDraftsRef.current.searchKeywords) setSearchKeywords(initialSearchKeywords);
+    if (eventChanged || (!failedDraftsRef.current.officialUrl && !failedDraftsRef.current.searchKeywords)) {
       setError('');
       setNotice('');
     }
-  }, [event.id, event.name, initialOfficialUrl, initialStatus, initialPriorityMode]);
+  }, [event.id, event.name, initialOfficialUrl, initialSearchKeywords, initialStatus, initialPriorityMode]);
 
   const [preferences, setPreferences] = useState(() => readEventPreferences(event));
   useEffect(() => {
@@ -103,13 +123,17 @@ export function ActivityBasicStatusSection({ client, userId, teamId, event, disa
   const trimmedOfficialUrl = officialUrl.trim();
   const normalizedOfficialUrl = trimmedOfficialUrl ? normalizeEventOfficialUrl(trimmedOfficialUrl) : null;
   const officialUrlInvalid = Boolean(trimmedOfficialUrl) && !normalizedOfficialUrl;
+  const normalizedSearchKeywords = normalizeEventSearchKeywords(searchKeywords);
+  const searchKeywordsInvalid = !isValidEventSearchKeywordsInput(searchKeywords);
   const nameChanged = trimmedName !== baseline.name.trim();
   const officialUrlChanged = (normalizedOfficialUrl ?? '') !== baseline.officialUrl.trim();
+  const searchKeywordsChanged = (normalizedSearchKeywords ?? '') !== baseline.searchKeywords.trim();
   const statusChanged = status !== baseline.status;
   const priorityChanged = priorityMode !== baseline.priorityMode;
   const coreChanged = nameChanged || statusChanged || priorityChanged;
-  const hasChanges = coreChanged || officialUrlChanged;
-  const canSave = canManageLifecycle && !disabled && !saving && hasChanges && Boolean(trimmedName) && !officialUrlInvalid;
+  const hasChanges = coreChanged || officialUrlChanged || searchKeywordsChanged;
+  const canSave = canManageLifecycle && !disabled && !saving && hasChanges && Boolean(trimmedName)
+    && !officialUrlInvalid && !searchKeywordsInvalid;
   const effectiveStatus = isActivityStatus(event.status) ? event.status : status;
   const storedStatus = event.storedStatus ?? effectiveStatus;
   const divergent = storedStatus !== effectiveStatus;
@@ -117,38 +141,62 @@ export function ActivityBasicStatusSection({ client, userId, teamId, event, disa
 
   async function save() {
     if (!canSave) return;
+    saveAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    saveAbortRef.current = ctrl;
+    const targetEventId = event.id;
     setSaving(true); setError(''); setNotice(''); onBusy(true);
-    let savedCore = false;
+    let savedPart = false;
+    let stage: 'core' | 'officialUrl' | 'searchKeywords' = 'core';
     try {
       if (coreChanged) {
+        stage = 'core';
         await updateEventManagement(client, userId, {
-          teamId, eventId: event.id,
+          teamId, eventId: targetEventId,
           ...(nameChanged ? { name: trimmedName } : {}),
           ...(statusChanged ? { status } : {}),
           ...(priorityChanged ? { priorityMode } : {}),
-        });
-        savedCore = true;
+        }, ctrl.signal);
+        if (ctrl.signal.aborted || lastEventIdRef.current !== targetEventId) return;
+        savedPart = true;
         setBaseline(prev => ({ ...prev, name: trimmedName, status, priorityMode }));
       }
       if (officialUrlChanged) {
-        await setEventOfficialUrl(client, userId, teamId, event.id, normalizedOfficialUrl);
+        stage = 'officialUrl';
+        await setEventOfficialUrl(client, userId, teamId, targetEventId, normalizedOfficialUrl, ctrl.signal);
+        if (ctrl.signal.aborted || lastEventIdRef.current !== targetEventId) return;
+        savedPart = true;
+        failedDraftsRef.current.officialUrl = false;
         setBaseline(prev => ({ ...prev, officialUrl: normalizedOfficialUrl ?? '' }));
       }
-      preserveUrlDraftRef.current = false;
+      if (searchKeywordsChanged) {
+        stage = 'searchKeywords';
+        await setEventSearchKeywords(client, userId, teamId, targetEventId, normalizedSearchKeywords, ctrl.signal);
+        if (ctrl.signal.aborted || lastEventIdRef.current !== targetEventId) return;
+        failedDraftsRef.current.searchKeywords = false;
+        setBaseline(prev => ({ ...prev, searchKeywords: normalizedSearchKeywords ?? '' }));
+      }
+      failedDraftsRef.current = { officialUrl: false, searchKeywords: false };
       setNotice(getWorkspaceTranslator(getLocale())('mgmtBasicSaved'));
       onUpdated();
     } catch (cause) {
+      if (ctrl.signal.aborted || lastEventIdRef.current !== targetEventId) return;
       const msg = getWorkspaceTranslator(getLocale());
       const detail = cause instanceof Error ? cause.message : msg('profileSaveErr');
-      if (savedCore) {
-        preserveUrlDraftRef.current = true;
-        setError(msg('mgmtBasicSavedUrlFailed', { detail }));
+      setError(savedPart && stage === 'officialUrl' ? msg('mgmtBasicSavedUrlFailed', { detail }) : detail);
+      if (savedPart) {
+        failedDraftsRef.current = {
+          officialUrl: stage === 'officialUrl',
+          searchKeywords: stage === 'searchKeywords' || (stage === 'officialUrl' && searchKeywordsChanged),
+        };
         onPartialUpdated?.();
-      } else {
-        setError(detail);
       }
     } finally {
-      setSaving(false); onBusy(false);
+      if (saveAbortRef.current === ctrl) {
+        saveAbortRef.current = null;
+        setSaving(false);
+        onBusy(false);
+      }
     }
   }
 
@@ -167,6 +215,8 @@ export function ActivityBasicStatusSection({ client, userId, teamId, event, disa
           <input id={`${event.id}-name`} type="text" maxLength={200} required
             value={name} disabled={controlsDisabled}
             onChange={ev => setName(ev.currentTarget.value)} />
+          <ActivitySearchKeywordsField id={`${event.id}-search-keywords`} value={searchKeywords}
+            onChange={setSearchKeywords} disabled={controlsDisabled} invalid={searchKeywordsInvalid} />
         </div>
         <div className="activity-panel-field">
           <label htmlFor={`${event.id}-official-url`}>
