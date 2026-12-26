@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import {
   COPILOT_MAX_IMAGES,
+  listCopilotMessages,
   type CopilotProposal,
 } from '../src/lib/ai-copilot.ts';
 import {
@@ -157,6 +158,27 @@ test('Wave H: Multi-booth proposals[], 8-image cap, deterministic operationId, a
   assert.deepEqual(unpackedFromDb.proposals.map(p => p.boothCode), ['A-12a', 'B-05b', 'C-08a']);
   const unpackedFromArray = unpackCopilotProposals(p1, [p1, p2, p3]);
   assert.deepEqual(unpackedFromArray.proposals.map(p => p.boothCode), ['A-12a', 'B-05b', 'C-08a']);
+
+  // listCopilotMessages must unpack pre-migration legacy extraProposals rows so sibling cards are never hidden
+  const listUid = '11111111-1111-4111-8111-111111111111';
+  const packedListClient = {
+    auth: {
+      async getSession() { return { data: { session: { access_token: 'tok', user: { id: listUid } } }, error: null }; },
+      async getUser() { return { data: { user: { id: listUid } }, error: null }; },
+    },
+    rpc() {
+      const exec = async () => ({
+        data: { messages: [{ id: 'm-legacy', threadId: 't1', role: 'assistant', content: 'drafts', attachments: [], navActions: [], proposal: packed, proposalStatus: 'pending', executedResult: null, createdAt: '', updatedAt: '' }] },
+        error: null,
+      });
+      const req = { setHeader() { return req; }, abortSignal() { return exec(); }, then(res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) { return exec().then(res, rej); } };
+      return req;
+    },
+  };
+  const listedLegacy = await listCopilotMessages(packedListClient as never, listUid, 't1');
+  assert.equal(listedLegacy.length, 1);
+  assert.deepEqual(listedLegacy[0]?.proposals?.map(p => p.boothCode), ['A-12a', 'B-05b', 'C-08a']);
+  assert.equal(listedLegacy[0]?.proposal?.extraProposals, undefined);
 
   const msgId = '44444444-4444-4444-8444-444444444444';
   const op0 = deriveBatchProposalOperationId(msgId, 0, true);

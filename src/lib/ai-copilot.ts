@@ -134,6 +134,12 @@ function normalizeNavActions(raw: unknown): CopilotNavAction[] {
 function normalizeMessage(raw: Record<string, unknown>): CopilotMessage {
   const status = raw.proposalStatus === 'pending' || raw.proposalStatus === 'executed' || raw.proposalStatus === 'dismissed'
     ? raw.proposalStatus : null;
+  const rawProp = raw.proposal && typeof raw.proposal === 'object' ? (raw.proposal as CopilotProposal) : null;
+  const extras = Array.isArray(rawProp?.extraProposals)
+    ? rawProp.extraProposals.filter(p => p && typeof p === 'object' && Array.isArray(p.items))
+    : [];
+  const proposal = rawProp && extras.length > 0 ? (({ extraProposals: _ignored, ...rest }) => rest)(rawProp) : rawProp;
+  const proposals = proposal && extras.length > 0 ? [proposal, ...extras] : undefined;
   return {
     id: String(raw.id ?? ''),
     threadId: String(raw.threadId ?? ''),
@@ -143,7 +149,8 @@ function normalizeMessage(raw: Record<string, unknown>): CopilotMessage {
     sourceAttachments: asArray<CopilotAttachment>(raw.sourceAttachments),
     attachments: asArray<CopilotAttachment>(raw.attachments),
     navActions: normalizeNavActions(raw.navActions),
-    proposal: raw.proposal && typeof raw.proposal === 'object' ? (raw.proposal as CopilotProposal) : null,
+    proposal,
+    ...(proposals ? { proposals } : {}),
     proposalStatus: status,
     executedResult: raw.executedResult && typeof raw.executedResult === 'object' ? (raw.executedResult as CopilotExecutedResult) : null,
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
