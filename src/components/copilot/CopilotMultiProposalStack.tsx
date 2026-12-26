@@ -1,0 +1,200 @@
+import { useEffect, useRef, useState } from 'react';
+import { Layers } from 'lucide-react';
+import { useWorkspaceMessages } from '../../i18n/workspace.ts';
+import type { CopilotExecutedResult, CopilotProposal, CopilotProposalStatus } from '../../lib/ai-copilot.ts';
+import { combineBatchExecutedResults, type BatchProposalConfirmResult, type BatchProposalEntryInput } from '../../lib/ai-copilot-batch.ts';
+import { Button } from '../../ui/index.ts';
+import type {
+  CopilotJoinEventOutcome,
+  CopilotJoinEventRequest,
+  CopilotPreviewEventInfo,
+} from './CopilotJoinGuidance.tsx';
+import { CopilotProposalCard, type CopilotEventOption } from './CopilotProposalCard.tsx';
+import './copilot-enhancements.css';
+
+export type CopilotMultiProposalStackProps = {
+  proposals: readonly CopilotProposal[];
+  status: CopilotProposalStatus;
+  executedResult: CopilotExecutedResult | null;
+  events: readonly CopilotEventOption[];
+  previewEvent?: CopilotPreviewEventInfo | null;
+  hasSourceImages: boolean;
+  busy?: boolean;
+  error?: string | null;
+  onConfirmSingle: (edited: CopilotProposal, attachCatalogImages: boolean) => Promise<void>;
+  onConfirmBatch: (
+    entries: readonly BatchProposalEntryInput[],
+    alreadyExecuted: readonly CopilotExecutedResult[],
+    remainingPendingAfter: number,
+  ) => Promise<BatchProposalConfirmResult>;
+  onFinalizePartialBatch?: (result: CopilotExecutedResult) => Promise<void>;
+  onDismissAll: () => Promise<void>;
+  onJoinEvent?: (request: CopilotJoinEventRequest) => Promise<CopilotJoinEventOutcome>;
+  onOpenDemandImport?: (teamId: string, eventId: string) => void;
+  formatError: (cause: unknown) => string;
+};
+
+type CardSlotState = {
+  status: CopilotProposalStatus;
+  executedResult: CopilotExecutedResult | null;
+  error: string | null;
+};
+
+export function CopilotMultiProposalStack({
+  proposals,
+  status,
+  executedResult,
+  events,
+  previewEvent = null,
+  hasSourceImages,
+  busy = false,
+  error = null,
+  onConfirmSingle,
+  onConfirmBatch,
+  onFinalizePartialBatch,
+  onDismissAll,
+  onJoinEvent,
+  onOpenDemandImport,
+  formatError,
+}: CopilotMultiProposalStackProps) {
+  const { t } = useWorkspaceMessages();
+  const [slots, setSlots] = useState<CardSlotState[]>(() =>
+    proposals.map(() => ({ status, executedResult: null, error: null })),
+  );
+  const [sharedJoinedEvent, setSharedJoinedEvent] = useState<CopilotEventOption | null>(null);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [cardBusyIndex, setCardBusyIndex] = useState<number | null>(null);
+  const draftsRef = useRef<Array<{ proposal: CopilotProposal; attachCatalog: boolean }>>(
+    proposals.map(p => ({ proposal: p, attachCatalog: true })),
+  );
+
+  // Sync terminal message-level transitions (e.g. cloud sync resolved on another device).
+  useEffect(() => {
+    if (status !== 'pending') {
+      setSlots(prev => prev.map(slot => (
+        slot.status === 'pending' ? { ...slot, status, executedResult: status === 'executed' ? executedResult : null } : slot
+      )));
+    }
+  }, [status, executedResult]);
+
+  if (proposals.length === 0) return null;
+  if (proposals.length === 1) {
+    return (
+      <CopilotProposalCard
+        proposal={proposals[0]!}
+        status={status}
+        executedResult={executedResult}
+        events={events}
+        previewEvent={previewEvent}
+        hasSourceImages={hasSourceImages}
+        busy={busy}
+        error={error}
+        onConfirm={onConfirmSingle}
+        onDismiss={onDismissAll}
+        onJoinEvent={onJoinEvent}
+        onOpenDemandImport={onOpenDemandImport}
+      />
+    );
+  }
+
+  const pendingIndices = slots.map((s, idx) => (s.status === 'pending' ? idx : -1)).filter(idx => idx >= 0);
+  const executedResults = slots.map(s => s.executedResult).filter((r): r is CopilotExecutedResult => r !== null);
+  const totalItems = proposals.reduce((sum, p) => sum + p.items.length, 0);
+  const anyBusy = busy || batchBusy || cardBusyIndex !== null;
+
+  async function runBatchConfirm(indices: readonly number[]) {
+    if (anyBusy || indices.length === 0) return;
+    const isWhole = indices.length > 1;
+    if (isWhole) setBatchBusy(true);
+    else setCardBusyIndex(indices[0]!);
+
+    setSlots(prev => prev.map((s, idx) => (indices.includes(idx) ? { ...s, error: null } : s)));
+    const entries: BatchProposalEntryInput[] = indices.map(idx => {
+      const current = draftsRef.current[idx] ?? { proposal: proposals[idx]!, attachCatalog: true };
+      return { index: idx, proposal: current.proposal, attachCatalogImages: hasSourceImages && current.attachCatalog };
+    });
+
+    try {
+      const remainingAfter = pendingIndices.filter(idx => !indices.includes(idx)).length;
+      const result = await onConfirmBatch(entries, executedResults, remainingAfter);
+      setSlots(prev => prev.map((slot, idx) => {
+        const hit = result.outcomes.find(o => o.index === idx);
+        if (!hit) return slot;
+        if (hit.status === 'executed') {
+          return { status: 'executed', executedResult: hit.executedResult, error: null };
+        }
+        return { ...slot, error: formatError(hit.error) };
+      }));
+    } finally {
+      setBatchBusy(false);
+      setCardBusyIndex(null);
+    }
+  }
+
+  async function dismissOne(index: number) {
+    if (anyBusy) return;
+    const remainingAfter = pendingIndices.filter(idx => idx !== index);
+    setSlots(prev => prev.map((slot, idx) => (idx === index ? { ...slot, status: 'dismissed', error: null } : slot)));
+    if (remainingAfter.length === 0) {
+      if (executedResults.length === 0) {
+        await onDismissAll();
+      } else {
+        const combined = combineBatchExecutedResults(executedResults);
+        if (combined && onFinalizePartialBatch) await onFinalizePartialBatch(combined);
+      }
+    }
+  }
+
+  return (
+    <div className="copilot-batch-wrap">
+      <div className="copilot-batch-head">
+        <span className="copilot-batch-head__meta ui-num">
+          <Layers size={14} aria-hidden="true" />
+          {t('copilotBatchHeader', { booths: proposals.length, items: totalItems })}
+        </span>
+        {pendingIndices.length > 0 && (
+          <Button
+            variant="primary"
+            size="sm"
+            scene="crisp"
+            loading={batchBusy}
+            disabled={anyBusy}
+            onClick={() => void runBatchConfirm(pendingIndices)}
+          >
+            {t(batchBusy ? 'copilotBatchConfirmingAll' : 'copilotBatchConfirmAll', { count: pendingIndices.length })}
+          </Button>
+        )}
+      </div>
+
+      <div className="copilot-batch-stack">
+        {proposals.map((item, idx) => {
+          const slot = slots[idx] ?? { status, executedResult: null, error: null };
+          return (
+            <CopilotProposalCard
+              key={idx}
+              indexLabel={t('copilotBatchBoothLabel', { index: idx + 1 })}
+              proposal={item}
+              status={slot.status}
+              executedResult={slot.executedResult ?? (slot.status === 'executed' ? executedResult : null)}
+              events={events}
+              previewEvent={previewEvent}
+              externalJoinedEvent={sharedJoinedEvent}
+              hasSourceImages={hasSourceImages}
+              busy={batchBusy || busy || cardBusyIndex === idx}
+              error={slot.error ?? (idx === 0 ? error : null)}
+              onDraftChange={(edited, attach) => { draftsRef.current[idx] = { proposal: edited, attachCatalog: attach }; }}
+              onJoinedPropagate={joined => setSharedJoinedEvent(joined)}
+              onConfirm={async (edited, attach) => {
+                draftsRef.current[idx] = { proposal: edited, attachCatalog: attach };
+                await runBatchConfirm([idx]);
+              }}
+              onDismiss={() => dismissOne(idx)}
+              onJoinEvent={onJoinEvent}
+              onOpenDemandImport={onOpenDemandImport}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}

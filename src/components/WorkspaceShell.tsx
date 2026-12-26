@@ -141,6 +141,8 @@ export type WorkspaceShellProps = {
     disabled?: boolean;
     onOpen: () => void;
   };
+  /** Whether the AI Copilot panel is open. Falls back to `copilotSidebarTrigger.open`. */
+  copilotOpen?: boolean;
   user?: {
     name: string;
     subtitle: string;
@@ -232,6 +234,7 @@ export default function WorkspaceShell({
   secondaryNavItems,
   bottomNavItem,
   copilotSidebarTrigger,
+  copilotOpen,
   user,
   versionLabel,
   breadcrumbs,
@@ -252,8 +255,12 @@ export default function WorkspaceShell({
   // Just above the drawer threshold an expanded sidebar squeezes the content, so the rail is the default there.
   // A toggle in this range is temporary: it never touches the saved preference, which applies again outside it.
   const isMidDesktop = useNarrowViewport('(min-width: 1060.02px) and (max-width: 1180px)');
+  // The docked AI Copilot takes its own column, so the rail stays the default up to 1200px while it is open.
+  const isCopilotOpen = Boolean(copilotOpen ?? copilotSidebarTrigger?.open);
+  const isCopilotRailViewport = useNarrowViewport('(min-width: 1060px) and (max-width: 1199.98px)');
+  const autoCollapseRail = isMidDesktop || (isCopilotOpen && isCopilotRailViewport);
   const [midDesktopExpandedOverride, setMidDesktopExpandedOverride] = useState(false);
-  const effectiveSidebarCollapsed = isMidDesktop ? !midDesktopExpandedOverride : sidebarCollapsed;
+  const effectiveSidebarCollapsed = autoCollapseRail ? !midDesktopExpandedOverride : sidebarCollapsed;
   const drawerInert = isDrawerViewport && !mobileNavOpen;
   const shellRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -779,8 +786,13 @@ export default function WorkspaceShell({
   }, [isDrawerViewport]);
 
   useEffect(() => {
-    if (!isMidDesktop) setMidDesktopExpandedOverride(false);
-  }, [isMidDesktop]);
+    if (!autoCollapseRail) setMidDesktopExpandedOverride(false);
+  }, [autoCollapseRail]);
+
+  // Opening the Copilot folds a temporarily expanded sidebar; the user can still expand it again afterwards.
+  useEffect(() => {
+    if (isCopilotOpen && isCopilotRailViewport) setMidDesktopExpandedOverride(false);
+  }, [isCopilotOpen, isCopilotRailViewport]);
 
   useEffect(() => {
     if (!mobileNavOpen) return;
@@ -792,7 +804,7 @@ export default function WorkspaceShell({
   }, [mobileNavOpen]);
 
   function toggleSidebarCollapsed() {
-    if (isMidDesktop) {
+    if (autoCollapseRail) {
       setMidDesktopExpandedOverride(previous => !previous);
       return;
     }
@@ -816,6 +828,7 @@ export default function WorkspaceShell({
       className="stallrun-workspace ws-shell"
       data-sidebar-collapsed={effectiveSidebarCollapsed ? 'true' : 'false'}
       data-mobile-nav={mobileNavOpen ? 'open' : 'closed'}
+      data-copilot-open={isCopilotOpen ? 'true' : 'false'}
     >
       {/* Fixed Left-Edge Touch Sensor Strip (narrow/drawer viewports while drawer is closed) */}
       {isDrawerViewport && !mobileNavOpen && (

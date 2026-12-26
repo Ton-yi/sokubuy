@@ -7,7 +7,7 @@ import type { TaskManagementScope } from './task-management.ts';
 import { cropImageFileByBox } from './tweet-ai-cropper.ts';
 import type { TweetAiCropBox } from './tweet-ai-autofill.ts';
 import {
-  claimCopilotProposalExecution, createCopilotUuid, downloadCopilotAttachmentFile,
+  COPILOT_MAX_IMAGES, claimCopilotProposalExecution, createCopilotUuid, downloadCopilotAttachmentFile,
   releaseCopilotProposalClaim, updateCopilotProposalStatus,
   type CopilotAttachment, type CopilotCropBox, type CopilotExecutedResult,
   type CopilotProposal, type CopilotProposalStatus,
@@ -156,7 +156,7 @@ async function resolveProposalSourceFiles(
   if (options.sourceFiles && options.sourceFiles.length > 0) return [...options.sourceFiles];
   if (!options.sourceAttachments || options.sourceAttachments.length === 0) return [];
   const files: Array<File | null> = [];
-  for (const attachment of options.sourceAttachments.slice(0, 4)) {
+  for (const attachment of options.sourceAttachments.slice(0, COPILOT_MAX_IMAGES)) {
     const cached = cache.sourceFilesByPath.get(attachment.path);
     if (cached) { files.push(cached); continue; }
     try {
@@ -231,8 +231,10 @@ export async function executeCopilotTaskProposal(
   const normalizedUrl = !existingUrl && proposal.boothInfoUrl ? normalizeBoothInfoUrl(proposal.boothInfoUrl) : null;
   const existingCatalogPaths = (existingMeta?.catalogImages ?? []).map(img => img.path).filter(Boolean);
   const existingNote = existingMeta?.note;
-  const nonNullSourceFiles = sourceFiles.filter((file): file is File => file !== null);
-  const attachCatalog = options.attachCatalogImages !== false && nonNullSourceFiles.length > 0 && existingCatalogPaths.length === 0;
+  const referencedFiles = [...new Set(proposal.items.map(it => it.imageIndex).filter((i): i is number => typeof i === 'number' && i >= 0 && i < sourceFiles.length))]
+    .map(i => sourceFiles[i]).filter((file): file is File => file !== null);
+  const catalogSourceFiles = referencedFiles.length > 0 ? referencedFiles : sourceFiles.filter((file): file is File => file !== null);
+  const attachCatalog = options.attachCatalogImages !== false && catalogSourceFiles.length > 0 && existingCatalogPaths.length === 0;
 
   const draft: TaskEntryDraft = {
     boothId: resolved.booth.id,
@@ -240,7 +242,7 @@ export async function executeCopilotTaskProposal(
     ...(nextBoothName && nextBoothName !== existingName ? { boothName: nextBoothName, expectedBoothName: existingName } : {}),
     ...(normalizedUrl ? { boothInfoUrl: normalizedUrl } : {}),
     ...(attachCatalog ? {
-      catalogImages: nonNullSourceFiles.slice(0, 3),
+      catalogImages: catalogSourceFiles.slice(0, 3),
       catalogImagesHd: true,
       ...(existingNote ? { boothNote: { text: existingNote.text, version: existingNote.version ?? null } } : {}),
     } : {}),

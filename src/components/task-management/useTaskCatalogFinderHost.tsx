@@ -15,6 +15,9 @@ const BatchCatalogFinderModal = lazy(() => import('./BatchCatalogFinderModal.tsx
 
 export function useTaskCatalogFinderHost({
   scope,
+  eventName,
+  eventSearchKeywords,
+  onEventSearchKeywordsSaved,
   tasks,
   lockedDays,
   revision,
@@ -25,6 +28,9 @@ export function useTaskCatalogFinderHost({
   onBatchSavedNotice,
 }: {
   scope: TaskManagementScope;
+  eventName?: string;
+  eventSearchKeywords?: string | null;
+  onEventSearchKeywordsSaved?: (next: string | null) => void;
   tasks: readonly ManagedTask[];
   lockedDays?: readonly (string | null)[];
   revision?: string;
@@ -99,6 +105,9 @@ export function useTaskCatalogFinderHost({
           open={modalState.open}
           onOpenChange={open => { if (!open) setModalState({ open: false, initialBoothId: null }); }}
           scope={scope}
+          eventName={eventName}
+          eventSearchKeywords={eventSearchKeywords}
+          onEventSearchKeywordsSaved={onEventSearchKeywordsSaved}
           booths={missingBooths}
           initialBoothId={modalState.initialBoothId}
           revision={revision}

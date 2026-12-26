@@ -1,0 +1,224 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  claimCopilotProposalExecution,
+  releaseCopilotProposalClaim,
+  updateCopilotProposalStatus,
+  type CopilotAttachment,
+  type CopilotExecutedResult,
+  type CopilotProposal,
+} from './ai-copilot.ts';
+import { confirmCopilotProposalAtomically, executeCopilotTaskProposal, validateCopilotProposal } from './ai-copilot-exec.ts';
+
+export function packProposalsForStorage(proposals: readonly CopilotProposal[]): CopilotProposal | null {
+  if (proposals.length === 0) return null;
+  const [first, ...rest] = proposals;
+  const { extraProposals: _ignored, ...cleanFirst } = first!;
+  return rest.length > 0 ? { ...cleanFirst, extraProposals: rest } : cleanFirst;
+}
+
+export function unpackCopilotProposals(rawProposal: unknown, rawList: unknown): { proposal: CopilotProposal | null; proposals: CopilotProposal[] } {
+  const fromList = Array.isArray(rawList)
+    ? (rawList as CopilotProposal[]).filter(p => p && typeof p === 'object' && Array.isArray(p.items))
+    : [];
+  if (fromList.length > 0) return { proposal: fromList[0]!, proposals: fromList };
+  if (!rawProposal || typeof rawProposal !== 'object') return { proposal: null, proposals: [] };
+  const primary = rawProposal as CopilotProposal & { proposals?: CopilotProposal[] };
+  const nested = Array.isArray(primary.proposals)
+    ? primary.proposals
+    : Array.isArray(primary.extraProposals)
+      ? primary.extraProposals
+      : [];
+  if (nested.length > 0 && Array.isArray(primary.proposals)) return { proposal: nested[0]!, proposals: nested };
+  const { extraProposals: _ignored, ...cleanPrimary } = primary;
+  return {
+    proposal: cleanPrimary,
+    proposals: [cleanPrimary, ...nested.filter(p => p && typeof p === 'object' && Array.isArray(p.items))],
+  };
+}
+
+/**
+ * Derive a deterministic RFC-4122-valid UUID for a sub-proposal at `index` inside a multi-booth message.
+ * Index 0 keeps the exact `messageId` so single-card and primary-card receipt reconciliation stays 100% compatible.
+ */
+export function deriveBatchProposalOperationId(messageId: string, index: number): string {
+  const clean = messageId.trim().toLowerCase();
+  if (index <= 0 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(clean)) {
+    return clean;
+  }
+  const tail = Number.parseInt(clean.slice(-8), 16);
+  const nextTail = ((tail ^ ((index * 0x9e3779b1) >>> 0)) >>> 0).toString(16).padStart(8, '0');
+  return `${clean.slice(0, -8)}${nextTail}`;
+}
+
+export type BatchProposalEntryInput = {
+  index: number;
+  proposal: CopilotProposal;
+  attachCatalogImages: boolean;
+};
+
+export type BatchProposalEntryOutcome =
+  | { index: number; status: 'executed'; executedResult: CopilotExecutedResult }
+  | { index: number; status: 'error'; error: unknown };
+
+export type BatchProposalConfirmResult = {
+  outcomes: BatchProposalEntryOutcome[];
+  combinedResult: CopilotExecutedResult | null;
+  allSucceeded: boolean;
+  messageFinalized: boolean;
+  inProgress?: boolean;
+  statusSaveError?: unknown;
+};
+
+export function combineBatchExecutedResults(executedList: readonly CopilotExecutedResult[]): CopilotExecutedResult | null {
+  if (executedList.length === 0) return null;
+  return {
+    taskIds: executedList.flatMap(r => r.taskIds),
+    eventId: executedList[0]!.eventId,
+    boothCode: executedList.map(r => r.boothCode).filter(Boolean).join('、'),
+    itemCount: executedList.reduce((sum, r) => sum + r.itemCount, 0),
+    customerName: [...new Set(executedList.map(r => r.customerName).filter(Boolean))].join('、'),
+    executedAt: new Date().toISOString(),
+    items: executedList.flatMap(r => r.items ?? []),
+  };
+}
+
+/**
+ * Execute one or multiple booth proposals sequentially with deterministic per-booth operationIds
+ * and cross-device claim lease protection.
+ */
+export async function confirmCopilotProposalBatch(input: {
+  client: SupabaseClient;
+  userId: string;
+  messageId: string;
+  totalProposalCount?: number;
+  remainingPendingAfter?: number;
+  entries: readonly BatchProposalEntryInput[];
+  alreadyExecuted?: readonly CopilotExecutedResult[];
+  sourceFiles?: readonly File[];
+  sourceAttachments?: readonly CopilotAttachment[];
+  signal?: AbortSignal;
+}): Promise<BatchProposalConfirmResult> {
+  const isSingleProposalMessage = (input.totalProposalCount ?? input.entries.length) <= 1
+    && input.entries.length === 1
+    && (!input.alreadyExecuted || input.alreadyExecuted.length === 0)
+    && (input.remainingPendingAfter ?? 0) === 0;
+
+  if (isSingleProposalMessage) {
+    const only = input.entries[0]!;
+    try {
+      const res = await confirmCopilotProposalAtomically({
+        client: input.client,
+        userId: input.userId,
+        messageId: input.messageId,
+        proposal: only.proposal,
+        sourceFiles: input.sourceFiles,
+        sourceAttachments: input.sourceAttachments,
+        attachCatalogImages: only.attachCatalogImages,
+        signal: input.signal,
+      });
+      if (res.status === 'executed') {
+        return {
+          outcomes: [{ index: only.index, status: 'executed', executedResult: res.executedResult }],
+          combinedResult: res.executedResult,
+          allSucceeded: true,
+          messageFinalized: true,
+          ...(res.statusSaveError ? { statusSaveError: res.statusSaveError } : {}),
+        };
+      }
+      const fallbackResult = res.status === 'already_resolved' ? res.executedResult : null;
+      return {
+        outcomes: fallbackResult ? [{ index: only.index, status: 'executed', executedResult: fallbackResult }] : [],
+        combinedResult: fallbackResult,
+        allSucceeded: res.status === 'already_resolved',
+        messageFinalized: res.status === 'already_resolved',
+        ...(res.status === 'in_progress' ? { inProgress: true } : {}),
+      };
+    } catch (error) {
+      return { outcomes: [{ index: only.index, status: 'error', error }], combinedResult: null, allSucceeded: false, messageFinalized: false };
+    }
+  }
+
+  // Pre-validate every entry before acquiring lease or mutating any booth so users see all errors upfront.
+  const preErrors: BatchProposalEntryOutcome[] = [];
+  for (const entry of input.entries) {
+    const code = validateCopilotProposal(entry.proposal);
+    if (code) preErrors.push({ index: entry.index, status: 'error', error: new Error(code) });
+  }
+  if (preErrors.length > 0) {
+    return { outcomes: preErrors, combinedResult: null, allSucceeded: false, messageFinalized: false };
+  }
+
+  // Acquire the message execution claim lease to guard against concurrent cross-tab/cross-device confirms.
+  let claimToken: string | null = null;
+  try {
+    const firstScope = input.entries[0]?.proposal;
+    const claim = await claimCopilotProposalExecution(
+      input.client,
+      input.userId,
+      input.messageId,
+      undefined,
+      90,
+      firstScope ? { teamId: firstScope.teamId, eventId: firstScope.eventId } : undefined,
+      input.signal,
+    );
+    if (!claim.claimed) {
+      if (claim.reason === 'already_resolved') {
+        return {
+          outcomes: claim.executedResult
+            ? input.entries.map(e => ({ index: e.index, status: 'executed' as const, executedResult: claim.executedResult! }))
+            : [],
+          combinedResult: claim.executedResult,
+          allSucceeded: claim.proposalStatus === 'executed',
+          messageFinalized: true,
+        };
+      }
+      return { outcomes: [], combinedResult: null, allSucceeded: false, messageFinalized: false, inProgress: true };
+    }
+    claimToken = claim.claimToken;
+  } catch (error) {
+    return { outcomes: input.entries.map(e => ({ index: e.index, status: 'error', error })), combinedResult: null, allSucceeded: false, messageFinalized: false };
+  }
+
+  const outcomes: BatchProposalEntryOutcome[] = [];
+  const executedList: CopilotExecutedResult[] = [...(input.alreadyExecuted ?? [])];
+
+  for (const entry of input.entries) {
+    try {
+      const opId = deriveBatchProposalOperationId(input.messageId, entry.index);
+      const executedResult = await executeCopilotTaskProposal(input.client, input.userId, entry.proposal, {
+        writerKey: `${input.messageId}:${entry.index}`,
+        operationId: opId,
+        sourceFiles: input.sourceFiles,
+        sourceAttachments: input.sourceAttachments,
+        attachCatalogImages: entry.attachCatalogImages,
+        signal: input.signal,
+      });
+      outcomes.push({ index: entry.index, status: 'executed', executedResult });
+      executedList.push(executedResult);
+    } catch (error) {
+      outcomes.push({ index: entry.index, status: 'error', error });
+    }
+  }
+
+  const allSucceeded = outcomes.every(item => item.status === 'executed');
+  const shouldFinalizeMessage = allSucceeded && (input.remainingPendingAfter ?? 0) === 0;
+  const combinedResult = combineBatchExecutedResults(executedList);
+
+  let statusSaveError: unknown;
+  if (shouldFinalizeMessage && combinedResult) {
+    try {
+      await updateCopilotProposalStatus(input.client, input.userId, input.messageId, 'executed', combinedResult, input.signal);
+    } catch (err) {
+      statusSaveError = err;
+    }
+  } else if (claimToken) {
+    await releaseCopilotProposalClaim(input.client, input.userId, input.messageId, claimToken, input.signal);
+  }
+  return {
+    outcomes,
+    combinedResult,
+    allSucceeded,
+    messageFinalized: shouldFinalizeMessage,
+    ...(statusSaveError ? { statusSaveError } : {}),
+  };
+}

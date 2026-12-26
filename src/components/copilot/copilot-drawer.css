@@ -1,6 +1,6 @@
 /* ==========================================================================
    AI Copilot drawer + proposal confirmation card
-   Desktop: non-modal panel on the right, the page behind stays usable.
+   Desktop: non-modal panel on the right, docked beside the workspace column.
    Below 860px: bottom sheet with a scrim.
    Sits under shared dialogs and sheets (100+), so those always open on top.
    ========================================================================== */
@@ -16,7 +16,7 @@
   z-index: 98;
   display: flex;
   flex-direction: column;
-  width: min(432px, 100vw);
+  width: min(420px, 100vw);
   border-inline-start: 1px solid var(--ui-border-subtle);
   background: var(--ui-surface-low);
   color: var(--ui-ink);
@@ -33,6 +33,17 @@
   transform: none;
   transition: transform var(--ui-dur-slow) var(--ui-ease-spring), visibility 0s;
 }
+
+/* Cascading min-width widths match `--ws-copilot-dock-width` in workspace-shell.css with zero fractional-DPR gaps. */
+@media (min-width: 860px) {
+  .copilot-panel { width: 360px; }
+  body:has(.ws-shell) .copilot-panel {
+    border-inline-start: 1px solid var(--ui-border-subtle);
+    box-shadow: -8px 0 24px -22px var(--ui-shadow-color-deep);
+  }
+}
+@media (min-width: 1200px) { .copilot-panel { width: 380px; } }
+@media (min-width: 1360px) { .copilot-panel { width: 420px; } }
 
 /* ---- Header and thread bar ------------------------------------------------- */
 .copilot-head { display: flex; align-items: flex-start; gap: 4px; padding: 14px 10px 8px 18px; }
@@ -119,12 +130,7 @@
 .copilot-msg { display: grid; gap: 8px; min-width: 0; max-width: 100%; }
 .copilot-msg p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .copilot-msg[data-role='user'] { justify-items: end; align-self: flex-end; max-width: 86%; }
-.copilot-msg[data-role='user'] > p {
-  padding: 8px 12px;
-  border-radius: var(--ui-r-lg) var(--ui-r-lg) 4px var(--ui-r-lg);
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
-}
+.copilot-msg[data-role='user'] > p { padding: 8px 12px; border-radius: var(--ui-r-lg) var(--ui-r-lg) 4px var(--ui-r-lg); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
 .copilot-msg[data-role='assistant'] {
   padding: 12px 14px;
   border: 1px solid var(--ui-border-hairline);
@@ -135,14 +141,7 @@
 .copilot-msg[data-pending] { opacity: 0.68; }
 
 .copilot-thumbs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-.copilot-thumbs > * {
-  width: 72px;
-  height: 72px;
-  border: 1px solid var(--ui-border-hairline);
-  border-radius: var(--ui-r-sm);
-  background: var(--ui-surface-high);
-  object-fit: cover;
-}
+.copilot-thumbs > * { width: 72px; height: 72px; border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm); background: var(--ui-surface-high); object-fit: cover; }
 
 .copilot-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .copilot-chips button {
@@ -231,11 +230,7 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.copilot-proposal[data-status='executed'] .copilot-proposal__badge {
-  border-color: var(--ui-ok-border);
-  background: var(--ui-ok-bg);
-  color: var(--ui-ok-fg);
-}
+.copilot-proposal[data-status='executed'] .copilot-proposal__badge { border-color: var(--ui-ok-border); background: var(--ui-ok-bg); color: var(--ui-ok-fg); }
 .copilot-proposal[data-status='dismissed'] { color: var(--ui-ink-muted); }
 .copilot-proposal[data-status='dismissed'] h3 { font-weight: 550; }
 .copilot-proposal__summary { font-size: 13px; }
@@ -268,7 +263,7 @@
 /* Cards read as raised in dark mode only when they are lighter than the panel. */
 [data-ui-resolved-mode='dark'] .copilot-msg[data-role='assistant'] { background: var(--ui-surface-base); }
 
-@media (max-width: 859px) {
+@media (max-width: 859.98px) {
   .copilot-mode-toggle { display: none; }
   .copilot-scrim {
     position: fixed;
@@ -324,7 +319,7 @@
   .copilot-threads { padding-bottom: 4px; }
   .copilot-list { padding-block: 10px 12px; }
 }
-@media (max-height: 500px) and (max-width: 859px) {
+@media (max-height: 500px) and (max-width: 859.98px) {
   .copilot-panel { padding-inline-start: env(safe-area-inset-left, 0px); }
 }
 
@@ -332,7 +327,7 @@
 @starting-style {
   .copilot-root[data-open] .copilot-panel { transform: translate3d(100%, 0, 0); }
 }
-@media (max-width: 859px) {
+@media (max-width: 859.98px) {
   @starting-style {
     .copilot-root[data-open] .copilot-panel { transform: translate3d(0, 100%, 0); }
     .copilot-root[data-open] .copilot-scrim { opacity: 0; }

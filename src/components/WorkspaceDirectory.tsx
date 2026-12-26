@@ -545,10 +545,11 @@ export function TeamDirectory({ client, userId, team, events, onEvent, onJoined,
   </section>;
 }
 
-export function ActivityJoinPreview({ client, userId, teamId, eventId, disabled, hasDayAccess = false, onJoined, onRefresh, onBusyChange }: {
+export function ActivityJoinPreview({ client, userId, teamId, eventId, disabled, hasDayAccess = false, onJoined, onRefresh, onBusyChange, onPreviewLoaded }: {
   client: SupabaseClient; userId: string; teamId: string; eventId: string; disabled: boolean; hasDayAccess?: boolean;
   onJoined: (selection: { teamId: string; eventId: string }) => void; onRefresh: () => void;
   onBusyChange: (busy: boolean) => void;
+  onPreviewLoaded?: (info: { teamId: string; teamName: string; teamSlug?: string | null; activity: TeamActivityEntry }) => void;
 }) {
   const { t, locale } = useWorkspaceMessages();
   const [preview, setPreview] = useState<{ teamName: string; activity: TeamActivityEntry }>();
@@ -564,7 +565,10 @@ export function ActivityJoinPreview({ client, userId, teamId, eventId, disabled,
     void withFieldRequestDeadline(request.signal, signal => loadTeamActivityDirectory(client, userId, teamId, signal)).then(directory => {
       if (request.signal.aborted) return;
       const activity = directory.events.find(event => event.id === eventId);
-      if (activity) setPreview({ teamName: directory.teamName, activity });
+      if (activity) {
+        setPreview({ teamName: directory.teamName, activity });
+        onPreviewLoaded?.({ teamId, teamName: directory.teamName, teamSlug: directory.teamSlug ?? null, activity });
+      }
       else setReadError(getWorkspaceTranslator(getLocale())('dirPreviewMissing'));
     }).catch(cause => {
       if (!request.signal.aborted) setReadError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('dirPreviewLoadErr'));

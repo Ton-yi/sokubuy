@@ -24,6 +24,8 @@ export type CatalogFinderResult = {
   sourceTier: CatalogFinderSourceTier;
   detectedEventLabel: string | null;
   editionMismatch: boolean;
+  boothCodeVerified?: boolean;
+  effectiveKeywords?: string[];
   images: CatalogFinderImage[];
   searchedTiers: string[];
 };
@@ -153,18 +155,28 @@ export function buildCatalogFinderDraft(input: {
   return draft;
 }
 
+export type CatalogFinderBucket = CatalogFinderConfidence | 'queued' | 'searching' | 'error' | 'saved';
+
+/** Resolve display/review bucket for a batch catalog job (unverified high hits downgrade to medium for manual check). */
+export function catalogJobBucket(job: BatchCatalogJob): CatalogFinderBucket {
+  if (job.saved) return 'saved';
+  if (job.status !== 'done') return job.status;
+  if (!job.result) return 'none';
+  if (job.result.confidence === 'high' && job.result.boothCodeVerified === false) return 'medium';
+  return job.result.confidence;
+}
+
 /** Sort jobs for one-screen review: 🟡 medium (needs check) first, 🟢 high next, then searching/queued/none/error. */
 export function sortBatchCatalogJobsForReview(jobs: readonly BatchCatalogJob[]): BatchCatalogJob[] {
   const rank = (job: BatchCatalogJob): number => {
-    if (job.saved) return 6;
-    if (job.status === 'done') {
-      if (job.result?.confidence === 'medium') return 0;
-      if (job.result?.confidence === 'high') return 1;
-      return 4;
-    }
-    if (job.status === 'searching') return 2;
-    if (job.status === 'queued') return 3;
-    return 5;
+    const bucket = catalogJobBucket(job);
+    if (bucket === 'medium') return 0;
+    if (bucket === 'high') return 1;
+    if (bucket === 'searching') return 2;
+    if (bucket === 'queued') return 3;
+    if (bucket === 'none') return 4;
+    if (bucket === 'error') return 5;
+    return 6;
   };
   return [...jobs].sort((a, b) => rank(a) - rank(b));
 }
@@ -266,6 +278,9 @@ export async function findBoothCatalog(
     const sourceTier = typeof row.sourceTier === 'string' && VALID_TIERS.has(row.sourceTier)
       ? row.sourceTier as CatalogFinderSourceTier
       : 'none';
+    const effectiveKeywords = Array.isArray(row.effectiveKeywords)
+      ? row.effectiveKeywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 0).map(k => k.trim())
+      : undefined;
     return {
       confidence: images.length > 0 ? confidence : 'none',
       reason: typeof row.reason === 'string' ? row.reason : '',
@@ -273,6 +288,8 @@ export async function findBoothCatalog(
       sourceTier,
       detectedEventLabel: typeof row.detectedEventLabel === 'string' ? row.detectedEventLabel : null,
       editionMismatch: row.editionMismatch === true,
+      ...(typeof row.boothCodeVerified === 'boolean' ? { boothCodeVerified: row.boothCodeVerified } : {}),
+      ...(effectiveKeywords && effectiveKeywords.length > 0 ? { effectiveKeywords } : {}),
       images,
       searchedTiers: Array.isArray(row.searchedTiers)
         ? row.searchedTiers.filter((t): t is string => typeof t === 'string')
