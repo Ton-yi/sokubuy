@@ -530,7 +530,7 @@
 
 /* ---------- Responsive ---------- */
 
-@media (max-width: 860px) {
+@media (max-width: 859px) {
   .login-screen { align-items: start; }
 
   .login-layout {

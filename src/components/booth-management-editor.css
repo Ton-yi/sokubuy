@@ -411,7 +411,7 @@
   border-bottom-right-radius: var(--ui-r-lg);
 }
 
-@media (max-width: 850px) {
+@media (max-width: 859px) {
   .booth-edit:not(.task-management-item-editor) > .booth-edit-actions {
     margin-inline: -12px;
     margin-bottom: -14px;

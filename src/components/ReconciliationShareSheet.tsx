@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronUp, Download, ImageDown, RotateCcw, Share2, SlidersHorizontal, X } from 'lucide-react';
 import {
   SummaryImageError,
@@ -319,7 +320,7 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title,
   const customizer = <ReconciliationShareCustomizer options={customOptions} onChange={changeOptions} onReset={resetOptions}
     variant={variant} loadingThumbnails={loadingThumbnails} />;
 
-  return <div className="rec-share" data-variant={variant} data-ui-scene={variant === 'mobile' ? 'expressive' : 'crisp'}
+  const sheet = <div className="rec-share" data-ui-root="" data-variant={variant} data-ui-scene={variant === 'mobile' ? 'expressive' : 'crisp'}
     data-customizing={variant === 'mobile' && mobileCustomizerOpen ? 'true' : undefined} role="dialog" aria-modal="true" aria-label={resolvedTitle}>
     <div className="rec-share__scrim" onClick={onClose} aria-hidden="true" />
     <div className="rec-share__panel" ref={panelRef}>
@@ -387,6 +388,7 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title,
       </footer>
     </div>
   </div>;
+  return typeof document === 'undefined' ? sheet : createPortal(sheet, document.body);
 }
 
 export default ReconciliationShareSheet;

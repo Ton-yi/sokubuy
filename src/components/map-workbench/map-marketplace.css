@@ -329,7 +329,7 @@
 .map-marketplace-form .map-marketplace-confirm { padding: 10px 12px; border-radius: var(--ui-r-md); }
 .map-marketplace-form-foot { display: flex; justify-content: flex-end; gap: 10px; }
 
-@media (max-width: 900px) {
+@media (max-width: 859px) {
   .map-marketplace-detail { display: block; overflow-y: auto; }
   .map-marketplace-canvas-shell { height: min(48vh, 420px); }
   .map-marketplace-import-panel { overflow: visible; border-top: 1px solid var(--ui-border-subtle); border-left: 0; }

@@ -452,7 +452,7 @@ dialog.map-marketplace-publish {
 .mkt-pub-privacy > h3 > svg { color: var(--ui-accent); }
 .mkt-pub-privacy > p { color: var(--ui-ink-secondary); font-size: 12.5px; line-height: 1.6; }
 
-@media (max-width: 900px) {
+@media (max-width: 859px) {
   .map-marketplace-embedded .map-marketplace-detail { height: auto; overflow: visible; }
 }
 /* Stacked: venues and halls become wrapping chips above the template cards. */

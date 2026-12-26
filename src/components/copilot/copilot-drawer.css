@@ -8,6 +8,8 @@
 .copilot-scrim { display: none; }
 
 .copilot-panel {
+  container-type: inline-size;
+  container-name: copilot-panel;
   position: fixed;
   inset-block: 0;
   inset-inline-end: 0;
@@ -295,6 +297,35 @@
   .copilot-text-btn, .copilot-chips button, .copilot-panel .copilot-action { min-height: 44px; }
   .copilot-item { grid-template-columns: minmax(0, 1fr) 44px; }
   .copilot-foot { --chat-composer-safe-area: env(safe-area-inset-bottom, 0px); }
+}
+
+/* ---- Narrow drawers and short windows ------------------------------------------------- */
+@container copilot-panel (max-width: 380px) {
+  .copilot-proposal__fields { grid-template-columns: minmax(0, 1fr); }
+  .copilot-item__numbers, .copilot-proposal__actions { flex-wrap: wrap; }
+}
+@media (max-width: 380px) {
+  .copilot-head { padding: 10px 6px 6px 14px; }
+  .copilot-threads { gap: 4px; padding: 0 6px 8px 14px; }
+  .copilot-list { gap: 12px; padding: 12px 12px 16px; }
+  .copilot-msg[data-role='assistant'] { padding: 10px 12px; }
+  .copilot-banner { margin-inline: 8px; }
+}
+/* Landscape phones: the sheet takes the full height and its chrome shrinks around the transcript. */
+@media (max-height: 500px) {
+  .copilot-panel {
+    height: 100dvh;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-inline-end: env(safe-area-inset-right, 0px);
+    border-radius: 0;
+  }
+  .copilot-head { align-items: center; padding-block: 4px 0; }
+  .copilot-head p { display: none; }
+  .copilot-threads { padding-bottom: 4px; }
+  .copilot-list { padding-block: 10px 12px; }
+}
+@media (max-height: 500px) and (max-width: 859px) {
+  .copilot-panel { padding-inline-start: env(safe-area-inset-left, 0px); }
 }
 
 /* First open has no previous state to transition from. */

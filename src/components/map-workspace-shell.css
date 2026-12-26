@@ -608,7 +608,7 @@ button.map-ws-location-pill:focus-visible { outline: 2px solid var(--ui-accent);
   .map-ws-location-pill[data-assigned="false"] { box-shadow: 0 0 0 2px color-mix(in oklch, var(--ui-warn-border) 55%, transparent); }
 }
 
-@media (max-width: 860px) {
+@media (max-width: 859px) {
   .map-ws-saved-label { display: none; }
   /* Keep the live-map tone visible as a dot; the full label stays in the title and in the apply dialog. */
   .map-ws-live-status { gap: 0; max-width: 26px; padding: 0 9px; font-size: 0; }

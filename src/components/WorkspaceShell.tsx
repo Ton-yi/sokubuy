@@ -50,6 +50,8 @@ import { useWorkspaceMessages } from '../i18n/workspace.ts';
 import LanguageSwitcher from './LanguageSwitcher.tsx';
 import { CopilotSidebarTrigger } from './copilot/CopilotEntryControls.tsx';
 import './workspace-shell.css';
+import './responsive/ws-container-workbenches.css';
+import './responsive/ws-container-management.css';
 
 export type WorkspaceShellNavItem = {
   id: string;
@@ -247,6 +249,11 @@ export default function WorkspaceShell({
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
   const isNarrow = useNarrowViewport();
   const isDrawerViewport = useNarrowViewport('(max-width: 1060px)');
+  // Just above the drawer threshold an expanded sidebar squeezes the content, so the rail is the default there.
+  // A toggle in this range is temporary: it never touches the saved preference, which applies again outside it.
+  const isMidDesktop = useNarrowViewport('(min-width: 1060.02px) and (max-width: 1180px)');
+  const [midDesktopExpandedOverride, setMidDesktopExpandedOverride] = useState(false);
+  const effectiveSidebarCollapsed = isMidDesktop ? !midDesktopExpandedOverride : sidebarCollapsed;
   const drawerInert = isDrawerViewport && !mobileNavOpen;
   const shellRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -772,6 +779,10 @@ export default function WorkspaceShell({
   }, [isDrawerViewport]);
 
   useEffect(() => {
+    if (!isMidDesktop) setMidDesktopExpandedOverride(false);
+  }, [isMidDesktop]);
+
+  useEffect(() => {
     if (!mobileNavOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setMobileNavOpen(false);
@@ -781,6 +792,10 @@ export default function WorkspaceShell({
   }, [mobileNavOpen]);
 
   function toggleSidebarCollapsed() {
+    if (isMidDesktop) {
+      setMidDesktopExpandedOverride(previous => !previous);
+      return;
+    }
     setSidebarCollapsed(previous => {
       const next = !previous;
       writeSidebarCollapsed(next);
@@ -799,7 +814,7 @@ export default function WorkspaceShell({
     <div
       ref={shellRef}
       className="stallrun-workspace ws-shell"
-      data-sidebar-collapsed={sidebarCollapsed ? 'true' : 'false'}
+      data-sidebar-collapsed={effectiveSidebarCollapsed ? 'true' : 'false'}
       data-mobile-nav={mobileNavOpen ? 'open' : 'closed'}
     >
       {/* Fixed Left-Edge Touch Sensor Strip (narrow/drawer viewports while drawer is closed) */}
@@ -855,12 +870,12 @@ export default function WorkspaceShell({
             size="icon"
             scene="crisp"
             className="ws-collapse-btn size-8 text-ink-muted"
-            aria-label={sidebarCollapsed ? t('shellExpandSidebar') : t('shellCollapseSidebar')}
-            aria-expanded={!sidebarCollapsed}
-            title={sidebarCollapsed ? t('shellExpandSidebar') : t('shellCollapseSidebar')}
+            aria-label={effectiveSidebarCollapsed ? t('shellExpandSidebar') : t('shellCollapseSidebar')}
+            aria-expanded={!effectiveSidebarCollapsed}
+            title={effectiveSidebarCollapsed ? t('shellExpandSidebar') : t('shellCollapseSidebar')}
             onClick={toggleSidebarCollapsed}
           >
-            {sidebarCollapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
+            {effectiveSidebarCollapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
           </Button>
 
           <Button
@@ -1203,7 +1218,7 @@ export default function WorkspaceShell({
               variant="popover"
               compact
               scene="crisp"
-              side={sidebarCollapsed ? 'right' : 'top'}
+              side={effectiveSidebarCollapsed ? 'right' : 'top'}
               align="end"
             />
           </div>
