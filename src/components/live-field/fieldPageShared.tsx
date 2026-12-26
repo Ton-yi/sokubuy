@@ -46,6 +46,7 @@ export type LiveFieldPageProps = {
   onMapChange: (id: string) => void;
   onRetryMap: () => void;
   onBack: () => void;
+  onOpenCopilot?: () => void;
 };
 export type MapDetailSection = 'comments' | 'deferral';
 export type BoothSheet = { kind: 'booth'; revealSection?: MapDetailSection; showPurchase?: boolean; intent?: PurchaseIntent; focusComments?: boolean; showDeferral?: boolean; code: string; groupId?: string; chatBooth?: FieldChatBooth; routeVisit?: string; routeTarget?: FieldRouteStop; routePick?: FieldRouteStop };

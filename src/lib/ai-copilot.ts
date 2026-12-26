@@ -1,0 +1,346 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { DemandPriority } from './cloud-demand.ts';
+import { withFieldRequestDeadline } from './field-operations.ts';
+import { mapRequestBearer } from './map-request-auth.ts';
+import { downloadManagedMediaBlob, signManagedMediaPaths, uploadManagedMedia } from './media-storage.ts';
+import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
+import { fileToManualTweetImageInput } from './tweet-ai-cropper.ts';
+import type { SupportedLocale } from '../i18n/index.ts';
+
+export const COPILOT_IMAGE_BUCKET = 'stallrun-copilot-images';
+export const COPILOT_MAX_IMAGES = 4;
+
+export type CopilotDesktopEntryMode = 'floating' | 'sidebar';
+export type CopilotNavRoute =
+  | 'directory' | 'event_overview' | 'tasks' | 'reconciliation'
+  | 'maps' | 'portal' | 'members' | 'settings' | 'field';
+
+export type CopilotNavAction = { label: string; route: CopilotNavRoute; teamId?: string; eventId?: string };
+export type CopilotAttachment = {
+  bucket?: string;
+  path: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  name?: string;
+};
+export type CopilotCropBox = { x: number; y: number; width: number; height: number };
+
+export type CopilotProposalItem = {
+  itemName: string;
+  quantity: number;
+  unitPriceMinor: number | null;
+  maxUnitPriceMinor?: number | null;
+  imageIndex?: number | null;
+  cropBox?: CopilotCropBox | null;
+};
+
+export type CopilotBoothMatch = {
+  matched: boolean; boothId: string | null; joinedBoothId: string | null;
+  hallId: string | null; hallName: string | null; eventDay: string | null;
+  boothCode: string | null; existingBoothName: string | null;
+};
+
+export type CopilotProposal = {
+  kind: 'task_batch_proposal'; teamId: string | null; eventId: string | null;
+  eventName: string | null; canManageEvent?: boolean; eventDay: string | null;
+  hallName: string | null; boothCode: string | null; boothName: string | null;
+  boothInfoUrl: string | null; customerName: string | null; priority: DemandPriority;
+  orderNote: string | null; items: CopilotProposalItem[]; boothMatch?: CopilotBoothMatch | null;
+};
+
+export type CopilotProposalStatus = 'pending' | 'executed' | 'dismissed';
+
+export type CopilotExecutedResult = {
+  taskIds: string[]; eventId: string; boothCode: string;
+  itemCount: number; customerName: string; executedAt: string;
+  items?: Array<{ itemName: string; quantity: number; unitPriceMinor: number | null }>;
+};
+
+export type CopilotThread = {
+  id: string;
+  title: string;
+  activeTeamId: string | null;
+  activeEventId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+};
+
+export type CopilotMessage = {
+  id: string;
+  threadId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  attachments: CopilotAttachment[];
+  navActions: CopilotNavAction[];
+  proposal: CopilotProposal | null;
+  proposalStatus: CopilotProposalStatus | null;
+  executedResult: CopilotExecutedResult | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CopilotInvokeResult = {
+  reply: string;
+  navActions: CopilotNavAction[];
+  proposal: CopilotProposal | null;
+  quota?: unknown;
+};
+
+const VALID_NAV_ROUTES = new Set<CopilotNavRoute>([
+  'directory', 'event_overview', 'tasks', 'reconciliation', 'maps', 'portal', 'members', 'settings', 'field',
+]);
+const EXT_BY_MIME: Readonly<Record<CopilotAttachment['mimeType'], 'jpg' | 'png' | 'webp'>> = Object.freeze({
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
+});
+
+function randomUuidLower(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID().toLowerCase();
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes);
+  else for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function buildCopilotImagePath(
+  userId: string,
+  threadId: string,
+  mimeType: CopilotAttachment['mimeType'],
+  fileUuid: string = randomUuidLower(),
+): string {
+  return `${userId.toLowerCase()}/${threadId.toLowerCase()}/${fileUuid.toLowerCase()}.${EXT_BY_MIME[mimeType] ?? 'jpg'}`;
+}
+
+export function shouldHideFloatingCopilotTrigger(context: {
+  isMobileViewport: boolean;
+  desktopEntryMode: CopilotDesktopEntryMode;
+  isFieldRoute: boolean;
+  isMapEditorRoute: boolean;
+  hasBottomActionBar?: boolean;
+}): boolean {
+  return (
+    context.isMobileViewport
+    || context.desktopEntryMode === 'sidebar'
+    || context.isFieldRoute
+    || context.isMapEditorRoute
+    || Boolean(context.hasBottomActionBar)
+  );
+}
+
+const asArray = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
+
+function normalizeNavActions(raw: unknown): CopilotNavAction[] {
+  return asArray<Record<string, unknown>>(raw)
+    .filter(item => item && typeof item.label === 'string' && typeof item.route === 'string'
+      && VALID_NAV_ROUTES.has(item.route as CopilotNavRoute))
+    .slice(0, 4)
+    .map(item => ({
+      label: String(item.label).trim(),
+      route: item.route as CopilotNavRoute,
+      ...(typeof item.teamId === 'string' && item.teamId ? { teamId: item.teamId } : {}),
+      ...(typeof item.eventId === 'string' && item.eventId ? { eventId: item.eventId } : {}),
+    }))
+    .filter(item => item.label.length > 0);
+}
+
+function normalizeMessage(raw: Record<string, unknown>): CopilotMessage {
+  const status = raw.proposalStatus === 'pending' || raw.proposalStatus === 'executed' || raw.proposalStatus === 'dismissed'
+    ? raw.proposalStatus : null;
+  return {
+    id: String(raw.id ?? ''),
+    threadId: String(raw.threadId ?? ''),
+    role: raw.role === 'assistant' ? 'assistant' : 'user',
+    content: typeof raw.content === 'string' ? raw.content : '',
+    attachments: asArray<CopilotAttachment>(raw.attachments),
+    navActions: normalizeNavActions(raw.navActions),
+    proposal: raw.proposal && typeof raw.proposal === 'object' ? (raw.proposal as CopilotProposal) : null,
+    proposalStatus: status,
+    executedResult: raw.executedResult && typeof raw.executedResult === 'object' ? (raw.executedResult as CopilotExecutedResult) : null,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+  };
+}
+
+async function copilotRpc(
+  client: SupabaseClient, userId: string, fn: string, args: Record<string, unknown>, fallbackMsg: string, signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const { data, error, status } = await rpcAsMember(client, userId, fn, args, signal);
+  if (error || !data || typeof data !== 'object') {
+    throw new MemberRpcFailure(error?.message || fallbackMsg, error?.code ?? 'RPC_ERROR', status);
+  }
+  return data as Record<string, unknown>;
+}
+
+export async function loadCopilotPrefs(client: SupabaseClient, userId: string, signal?: AbortSignal): Promise<CopilotDesktopEntryMode> {
+  const { data, error } = await rpcAsMember(client, userId, 'ai_copilot_get_prefs', {}, signal);
+  if (error || !data || typeof data !== 'object') return 'floating';
+  return (data as { desktopEntryMode?: unknown }).desktopEntryMode === 'sidebar' ? 'sidebar' : 'floating';
+}
+
+export async function saveCopilotPrefs(
+  client: SupabaseClient, userId: string, desktopEntryMode: CopilotDesktopEntryMode, signal?: AbortSignal,
+): Promise<CopilotDesktopEntryMode> {
+  const data = await copilotRpc(client, userId, 'ai_copilot_set_prefs', { p_desktop_entry_mode: desktopEntryMode }, 'COPILOT_PREFS_SAVE_FAILED', signal);
+  return data.desktopEntryMode === 'sidebar' ? 'sidebar' : 'floating';
+}
+
+export async function listCopilotThreads(client: SupabaseClient, userId: string, limit = 30, signal?: AbortSignal): Promise<CopilotThread[]> {
+  const data = await copilotRpc(client, userId, 'ai_copilot_list_threads', { p_limit: limit }, 'COPILOT_LIST_FAILED', signal);
+  return asArray<CopilotThread>(data.threads);
+}
+
+export async function createCopilotThread(
+  client: SupabaseClient,
+  userId: string,
+  input: { title?: string; activeTeamId?: string | null; activeEventId?: string | null } = {},
+  signal?: AbortSignal,
+): Promise<CopilotThread> {
+  const data = await copilotRpc(client, userId, 'ai_copilot_create_thread', {
+    p_title: input.title ?? '', p_active_team_id: input.activeTeamId ?? null, p_active_event_id: input.activeEventId ?? null,
+  }, 'COPILOT_CREATE_THREAD_FAILED', signal);
+  return data as unknown as CopilotThread;
+}
+
+export async function deleteCopilotThread(client: SupabaseClient, userId: string, threadId: string, signal?: AbortSignal): Promise<void> {
+  await copilotRpc(client, userId, 'ai_copilot_delete_thread', { p_thread_id: threadId }, 'COPILOT_DELETE_THREAD_FAILED', signal);
+}
+
+export async function listCopilotMessages(
+  client: SupabaseClient, userId: string, threadId: string, limit = 60, signal?: AbortSignal,
+): Promise<CopilotMessage[]> {
+  const data = await copilotRpc(client, userId, 'ai_copilot_list_messages', { p_thread_id: threadId, p_limit: limit }, 'COPILOT_LIST_MESSAGES_FAILED', signal);
+  return asArray<Record<string, unknown>>(data.messages).map(normalizeMessage);
+}
+
+export async function appendCopilotMessage(
+  client: SupabaseClient,
+  userId: string,
+  input: {
+    threadId: string;
+    role: 'user' | 'assistant';
+    content: string;
+    attachments?: CopilotAttachment[];
+    navActions?: CopilotNavAction[];
+    proposal?: CopilotProposal | null;
+    proposalStatus?: CopilotProposalStatus | null;
+  },
+  signal?: AbortSignal,
+): Promise<CopilotMessage & { threadTitle?: string }> {
+  const rec = await copilotRpc(client, userId, 'ai_copilot_append_message', {
+    p_thread_id: input.threadId,
+    p_role: input.role,
+    p_content: input.content,
+    p_attachments: input.attachments ?? [],
+    p_nav_actions: input.navActions ?? [],
+    p_proposal: input.proposal ?? null,
+    p_proposal_status: input.proposal ? (input.proposalStatus ?? 'pending') : null,
+  }, 'COPILOT_APPEND_FAILED', signal);
+  return { ...normalizeMessage(rec), ...(typeof rec.threadTitle === 'string' ? { threadTitle: rec.threadTitle } : {}) };
+}
+
+export async function updateCopilotProposalStatus(
+  client: SupabaseClient,
+  userId: string,
+  messageId: string,
+  proposalStatus: 'executed' | 'dismissed',
+  executedResult: CopilotExecutedResult | null = null,
+  signal?: AbortSignal,
+): Promise<{ proposalStatus: CopilotProposalStatus; executedResult: CopilotExecutedResult | null }> {
+  const rec = await copilotRpc(client, userId, 'ai_copilot_update_proposal_status', {
+    p_message_id: messageId, p_status: proposalStatus, p_executed_result: executedResult,
+  }, 'COPILOT_PROPOSAL_STATUS_FAILED', signal);
+  return {
+    proposalStatus: rec.proposalStatus === 'executed' ? 'executed' : 'dismissed',
+    executedResult: rec.executedResult && typeof rec.executedResult === 'object'
+      ? (rec.executedResult as CopilotExecutedResult) : executedResult,
+  };
+}
+
+export async function uploadCopilotAttachment(
+  client: SupabaseClient, userId: string, threadId: string, file: File, signal?: AbortSignal,
+): Promise<{ attachment: CopilotAttachment; inlineImage: { mimeType: CopilotAttachment['mimeType']; dataBase64: string } }> {
+  const prepared = await fileToManualTweetImageInput(file, signal);
+  const binary = atob(prepared.dataBase64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  const blob = new Blob([bytes], { type: prepared.mimeType });
+  const path = buildCopilotImagePath(userId, threadId, prepared.mimeType);
+  const active = signal ?? new AbortController().signal;
+  const bearer = await mapRequestBearer(client, userId, active);
+  await uploadManagedMedia(client, COPILOT_IMAGE_BUCKET, path, blob, active, {
+    contentType: prepared.mimeType, headers: { Authorization: bearer },
+  });
+  return {
+    attachment: { bucket: COPILOT_IMAGE_BUCKET, path, mimeType: prepared.mimeType, ...(prepared.name ? { name: prepared.name } : {}) },
+    inlineImage: { mimeType: prepared.mimeType, dataBase64: prepared.dataBase64 },
+  };
+}
+
+export async function signCopilotAttachmentUrls(
+  client: SupabaseClient, userId: string, paths: readonly string[], signal?: AbortSignal,
+): Promise<Map<string, string>> {
+  if (paths.length === 0) return new Map();
+  const active = signal ?? new AbortController().signal;
+  const bearer = await mapRequestBearer(client, userId, active);
+  return signManagedMediaPaths(client, COPILOT_IMAGE_BUCKET, paths, 300, active, bearer);
+}
+
+export async function downloadCopilotAttachmentFile(
+  client: SupabaseClient, userId: string, attachment: CopilotAttachment, signal?: AbortSignal,
+): Promise<File> {
+  const active = signal ?? new AbortController().signal;
+  const bearer = await mapRequestBearer(client, userId, active);
+  const blob = await downloadManagedMediaBlob(client, COPILOT_IMAGE_BUCKET, attachment.path, active, bearer);
+  return new File([blob], attachment.name || `copilot-image.${EXT_BY_MIME[attachment.mimeType] ?? 'jpg'}`, { type: attachment.mimeType });
+}
+
+export async function invokeSokubuyCopilot(
+  client: SupabaseClient,
+  userId: string,
+  input: {
+    message: string;
+    images?: ReadonlyArray<{ mimeType: CopilotAttachment['mimeType']; dataBase64: string }>;
+    history?: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>;
+    activeTeamId?: string | null;
+    activeEventId?: string | null;
+    locale?: SupportedLocale;
+  },
+  signal?: AbortSignal,
+): Promise<CopilotInvokeResult> {
+  const active = signal ?? new AbortController().signal;
+  const bearer = await mapRequestBearer(client, userId, active);
+  return withFieldRequestDeadline(active, async deadline => {
+    const { data, error } = await client.functions.invoke('sokubuy-copilot', {
+      body: {
+        message: input.message,
+        ...(input.images?.length ? { images: input.images.slice(0, COPILOT_MAX_IMAGES) } : {}),
+        ...(input.history?.length ? { history: input.history.slice(-10) } : {}),
+        ...(input.activeTeamId ? { activeTeamId: input.activeTeamId } : {}),
+        ...(input.activeEventId ? { activeEventId: input.activeEventId } : {}),
+        ...(input.locale ? { locale: input.locale } : {}),
+      },
+      headers: { Authorization: bearer },
+      signal: deadline,
+    });
+    deadline.throwIfAborted();
+    if (error) {
+      const response = (error as { context?: unknown }).context;
+      const status = response instanceof Response ? response.status : 0;
+      if (status === 413) throw Object.assign(new Error('PAYLOAD_TOO_LARGE'), { status });
+      if (status === 429) throw Object.assign(new Error('QUOTA_EXCEEDED'), { status });
+      if (status === 403) throw Object.assign(new Error('FORBIDDEN'), { status });
+      if (status === 401) throw Object.assign(new Error('UNAUTHORIZED'), { status });
+      if (status === 404 || status === 503) throw Object.assign(new Error('UNAVAILABLE'), { status });
+      throw Object.assign(new Error('COPILOT_FAILED'), { status });
+    }
+    const rec = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+    return {
+      reply: typeof rec.reply === 'string' ? rec.reply : '',
+      navActions: normalizeNavActions(rec.navActions),
+      proposal: rec.proposal && typeof rec.proposal === 'object' ? (rec.proposal as CopilotProposal) : null,
+      quota: rec.quota,
+    };
+  }, 60_000);
+}

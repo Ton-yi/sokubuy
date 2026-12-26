@@ -15,3 +15,6 @@ verify_jwt = false
 
 [functions.booth-catalog-finder]
 verify_jwt = false
+
+[functions.sokubuy-copilot]
+verify_jwt = false

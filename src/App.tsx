@@ -485,7 +485,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
     {retainWorkspace && <div hidden={!workspaceVisible && !taskManagementVisible} inert={!workspaceVisible && !taskManagementVisible}>
       <RouteErrorBoundary resetKey={viewHash}>
       <Suspense fallback={<RouteFallback label={shellCopy[locale].loadingWorkspace} />}>
-      <EnvironmentPage client={workspaceClient} navigationError={navigationError} onDemo={() => navigate('field')}
+      <EnvironmentPage client={workspaceClient} navigationError={navigationError} workspaceHidden={!workspaceVisible && !taskManagementVisible} onDemo={() => navigate('field')}
         onNavigateOverview={() => navigate('overview')}
         cleanRoute={cleanRoute} onClearCleanRoute={() => { setCleanRoute(null); clearCleanPathname(); }}
         workspaceLocation={workspaceLocation} onOpenWorkspace={openWorkspace} teamMapsTeamId={teamMapsTeamId} onOpenTeamMaps={openTeamMaps} onProfile={() => navigate('environment')}

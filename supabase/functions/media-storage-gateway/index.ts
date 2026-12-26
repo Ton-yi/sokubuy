@@ -13,7 +13,7 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function scopeFor(bucket: string, path: string) {
   const parts = path.split('/');
-  if (bucket === 'stallrun-account-avatars') return { p_team_id: null, p_event_id: null };
+  if (bucket === 'stallrun-account-avatars' || bucket === 'stallrun-copilot-images') return { p_team_id: null, p_event_id: null };
   if (bucket === 'stallrun-team-assets') {
     return { p_team_id: uuid.test(parts[0] ?? '') ? parts[0] : null, p_event_id: null };
   }

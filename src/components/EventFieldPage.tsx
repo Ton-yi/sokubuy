@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { isAuthRetryableFetchError, type AuthError, type SupabaseClient } from '@supabase/supabase-js';
 import {
   DEFAULT_EVENT_PRIORITY_MODE,
@@ -39,6 +39,7 @@ import {
 } from '../lib/field-offline-read-cache.ts';
 import { loadEventDays, type EventDays } from '../lib/map-management.ts';
 import { useFieldDeepMessages } from '../i18n/field-deep.ts';
+import { CopilotWorkspaceHost, useCopilotEntryState } from './copilot/CopilotWorkspaceHost.tsx';
 
 type LoadError = { error: string; retryable: boolean };
 type Account = { userId: string; unverifiedOffline?: boolean } | LoadError;
@@ -73,14 +74,17 @@ async function getUserWithDeadline(client: SupabaseClient) {
 function FieldPriorityDisplayShell({
   priorityMode,
   priorityDisplayStyle,
+  copilotOverlay,
   ...liveProps
 }: LiveFieldPageProps & {
   priorityMode: EventPriorityMode;
   priorityDisplayStyle: ResolvedPriorityDisplayStyle;
+  copilotOverlay?: ReactNode;
 }) {
   return (
     <PriorityDisplayStyleProvider mode={priorityMode} style={priorityDisplayStyle}>
       <LiveFieldPage {...liveProps} />
+      {copilotOverlay}
     </PriorityDisplayStyleProvider>
   );
 }
@@ -129,6 +133,11 @@ export default function EventFieldPage({ client: providedClient, location, prior
   const previousUserIdRef = useRef<string | undefined>(undefined);
   const projectRef = cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local';
   const userId = account && 'userId' in account ? account.userId : undefined;
+  const fieldCopilot = useCopilotEntryState(
+    client && userId && cloudConfig.status === 'configured' ? client : null,
+    userId ?? null,
+    { shortcutEnabled: false },
+  );
   const mapVersions = useMemo(() => new Map<string, string | undefined>(), [client, userId, teamId, eventId]);
   const mapVersionConfirmedAt = useMemo(() => new Map<string, number>(), [client, userId, teamId, eventId]);
   const currentAccessLost = userId && accessLost && accessLost.userId === userId
@@ -671,6 +680,12 @@ export default function EventFieldPage({ client: providedClient, location, prior
     onMapChange(id);
   }
   const currentCalendar = calendar && calendar.userId === userId && calendar.eventId === eventId ? calendar.value : undefined;
+  const fieldCopilotEvents = useMemo(
+    () => (currentActivity?.eventName
+      ? [{ id: eventId, teamId, name: currentActivity.eventName, priorityMode: effectivePriorityMode }]
+      : []),
+    [currentActivity?.eventName, effectivePriorityMode, eventId, teamId],
+  );
   if (client && userId && !currentAccessLost) return <FieldPriorityDisplayShell key={userId}
     priorityMode={effectivePriorityMode}
     priorityDisplayStyle={effectivePriorityDisplayStyle}
@@ -691,7 +706,24 @@ export default function EventFieldPage({ client: providedClient, location, prior
         setDirectory(undefined);
         setDirectoryRetry(value => value + 1);
       }
-    }} onBack={onBack} />;
+    }} onBack={onBack} onOpenCopilot={cloudConfig.status === 'configured' ? () => fieldCopilot.setOpen(true) : undefined}
+    copilotOverlay={cloudConfig.status === 'configured' ? (
+      <CopilotWorkspaceHost
+        client={client}
+        userId={userId}
+        open={fieldCopilot.open}
+        onOpen={() => fieldCopilot.setOpen(true)}
+        onClose={() => fieldCopilot.setOpen(false)}
+        desktopEntryMode={fieldCopilot.desktopEntryMode}
+        onChangeDesktopEntryMode={fieldCopilot.changeDesktopEntryMode}
+        activeTeamId={teamId}
+        activeEventId={eventId}
+        events={fieldCopilotEvents}
+        isFieldRoute
+        showDesktopModeToggle={false}
+        onNavigate={() => { fieldCopilot.setOpen(false); onBack(); }}
+      />
+    ) : undefined} />;
 
   const authFailure = account && 'error' in account ? account : undefined;
   const error = !client

@@ -91,6 +91,8 @@ import { checkPlatformSuperAdmin } from '../lib/platform-super-admin.ts';
 import type { TaskManagementLeaveGuard } from './TaskManagementPage.tsx';
 import PersonalProfile from './PersonalProfile.tsx';
 import WorkspaceShell, { type WorkspaceShellNavItem } from './WorkspaceShell.tsx';
+import { CopilotWorkspaceHost, useCopilotEntryState } from './copilot/CopilotWorkspaceHost.tsx';
+import type { CopilotNavAction } from '../lib/ai-copilot.ts';
 import { ActivityJoinPreview, ProfileDirectory, TeamDirectory } from './WorkspaceDirectory.tsx';
 import {
   clearAuthReturn,
@@ -142,12 +144,13 @@ const TeamCustomerPresetsManager = lazy(() => import('./TeamCustomerPresetsManag
 const EventCommandOverview = lazy(() => import('./command-tower/EventCommandOverview.tsx'));
 type TeamEditorRequest = { mode: 'create' } | { mode: 'edit'; teamId: string; tab?: TeamEditorTabId | undefined };
 
-export default function EnvironmentPage({ client: providedClient, navigationError, onDemo, onNavigateOverview, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
+export default function EnvironmentPage({ client: providedClient, navigationError, workspaceHidden = false, onDemo, onNavigateOverview, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
   onMapWorkspaceChange, taskManagement, onTaskManagement, onCloseTaskManagement, managementOnly = false,
   cleanRoute = null, onClearCleanRoute,
   workspaceLocation, onOpenWorkspace, teamMapsTeamId, onOpenTeamMaps, onProfile }: {
   client?: SupabaseClient;
   navigationError?: string;
+  workspaceHidden?: boolean;
   onDemo: () => void;
   onNavigateOverview: () => void;
   onMapDraftLockChange: (locked: boolean) => void;
@@ -242,6 +245,14 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   } = useEnvironmentChildBusy(onMapDraftLockChange);
   const [isPlatformSuperAdmin, setIsPlatformSuperAdmin] = useState(false);
   const [superAdminOpen, setSuperAdminOpen] = useState(false);
+  const copilot = useCopilotEntryState(
+    client && cloudConfig.status === 'configured' && user ? client : null,
+    user?.id ?? null,
+    { shortcutEnabled: !workspaceHidden && !mapWorkspace },
+  );
+  useEffect(() => {
+    if (workspaceHidden || mapWorkspace) copilot.setOpen(false);
+  }, [workspaceHidden, mapWorkspace, copilot.setOpen]);
   const taskLeaveGuard = useRef<TaskManagementLeaveGuard | null>(null);
   const [accessDraft, setAccessDraft] = useState(false);
   const accessDraftOpen = useRef(false);
@@ -1394,6 +1405,57 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     }
     : undefined;
 
+  const copilotEvents = events.map(activity => ({
+    id: activity.id,
+    teamId: activity.team_id,
+    name: activity.name,
+    canManage: isEventManager(activity.role),
+    priorityMode: activity.priorityMode,
+  }));
+
+  function handleCopilotNavigate(action: CopilotNavAction) {
+    if (!canSwitchSection) return;
+    if (action.route === 'directory') {
+      leaveSuperAdminToProfile();
+      return;
+    }
+    const targetEvent = (action.eventId ? events.find(item => item.id === action.eventId) : null) ?? selectedEvent ?? null;
+    if (!targetEvent) {
+      leaveSuperAdminToProfile();
+      return;
+    }
+    const targetTeamId = targetEvent.team_id;
+    const targetEventId = targetEvent.id;
+    setSuperAdminOpen(false);
+    if (action.route === 'tasks' || action.route === 'reconciliation') {
+      chooseWorkspace({ teamId: targetTeamId, eventId: targetEventId });
+      onTaskManagement({ teamId: targetTeamId, eventId: targetEventId, tab: action.route === 'reconciliation' ? 'reconciliation' : 'tasks' });
+      return;
+    }
+    if (action.route === 'field' && selectedEvent?.id === targetEventId && fieldEntry.map?.id) {
+      copilot.setOpen(false);
+      onEventField({ teamId: targetTeamId, eventId: targetEventId, mapId: fieldEntry.map.id });
+      return;
+    }
+    const sectionMap: Partial<Record<CopilotNavAction['route'], EnvironmentEventSection>> = {
+      event_overview: 'overview',
+      maps: 'maps',
+      portal: isEventManager(targetEvent.role) ? 'portal' : 'overview',
+      members: 'members',
+      settings: 'schedule',
+      field: 'maps',
+    };
+    const nextSection = sectionMap[action.route] ?? 'overview';
+    if (selectedEvent?.id === targetEventId) {
+      openEventSection(nextSection);
+    } else {
+      pendingEventSectionRef.current = nextSection;
+      onOpenWorkspace({ teamId: targetTeamId, eventId: targetEventId });
+    }
+  }
+
+  const copilotAvailable = Boolean(client && user && !loading && cloudConfig.status === 'configured');
+
   function renderInShell(content: ReactNode, options?: { wide?: boolean }) {
     return (
       <WorkspaceShell
@@ -1424,6 +1486,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         secondaryNavLabel={secondaryNavLabel}
         secondaryNavItems={shellSecondaryNavItems}
         bottomNavItem={bottomNavItem}
+        copilotSidebarTrigger={copilotAvailable ? {
+          open: copilot.open,
+          desktopPinned: copilot.desktopEntryMode === 'sidebar',
+          disabled: !canSwitchSection,
+          onOpen: () => copilot.setOpen(true),
+        } : undefined}
         user={{
           name: userDisplayName,
           subtitle: userSubtitle,
@@ -1436,6 +1504,24 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         days={topbarDays}
         wide={options?.wide}
         alertMessage={navigationError || undefined}
+        floatingOverlay={copilotAvailable && client && user ? (
+          <CopilotWorkspaceHost
+            client={client}
+            userId={user.id}
+            open={copilot.open}
+            onOpen={() => copilot.setOpen(true)}
+            onClose={() => copilot.setOpen(false)}
+            desktopEntryMode={copilot.desktopEntryMode}
+            onChangeDesktopEntryMode={copilot.changeDesktopEntryMode}
+            activeTeamId={selectedTeam?.id ?? null}
+            activeEventId={selectedEvent?.id ?? null}
+            events={copilotEvents}
+            isMapEditorRoute={mapWorkspace || workspaceHidden}
+            showDesktopModeToggle
+            onNavigate={handleCopilotNavigate}
+            onTasksMutated={() => refreshWorkspace()}
+          />
+        ) : undefined}
       >
         {chatRoomsModalOpen && !managementOnly && client && user && selectedTeam && selectedEvent && cloudConfig.status === 'configured'
           ? <>

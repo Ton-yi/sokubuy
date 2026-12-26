@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom';
-import { AlertCircle, Map as MapIcon, RotateCw, Settings, WifiOff } from 'lucide-react';
+import { AlertCircle, Map as MapIcon, RotateCw, Settings, Sparkles, WifiOff } from 'lucide-react';
 import { orderFieldEventMaps } from '../../lib/field-event-menu.ts';
 import type { FieldOfflineUiState } from '../../lib/field-offline-notice.ts';
 import { type FieldTab } from '../../lib/field-preferences.ts';
@@ -7,6 +7,7 @@ import { fieldBoothTodoKey } from '../../lib/field-booth-todos.ts';
 import { type FieldSavedRoute } from '../../lib/field-route-library.ts';
 import { taskCatalogImages } from '../../lib/field-task-images.ts';
 import { fieldFormatTokyoDate, getFieldTranslator } from '../../i18n/field.ts';
+import { getWorkspaceTranslator } from '../../i18n/workspace.ts';
 import FieldEventMenu from '../FieldEventMenu.tsx';
 import FieldMapNavMenu from '../FieldMapNavMenu.tsx';
 import FieldMentionToast from '../FieldMentionToast.tsx';
@@ -203,6 +204,10 @@ export function createFieldMenus(
       setEventMenuOpen(false);
       stopRoute();
     }}>{routeVisit.mode === 'practice' ? t('mapNavStopPractice') : t('mapNavStopRoute')}</button>}
+    {model.props.onOpenCopilot && online && <button type="button" className="field-event-menu__log" disabled={busy || batchBusy} onClick={() => {
+      setEventMenuOpen(false);
+      model.props.onOpenCopilot?.();
+    }}><Sparkles size={15} aria-hidden="true" style={{ marginInlineEnd: 6, verticalAlign: '-2px' }} />{getWorkspaceTranslator(locale)('copilotFieldMenuEntry')}</button>}
     {tab === 'chat' && <div className="field-event-menu__chat-slot" ref={setChatRoomMembersTarget} />}
   </FieldEventMenu>;
   const offlineState: FieldOfflineUiState = offlineUi;
