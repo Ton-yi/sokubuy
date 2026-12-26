@@ -805,8 +805,8 @@ export async function savePlatformAiSettings(
       }
       const effectiveSlot = entry.modelId ?? meta.defaultModelId;
       const supportsTr = meta.supportsTokenRouter && PLATFORM_AI_MODEL_META[effectiveSlot].supportsTokenRouter;
-      if (meta.supportsChannelOrder && rawFeat.channelOrder && rawFeat.channelOrder.length > 0) {
-        const filteredOrder = supportsTr
+      if (rawFeat.channelOrder && rawFeat.channelOrder.length > 0) {
+        const filteredOrder = supportsTr && meta.supportsChannelOrder
           ? [...rawFeat.channelOrder]
           : rawFeat.channelOrder.filter(ch => ch === 'direct');
         if (filteredOrder.length > 0) {

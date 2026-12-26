@@ -525,16 +525,18 @@ test('frontend platform-super-admin decoders, save RPC, CSS discipline, and Feat
     expectedVersion: 2,
     modelOrder: decoded.modelOrder,
     enabledModels: decoded.enabledModels,
-    defaultChannelOrder: decoded.defaultChannelOrder,
+    defaultChannelOrder: ['tokenrouter'],
     channelOrderByModel: {},
     modelOverrides: {},
     featureOverrides: {
       ...decoded.featureOverrides,
+      catalog_finder_grounding: { channelOrder: ['direct'], directModel: 'gemini-2.5-flash-lite' },
       catalog_finder_vision: { modelId: 'agnes', channelOrder: ['tokenrouter'], tokenRouterModel: 'agnes/bad' },
     },
   });
   assert.deepEqual(sentArgs?.p_feature_overrides, {
     ...decoded.featureOverrides,
+    catalog_finder_grounding: { channelOrder: ['direct'], directModel: 'gemini-2.5-flash-lite' },
     catalog_finder_vision: { modelId: 'agnes' },
   });
 
@@ -547,6 +549,27 @@ test('frontend platform-super-admin decoders, save RPC, CSS discipline, and Feat
   const draft = draftFromSettings(decoded);
   assert.equal(effectiveFeatureDraft(draft, 'copilot').hasOverride, true);
   assert.equal(effectiveFeatureDraft(draft, 'map_ai_draft').hasOverride, false);
+  // Preserved direct-only override on grounding stays active even when global Gemini order is TokenRouter-only
+  const groundingDirectDraft = {
+    ...draft,
+    defaultChannelOrder: ['tokenrouter' as const],
+    featureOverrides: {
+      ...draft.featureOverrides,
+      catalog_finder_grounding: { modelId: 'inherit' as const, channelOrder: ['direct' as const], direct: '', tokenRouter: '' },
+    },
+  };
+  assert.deepEqual(effectiveFeatureDraft(groundingDirectDraft, 'catalog_finder_grounding').effectiveOrder, ['direct']);
+  assert.equal(effectiveFeatureDraft(groundingDirectDraft, 'catalog_finder_grounding').hasOverride, true);
+  assert.notEqual(
+    draftSignature(groundingDirectDraft),
+    draftSignature({
+      ...groundingDirectDraft,
+      featureOverrides: {
+        ...groundingDirectDraft.featureOverrides,
+        catalog_finder_grounding: { modelId: 'inherit' as const, channelOrder: null, direct: '', tokenRouter: '' },
+      },
+    }),
+  );
   // Agnes always resolves to ['direct'] even when defaultChannelOrder is ['tokenrouter']
   const trOnlyDraft = { ...draft, defaultChannelOrder: ['tokenrouter' as const] };
   assert.deepEqual(effectiveDraftOrder(trOnlyDraft, 'agnes'), ['direct']);

@@ -191,8 +191,8 @@ export function draftSignature(draft: RoutingDraft): string {
         ? item.modelId
         : meta.defaultModelId;
       const supportsTr = meta.supportsTokenRouter && PLATFORM_AI_MODEL_META[slot].supportsTokenRouter;
-      const order = meta.supportsChannelOrder && item.channelOrder
-        ? (supportsTr ? item.channelOrder : item.channelOrder.filter(ch => ch === 'direct'))
+      const order = item.channelOrder
+        ? (supportsTr && meta.supportsChannelOrder ? item.channelOrder : item.channelOrder.filter(ch => ch === 'direct'))
         : [];
       return [
         meta.allowedModelIds.length > 1 ? item.modelId : 'inherit',
@@ -220,14 +220,16 @@ export function effectiveFeatureDraft(draft: RoutingDraft, fid: FeatureId): {
   const supportsTokenRouter = meta.supportsTokenRouter && slotSupportsTr;
   const inheritedOrder = effectiveDraftOrder(draft, modelId);
   const rawOrder = meta.supportsChannelOrder && feat.channelOrder ? feat.channelOrder : inheritedOrder;
+  const groundingDirectOverride = fid === 'catalog_finder_grounding' && Boolean(feat.channelOrder?.includes('direct'));
   const effectiveOrder: Channel[] = fid === 'catalog_finder_grounding'
-    ? effectiveDraftOrder(draft, 'gemini').filter(c => c === 'direct')
+    ? (groundingDirectOverride ? ['direct'] : effectiveDraftOrder(draft, 'gemini').filter(c => c === 'direct'))
     : supportsTokenRouter
       ? [...rawOrder]
       : ['direct'];
   const hasOverride = Boolean(
     (meta.allowedModelIds.length > 1 && feat.modelId !== 'inherit')
     || (meta.supportsChannelOrder && feat.channelOrder)
+    || groundingDirectOverride
     || feat.direct.trim()
     || (supportsTokenRouter && feat.tokenRouter.trim()),
   );

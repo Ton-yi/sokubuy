@@ -382,8 +382,8 @@ export function useRoutingWorkbench(client: SupabaseClient, userId: string) {
       if (trErr) errors[featureFieldKey(fid, 'tokenRouter')] = trErr;
       const direct = feat.direct.trim();
       const tokenRouter = supportsTr ? feat.tokenRouter.trim() : '';
-      const validChannelOrder = meta.supportsChannelOrder && feat.channelOrder && feat.channelOrder.length > 0
-        ? (supportsTr ? [...feat.channelOrder] : feat.channelOrder.filter(ch => ch === 'direct'))
+      const validChannelOrder = feat.channelOrder && feat.channelOrder.length > 0
+        ? (supportsTr && meta.supportsChannelOrder ? [...feat.channelOrder] : feat.channelOrder.filter(ch => ch === 'direct'))
         : [];
       const entry: PlatformAiFeatureOverride = {
         ...(meta.allowedModelIds.length > 1 && feat.modelId !== 'inherit' ? { modelId: feat.modelId } : {}),
