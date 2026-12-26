@@ -1,5 +1,5 @@
 import type { PublicDnsResolver } from '../tweet-ai-autofill/scraper.ts';
-import { normalizePlatformAiSettings, resolveEffectivePlatformChannelOrder } from '../tweet-ai-autofill/providers.ts';
+import { normalizePlatformAiSettings } from '../tweet-ai-autofill/providers.ts';
 import { createCatalogWaterfall, type CatalogCandidateImage, type CatalogSourceTier } from './sources.ts';
 import { resolveGeminiVisionRoutes, verifyCandidatesWithGeminiVision, type VisionJudgeResult } from './vision.ts';
 
@@ -63,6 +63,20 @@ async function safeRpc(
   }
 }
 
+// The refund RPC is idempotent. A dropped acknowledgement may already have released this reservation.
+async function refundReservation(service: Pick<CatalogFinderSupabaseLike, 'rpc'>, id: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { data, error } = await safeRpc(service, 'tweet_ai_refund_quota', { p_reservation_id: id });
+    if (!error && isRecord(data) && data.reservationId === id && data.status === 'refunded') return true;
+    if (error?.code === '23514' || error?.code === '42501') break;
+  }
+  return false;
+}
+
+const refundUnconfirmed = () => reply({
+  error: 'quota_refund_unconfirmed', message: 'Unable to confirm the release of the reserved AI quota.',
+}, 503);
+
 async function readJsonCapped(request: Request): Promise<Record<string, unknown>> {
   const rawLen = request.headers.get('content-length');
   if (rawLen !== null) {
@@ -124,7 +138,6 @@ export function createBoothCatalogFinderHandler({
     if (request.method !== 'POST') return reply({ error: 'method_not_allowed', message: 'Use POST.' }, 405);
 
     let reservationId: string | null = null;
-    let shouldFinalize = false;
     try {
       if (!service) throw new HttpError(503, 'unavailable', 'Catalog finder service is unavailable.');
 
@@ -185,8 +198,6 @@ export function createBoothCatalogFinderHandler({
       if (visionRoutes.length === 0) {
         throw new HttpError(503, 'misconfigured', 'Gemini API route is not configured.');
       }
-      const effectiveChannelOrder = resolveEffectivePlatformChannelOrder('gemini', env, platformSettings);
-      const allowDirectGrounding = effectiveChannelOrder.includes('direct');
 
       const { data: ctxData, error: ctxErr } = await safeRpc(service, 'tweet_ai_resolve_context', {
         p_actor_kind: 'member',
@@ -205,6 +216,16 @@ export function createBoothCatalogFinderHandler({
         throw new HttpError(403, 'policy_disabled', 'AI vision is disabled by team or platform policy.');
       }
 
+      const budgetSignal = AbortSignal.timeout(TOTAL_BUDGET_MS);
+      const queryCtx = { eventName, searchKeywords, eventDay, hallName, boothCode, boothName, boothInfoUrl, existingItems };
+      const waterfall = createCatalogWaterfall(queryCtx, {
+        env, fetchImpl, resolveDns, signal: budgetSignal,
+        allowDirectGrounding: visionRoutes.some(route => route.channel === 'direct'),
+      });
+      if (!waterfall.hasSearchSource) {
+        throw new HttpError(503, 'search_unavailable', 'No search source is configured. Provide a direct catalog link.');
+      }
+
       const { data: resv, error: resvErr } = await safeRpc(service, 'tweet_ai_reserve_quota', {
         p_actor_kind: 'member',
         p_actor_user_id: user.id,
@@ -215,6 +236,9 @@ export function createBoothCatalogFinderHandler({
         p_include_vision: true,
       });
       if (resvErr) {
+        if (resvErr.code === '23514' && resvErr.message === 'Member hourly AI rate limit exceeded.') {
+          throw new HttpError(429, 'rate_limited', 'Member hourly AI rate limit exceeded.');
+        }
         if (resvErr.code === '23514') throw new HttpError(429, 'quota_exceeded', 'Team AI quota exceeded.');
         if (resvErr.code === '42501') throw new HttpError(403, 'policy_disabled', 'AI vision is disabled by policy.');
         throw new HttpError(503, 'unavailable', 'Unable to reserve team AI quota.');
@@ -225,31 +249,11 @@ export function createBoothCatalogFinderHandler({
       reservationId = resv.reservationId;
 
       // 3. Execute staged 4-tier retrieval + Gemini Vision verification waterfall under total server budget
-      const budgetSignal = AbortSignal.timeout(TOTAL_BUDGET_MS);
-      const queryCtx = {
-        eventName,
-        searchKeywords,
-        eventDay,
-        hallName,
-        boothCode,
-        boothName,
-        boothInfoUrl,
-        existingItems,
-      };
-      const waterfall = createCatalogWaterfall(queryCtx, {
-        env,
-        fetchImpl,
-        resolveDns,
-        signal: budgetSignal,
-        allowDirectGrounding,
-      });
-
       const finalizeQuotaOrThrow = async (): Promise<unknown> => {
         const fin = await safeRpc(service, 'tweet_ai_finalize_quota', { p_reservation_id: reservationId });
-        if (fin.error) {
+        if (fin.error || !isRecord(fin.data) || fin.data.reservationId !== reservationId || fin.data.status !== 'committed') {
           throw new HttpError(503, 'unavailable', 'Unable to finalize AI quota accounting.');
         }
-        shouldFinalize = true;
         reservationId = null;
         return fin.data;
       };
@@ -297,18 +301,23 @@ export function createBoothCatalogFinderHandler({
       const state = waterfall.getState();
 
       if (!matchedVerdict) {
-        if (visionCallCount === 0 && !state.usedGrounding && state.groundingFailed) {
-          throw new HttpError(502, 'grounding_unavailable', 'Search grounding upstream failed. Quota was refunded.');
+        if (visionCallCount === 0 && !state.usedGrounding) {
+          if (state.groundingFailed) throw new HttpError(502, 'grounding_unavailable', 'Search grounding upstream failed.');
+          if (state.xSearchFailed) throw new HttpError(502, 'search_unavailable', 'X search upstream failed.');
+          if (budgetSignal.aborted) throw new HttpError(504, 'search_timeout', 'Search timed out.');
         }
         let quotaPayload: unknown = null;
         if (visionCallCount > 0 || state.usedGrounding) {
           quotaPayload = await finalizeQuotaOrThrow();
         } else {
-          await safeRpc(service, 'tweet_ai_refund_quota', { p_reservation_id: reservationId });
+          if (!await refundReservation(service, reservationId)) return refundUnconfirmed();
           reservationId = null;
         }
         return reply({
           confidence: 'none',
+          boothCodeVerified: false,
+          circleVerified: false,
+          effectiveSearchTerms: waterfall.effectiveSearchTerms,
           reason: rejectedVerdict?.reason || noResultReason(locale),
           sourceUrl: null,
           sourceTier: 'none',
@@ -340,6 +349,9 @@ export function createBoothCatalogFinderHandler({
 
       return reply({
         confidence: selectedImages.length > 0 ? matchedVerdict.confidence : 'none',
+        boothCodeVerified: matchedVerdict.boothCodeVerified,
+        circleVerified: matchedVerdict.circleVerified,
+        effectiveSearchTerms: waterfall.effectiveSearchTerms,
         reason: matchedVerdict.reason || noResultReason(locale),
         sourceUrl: selectedImages.length > 0 ? matchedVerdict.sourceUrl : null,
         sourceTier: selectedImages.length > 0 ? primaryTier : 'none',
@@ -350,15 +362,12 @@ export function createBoothCatalogFinderHandler({
         quota: quotaPayload,
       });
     } catch (err) {
+      if (reservationId && service && !await refundReservation(service, reservationId)) return refundUnconfirmed();
       if (err instanceof HttpError) {
         return reply({ error: err.code, message: err.message }, err.status);
       }
       const message = err instanceof Error ? err.message : 'Unexpected catalog finder failure.';
       return reply({ error: 'catalog_finder_failed', message }, 502);
-    } finally {
-      if (reservationId && !shouldFinalize && service) {
-        await safeRpc(service, 'tweet_ai_refund_quota', { p_reservation_id: reservationId });
-      }
     }
   };
 }
