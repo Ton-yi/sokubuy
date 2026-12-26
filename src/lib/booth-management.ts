@@ -1,9 +1,11 @@
 import { isConflictCode } from './conflict-code.ts';
+import { catalogWriteMatches } from './booth-catalog-finder.ts';
 import type { DemandPriority } from './cloud-demand.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { ManagedTaskEditConflictError, createDemandImagePreparer, demandImagePath, uploadPreparedDemandImages, type DemandImageProfile } from './field-task-location.ts';
 import { operationId } from './id.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
+import { loadTaskEntryBoothMeta } from './task-entry.ts';
 import type { TaskManagementEditorMode } from './task-management-ux.ts';
 import type { TaskManagementScope } from './task-management.ts';
 
@@ -26,6 +28,8 @@ export type BoothManagementItem = {
 export type BoothManagementDraft = {
   boothId: string;
   expectedEventRevision: string;
+  /** Finder only. The original server values, before any edits to the local draft. */
+  catalogGuard?: { boothCode: string; boothName: string | null; boothInfoUrl: string | null; eventDay: string | null };
   boothName?: string | null;
   boothInfoUrl?: string | null;
   boothNote?: { text: string };
@@ -36,7 +40,7 @@ export type BoothManagementDraft = {
 };
 
 type Upload = { path: string; file: File };
-type BoothCommand = Omit<BoothManagementDraft, 'catalogImages' | 'items'> & {
+type BoothCommand = Omit<BoothManagementDraft, 'catalogGuard' | 'catalogImages' | 'items'> & {
   catalogImages?: string[];
   items?: (Omit<BoothManagementItem, 'productImages' | 'noteImages'> & { productImages?: string[]; noteImages?: string[] })[];
 };
@@ -281,7 +285,7 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
         return stagedPath;
       });
     }
-    const { catalogImages, catalogImagesHd: _catalogImagesHd, items, ...booth } = draft;
+    const { catalogImages, catalogGuard: _guard, catalogImagesHd: _catalogImagesHd, items, ...booth } = draft;
     const command: BoothCommand = { ...booth };
     if (catalogImages) command.catalogImages = imagePaths(catalogImages);
     if (items?.length) command.items = items.map(({ productImages, noteImages, ...item }) => ({ ...item,
@@ -309,6 +313,14 @@ export function createBoothManagementWriter(scope: TaskManagementScope) {
       })),
     ]);
     const current = prepare(preparedDraft, physicalBoothId);
+    // A retry with the same operation ID can still recover the original receipt.
+    // New fills must verify the missing images and original URL against one versioned row.
+    if (draft.catalogGuard && current !== attempt) {
+      const point = await withFieldRequestDeadline(signal, deadline => loadTaskEntryBoothMeta(scope, draft.boothId, deadline));
+      if (!catalogWriteMatches(draft, point)) {
+        throw new BoothManagementConflictError('摊位资料已有更新，请核对最新品书图和链接后重试。');
+      }
+    }
     attempt = current;
     const pendingUploads = current.uploads.filter(({ path }) => !uploaded.has(path));
     const verified = await uploadPreparedDemandImages(scope, pendingUploads, signal, path => uploaded.add(path));
