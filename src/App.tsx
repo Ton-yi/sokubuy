@@ -18,7 +18,7 @@ import { captureInitialCleanRoute, parseCleanRoute, type CleanRoute } from './li
 import { isUxLabHash, parseUxLabHash, parseUxLabStudio, resolveUxLabLandingTab } from './lib/ux-lab-route.ts';
 import { resolveOfflineLastFieldLocation, shouldAutoResumeLastFieldOffline } from './lib/field-last-location.ts';
 import { cloudConfig } from './lib/supabase.ts';
-import { resolveFieldCopilotNavigation, type CopilotNavAction } from './lib/copilot-nav.ts';
+import { resolveFieldCopilotNavigation, workspaceCopilotHandoff, type CopilotNavAction } from './lib/copilot-nav.ts';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
@@ -240,7 +240,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   const [selectedRef, setSelectedRef] = useState<string>();
   const [mapDraftLocked, setMapDraftLocked] = useState(false);
   const [navigationError, setNavigationError] = useState('');
-  const [pendingCopilotAction, setPendingCopilotAction] = useState<CopilotNavAction | null>(null);
+  const [pendingCopilotAction, setPendingCopilotAction] = useState<(CopilotNavAction & { userId: string; hash: string }) | null>(null);
   const fieldVisible = page === 'field' || page === 'fixture';
   const workspaceVisible = page === 'environment' || page === 'maps' || page === 'team-maps' || page === 'map-editor';
   const taskManagementVisible = page === 'task-management' && Boolean(taskLocation);
@@ -254,6 +254,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
     function onHashChange() {
       const next = pageFromHash();
       const nextViewHash = workspaceViewHash(next);
+      setPendingCopilotAction(previous => previous?.hash === nextViewHash ? previous : null);
       const switchesWorkspace = nextViewHash !== undefined && nextViewHash !== viewHash;
       const opensCurrentEditor = (page === 'environment' || page === 'maps' || page === 'team-maps') &&
         next === 'map-editor' && !switchesWorkspace;
@@ -326,7 +327,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
     clearCleanPathname();
     window.location.hash = taskManagementHash(location);
   }
-  function handleFieldCopilotNavigate(action: CopilotNavAction) {
+  function handleFieldCopilotNavigate(action: CopilotNavAction, userId: string) {
     if (!fieldLocation) {
       navigate('environment');
       return;
@@ -338,13 +339,11 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
       navigate('environment');
       return;
     }
-    if (target.kind === 'task_management') {
-      setPendingCopilotAction(null);
-      openTaskManagement({ teamId: target.teamId, eventId: target.eventId, tab: target.tab });
-      return;
-    }
-    setPendingCopilotAction(target.action);
-    if (target.teamId && target.eventId) openWorkspace({ teamId: target.teamId, eventId: target.eventId });
+    // Let the authorized workspace choose the member's view, including for old task shortcuts.
+    const destination = target.teamId && target.eventId ? { teamId: target.teamId, eventId: target.eventId } : null;
+    const hash = destination ? workspaceHash(destination) : '#environment';
+    if (!mapDraftLocked) setPendingCopilotAction({ ...workspaceCopilotHandoff(action, target), userId, hash });
+    if (destination) openWorkspace(destination);
     else navigate('environment');
   }
   function openMapWorkspace(open: boolean) {
