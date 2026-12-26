@@ -5,6 +5,15 @@
  * Gemini Vision structured JSON output to label numbered hall booth islands & wall strips.
  */
 
+import {
+  buildGeminiThinkingConfig,
+  encodeGeminiModelPath,
+  extractGeminiContentText,
+  normalizePlatformAiSettings,
+  readAllowlistedUpstreamErrorCode,
+  resolvePlatformFeatureConfig,
+} from '../tweet-ai-autofill/providers.ts';
+
 const MAX_BODY_BYTES = 12 * 1024 * 1024;
 const MAX_CROPS = 4;
 const MAX_CANDIDATES = 180;
@@ -60,13 +69,6 @@ type CandidateInput = {
 };
 
 type ImageInput = { label?: string; mimeType: string; dataBase64: string };
-
-type GeminiRoute = {
-  channel: 'direct' | 'tokenrouter';
-  url: string;
-  model: string;
-  headers: Record<string, string>;
-};
 
 class HttpError extends Error {
   status: number;
@@ -171,91 +173,6 @@ function validateCandidates(raw: unknown): CandidateInput[] {
     });
   }
   return out;
-}
-
-function validateHttpsBaseUrl(rawUrl: string): string {
-  let parsed: URL;
-  try { parsed = new URL(rawUrl.trim()); }
-  catch { throw new HttpError(503, 'misconfigured_route', 'Configured AI base URL is invalid.'); }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
-    throw new HttpError(503, 'misconfigured_route', 'AI base URL must use HTTPS without credentials.');
-  }
-  return parsed.href.replace(/\/+$/, '');
-}
-
-function encodeModelPath(model: string): string {
-  const clean = model.trim().replace(/^models\//, '');
-  if (!/^[A-Za-z0-9._:@/-]{1,120}$/.test(clean) || clean.includes('..') || clean.includes('//')) {
-    throw new HttpError(503, 'misconfigured_model', 'Configured Gemini model name is invalid.');
-  }
-  return clean;
-}
-
-function resolveGeminiRoutes(env: MapAiEnvLike, platformSettings: Record<string, unknown>): GeminiRoute[] {
-  const enabledModels = Array.isArray(platformSettings.enabledModels)
-    ? platformSettings.enabledModels.filter((m): m is string => typeof m === 'string')
-    : [];
-  if (!enabledModels.includes('gemini')) {
-    throw new HttpError(403, 'model_disabled', 'Gemini vision is disabled in platform AI settings.');
-  }
-
-  const overrides = isRecord(platformSettings.modelOverrides) && isRecord(platformSettings.modelOverrides.gemini)
-    ? platformSettings.modelOverrides.gemini
-    : null;
-  const channelOrderByModel = isRecord(platformSettings.channelOrderByModel)
-    ? platformSettings.channelOrderByModel.gemini
-    : null;
-  const rawOrder = Array.isArray(channelOrderByModel)
-    ? channelOrderByModel
-    : Array.isArray(platformSettings.defaultChannelOrder)
-      ? platformSettings.defaultChannelOrder
-      : ['direct', 'tokenrouter'];
-  const order = rawOrder.filter((c): c is 'direct' | 'tokenrouter' => c === 'direct' || c === 'tokenrouter');
-  if (!order.length) order.push('direct', 'tokenrouter');
-
-  const routes: GeminiRoute[] = [];
-  const directKey = env.get('GEMINI_API_KEY')?.trim();
-  const tokenRouterKey = env.get('TOKENROUTER_API_KEY')?.trim();
-
-  for (const ch of order) {
-    if (ch === 'direct' && directKey) {
-      const base = validateHttpsBaseUrl(env.get('GEMINI_BASE_URL')?.trim() || 'https://generativelanguage.googleapis.com/v1beta');
-      const model = encodeModelPath(
-        (typeof overrides?.directModel === 'string' && overrides.directModel.trim())
-        || env.get('GEMINI_MODEL')?.trim()
-        || 'gemini-3.5-flash',
-      );
-      routes.push({
-        channel: 'direct',
-        model,
-        url: `${base}/models/${model}:generateContent`,
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': directKey },
-      });
-    } else if (ch === 'tokenrouter' && tokenRouterKey) {
-      const base = validateHttpsBaseUrl(
-        env.get('TOKENROUTER_GEMINI_BASE_URL')?.trim()
-        || env.get('TOKENROUTER_BASE_URL')?.trim()
-        || 'https://api.tokenrouter.com',
-      );
-      const model = encodeModelPath(
-        (typeof overrides?.tokenRouterModel === 'string' && overrides.tokenRouterModel.trim())
-        || env.get('TOKENROUTER_GEMINI_MODEL')?.trim()
-        || 'google/gemini-3.5-flash',
-      );
-      const apiBase = /\/v1beta$/i.test(base) ? base : `${base}/v1beta`;
-      routes.push({
-        channel: 'tokenrouter',
-        model,
-        url: `${apiBase}/models/${model}:generateContent`,
-        headers: {
-          'content-type': 'application/json',
-          'x-goog-api-key': tokenRouterKey,
-          authorization: `Bearer ${tokenRouterKey}`,
-        },
-      });
-    }
-  }
-  return routes;
 }
 
 function buildVisionPrompt(candidates: readonly CandidateInput[]): string {
@@ -387,6 +304,14 @@ export function createMapAiDraftHandler({
       if (settingsErr || !isRecord(settingsData)) {
         throw new HttpError(503, 'unavailable', 'Platform AI settings are unavailable.');
       }
+      const mapConfig = resolvePlatformFeatureConfig('map_ai_draft', env, normalizePlatformAiSettings(settingsData));
+      if (!mapConfig.enabled) {
+        throw new HttpError(403, 'model_disabled', 'Gemini vision is disabled in platform AI settings.');
+      }
+      const routes = mapConfig.routes;
+      if (!routes.length) {
+        throw new HttpError(503, 'ai_unavailable', 'Gemini vision channel is not configured.');
+      }
 
       // Fail-closed team AI quota governance: require an active/draft/prepared event context
       let quotaEventId = eventId;
@@ -412,7 +337,9 @@ export function createMapAiDraftHandler({
       if (ctxErr || !isRecord(ctxData)) {
         throw new HttpError(503, 'unavailable', 'Team AI governance context is unavailable.');
       }
-      if (ctxData.canUseAi !== true || ctxData.allowVision !== true) {
+      const teamAllowsGemini = !Array.isArray(ctxData.allowedModels)
+        || ctxData.allowedModels.includes('gemini');
+      if (ctxData.canUseAi !== true || ctxData.allowVision !== true || !teamAllowsGemini) {
         throw new HttpError(403, 'policy_disabled', 'AI vision is disabled by team or platform policy.');
       }
       const { data: resv, error: resvErr } = await safeRpc(service, 'tweet_ai_reserve_quota', {
@@ -438,11 +365,6 @@ export function createMapAiDraftHandler({
       }
       reservationId = resv.reservationId;
 
-      const routes = resolveGeminiRoutes(env, settingsData);
-      if (!routes.length) {
-        throw new HttpError(503, 'ai_unavailable', 'Gemini vision channel is not configured.');
-      }
-
       const parts: Array<Record<string, unknown>> = [
         { text: buildVisionPrompt(candidates) },
         { text: 'Overview image (numbered candidate boxes):' },
@@ -452,16 +374,7 @@ export function createMapAiDraftHandler({
           { inlineData: { mimeType: crop.mimeType, data: crop.dataBase64 } },
         ]),
       ];
-      const maxOutputTokens = Math.min(16384, Math.max(4096, candidates.length * 90));
-      const geminiPayload = JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature: 0.1,
-          maxOutputTokens,
-          responseMimeType: 'application/json',
-          responseSchema: RESPONSE_SCHEMA,
-        },
-      });
+      const maxOutputTokens = Math.min(16384, Math.max(8192, candidates.length * 90 + 2048));
 
       const allowedIds = new Set(candidates.map(c => c.id));
       const deadlineAt = Date.now() + TOTAL_SERVER_BUDGET_MS;
@@ -475,27 +388,42 @@ export function createMapAiDraftHandler({
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), Math.min(remainingMs, 35_000));
         try {
-          const response = await fetchImpl(route.url, {
+          const endpoint = `${route.baseUrl}/models/${encodeGeminiModelPath(route.model)}:generateContent`;
+          const headers: Record<string, string> = {
+            'content-type': 'application/json',
+            'x-goog-api-key': route.apiKey,
+          };
+          if (route.authMode === 'gemini_and_bearer') {
+            headers.authorization = `Bearer ${route.apiKey}`;
+          }
+          const generationConfig: Record<string, unknown> = {
+            temperature: 0.1,
+            maxOutputTokens,
+            responseMimeType: 'application/json',
+            responseSchema: RESPONSE_SCHEMA,
+          };
+          const thinkingConfig = buildGeminiThinkingConfig(route.model);
+          if (thinkingConfig) {
+            generationConfig.thinkingConfig = thinkingConfig;
+          }
+          const response = await fetchImpl(endpoint, {
             method: 'POST',
-            headers: route.headers,
-            body: geminiPayload,
+            headers,
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts }],
+              generationConfig,
+            }),
             redirect: 'error',
             signal: controller.signal,
           });
           if (!response.ok) {
-            console.error(`map-ai-draft upstream ${route.channel} status=${response.status}`);
+            const errCode = await readAllowlistedUpstreamErrorCode(response);
+            console.error(`map-ai-draft upstream ${route.channel} status=${response.status}${errCode ? ` code=${errCode}` : ''}`);
             continue;
           }
           providerBilled = true;
           const json = await response.json();
-          const candidate0 = isRecord(json) && Array.isArray(json.candidates) && isRecord(json.candidates[0])
-            ? json.candidates[0] : null;
-          const text = candidate0 && isRecord(candidate0.content)
-            && Array.isArray(candidate0.content.parts)
-            && isRecord(candidate0.content.parts[0])
-            && typeof candidate0.content.parts[0].text === 'string'
-            ? candidate0.content.parts[0].text
-            : '';
+          const text = extractGeminiContentText(json).trim();
           if (!text) continue;
           parsedLabels = sanitizeVisionBlocks(text, allowedIds);
           usedModel = route.model;

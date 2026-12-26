@@ -7,8 +7,15 @@ import {
 import {
   buildGeminiThinkingConfig,
   encodeGeminiModelPath,
+  extractGeminiContentText,
+  extractJsonFromLlmText,
+  extractOpenAiContentText,
+  isOpenAiReasoningModel,
   normalizePlatformAiSettings,
-  resolveTweetAiProviderRoutes,
+  readAllowlistedUpstreamErrorCode,
+  resolvePlatformFeatureConfig,
+  shouldSendTemperature,
+  type TweetAiModelId,
   type TweetAiProviderEnv,
 } from '../tweet-ai-autofill/providers.ts';
 import { SOKUBUY_KNOWLEDGE_PROMPT, VALID_COPILOT_ROUTES, type CopilotNavRoute } from './knowledge.ts';
@@ -161,75 +168,6 @@ function cleanText(v: unknown, maxLen: number): string {
   return v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, ' ').trim().slice(0, maxLen);
 }
 
-const PROPOSAL_SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    kind: { type: 'STRING', enum: ['task_batch_proposal'] },
-    teamId: { type: 'STRING' },
-    eventId: { type: 'STRING' },
-    eventName: { type: 'STRING' },
-    previewEventId: { type: 'STRING' },
-    imageIndices: { type: 'ARRAY', items: { type: 'INTEGER' } },
-    eventDay: { type: 'STRING' },
-    hallName: { type: 'STRING' },
-    boothCode: { type: 'STRING' },
-    boothName: { type: 'STRING' },
-    boothInfoUrl: { type: 'STRING' },
-    customerName: { type: 'STRING' },
-    priority: { type: 'STRING', enum: ['must', 'high', 'normal', 'low', 'casual'] },
-    orderNote: { type: 'STRING' },
-    items: {
-      type: 'ARRAY',
-      items: {
-        type: 'OBJECT',
-        properties: {
-          itemName: { type: 'STRING' },
-          quantity: { type: 'INTEGER' },
-          unitPriceMinor: { type: 'INTEGER', nullable: true },
-          maxUnitPriceMinor: { type: 'INTEGER', nullable: true },
-          imageIndex: { type: 'INTEGER', nullable: true },
-          cropBox: {
-            type: 'OBJECT',
-            nullable: true,
-            properties: {
-              x: { type: 'NUMBER' },
-              y: { type: 'NUMBER' },
-              width: { type: 'NUMBER' },
-              height: { type: 'NUMBER' },
-            },
-            required: ['x', 'y', 'width', 'height'],
-          },
-        },
-        required: ['itemName', 'quantity'],
-      },
-    },
-  },
-  required: ['kind', 'items'],
-};
-
-const COPILOT_RESPONSE_SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    reply: { type: 'STRING' },
-    navActions: {
-      type: 'ARRAY',
-      items: {
-        type: 'OBJECT',
-        properties: {
-          label: { type: 'STRING' },
-          route: { type: 'STRING', enum: [...VALID_COPILOT_ROUTES] },
-          teamId: { type: 'STRING' },
-          eventId: { type: 'STRING' },
-        },
-        required: ['label', 'route'],
-      },
-    },
-    proposal: { ...PROPOSAL_SCHEMA, nullable: true },
-    proposals: { type: 'ARRAY', items: PROPOSAL_SCHEMA, maxItems: MAX_PROPOSALS },
-  },
-  required: ['reply', 'navActions'],
-};
-
 function sanitizeCropBox(raw: unknown): { x: number; y: number; width: number; height: number } | null {
   if (!isRecord(raw)) return null;
   const x = Number(raw.x), y = Number(raw.y), w = Number(raw.width), h = Number(raw.height);
@@ -250,8 +188,7 @@ function sanitizeCopilotResponse(
   imageCount: number,
   scrapedTweetUrl: string | null,
 ) {
-  const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-  const parsed = JSON.parse(cleaned);
+  const parsed = extractJsonFromLlmText(rawText);
   if (!isRecord(parsed)) throw new Error('Malformed Copilot JSON output.');
 
   const replyText = cleanText(parsed.reply, 8000);
@@ -376,9 +313,9 @@ async function alignBooth(
   }
 }
 
-function allowsCopilot(ctx: unknown, vision: boolean) {
+function allowsCopilot(ctx: unknown, vision: boolean, modelId: TweetAiModelId) {
   return isRecord(ctx) && ctx.canUseAi === true && Array.isArray(ctx.allowedModels)
-    && ctx.allowedModels.includes('gemini') && (!vision || ctx.allowVision === true);
+    && ctx.allowedModels.includes(modelId) && (!vision || ctx.allowVision === true);
 }
 
 function readId(raw: unknown): string | null {
@@ -451,17 +388,18 @@ export function createSokubuyCopilotHandler({
         throw new HttpError(503, 'unavailable', 'Platform AI settings are unavailable.');
       }
       const platformSettings = normalizePlatformAiSettings(settingsData);
-      if (!platformSettings.enabledModels.includes('gemini')) {
-        throw new HttpError(403, 'model_disabled', 'Gemini AI is disabled in platform settings.');
+      const featureConfig = resolvePlatformFeatureConfig('copilot', env, platformSettings);
+      if (!featureConfig.enabled) {
+        throw new HttpError(403, 'model_disabled', 'Copilot AI model is disabled in platform settings.');
       }
-      const routes = resolveTweetAiProviderRoutes('gemini', env, { platformSettings });
-      if (routes.length === 0) throw new HttpError(503, 'misconfigured', 'No Gemini route configured.');
+      const routes = featureConfig.routes;
+      if (routes.length === 0) throw new HttpError(503, 'misconfigured', 'No Copilot AI route configured.');
 
       const member = { p_actor_kind: 'member', p_actor_user_id: user.id, p_portal_token: null };
       const billing = { ...member, p_team_id: quotaScope.teamId, p_event_id: quotaScope.eventId };
       const { data: ctxData, error: ctxErr } = await safeRpc(service, 'tweet_ai_resolve_context', billing);
       if (ctxErr || !isRecord(ctxData)) throw new HttpError(503, 'unavailable', 'Team AI governance context unavailable.');
-      if (!allowsCopilot(ctxData, images.length > 0)) {
+      if (!allowsCopilot(ctxData, images.length > 0, featureConfig.modelId)) {
         throw new HttpError(403, 'policy_disabled', 'AI Copilot is disabled by team or platform policy.');
       }
 
@@ -484,7 +422,7 @@ export function createSokubuyCopilotHandler({
             scrapedTweetUrl = scraped.url || parsedTweet.canonicalUrl;
             scrapedTweetContext = `Scraped Tweet (${scrapedTweetUrl}, author: ${scraped.authorName ?? scraped.authorHandle ?? 'unknown'}):\n${scraped.text.slice(0, 1500)}`;
             const room = MAX_IMAGES - activeImages.length;
-            if (room > 0 && scraped.mediaUrls.length > 0 && allowsCopilot(ctxData, true)) {
+            if (room > 0 && scraped.mediaUrls.length > 0 && allowsCopilot(ctxData, true, featureConfig.modelId)) {
               const fetched = await fetchTweetImagesSafe(scraped.mediaUrls.slice(0, room), {
                 fetchImpl,
                 maxImages: room,
@@ -507,11 +445,11 @@ export function createSokubuyCopilotHandler({
       }
 
       const vision = activeImages.length > 0;
-      if (!allowsCopilot(ctxData, vision)) {
+      if (!allowsCopilot(ctxData, vision, featureConfig.modelId)) {
         throw new HttpError(403, 'policy_disabled', 'AI Copilot is disabled by team or platform policy.');
       }
       const { data: resv, error: resvErr } = await safeRpc(service, 'tweet_ai_reserve_quota', {
-        ...billing, p_model_id: 'gemini', p_include_vision: vision,
+        ...billing, p_model_id: featureConfig.modelId, p_include_vision: vision,
       });
       if (resvErr?.code === '23514') {
         if (resvErr.message === 'Member hourly AI rate limit exceeded.') {
@@ -544,62 +482,111 @@ export function createSokubuyCopilotHandler({
       });
       const systemText = `${SOKUBUY_KNOWLEDGE_PROMPT}\n\n${localeNote}\n\nAuthorized Workspace Summary JSON:\n${serializedContext}`;
 
+      const userText = [message, scrapedTweetContext].filter(Boolean).join('\n\n')
+        || 'Analyze the attached catalog image(s) and draft a task batch proposal.';
       const contents: Array<Record<string, unknown>> = history.map(m => ({
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: m.content }],
       }));
-      const userParts: Array<Record<string, unknown>> = [
-        { text: [message, scrapedTweetContext].filter(Boolean).join('\n\n') || 'Analyze the attached catalog image(s) and draft a task batch proposal.' },
-      ];
+      const userParts: Array<Record<string, unknown>> = [{ text: userText }];
       for (const img of activeImages) {
         userParts.push({ inlineData: { mimeType: img.mimeType, data: img.dataBase64 } });
       }
       contents.push({ role: 'user', parts: userParts });
 
-      let rawOutput = '';
+      let result: ReturnType<typeof sanitizeCopilotResponse> | null = null;
       let lastErr = 'Copilot AI upstream failed.';
       for (const route of routes) {
         const attemptSignal = AbortSignal.any([budgetSignal, AbortSignal.timeout(26_000)]);
-        const endpoint = `${route.baseUrl}/models/${encodeGeminiModelPath(route.model)}:generateContent`;
-        const headers: Record<string, string> = {
-          'content-type': 'application/json',
-          'x-goog-api-key': route.apiKey,
-          ...(route.authMode === 'gemini_and_bearer' ? { authorization: `Bearer ${route.apiKey}` } : {}),
-        };
-        const generationConfig: Record<string, unknown> = {
-          temperature: 0.2,
-          maxOutputTokens: 8192,
-          responseMimeType: 'application/json',
-          responseSchema: COPILOT_RESPONSE_SCHEMA,
-        };
-        const thinkingConfig = buildGeminiThinkingConfig(route.model);
-        if (thinkingConfig) generationConfig.thinkingConfig = thinkingConfig;
         try {
-          const res = await fetchImpl(endpoint, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemText }] },
-              contents,
-              generationConfig,
-            }),
-            signal: attemptSignal,
-          });
-          if (!res.ok) { lastErr = `Upstream HTTP ${res.status} (${route.channel})`; continue; }
+          let res: Response;
+          if (route.format === 'gemini_rest') {
+            const endpoint = `${route.baseUrl}/models/${encodeGeminiModelPath(route.model)}:generateContent`;
+            const headers: Record<string, string> = {
+              'content-type': 'application/json',
+              'x-goog-api-key': route.apiKey,
+              ...(route.authMode === 'gemini_and_bearer' ? { authorization: `Bearer ${route.apiKey}` } : {}),
+            };
+            // Use JSON mode with prompt schema contract (matching tweet-ai-autofill) instead of a huge duplicated
+            // responseSchema FSM that triggers 400/state-limit failures on Gemini v1beta.
+            const generationConfig: Record<string, unknown> = {
+              temperature: 0.2,
+              maxOutputTokens: 8192,
+              responseMimeType: 'application/json',
+            };
+            const thinkingConfig = buildGeminiThinkingConfig(route.model);
+            if (thinkingConfig) generationConfig.thinkingConfig = thinkingConfig;
+            res = await fetchImpl(endpoint, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                systemInstruction: { parts: [{ text: systemText }] },
+                contents,
+                generationConfig,
+              }),
+              signal: attemptSignal,
+            });
+          } else {
+            const endpoint = `${route.baseUrl}/chat/completions`;
+            const oaUserContent = activeImages.length > 0
+              ? [
+                { type: 'text', text: userText },
+                ...activeImages.map(img => ({
+                  type: 'image_url',
+                  image_url: { url: `data:${img.mimeType};base64,${img.dataBase64}`, detail: 'high' },
+                })),
+              ]
+              : userText;
+            const requestBody: Record<string, unknown> = {
+              model: route.model,
+              response_format: { type: 'json_object' },
+              messages: [
+                { role: 'system', content: systemText },
+                ...history.map(m => ({ role: m.role, content: m.content })),
+                { role: 'user', content: oaUserContent },
+              ],
+            };
+            if (featureConfig.modelId === 'openai' && isOpenAiReasoningModel(route.model)) {
+              requestBody.max_completion_tokens = 8192;
+            } else {
+              requestBody.max_tokens = 8192;
+            }
+            if (shouldSendTemperature(featureConfig.modelId, route.model)) {
+              requestBody.temperature = 0.2;
+            }
+            res = await fetchImpl(endpoint, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', authorization: `Bearer ${route.apiKey}` },
+              body: JSON.stringify(requestBody),
+              signal: attemptSignal,
+            });
+          }
+
+          if (!res.ok) {
+            const errCode = await readAllowlistedUpstreamErrorCode(res);
+            lastErr = `Upstream HTTP ${res.status} (${route.channel}${errCode ? `/${errCode}` : ''})`;
+            console.error('[sokubuy-copilot] route_http_error', {
+              slot: featureConfig.modelId, channel: route.channel, model: route.model, status: res.status, errorCode: errCode ?? null,
+            });
+            continue;
+          }
+
           const json = await res.json();
-          const text = json?.candidates?.[0]?.content?.parts
-            ?.map((p: Record<string, unknown>) => (typeof p?.text === 'string' ? p.text : ''))
-            .join('').trim();
-          if (text) { rawOutput = text; break; }
-          lastErr = `Empty response (${route.channel})`;
+          const text = route.format === 'gemini_rest'
+            ? extractGeminiContentText(json)
+            : extractOpenAiContentText(json);
+          // Validate & parse inside the route loop so malformed/truncated JSON on primary channel falls back cleanly.
+          result = sanitizeCopilotResponse(text, events, quotaScope.selected, images.length, scrapedTweetUrl);
+          break;
         } catch (err) {
           lastErr = err instanceof Error ? err.message : 'Upstream failed';
+          console.error('[sokubuy-copilot] route_failed', {
+            slot: featureConfig.modelId, channel: route.channel, model: route.model,
+            errorName: err instanceof Error ? err.name : 'unknown',
+          });
         }
       }
-      if (!rawOutput) throw new Error(lastErr);
-
-      // Only client-uploaded images can be indexed by client-side cropBox execution.
-      const result = sanitizeCopilotResponse(rawOutput, events, quotaScope.selected, images.length, scrapedTweetUrl);
+      if (!result) throw new Error(lastErr);
 
       // A different event may be settled or closed even when it shares the billing team.
       // Check each target once, including the vision policy, before any booth lookup.
@@ -612,7 +599,7 @@ export function createSokubuyCopilotHandler({
         const target = await safeRpc(service, 'tweet_ai_resolve_context', {
           ...member, p_team_id: event.teamId, p_event_id: eventId,
         });
-        if (!target.error && allowsCopilot(target.data, vision)) permitted.add(eventId);
+        if (!target.error && allowsCopilot(target.data, vision, featureConfig.modelId)) permitted.add(eventId);
       }));
       const proposals = result.proposals.filter(proposal => {
         if (proposal.previewEventId) return proposal.teamId === quotaScope.teamId;

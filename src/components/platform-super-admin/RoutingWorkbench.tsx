@@ -2,6 +2,7 @@ import { type ReactNode, type KeyboardEvent, useId } from 'react';
 import { RefreshCw, ShieldCheck, ShieldAlert, Info, KeyRound, ArrowUp, ArrowDown, Eye, Power, Check, RotateCcw, Save } from 'lucide-react';
 import { PLATFORM_AI_MODEL_META, type PlatformSlotReadiness } from '../../lib/platform-super-admin.ts';
 import { Button } from '../../ui/index.ts';
+import { FeatureRoutingSection } from './FeatureRoutingSection.tsx';
 import { shortId, formatDateTime, type Channel, type PresetKey, findPreset, PRESETS, type ModelId, directReadiness, tokenRouterReadiness, effectiveDraftOrder, channelLabel, fieldKey, describeOrder, isPresetKey } from './model.ts';
 import { Badge, BTN_SECONDARY, BTN_SM, cx, BTN_GHOST, Banner, Switch, BTN_PRIMARY } from './primitives.tsx';
 import type { RoutingWorkbenchModel } from './use-routing-workbench.ts';
@@ -551,6 +552,8 @@ export function RoutingWorkbench({ routing }: { routing: RoutingWorkbenchModel }
           ))}
         </ol>
       </section>
+
+      <FeatureRoutingSection routing={routing} />
 
       <div className="psa-actionbar" data-dirty={dirty ? 'true' : 'false'}>
         <div className="psa-actionbar__status" aria-live="polite">

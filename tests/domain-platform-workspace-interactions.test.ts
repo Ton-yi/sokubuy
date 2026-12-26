@@ -93,7 +93,7 @@ test('a delayed routing refresh never restores v1 after a successful v2 save', a
   const { default: Panel } = await server.ssrLoadModule('/src/components/PlatformSuperAdminPanel.tsx') as typeof import('../src/components/PlatformSuperAdminPanel.tsx');
   const models = ['agnes', 'gemini', 'openai', 'kimi'] as const;
   const v1: PlatformAiSettings = { version: 1, modelOrder: [...models], enabledModels: [...models],
-    defaultChannelOrder: ['direct', 'tokenrouter'], channelOrderByModel: {}, modelOverrides: {}, updatedAt: null, updatedBy: null };
+    defaultChannelOrder: ['direct', 'tokenrouter'], channelOrderByModel: {}, modelOverrides: {}, featureOverrides: {}, updatedAt: null, updatedBy: null };
   const v2 = { ...v1, version: 2, enabledModels: models.slice(1) };
   let readCount = 0;
   let finishRead!: (settings: PlatformAiSettings) => void;

@@ -1,0 +1,169 @@
+/* Per-feature AI model & channel cards. Extends `.psa-*` in
+   platform-super-admin.css; colors come from `--ui-*` tokens only. */
+
+.psa-feature-intro {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.psa-feature-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.psa-feature {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-lowest);
+  box-shadow: var(--ui-specular-top), 0 1px 2px var(--ui-shadow-color);
+}
+
+.psa-feature[data-overridden='true'] {
+  border-color: var(--ui-accent-soft-border);
+}
+
+.psa-feature__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
+.psa-feature__icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-secondary);
+}
+
+.psa-feature[data-overridden='true'] .psa-feature__icon {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.psa-feature__identity {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.psa-feature__name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.psa-feature__name {
+  min-width: 0;
+  color: var(--ui-ink);
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.psa-feature__badge {
+  padding: 1px 6px;
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-muted);
+  font-size: 0.7rem;
+}
+
+.psa-feature__desc {
+  margin: 2px 0 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.psa-feature__reset {
+  flex-shrink: 0;
+}
+
+.psa-feature__status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.psa-feature__route {
+  min-width: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+}
+
+.psa-feature__route strong {
+  color: var(--ui-ink);
+  font-weight: 600;
+}
+
+.psa-feature__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+.psa-feature__locked {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px dashed var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-muted);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+@container ws-main (min-width: 1120px) {
+  .psa-feature__fields {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container ws-main (max-width: 720px) {
+  .psa-feature__fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container ws-main (max-width: 520px) {
+  .psa-feature__reset {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 760px) {
+  .psa-feature__fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .psa-feature__reset {
+    margin-left: auto;
+  }
+}

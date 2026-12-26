@@ -2,6 +2,43 @@ export const TWEET_AI_MODELS = ['agnes', 'gemini', 'openai', 'kimi'] as const;
 
 export type TweetAiModelId = (typeof TWEET_AI_MODELS)[number];
 
+export const PLATFORM_AI_FEATURES = [
+  'copilot',
+  'catalog_finder_vision',
+  'catalog_finder_grounding',
+  'map_ai_draft',
+] as const;
+
+export type PlatformAiFeatureId = (typeof PLATFORM_AI_FEATURES)[number];
+
+export const DEFAULT_GEMINI_GROUNDING_MODEL = 'gemini-2.5-flash';
+
+export type PlatformAiFeatureOverride = {
+  modelId?: TweetAiModelId;
+  channelOrder?: TweetAiUpstreamChannel[];
+  directModel?: string;
+  tokenRouterModel?: string;
+};
+
+export type ResolvedPlatformFeatureConfig = {
+  featureId: PlatformAiFeatureId;
+  modelId: TweetAiModelId;
+  enabled: boolean;
+  effectiveChannelOrder: TweetAiUpstreamChannel[];
+  routes: ResolvedTweetAiProviderRoute[];
+};
+
+export type PlatformFeatureReadiness = {
+  id: PlatformAiFeatureId;
+  modelId: TweetAiModelId;
+  enabled: boolean;
+  effectiveChannelOrder: TweetAiUpstreamChannel[];
+  activeChannel: TweetAiUpstreamChannel | null;
+  effectiveDirectModel: string | null;
+  effectiveTokenRouterModel: string | null;
+  overridden: boolean;
+};
+
 export const TWEET_AI_UPSTREAM_CHANNELS = ['direct', 'tokenrouter'] as const;
 
 export type TweetAiUpstreamChannel = (typeof TWEET_AI_UPSTREAM_CHANNELS)[number];
@@ -129,6 +166,7 @@ export type PlatformAiSettings = {
   defaultChannelOrder: TweetAiUpstreamChannel[];
   channelOrderByModel: Partial<Record<TweetAiModelId, TweetAiUpstreamChannel[]>>;
   modelOverrides: Partial<Record<TweetAiModelId, PlatformAiModelOverride>>;
+  featureOverrides: Partial<Record<PlatformAiFeatureId, PlatformAiFeatureOverride>>;
   version: number;
   updatedAt: string | null;
   updatedBy?: string | null;
@@ -156,6 +194,7 @@ export type TweetAiSlotReadiness = {
 export type TweetAiPlatformChannelStatus = {
   tokenRouterKeyConfigured: boolean;
   slots: TweetAiSlotReadiness[];
+  features: PlatformFeatureReadiness[];
 };
 
 export const DEFAULT_PLATFORM_AI_SETTINGS: PlatformAiSettings = Object.freeze({
@@ -165,6 +204,7 @@ export const DEFAULT_PLATFORM_AI_SETTINGS: PlatformAiSettings = Object.freeze({
   defaultChannelOrder: [...DEFAULT_TWEET_AI_CHANNEL_ORDER],
   channelOrderByModel: Object.freeze({}),
   modelOverrides: Object.freeze({}),
+  featureOverrides: Object.freeze({}),
   version: 1,
   updatedAt: null,
   updatedBy: null,
@@ -417,6 +457,39 @@ export function normalizePlatformAiSettings(raw: unknown): PlatformAiSettings {
     }
   }
 
+  const featureOverrides: Partial<Record<PlatformAiFeatureId, PlatformAiFeatureOverride>> = {};
+  if (rec && isRecord(rec.featureOverrides)) {
+    for (const fid of PLATFORM_AI_FEATURES) {
+      const featRaw = rec.featureOverrides[fid];
+      if (!isRecord(featRaw)) continue;
+      const entry: PlatformAiFeatureOverride = {};
+      if (isTweetAiModelId(featRaw.modelId)) {
+        if ((fid !== 'catalog_finder_grounding' && fid !== 'map_ai_draft') || featRaw.modelId === 'gemini') {
+          entry.modelId = featRaw.modelId;
+        }
+      }
+      const directOnly = fid === 'catalog_finder_grounding' || entry.modelId === 'agnes';
+      if (typeof featRaw.channelOrder === 'string' || Array.isArray(featRaw.channelOrder)) {
+        const parsedOrder = parseTweetAiChannelOrder(featRaw.channelOrder as string | readonly TweetAiUpstreamChannel[]);
+        if (parsedOrder) {
+          const validOrder = directOnly
+            ? parsedOrder.filter((ch) => ch === 'direct')
+            : parsedOrder;
+          if (validOrder.length > 0) entry.channelOrder = validOrder;
+        }
+      }
+      const directModel = sanitizePlatformModelOverrideName(featRaw.directModel);
+      if (directModel) entry.directModel = directModel;
+      if (!directOnly) {
+        const tokenRouterModel = sanitizePlatformModelOverrideName(featRaw.tokenRouterModel);
+        if (tokenRouterModel) entry.tokenRouterModel = tokenRouterModel;
+      }
+      if (entry.modelId || entry.channelOrder || entry.directModel || entry.tokenRouterModel) {
+        featureOverrides[fid] = entry;
+      }
+    }
+  }
+
   const version = rec && typeof rec.version === 'number' && Number.isSafeInteger(rec.version) && rec.version >= 1
     ? rec.version
     : 1;
@@ -434,10 +507,77 @@ export function normalizePlatformAiSettings(raw: unknown): PlatformAiSettings {
     defaultChannelOrder,
     channelOrderByModel,
     modelOverrides,
+    featureOverrides,
     version,
     updatedAt,
     updatedBy,
   };
+}
+
+/** Resolve effective model slot, channel order, and upstream routes for a specific platform AI feature. */
+export function resolvePlatformFeatureConfig(
+  featureId: PlatformAiFeatureId,
+  env: TweetAiProviderEnv,
+  platformSettings?: PlatformAiSettings | null,
+): ResolvedPlatformFeatureConfig {
+  const normalized = platformSettings
+    ? normalizePlatformAiSettings(platformSettings)
+    : DEFAULT_PLATFORM_AI_SETTINGS;
+  const override = normalized.featureOverrides[featureId];
+  const geminiOnly = featureId === 'catalog_finder_grounding' || featureId === 'map_ai_draft';
+  const modelId: TweetAiModelId = geminiOnly ? 'gemini' : (override?.modelId ?? 'gemini');
+  const enabled = normalized.enabledModels.includes(modelId);
+
+  if (featureId === 'catalog_finder_grounding') {
+    const geminiOrder = resolveEffectivePlatformChannelOrder('gemini', env, normalized);
+    const directAllowed = (override?.channelOrder ?? geminiOrder).includes('direct');
+    const effectiveChannelOrder: TweetAiUpstreamChannel[] = directAllowed ? ['direct'] : [];
+    const directApiKey = env.get('GEMINI_API_KEY')?.trim() ?? '';
+    const routes: ResolvedTweetAiProviderRoute[] = [];
+    if (directAllowed && directApiKey) {
+      try {
+        const baseUrl = validateProviderBaseUrl(
+          env.get('GEMINI_BASE_URL')?.trim() || TWEET_AI_PROVIDER_REGISTRY.gemini.defaultBaseUrl,
+        );
+        const model = override?.directModel
+          || env.get('GEMINI_GROUNDING_MODEL')?.trim()
+          || DEFAULT_GEMINI_GROUNDING_MODEL;
+        encodeGeminiModelPath(model);
+        routes.push({
+          channel: 'direct',
+          format: 'gemini_rest',
+          baseUrl,
+          model,
+          apiKey: directApiKey,
+          authMode: 'x-goog-api-key',
+        });
+      } catch {
+        // Isolate malformed direct route configuration.
+      }
+    }
+    return { featureId, modelId, enabled, effectiveChannelOrder, routes };
+  }
+
+  const mergedOverrides: PlatformAiSettings['modelOverrides'] = {
+    ...normalized.modelOverrides,
+    [modelId]: {
+      ...normalized.modelOverrides[modelId],
+      ...(override?.directModel ? { directModel: override.directModel } : {}),
+      ...(override?.tokenRouterModel ? { tokenRouterModel: override.tokenRouterModel } : {}),
+    },
+  };
+  const mergedSettings: PlatformAiSettings = {
+    ...normalized,
+    modelOverrides: mergedOverrides,
+  };
+  const spec = TWEET_AI_PROVIDER_REGISTRY[modelId];
+  const rawOrder = resolveEffectivePlatformChannelOrder(modelId, env, mergedSettings, override?.channelOrder);
+  const effectiveChannelOrder: TweetAiUpstreamChannel[] = spec.tokenRouter ? rawOrder : ['direct'];
+  const routes = resolveTweetAiProviderRoutes(modelId, env, {
+    channelOrder: spec.tokenRouter ? override?.channelOrder : ['direct'],
+    platformSettings: mergedSettings,
+  });
+  return { featureId, modelId, enabled, effectiveChannelOrder, routes };
 }
 
 export function resolveEffectivePlatformChannelOrder(
@@ -634,9 +774,32 @@ export function probeTweetAiChannelStatus(
     };
   });
 
+  const features: PlatformFeatureReadiness[] = PLATFORM_AI_FEATURES.map((fid) => {
+    const resolved = resolvePlatformFeatureConfig(fid, env, normalizedSettings);
+    const override = normalizedSettings?.featureOverrides[fid];
+    const slotReadiness = slots.find((slot) => slot.id === resolved.modelId);
+    const effectiveDirectModel = fid === 'catalog_finder_grounding'
+      ? (override?.directModel || env.get('GEMINI_GROUNDING_MODEL')?.trim() || DEFAULT_GEMINI_GROUNDING_MODEL)
+      : (override?.directModel || slotReadiness?.direct.effectiveModel || TWEET_AI_PROVIDER_REGISTRY[resolved.modelId].defaultModel);
+    const effectiveTokenRouterModel = fid === 'catalog_finder_grounding' || !TWEET_AI_PROVIDER_REGISTRY[resolved.modelId].tokenRouter
+      ? null
+      : (override?.tokenRouterModel || slotReadiness?.tokenrouter.effectiveModel || TWEET_AI_PROVIDER_REGISTRY[resolved.modelId].tokenRouter?.defaultModel || null);
+    return {
+      id: fid,
+      modelId: resolved.modelId,
+      enabled: resolved.enabled,
+      effectiveChannelOrder: resolved.effectiveChannelOrder,
+      activeChannel: resolved.routes[0]?.channel ?? null,
+      effectiveDirectModel,
+      effectiveTokenRouterModel,
+      overridden: Boolean(override && (override.modelId || override.channelOrder || override.directModel || override.tokenRouterModel)),
+    };
+  });
+
   return {
     tokenRouterKeyConfigured,
     slots,
+    features,
   };
 }
 
@@ -996,7 +1159,7 @@ async function readProviderJson(response: Response): Promise<unknown> {
   }
 }
 
-function extractOpenAiContentText(payload: unknown): string {
+export function extractOpenAiContentText(payload: unknown): string {
   if (!isRecord(payload) || !Array.isArray(payload.choices) || payload.choices.length === 0) {
     throw new Error('AI provider returned no completion choices.');
   }
@@ -1018,7 +1181,7 @@ function extractOpenAiContentText(payload: unknown): string {
   throw new Error('AI provider returned empty completion content.');
 }
 
-function extractGeminiContentText(payload: unknown): string {
+export function extractGeminiContentText(payload: unknown): string {
   if (!isRecord(payload) || !Array.isArray(payload.candidates) || payload.candidates.length === 0) {
     throw new Error('Gemini provider returned no candidates.');
   }
@@ -1035,7 +1198,7 @@ function extractGeminiContentText(payload: unknown): string {
   if (texts.length === 0) {
     throw new Error('Gemini provider returned empty content.');
   }
-  return texts.join('\n');
+  return texts.join('');
 }
 
 const MIN_ROUTE_ATTEMPT_TIMEOUT_MS = 1_000;
@@ -1114,7 +1277,7 @@ async function readBoundedErrorBytes(response: Response, maxBytes: number): Prom
   return bytes;
 }
 
-async function readAllowlistedUpstreamErrorCode(response: Response): Promise<string | undefined> {
+export async function readAllowlistedUpstreamErrorCode(response: Response): Promise<string | undefined> {
   try {
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
     if (!contentType.includes('json')) {
@@ -1169,12 +1332,12 @@ function classifyRouteError(
   return { channel, stage: 'unknown' };
 }
 
-function isOpenAiReasoningModel(model: string): boolean {
+export function isOpenAiReasoningModel(model: string): boolean {
   const leafModel = (model.split('/').pop() ?? model).trim().toLowerCase();
   return /^(?:gpt-5(?:$|[.-])|o[134](?:$|[.-]))/.test(leafModel);
 }
 
-function shouldSendTemperature(specId: TweetAiModelId, model: string): boolean {
+export function shouldSendTemperature(specId: TweetAiModelId, model: string): boolean {
   if (specId === 'kimi') return false;
   if (isOpenAiReasoningModel(model)) {
     return false;
