@@ -19,6 +19,7 @@ import type { createSheetNavigation } from './fieldNavigation.tsx';
 import type { useFieldDataRefresh } from './fieldDataRefresh.tsx';
 import type { useFieldPurchaseActions } from './fieldPurchases.tsx';
 import type { useFieldRouteLiveCollab } from '../field-route/useFieldRouteLiveCollab.ts';
+import { handleLiveRouteKey } from './route-shortcuts.ts';
 
 type FieldPageModels = Pick<FieldPagePorts, 'focus' | 'props' | 'updates' | 'routeUpdates'> & {
   routeLibrary: ReturnType<typeof useRouteLibraryActions>;
@@ -40,7 +41,7 @@ export function useRouteNavigation(
     'sheetNavigation' | 'purchases' | 'dayRoutes' | 'routeUpdates' | 'routeLibrary' | 'routeCollab'>,
   quickBoothPurchase: (group: FieldBoothTodo, outcome: 'purchased' | 'unavailable') => Promise<boolean>,
 ) {
-  const { activity } = model.props;
+  const { activity, copilotOpen } = model.props;
   const {
     setTodoRouteSort, data, tab, busy, batchBusy, visibleSheet, sheet, navigationRevision,
     originNavigationRevision, accessLost, setWriteError, mapId, setSettingsSubpage, preferences, baseEntry, locale,
@@ -213,24 +214,15 @@ export function useRouteNavigation(
   useEffect(() => {
     if (accessLost || !routeVisit || tab !== 'map' || eventMenuOpen || routeStyleOpen || (sheet && !routeOwnsSheet)) return;
     function keyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-        document.visibilityState === 'hidden' || document.querySelector('dialog[open], [data-field-sheet-subpanel], [data-field-sheet-stacked]')) return;
-      const key = [event.key, event.code];
-      if (key.some(value => value === 'AudioVolumeDown' || value === 'VolumeDown')) {
-        event.preventDefault();
-        void routeKeys.current.complete();
-        return;
-      }
-      if (event.target instanceof Element && event.target.closest(fieldEditableTarget)) return;
-      const backward = key.some(value => ['ArrowLeft', 'AudioVolumeUp', 'VolumeUp'].includes(value));
-      const forward = key.includes('ArrowRight');
-      if (!backward && !forward) return;
-      event.preventDefault();
-      routeKeys.current.step(backward ? -1 : 1);
+      if (document.visibilityState === 'hidden' || document.querySelector('dialog[open], [data-field-sheet-subpanel], [data-field-sheet-stacked]')) return;
+      handleLiveRouteKey(event, {
+        assistantOpen: Boolean(copilotOpen),
+        editable: event.target instanceof Element && Boolean(event.target.closest(fieldEditableTarget)),
+      }, routeKeys.current);
     }
     window.addEventListener('keydown', keyDown);
     return () => window.removeEventListener('keydown', keyDown);
-  }, [accessLost, routeVisit, tab, eventMenuOpen, routeStyleOpen, sheet, routeOwnsSheet]);
+  }, [accessLost, routeVisit, tab, eventMenuOpen, routeStyleOpen, sheet, routeOwnsSheet, copilotOpen]);
 
   const canEditRouteStyle = Boolean(tab === 'map' && routeDisplayed && (routeVisit || (routeDraft && routeDraft.mapId === mapId)));
   const isDraftPreviewMode = Boolean(!routeVisit && !loadingRoute && routeDraft && routeDraft.mapId === mapId && routeDisplayed?.id === routeDraft.id);

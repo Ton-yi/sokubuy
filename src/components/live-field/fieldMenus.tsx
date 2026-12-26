@@ -206,7 +206,7 @@ export function createFieldMenus(
     }}>{routeVisit.mode === 'practice' ? t('mapNavStopPractice') : t('mapNavStopRoute')}</button>}
     {model.props.onOpenCopilot && online && <button type="button" className="field-event-menu__log" disabled={busy || batchBusy} onClick={() => {
       setEventMenuOpen(false);
-      model.props.onOpenCopilot?.();
+      model.props.onOpenCopilot?.(data?.snapshot.canManageEvent ?? data?.snapshot.canFinalize ?? false);
     }}><Sparkles size={15} aria-hidden="true" style={{ marginInlineEnd: 6, verticalAlign: '-2px' }} />{getWorkspaceTranslator(locale)('copilotFieldMenuEntry')}</button>}
     {tab === 'chat' && <div className="field-event-menu__chat-slot" ref={setChatRoomMembersTarget} />}
   </FieldEventMenu>;
