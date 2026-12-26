@@ -18,9 +18,9 @@ export const errorCode = (cause: unknown) => (cause instanceof Error ? cause.mes
 
 function isLegacyAttachmentLimitError(cause: unknown): boolean {
   const rec = cause as { code?: unknown; message?: unknown } | null;
-  if (rec?.code === '23514') return true;
+  if (rec?.code === '23514' || rec?.code === '22023') return true;
   const msg = typeof rec?.message === 'string' ? rec.message : '';
-  return /attachments|check constraint|too many|23514/i.test(msg);
+  return /invalid copilot message payload|attachments|check constraint|too many|23514|22023/i.test(msg);
 }
 
 /**

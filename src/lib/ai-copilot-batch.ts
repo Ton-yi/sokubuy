@@ -37,16 +37,19 @@ export function unpackCopilotProposals(rawProposal: unknown, rawList: unknown): 
 }
 
 /**
- * Derive a deterministic RFC-4122-valid UUID for a sub-proposal at `index` inside a multi-booth message.
- * Index 0 keeps the exact `messageId` so single-card and primary-card receipt reconciliation stays 100% compatible.
+ * Derive a deterministic RFC-4122-valid UUID for a sub-proposal inside a multi-booth message.
+ * When `isBatchMessage` is true, even card 0 uses a derived slot (index + 1) so its `task_entry_add`
+ * receipt `op_id` never collides with raw `messageId` (which `ai_copilot_reconcile_receipt` treats
+ * as single-proposal completion).
  */
-export function deriveBatchProposalOperationId(messageId: string, index: number): string {
+export function deriveBatchProposalOperationId(messageId: string, index: number, isBatchMessage = true): string {
   const clean = messageId.trim().toLowerCase();
-  if (index <= 0 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(clean)) {
+  const salt = isBatchMessage ? index + 1 : index;
+  if (salt <= 0 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(clean)) {
     return clean;
   }
   const tail = Number.parseInt(clean.slice(-8), 16);
-  const nextTail = ((tail ^ ((index * 0x9e3779b1) >>> 0)) >>> 0).toString(16).padStart(8, '0');
+  const nextTail = ((tail ^ ((salt * 0x9e3779b1) >>> 0)) >>> 0).toString(16).padStart(8, '0');
   return `${clean.slice(0, -8)}${nextTail}`;
 }
 
@@ -184,7 +187,7 @@ export async function confirmCopilotProposalBatch(input: {
 
   for (const entry of input.entries) {
     try {
-      const opId = deriveBatchProposalOperationId(input.messageId, entry.index);
+      const opId = deriveBatchProposalOperationId(input.messageId, entry.index, true);
       const executedResult = await executeCopilotTaskProposal(input.client, input.userId, entry.proposal, {
         writerKey: `${input.messageId}:${entry.index}`,
         operationId: opId,

@@ -156,18 +156,21 @@ test('Wave H: Multi-booth proposals[], 8-image cap, deterministic operationId, a
   assert.deepEqual(unpackedFromArray.proposals.map(p => p.boothCode), ['A-12a', 'B-05b', 'C-08a']);
 
   const msgId = '44444444-4444-4444-8444-444444444444';
-  const op0 = deriveBatchProposalOperationId(msgId, 0);
-  const op1 = deriveBatchProposalOperationId(msgId, 1);
-  const op2 = deriveBatchProposalOperationId(msgId, 2);
-  assert.equal(op0, msgId);
+  const op0 = deriveBatchProposalOperationId(msgId, 0, true);
+  const op1 = deriveBatchProposalOperationId(msgId, 1, true);
+  const op2 = deriveBatchProposalOperationId(msgId, 2, true);
+  assert.notEqual(op0, msgId, 'batch card 0 must not collide with raw messageId receipt');
+  assert.notEqual(op1, msgId);
   assert.notEqual(op1, op0);
   assert.notEqual(op2, op1);
-  assert.equal(op1, deriveBatchProposalOperationId(msgId, 1));
+  assert.equal(op0, deriveBatchProposalOperationId(msgId, 0, true));
+  assert.equal(op1, deriveBatchProposalOperationId(msgId, 1, true));
   const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  assert.match(op0, uuidRe);
   assert.match(op1, uuidRe);
   assert.match(op2, uuidRe);
 
-  // Legacy DB (>4 attachments rejected) splits cleanly into 2 messages
+  // Legacy DB (>4 attachments rejected with PG 22023 'Invalid copilot message payload.') splits cleanly into 2 messages
   const uid = '11111111-1111-4111-8111-111111111111';
   const calls: number[] = [];
   const legacyClient = {
@@ -179,7 +182,7 @@ test('Wave H: Multi-booth proposals[], 8-image cap, deterministic operationId, a
       const execute = async () => {
         const atts = params.p_attachments as unknown[];
         calls.push(atts.length);
-        if (atts.length > 4) return { data: null, error: { code: '23514', message: 'too many attachments' } };
+        if (atts.length > 4) return { data: null, error: { code: '22023', message: 'Invalid copilot message payload.' } };
         return {
           data: {
             id: `msg-${calls.length}`,
