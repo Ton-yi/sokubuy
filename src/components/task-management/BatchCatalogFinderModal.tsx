@@ -2,6 +2,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState
 import { Check, Clock, ExternalLink, ImageOff, Loader2, Pause, Play, RotateCcw, Sparkles } from 'lucide-react';
 import {
   buildCatalogFinderDraft, catalogFinderImageDataUrl, findBoothCatalog, runConcurrentCatalogQueue, sortBatchCatalogJobsForReview,
+  catalogReviewDetails, catalogTargetMatches, reconcileCatalogJob,
   type BatchCatalogJob, type CatalogFinderConfidence, type CatalogFinderSourceTier, type MissingCatalogBooth,
 } from '../../lib/booth-catalog-finder.ts';
 import { normalizeBoothInfoUrl } from '../../lib/booth-info-url.ts';
@@ -49,6 +50,8 @@ const TIER_KEYS: Record<Exclude<CatalogFinderSourceTier, 'none'>, TasksMessageKe
 };
 const ERROR_KEYS: Partial<Record<string, TasksMessageKey>> = {
   QUOTA_EXCEEDED: 'cfQuotaExceeded', FORBIDDEN: 'cfForbidden', UNAVAILABLE: 'cfUnavailable',
+  REFUND_PENDING: 'cfRefundPending', SEARCH_UNAVAILABLE: 'cfSearchUnavailable',
+  RATE_LIMITED: 'cfRateLimited', STALE: 'cfTargetChanged',
 };
 
 const errorKey = (code = ''): TasksMessageKey => ERROR_KEYS[code] ?? 'cfSingleFailed';
@@ -108,6 +111,7 @@ const CatalogCard = memo(function CatalogCard({ job, locked, onPatch, onRetry, o
       {t('cfSingleEditionMismatch', { edition: result.detectedEventLabel })}
     </p>}
     {result?.reason && <p className="bcf-text" data-clamp="" title={result.reason}>{result.reason}</p>}
+    {result && <p className="bcf-text">{catalogReviewDetails(result, t)}</p>}
     {job.status === 'error' && <p className="bcf-text" data-tone="error">{t(errorKey(job.error))}</p>}
     {result && (result.sourceTier !== 'none' || sourceHref) && <div className="bcf-source">
       {result.sourceTier !== 'none' && <span className="bcf-pill">{t('cfBatchTierLabel', { tier: t(TIER_KEYS[result.sourceTier]) })}</span>}
@@ -151,7 +155,8 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
   const searchAbort = useRef<AbortController | null>(null);
   const saveAbort = useRef<AbortController | null>(null);
   const savedRevision = useRef('');
-  const live = { scope, booths, revision, onSaveBooth, onBatchSaved, locale, t };
+  const missing = useMemo(() => new Map(booths.map(booth => [booth.boothId, booth])), [booths]);
+  const live = { scope, missing, revision, onSaveBooth, onBatchSaved, locale, t };
   const latest = useRef(live);
   latest.current = live;
 
@@ -168,24 +173,26 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
   }, []);
 
   const search = useCallback(async (id: string, signal: AbortSignal) => {
-    const { scope, booths, locale, t } = latest.current;
-    const booth = booths.find(item => item.boothId === id);
+    const { scope, missing, locale, t } = latest.current;
+    const booth = missing.get(id);
     if (!booth) { patch(id, { status: 'done' }); return; }
-    patch(id, { status: 'searching' });
+    patch(id, { booth, status: 'searching' });
     try {
       const result = await findBoothCatalog(scope, { ...booth, locale }, signal);
-      if (!signal.aborted) patch(id, { status: 'done', result, selected: result.confidence === 'high' && result.images.length > 0 });
+      if (!signal.aborted) update(job => job.booth.boothId !== id ? job : reconcileCatalogJob({
+        ...job, booth, status: 'done', result, selected: result.confidence === 'high' && result.images.length > 0,
+      }, latest.current.missing.get(id)));
     } catch (cause) {
       if (signal.aborted) return;
       const code = cause instanceof Error ? cause.message : '';
       patch(id, { status: 'error', error: code });
       // Every remaining booth would fail the same way, so hold the queue until someone resumes it.
-      if (code === 'QUOTA_EXCEEDED' || code === 'FORBIDDEN') {
+      if (code === 'QUOTA_EXCEEDED' || code === 'RATE_LIMITED' || code === 'FORBIDDEN') {
         setPause(true);
         setNotice({ text: t(errorKey(code)), error: true });
       }
     }
-  }, [patch, setPause]);
+  }, [patch, setPause, update]);
 
   /** Retries join the backlog while a run is active, so there are never more than three searches in flight. */
   const enqueue = useCallback(async (ids: readonly string[]) => {
@@ -208,8 +215,7 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
         concurrency: 3, signal,
         isPaused: () => {
           if (!pausedRef.current) return false;
-          const liveIds = new Set(latest.current.booths.map(b => b.boothId));
-          return jobsRef.current.some(job => job.status === 'queued' && liveIds.has(job.booth.boothId));
+          return jobsRef.current.some(job => job.status === 'queued' && latest.current.missing.has(job.booth.boothId));
         },
       });
     }
@@ -239,9 +245,10 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
     })) });
   }, []);
 
-  // Booths that gained images elsewhere drop out; held steady mid-save, when the host refreshes after every booth.
-  const missing = useMemo(() => new Set(booths.map(booth => booth.boothId)), [booths]);
-  const visible = saving ? jobs : jobs.filter(job => job.saved || missing.has(job.booth.boothId));
+  useEffect(() => {
+    update(job => job.status === 'done' ? reconcileCatalogJob(job, missing.get(job.booth.boothId)) : job);
+  }, [missing, update]);
+  const visible = jobs.filter(job => job.saved || saving || missing.has(job.booth.boothId));
   const inBucket = (bucket: Bucket) => visible.filter(job => bucketOf(job) === bucket);
   const queued = inBucket('queued');
   const failed = inBucket('error');
@@ -271,12 +278,14 @@ function Workbench({ onOpenChange, scope, booths, initialBoothId, revision, onSa
     let failedCount = 0;
     setNotice(null);
     // Strictly one at a time: the server only accepts the exact event revision left by the previous save.
-    for (const [index, { booth: { boothId }, result, applySourceUrl }] of selected.entries()) {
+    for (const [index, { booth: searchedBooth, result, applySourceUrl }] of selected.entries()) {
       if (signal.aborted) return;
       setSaving({ done: index + 1, total });
-      const { booths, revision, onSaveBooth, t } = latest.current;
-      const booth = booths.find(item => item.boothId === boothId);
+      const { missing, revision, onSaveBooth, t } = latest.current;
+      const { boothId } = searchedBooth;
+      const booth = missing.get(boothId);
       if (!booth || !result) { skippedCount++; patch(boothId, { selected: false }); continue; }
+      if (!catalogTargetMatches(searchedBooth, booth)) { failedCount++; continue; }
       nextRev = newerRevision(nextRev, revision);
       try {
         const draft = buildCatalogFinderDraft({ booth, result, expectedEventRevision: nextRev, applySourceUrl });
