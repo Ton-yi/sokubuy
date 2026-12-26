@@ -88,7 +88,7 @@ export function remapProposalImageIndices(
   return proposals.map(proposal => {
     const indices = new Set((proposal.imageIndices ?? []).filter(valid).map(idx => idx + imageOffset));
     const items = proposal.items.map(({ imageIndex, cropBox, ...item }) => {
-      if (!valid(imageIndex)) return item;
+      if (!valid(imageIndex)) return imageIndex === null ? { ...item, imageIndex: null } : item;
       const mapped = imageIndex + imageOffset;
       indices.add(mapped);
       return { ...item, imageIndex: mapped, ...(cropBox ? { cropBox } : {}) };
