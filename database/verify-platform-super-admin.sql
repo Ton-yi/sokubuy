@@ -67,11 +67,12 @@ begin
     ('private.tweet_ai_valid_model_override_name(text)', false, 'i', false, false, false),
     ('private.tweet_ai_valid_channel_order_by_model(jsonb)', false, 'i', false, false, false),
     ('private.tweet_ai_valid_model_overrides(jsonb)', false, 'i', false, false, false),
+    ('private.tweet_ai_valid_feature_overrides(jsonb)', false, 'i', false, false, false),
     ('private.platform_ai_settings_json(private.platform_ai_settings)', false, 'i', false, false, false),
     ('private.tweet_ai_access(text,uuid,uuid,uuid,text,boolean)', false, 'v', false, false, false),
     ('public.is_platform_super_admin()', true, 's', false, true, false),
     ('public.platform_admin_get_ai_settings()', true, 's', false, true, false),
-    ('public.platform_admin_update_ai_settings(integer,text[],text[],text[],jsonb,jsonb)', true, 'v', false, true, false),
+    ('public.platform_admin_update_ai_settings(integer,text[],text[],text[],jsonb,jsonb,jsonb)', true, 'v', false, true, false),
     ('public.platform_admin_list_team_ai_quotas(text,integer,integer)', true, 's', false, true, false),
     ('public.platform_admin_update_team_ai_quota(uuid,integer,boolean,text[],boolean,integer)', true, 'v', false, true, false),
     ('public.tweet_ai_get_platform_settings()', true, 's', false, false, true),
@@ -278,7 +279,8 @@ begin
   assert saved_settings_ver >= 1
     and jsonb_array_length(res->'modelOrder') = 4
     and jsonb_typeof(res->'channelOrderByModel') = 'object'
-    and jsonb_typeof(res->'modelOverrides') = 'object',
+    and jsonb_typeof(res->'modelOverrides') = 'object'
+    and jsonb_typeof(res->'featureOverrides') = 'object',
     'Unexpected initial platform_ai_settings: ' || res::text;
   assert res->'inheritsEnvironmentChannelOrder' = to_jsonb(saved_settings_ver = 1),
     'Only untouched platform settings inherit the Edge environment routing order';
@@ -353,6 +355,77 @@ begin
   );
   assert (res->>'version')::integer = saved_settings_ver + 3
     and res->'defaultChannelOrder' = '["tokenrouter"]'::jsonb;
+
+  -- Feature-override validation checks (22023)
+  perform pg_temp.expect_err(
+    format($q$select public.platform_admin_update_ai_settings(%s, array['agnes','gemini','openai','kimi'], array['gemini'], array['direct'], '{}'::jsonb, '{}'::jsonb, '{"bogus":{"modelId":"gemini"}}'::jsonb)$q$, saved_settings_ver + 3),
+    '22023'
+  );
+  perform pg_temp.expect_err(
+    format($q$select public.platform_admin_update_ai_settings(%s, array['agnes','gemini','openai','kimi'], array['gemini'], array['direct'], '{}'::jsonb, '{}'::jsonb, '{"catalog_finder_grounding":{"modelId":"openai"}}'::jsonb)$q$, saved_settings_ver + 3),
+    '22023'
+  );
+  perform pg_temp.expect_err(
+    format($q$select public.platform_admin_update_ai_settings(%s, array['agnes','gemini','openai','kimi'], array['gemini'], array['direct'], '{}'::jsonb, '{}'::jsonb, '{"catalog_finder_grounding":{"tokenRouterModel":"google/gemini-2.5-flash"}}'::jsonb)$q$, saved_settings_ver + 3),
+    '22023'
+  );
+  perform pg_temp.expect_err(
+    format($q$select public.platform_admin_update_ai_settings(%s, array['agnes','gemini','openai','kimi'], array['gemini'], array['direct'], '{}'::jsonb, '{}'::jsonb, '{"copilot":{"directModel":"../bad"}}'::jsonb)$q$, saved_settings_ver + 3),
+    '22023'
+  );
+  perform pg_temp.expect_err(
+    format($q$select public.platform_admin_update_ai_settings(%s, array['agnes','gemini','openai','kimi'], array['agnes','gemini'], array['direct'], '{}'::jsonb, '{}'::jsonb, '{"copilot":{"modelId":"agnes","channelOrder":["tokenrouter"]}}'::jsonb)$q$, saved_settings_ver + 3),
+    '22023'
+  );
+  perform pg_temp.expect_err(
+    format($q$select public.platform_admin_update_ai_settings(%s, array['agnes','gemini','openai','kimi'], array['agnes','gemini'], array['direct'], '{}'::jsonb, '{}'::jsonb, '{"copilot":{"modelId":"agnes","tokenRouterModel":"agnes/custom"}}'::jsonb)$q$, saved_settings_ver + 3),
+    '22023'
+  );
+
+  -- Update 4: set per-feature overrides for copilot, catalog_finder_vision, catalog_finder_grounding, map_ai_draft
+  res := public.platform_admin_update_ai_settings(
+    saved_settings_ver + 3,
+    array['kimi', 'gemini', 'openai', 'agnes'],
+    array['kimi', 'gemini', 'openai'],
+    array['tokenrouter', 'direct'],
+    '{}'::jsonb,
+    '{}'::jsonb,
+    '{"copilot":{"modelId":"openai","channelOrder":["tokenrouter","direct"],"tokenRouterModel":"openai/gpt-5.4-mini"},"catalog_finder_vision":{"modelId":"gemini","directModel":"gemini-2.5-flash"},"catalog_finder_grounding":{"directModel":"gemini-2.5-flash"},"map_ai_draft":{"directModel":"gemini-2.5-pro"}}'::jsonb
+  );
+  assert (res->>'version')::integer = saved_settings_ver + 4
+    and res#>>'{featureOverrides,copilot,modelId}' = 'openai'
+    and res#>>'{featureOverrides,copilot,tokenRouterModel}' = 'openai/gpt-5.4-mini'
+    and res#>>'{featureOverrides,catalog_finder_vision,directModel}' = 'gemini-2.5-flash'
+    and res#>>'{featureOverrides,catalog_finder_grounding,directModel}' = 'gemini-2.5-flash'
+    and res#>>'{featureOverrides,map_ai_draft,directModel}' = 'gemini-2.5-pro',
+    'Update 4 featureOverrides mismatch: ' || res::text;
+
+  -- Legacy 6-arg call (p_feature_overrides omitted = NULL) preserves existing featureOverrides
+  res := public.platform_admin_update_ai_settings(
+    saved_settings_ver + 4,
+    array['kimi', 'gemini', 'openai', 'agnes'],
+    array['kimi', 'gemini'],
+    array['tokenrouter'],
+    '{}'::jsonb,
+    '{}'::jsonb
+  );
+  assert (res->>'version')::integer = saved_settings_ver + 5
+    and res#>>'{featureOverrides,copilot,modelId}' = 'openai',
+    'Legacy 6-arg update must preserve featureOverrides: ' || res::text;
+
+  -- Explicit empty object clears featureOverrides cleanly
+  res := public.platform_admin_update_ai_settings(
+    saved_settings_ver + 5,
+    array['kimi', 'gemini', 'openai', 'agnes'],
+    array['kimi', 'gemini'],
+    array['tokenrouter'],
+    '{}'::jsonb,
+    '{}'::jsonb,
+    '{}'::jsonb
+  );
+  assert (res->>'version')::integer = saved_settings_ver + 6
+    and res->'featureOverrides' = '{}'::jsonb,
+    'Explicit empty featureOverrides must clear cleanly: ' || res::text;
 
   -- ==========================================================================
   -- D. Team AI Quotas listing (search & pagination) + CRUD + PT409
@@ -487,9 +560,10 @@ begin
   assert public.tweet_ai_check_platform_super_admin(null) = false;
 
   res := public.tweet_ai_get_platform_settings();
-  assert (res->>'version')::integer = saved_settings_ver + 3
+  assert (res->>'version')::integer = saved_settings_ver + 6
     and res->'modelOrder' = '["kimi","gemini","openai","agnes"]'::jsonb
-    and res->'enabledModels' = '["kimi","gemini"]'::jsonb;
+    and res->'enabledModels' = '["kimi","gemini"]'::jsonb
+    and res->'featureOverrides' = '{}'::jsonb;
 
   -- Team Alpha allows ['agnes','gemini','kimi']; platform order=['kimi','gemini','openai','agnes'], enabled=['kimi','gemini']
   -- Effective intersection ordered by platform model_order MUST be ['kimi','gemini']!
@@ -534,7 +608,7 @@ begin
 
   -- Global kill switch: enabledModels = [] disables AI across teams
   res := public.platform_admin_update_ai_settings(
-    saved_settings_ver + 3,
+    saved_settings_ver + 6,
     array['agnes', 'gemini', 'openai', 'kimi'],
     array[]::text[],
     array['direct', 'tokenrouter'],
@@ -559,7 +633,7 @@ begin
   set local role authenticated;
   perform pg_temp.set_actor(super_u);
   res := public.platform_admin_update_ai_settings(
-    saved_settings_ver + 4,
+    saved_settings_ver + 7,
     array['agnes', 'gemini', 'openai', 'kimi'],
     array['agnes', 'gemini', 'openai', 'kimi'],
     array['direct', 'tokenrouter'],
@@ -576,9 +650,12 @@ begin
   reset role;
   -- Every committed governance revision remains attributable, including after later saves.
   -- Normal reservations, finalization and rejected stale edits must not create revisions.
-  assert (select count(*) = 5 from private.platform_ai_governance_audit
+  assert (select count(*) = 8 from private.platform_ai_governance_audit
     where actor_id = super_u and team_id is null
-      and version between saved_settings_ver + 1 and saved_settings_ver + 5);
+      and version between saved_settings_ver + 1 and saved_settings_ver + 8);
+  assert (select (settings#>>'{feature_overrides,copilot,modelId}') = 'openai'
+    from private.platform_ai_governance_audit
+    where actor_id = super_u and team_id is null and version = saved_settings_ver + 4);
   assert (select array_agg((settings->>'monthly_call_limit')::integer order by version) = array[300,250,400]
     from private.platform_ai_governance_audit where actor_id = super_u and team_id = team_alpha);
   assert not exists (select from private.platform_ai_governance_audit where team_id = team_beta and version = 0);

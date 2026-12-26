@@ -7,6 +7,14 @@ import { mapRequestBearer } from './map-request-auth.ts';
 export const PLATFORM_AI_MODELS = ['agnes', 'gemini', 'openai', 'kimi'] as const;
 export type PlatformAiModelId = (typeof PLATFORM_AI_MODELS)[number];
 
+export const PLATFORM_AI_FEATURES = [
+  'copilot',
+  'catalog_finder_vision',
+  'catalog_finder_grounding',
+  'map_ai_draft',
+] as const;
+export type PlatformAiFeatureId = (typeof PLATFORM_AI_FEATURES)[number];
+
 export const PLATFORM_AI_CHANNELS = ['direct', 'tokenrouter'] as const;
 export type PlatformAiUpstreamChannel = (typeof PLATFORM_AI_CHANNELS)[number];
 
@@ -93,7 +101,70 @@ export const PLATFORM_AI_MODEL_META: Readonly<Record<PlatformAiModelId, Platform
   }),
 });
 
+export type PlatformAiFeatureMeta = {
+  id: PlatformAiFeatureId;
+  label: string;
+  badge: string;
+  description: string;
+  defaultModelId: PlatformAiModelId;
+  allowedModelIds: readonly PlatformAiModelId[];
+  supportsChannelOrder: boolean;
+  supportsTokenRouter: boolean;
+  defaultDirectPlaceholder?: string;
+};
+
+export const PLATFORM_AI_FEATURE_META: Readonly<Record<PlatformAiFeatureId, PlatformAiFeatureMeta>> = Object.freeze({
+  copilot: Object.freeze({
+    id: 'copilot',
+    label: 'AI 助手（Copilot）',
+    badge: 'sokubuy-copilot',
+    description: '侧边工作区问答、品书多图拆单与 QQ/微信聊天记录解析。可任选 4 个模型槽位或指定专用模型。',
+    defaultModelId: 'gemini',
+    allowedModelIds: PLATFORM_AI_MODELS,
+    supportsChannelOrder: true,
+    supportsTokenRouter: true,
+  }),
+  catalog_finder_vision: Object.freeze({
+    id: 'catalog_finder_vision',
+    label: 'AI 批量找图 · 视觉核验',
+    badge: 'booth-catalog-finder',
+    description: '核对候选品书图是否匹配目标摊位号、社团与本届活动。可单独指定更低成本或更精准的视觉模型。',
+    defaultModelId: 'gemini',
+    allowedModelIds: PLATFORM_AI_MODELS,
+    supportsChannelOrder: true,
+    supportsTokenRouter: true,
+  }),
+  catalog_finder_grounding: Object.freeze({
+    id: 'catalog_finder_grounding',
+    label: 'AI 批量找图 · Google 搜索 Grounding',
+    badge: 'google_search',
+    description: '联网检索社团公开品书链接（仅支持 Google Gemini 官方直连通道）。',
+    defaultModelId: 'gemini',
+    allowedModelIds: Object.freeze(['gemini'] as const),
+    supportsChannelOrder: false,
+    supportsTokenRouter: false,
+    defaultDirectPlaceholder: 'gemini-2.5-flash',
+  }),
+  map_ai_draft: Object.freeze({
+    id: 'map_ai_draft',
+    label: 'AI 地图识别',
+    badge: 'map-ai-draft',
+    description: '识别展厅摊位岛与壁摊编号（Gemini Vision 结构化输出，留空继承全局 Gemini 槽位）。',
+    defaultModelId: 'gemini',
+    allowedModelIds: Object.freeze(['gemini'] as const),
+    supportsChannelOrder: true,
+    supportsTokenRouter: true,
+  }),
+});
+
 export type PlatformAiModelOverride = {
+  directModel?: string;
+  tokenRouterModel?: string;
+};
+
+export type PlatformAiFeatureOverride = {
+  modelId?: PlatformAiModelId;
+  channelOrder?: PlatformAiUpstreamChannel[];
   directModel?: string;
   tokenRouterModel?: string;
 };
@@ -104,6 +175,7 @@ export type PlatformAiSettings = {
   defaultChannelOrder: PlatformAiUpstreamChannel[];
   channelOrderByModel: Partial<Record<PlatformAiModelId, PlatformAiUpstreamChannel[]>>;
   modelOverrides: Partial<Record<PlatformAiModelId, PlatformAiModelOverride>>;
+  featureOverrides: Partial<Record<PlatformAiFeatureId, PlatformAiFeatureOverride>>;
   version: number;
   updatedAt: string | null;
   updatedBy: string | null;
@@ -116,6 +188,7 @@ export type SavePlatformAiSettingsInput = {
   defaultChannelOrder: readonly PlatformAiUpstreamChannel[];
   channelOrderByModel: Partial<Record<PlatformAiModelId, readonly PlatformAiUpstreamChannel[]>>;
   modelOverrides: Partial<Record<PlatformAiModelId, PlatformAiModelOverride>>;
+  featureOverrides?: Partial<Record<PlatformAiFeatureId, PlatformAiFeatureOverride>>;
 };
 
 export type PlatformTeamAiQuotaItem = {
@@ -172,11 +245,23 @@ export type PlatformSlotReadiness = {
   tokenrouter: PlatformChannelReadiness;
 };
 
+export type PlatformFeatureReadiness = {
+  id: PlatformAiFeatureId;
+  modelId: PlatformAiModelId;
+  enabled: boolean;
+  effectiveChannelOrder: PlatformAiUpstreamChannel[];
+  activeChannel: PlatformAiUpstreamChannel | null;
+  effectiveDirectModel: string | null;
+  effectiveTokenRouterModel: string | null;
+  overridden: boolean;
+};
+
 export type PlatformChannelStatusResult =
   | {
       available: true;
       tokenRouterKeyConfigured: boolean;
       slots: PlatformSlotReadiness[];
+      features?: PlatformFeatureReadiness[];
     }
   | {
       available: false;
@@ -243,6 +328,10 @@ function isPositiveInt(value: unknown): value is number {
 
 export function isPlatformAiModelId(value: unknown): value is PlatformAiModelId {
   return typeof value === 'string' && (PLATFORM_AI_MODELS as readonly string[]).includes(value);
+}
+
+export function isPlatformAiFeatureId(value: unknown): value is PlatformAiFeatureId {
+  return typeof value === 'string' && (PLATFORM_AI_FEATURES as readonly string[]).includes(value);
 }
 
 export function isPlatformAiUpstreamChannel(value: unknown): value is PlatformAiUpstreamChannel {
@@ -354,6 +443,46 @@ export function decodePlatformAiSettings(raw: unknown): PlatformAiSettings {
     }
   }
 
+  const rawFeatures = row.featureOverrides === undefined ? {} : row.featureOverrides;
+  const featureRec = asRecord(rawFeatures, message);
+  const featureOverrides: Partial<Record<PlatformAiFeatureId, PlatformAiFeatureOverride>> = {};
+  for (const [key, val] of Object.entries(featureRec)) {
+    if (!isPlatformAiFeatureId(key)) {
+      throw new PlatformSuperAdminError('unknown', message);
+    }
+    const meta = PLATFORM_AI_FEATURE_META[key];
+    const featObj = asRecord(val, message);
+    const entry: PlatformAiFeatureOverride = {};
+    if (featObj.modelId !== undefined && featObj.modelId !== null) {
+      if (!isPlatformAiModelId(featObj.modelId) || !meta.allowedModelIds.includes(featObj.modelId)) {
+        throw new PlatformSuperAdminError('unknown', message);
+      }
+      entry.modelId = featObj.modelId;
+    }
+    if (featObj.channelOrder !== undefined && featObj.channelOrder !== null) {
+      const order = decodeChannelOrder(featObj.channelOrder, message);
+      if (!meta.supportsChannelOrder && order.some(ch => ch !== 'direct')) {
+        throw new PlatformSuperAdminError('unknown', message);
+      }
+      entry.channelOrder = order;
+    }
+    if (featObj.directModel !== undefined && featObj.directModel !== null) {
+      if (typeof featObj.directModel !== 'string') throw new PlatformSuperAdminError('unknown', message);
+      const valid = validatePlatformModelOverrideInput(featObj.directModel);
+      if (valid) entry.directModel = valid;
+    }
+    if (featObj.tokenRouterModel !== undefined && featObj.tokenRouterModel !== null) {
+      if (!meta.supportsTokenRouter || typeof featObj.tokenRouterModel !== 'string') {
+        throw new PlatformSuperAdminError('unknown', message);
+      }
+      const valid = validatePlatformModelOverrideInput(featObj.tokenRouterModel);
+      if (valid) entry.tokenRouterModel = valid;
+    }
+    if (entry.modelId || entry.channelOrder || entry.directModel || entry.tokenRouterModel) {
+      featureOverrides[key] = entry;
+    }
+  }
+
   if (!isPositiveInt(row.version)) {
     throw new PlatformSuperAdminError('unknown', message);
   }
@@ -364,6 +493,7 @@ export function decodePlatformAiSettings(raw: unknown): PlatformAiSettings {
     defaultChannelOrder,
     channelOrderByModel,
     modelOverrides,
+    featureOverrides,
     version: row.version,
     updatedAt: decodeNullableString(row.updatedAt, message),
     updatedBy: decodeNullableString(row.updatedBy, message),
@@ -458,6 +588,7 @@ function decodeChannelReadiness(raw: unknown, message: string): PlatformChannelR
 export function decodePlatformChannelStatusResponse(raw: unknown): {
   tokenRouterKeyConfigured: boolean;
   slots: PlatformSlotReadiness[];
+  features?: PlatformFeatureReadiness[];
 } {
   const message = '通道密钥探测响应格式无法识别。';
   const row = asRecord(raw, message);
@@ -495,9 +626,35 @@ export function decodePlatformChannelStatusResponse(raw: unknown): {
       tokenrouter: decodeChannelReadiness(item.tokenrouter, message),
     };
   });
+  let features: PlatformFeatureReadiness[] | undefined;
+  if (Array.isArray(row.features)) {
+    const seenFeatures = new Set<PlatformAiFeatureId>();
+    features = [];
+    for (const entry of row.features) {
+      if (!isRecord(entry) || !isPlatformAiFeatureId(entry.id) || seenFeatures.has(entry.id)) continue;
+      if (!isPlatformAiModelId(entry.modelId) || typeof entry.enabled !== 'boolean' || typeof entry.overridden !== 'boolean') continue;
+      const activeChannel = entry.activeChannel === undefined ? null : entry.activeChannel;
+      if (activeChannel !== null && !isPlatformAiUpstreamChannel(activeChannel)) continue;
+      const rawOrder = Array.isArray(entry.effectiveChannelOrder)
+        ? entry.effectiveChannelOrder.filter(isPlatformAiUpstreamChannel)
+        : [];
+      seenFeatures.add(entry.id);
+      features.push({
+        id: entry.id,
+        modelId: entry.modelId,
+        enabled: entry.enabled,
+        effectiveChannelOrder: rawOrder,
+        activeChannel,
+        effectiveDirectModel: decodeNullableString(entry.effectiveDirectModel, message),
+        effectiveTokenRouterModel: decodeNullableString(entry.effectiveTokenRouterModel, message),
+        overridden: entry.overridden,
+      });
+    }
+  }
   return {
     tokenRouterKeyConfigured: row.tokenRouterKeyConfigured,
     slots,
+    ...(features ? { features } : {}),
   };
 }
 
@@ -636,17 +793,53 @@ export async function savePlatformAiSettings(
     }
   }
 
+  const sanitizedFeatureOverrides: Record<string, PlatformAiFeatureOverride> = {};
+  if (input.featureOverrides) {
+    for (const fid of PLATFORM_AI_FEATURES) {
+      const meta = PLATFORM_AI_FEATURE_META[fid];
+      const rawFeat = input.featureOverrides[fid];
+      if (!rawFeat) continue;
+      const entry: PlatformAiFeatureOverride = {};
+      if (rawFeat.modelId && meta.allowedModelIds.includes(rawFeat.modelId)) {
+        entry.modelId = rawFeat.modelId;
+      }
+      const effectiveSlot = entry.modelId ?? meta.defaultModelId;
+      const supportsTr = meta.supportsTokenRouter && PLATFORM_AI_MODEL_META[effectiveSlot].supportsTokenRouter;
+      if (meta.supportsChannelOrder && rawFeat.channelOrder && rawFeat.channelOrder.length > 0) {
+        const filteredOrder = supportsTr
+          ? [...rawFeat.channelOrder]
+          : rawFeat.channelOrder.filter(ch => ch === 'direct');
+        if (filteredOrder.length > 0) {
+          entry.channelOrder = filteredOrder;
+        }
+      }
+      const directModel = rawFeat.directModel !== undefined
+        ? validatePlatformModelOverrideInput(rawFeat.directModel)
+        : null;
+      if (directModel) entry.directModel = directModel;
+      const tokenRouterModel = supportsTr && rawFeat.tokenRouterModel !== undefined
+        ? validatePlatformModelOverrideInput(rawFeat.tokenRouterModel)
+        : null;
+      if (tokenRouterModel) entry.tokenRouterModel = tokenRouterModel;
+      if (entry.modelId || entry.channelOrder || entry.directModel || entry.tokenRouterModel) {
+        sanitizedFeatureOverrides[fid] = entry;
+      }
+    }
+  }
+
   return runWithDeadline(signal, async deadline => {
     const bearer = await mapRequestBearer(client, userId, deadline);
+    const rpcArgs: Record<string, unknown> = {
+      p_expected_version: input.expectedVersion,
+      p_model_order: [...input.modelOrder],
+      p_enabled_models: [...input.enabledModels],
+      p_default_channel_order: [...input.defaultChannelOrder],
+      p_channel_order_by_model: sanitizedChannelByModel,
+      p_model_overrides: sanitizedOverrides,
+      ...(input.featureOverrides !== undefined ? { p_feature_overrides: sanitizedFeatureOverrides } : {}),
+    };
     const { data, error } = await client
-      .rpc('platform_admin_update_ai_settings', {
-        p_expected_version: input.expectedVersion,
-        p_model_order: [...input.modelOrder],
-        p_enabled_models: [...input.enabledModels],
-        p_default_channel_order: [...input.defaultChannelOrder],
-        p_channel_order_by_model: sanitizedChannelByModel,
-        p_model_overrides: sanitizedOverrides,
-      })
+      .rpc('platform_admin_update_ai_settings', rpcArgs)
       .setHeader('Authorization', bearer)
       .abortSignal(deadline);
     await mapRequestBearer(client, userId, deadline);
@@ -779,6 +972,7 @@ export async function fetchPlatformAiChannelStatus(
       available: true,
       tokenRouterKeyConfigured: decoded.tokenRouterKeyConfigured,
       slots: decoded.slots,
+      ...(decoded.features ? { features: decoded.features } : {}),
     };
   } catch (error) {
     if (signal?.aborted) throw error;

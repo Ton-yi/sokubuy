@@ -1,9 +1,16 @@
 import {
   buildGeminiThinkingConfig,
   encodeGeminiModelPath,
-  resolveTweetAiProviderRoutes,
+  extractGeminiContentText,
+  extractJsonFromLlmText,
+  extractOpenAiContentText,
+  isOpenAiReasoningModel,
+  readAllowlistedUpstreamErrorCode,
+  resolvePlatformFeatureConfig,
+  shouldSendTemperature,
   type PlatformAiSettings,
   type ResolvedTweetAiProviderRoute,
+  type TweetAiModelId,
   type TweetAiProviderEnv,
 } from '../tweet-ai-autofill/providers.ts';
 import { numberedEditions, type CatalogCandidateImage, type FinderQueryContext } from './sources.ts';
@@ -25,12 +32,12 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** Resolve Gemini Vision routes via shared platform governance helper (honoring overrides & env order). */
+/** Resolve catalog-finder Vision routes via shared platform governance helper (honoring feature overrides). */
 export function resolveGeminiVisionRoutes(
   env: TweetAiProviderEnv,
   platformSettings: PlatformAiSettings,
 ): ResolvedTweetAiProviderRoute[] {
-  return resolveTweetAiProviderRoutes('gemini', env, { platformSettings });
+  return resolvePlatformFeatureConfig('catalog_finder_vision', env, platformSettings).routes;
 }
 
 const VISION_RESPONSE_SCHEMA = {
@@ -73,6 +80,7 @@ function buildJudgePrompt(
     '- "medium": Image looks like a relevant catalog/new-release sheet from the circle or matching booth, but booth code or event edition is only partially confirmed.',
     '- "none": Unrelated image, avatar/icon, wrong circle, wrong event edition, or not a catalog/goods preview.',
     'Pick 1 to 3 best image indices (0-based) for selectedIndices (empty array when confidence is "none").',
+    'Return ONLY a single JSON object with keys: { "confidence": "high"|"medium"|"none", "reason": string, "selectedIndices": number[], "detectedEventLabel": string|null, "editionMismatch": boolean, "boothCodeVerified": boolean, "circleVerified": boolean }.',
     langInstruction,
     '',
     'Target Booth:',
@@ -90,8 +98,7 @@ function buildJudgePrompt(
 }
 
 function parseJudgeResponse(rawText: string, candidates: readonly CatalogCandidateImage[], ctx: FinderQueryContext): VisionJudgeResult {
-  const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-  const parsed = JSON.parse(cleaned);
+  const parsed = extractJsonFromLlmText(rawText);
   if (!isRecord(parsed)) throw new Error('Invalid JSON judge response.');
 
   const detectedEventLabel = typeof parsed.detectedEventLabel === 'string'
@@ -152,59 +159,93 @@ export async function verifyCandidatesWithGeminiVision(
   routes: readonly ResolvedTweetAiProviderRoute[],
   fetchImpl: typeof fetch,
   signal: AbortSignal,
+  modelId: TweetAiModelId = 'gemini',
 ): Promise<VisionJudgeResult> {
   if (routes.length === 0) {
-    throw new Error('No Gemini vision routes configured.');
+    throw new Error('No catalog vision routes configured.');
   }
   const activeCandidates = candidates.slice(0, 4);
-  const parts: Array<Record<string, unknown>> = [
-    { text: buildJudgePrompt(ctx, activeCandidates, locale) },
-  ];
+  const promptText = buildJudgePrompt(ctx, activeCandidates, locale);
+  const parts: Array<Record<string, unknown>> = [{ text: promptText }];
   for (const cand of activeCandidates) {
     parts.push({ inlineData: { mimeType: cand.mimeType, data: cand.dataBase64 } });
   }
 
-  let lastError = 'Gemini vision verification failed.';
+  let lastError = 'Catalog vision verification failed.';
   for (const route of routes) {
     const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(22_000)]);
-    const endpoint = `${route.baseUrl}/models/${encodeGeminiModelPath(route.model)}:generateContent`;
-    const headers: Record<string, string> = {
-      'content-type': 'application/json',
-      'x-goog-api-key': route.apiKey,
-      ...(route.authMode === 'gemini_and_bearer' ? { authorization: `Bearer ${route.apiKey}` } : {}),
-    };
-    const generationConfig: Record<string, unknown> = {
-      temperature: 0.1,
-      maxOutputTokens: 4096,
-      responseMimeType: 'application/json',
-      responseSchema: VISION_RESPONSE_SCHEMA,
-    };
-    const thinkingConfig = buildGeminiThinkingConfig(route.model);
-    if (thinkingConfig) generationConfig.thinkingConfig = thinkingConfig;
-
     try {
-      const res = await fetchImpl(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig }),
-        signal: attemptSignal,
-      });
+      let res: Response;
+      if (route.format === 'gemini_rest') {
+        const endpoint = `${route.baseUrl}/models/${encodeGeminiModelPath(route.model)}:generateContent`;
+        const headers: Record<string, string> = {
+          'content-type': 'application/json',
+          'x-goog-api-key': route.apiKey,
+          ...(route.authMode === 'gemini_and_bearer' ? { authorization: `Bearer ${route.apiKey}` } : {}),
+        };
+        const generationConfig: Record<string, unknown> = {
+          temperature: 0.1,
+          maxOutputTokens: 4096,
+          responseMimeType: 'application/json',
+          responseSchema: VISION_RESPONSE_SCHEMA,
+        };
+        const thinkingConfig = buildGeminiThinkingConfig(route.model);
+        if (thinkingConfig) generationConfig.thinkingConfig = thinkingConfig;
+        res = await fetchImpl(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig }),
+          signal: attemptSignal,
+        });
+      } else {
+        const endpoint = `${route.baseUrl}/chat/completions`;
+        const userContent = [
+          { type: 'text', text: promptText },
+          ...activeCandidates.map(cand => ({
+            type: 'image_url',
+            image_url: { url: `data:${cand.mimeType};base64,${cand.dataBase64}`, detail: 'high' },
+          })),
+        ];
+        const requestBody: Record<string, unknown> = {
+          model: route.model,
+          response_format: { type: 'json_object' },
+          messages: [{ role: 'user', content: userContent }],
+        };
+        if (modelId === 'openai' && isOpenAiReasoningModel(route.model)) {
+          requestBody.max_completion_tokens = 4096;
+        } else {
+          requestBody.max_tokens = 4096;
+        }
+        if (shouldSendTemperature(modelId, route.model)) {
+          requestBody.temperature = 0.1;
+        }
+        res = await fetchImpl(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${route.apiKey}` },
+          body: JSON.stringify(requestBody),
+          signal: attemptSignal,
+        });
+      }
+
       if (!res.ok) {
-        lastError = `Vision upstream HTTP ${res.status} (${route.channel}).`;
+        const errCode = await readAllowlistedUpstreamErrorCode(res);
+        lastError = `Vision upstream HTTP ${res.status} (${route.channel}${errCode ? `/${errCode}` : ''}).`;
+        console.error('[booth-catalog-finder] vision_http_error', {
+          slot: modelId, channel: route.channel, model: route.model, status: res.status, errorCode: errCode ?? null,
+        });
         continue;
       }
       const json = await res.json();
-      const text = json?.candidates?.[0]?.content?.parts
-        ?.map((p: Record<string, unknown>) => (typeof p?.text === 'string' ? p.text : ''))
-        .join('')
-        .trim();
-      if (!text) {
-        lastError = `Empty Vision response (${route.channel}).`;
-        continue;
-      }
+      const text = route.format === 'gemini_rest'
+        ? extractGeminiContentText(json)
+        : extractOpenAiContentText(json);
       return parseJudgeResponse(text, activeCandidates, ctx);
     } catch (err) {
       lastError = err instanceof Error ? err.message : 'Vision request failed.';
+      console.error('[booth-catalog-finder] vision_route_failed', {
+        slot: modelId, channel: route.channel, model: route.model,
+        errorName: err instanceof Error ? err.name : 'unknown',
+      });
     }
   }
   throw new Error(lastError);

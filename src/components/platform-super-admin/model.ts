@@ -1,6 +1,23 @@
-import { type PlatformAiModelId, type PlatformAiUpstreamChannel, type PlatformAiChannelOrderPreset, type PlatformTeamAiQuotaItem, PLATFORM_AI_CHANNEL_ORDER_PRESETS, PlatformSuperAdminError, validatePlatformModelOverrideInput, PLATFORM_AI_MODELS, channelOrderKey, type PlatformAiSettings, PLATFORM_AI_MODEL_META, type PlatformChannelReadiness } from '../../lib/platform-super-admin.ts';
+import {
+  type PlatformAiFeatureId,
+  type PlatformAiModelId,
+  type PlatformAiUpstreamChannel,
+  type PlatformAiChannelOrderPreset,
+  type PlatformTeamAiQuotaItem,
+  PLATFORM_AI_CHANNEL_ORDER_PRESETS,
+  PLATFORM_AI_FEATURES,
+  PLATFORM_AI_FEATURE_META,
+  PlatformSuperAdminError,
+  validatePlatformModelOverrideInput,
+  PLATFORM_AI_MODELS,
+  channelOrderKey,
+  type PlatformAiSettings,
+  PLATFORM_AI_MODEL_META,
+  type PlatformChannelReadiness,
+} from '../../lib/platform-super-admin.ts';
 
 export type ModelId = PlatformAiModelId;
+export type FeatureId = PlatformAiFeatureId;
 export type Channel = PlatformAiUpstreamChannel;
 export type PresetKey = PlatformAiChannelOrderPreset['key'];
 export type LoadState = 'idle' | 'loading' | 'refreshing' | 'ready' | 'error';
@@ -10,12 +27,20 @@ export type FieldErrors = Record<string, string>;
 
 export type OverrideDraft = { direct: string; tokenRouter: string };
 
+export type FeatureOverrideDraft = {
+  modelId: ModelId | 'inherit';
+  channelOrder: Channel[] | null;
+  direct: string;
+  tokenRouter: string;
+};
+
 export type RoutingDraft = {
   modelOrder: ModelId[];
   enabledModels: ModelId[];
   defaultChannelOrder: Channel[];
   channelOrderByModel: Partial<Record<ModelId, Channel[]>>;
   overrides: Record<ModelId, OverrideDraft>;
+  featureOverrides: Record<FeatureId, FeatureOverrideDraft>;
 };
 
 export type QuotaDraft = {
@@ -56,8 +81,16 @@ export function fieldKey(id: ModelId, field: OverrideField): string {
   return `${id}:${field}`;
 }
 
+export function featureFieldKey(fid: FeatureId, field: OverrideField): string {
+  return `feature:${fid}:${field}`;
+}
+
 export function mapModels<T>(fn: (id: ModelId) => T): Record<ModelId, T> {
   return Object.fromEntries(PLATFORM_AI_MODELS.map(id => [id, fn(id)])) as Record<ModelId, T>;
+}
+
+export function mapFeatures<T>(fn: (id: FeatureId) => T): Record<FeatureId, T> {
+  return Object.fromEntries(PLATFORM_AI_FEATURES.map(id => [id, fn(id)])) as Record<FeatureId, T>;
 }
 
 export function findPreset(order: readonly Channel[] | undefined): PlatformAiChannelOrderPreset | undefined {
@@ -126,6 +159,15 @@ export function draftFromSettings(settings: PlatformAiSettings): RoutingDraft {
       direct: settings.modelOverrides[id]?.directModel ?? '',
       tokenRouter: settings.modelOverrides[id]?.tokenRouterModel ?? '',
     })),
+    featureOverrides: mapFeatures(fid => {
+      const feat = settings.featureOverrides?.[fid];
+      return {
+        modelId: feat?.modelId ?? 'inherit',
+        channelOrder: feat?.channelOrder && feat.channelOrder.length > 0 ? [...feat.channelOrder] : null,
+        direct: feat?.directModel ?? '',
+        tokenRouter: feat?.tokenRouterModel ?? '',
+      };
+    }),
   };
 }
 
@@ -142,14 +184,66 @@ export function draftSignature(draft: RoutingDraft): string {
       draft.overrides[id].direct.trim(),
       PLATFORM_AI_MODEL_META[id].supportsTokenRouter ? draft.overrides[id].tokenRouter.trim() : '',
     ]),
+    features: PLATFORM_AI_FEATURES.map(fid => {
+      const meta = PLATFORM_AI_FEATURE_META[fid];
+      const item = draft.featureOverrides[fid];
+      const slot: ModelId = meta.allowedModelIds.length > 1 && item.modelId !== 'inherit'
+        ? item.modelId
+        : meta.defaultModelId;
+      const supportsTr = meta.supportsTokenRouter && PLATFORM_AI_MODEL_META[slot].supportsTokenRouter;
+      const order = meta.supportsChannelOrder && item.channelOrder
+        ? (supportsTr ? item.channelOrder : item.channelOrder.filter(ch => ch === 'direct'))
+        : [];
+      return [
+        meta.allowedModelIds.length > 1 ? item.modelId : 'inherit',
+        order.length > 0 ? channelOrderKey(order) : '',
+        item.direct.trim(),
+        supportsTr ? item.tokenRouter.trim() : '',
+      ];
+    }),
   });
 }
 
+export function effectiveFeatureDraft(draft: RoutingDraft, fid: FeatureId): {
+  modelId: ModelId;
+  enabled: boolean;
+  effectiveOrder: Channel[];
+  supportsTokenRouter: boolean;
+  hasOverride: boolean;
+} {
+  const meta = PLATFORM_AI_FEATURE_META[fid];
+  const feat = draft.featureOverrides[fid];
+  const modelId: ModelId = meta.allowedModelIds.length > 1 && feat.modelId !== 'inherit'
+    ? feat.modelId
+    : meta.defaultModelId;
+  const slotSupportsTr = PLATFORM_AI_MODEL_META[modelId].supportsTokenRouter;
+  const supportsTokenRouter = meta.supportsTokenRouter && slotSupportsTr;
+  const inheritedOrder = effectiveDraftOrder(draft, modelId);
+  const rawOrder = meta.supportsChannelOrder && feat.channelOrder ? feat.channelOrder : inheritedOrder;
+  const effectiveOrder: Channel[] = fid === 'catalog_finder_grounding'
+    ? effectiveDraftOrder(draft, 'gemini').filter(c => c === 'direct')
+    : supportsTokenRouter
+      ? [...rawOrder]
+      : ['direct'];
+  const hasOverride = Boolean(
+    (meta.allowedModelIds.length > 1 && feat.modelId !== 'inherit')
+    || (meta.supportsChannelOrder && feat.channelOrder)
+    || feat.direct.trim()
+    || (supportsTokenRouter && feat.tokenRouter.trim()),
+  );
+  return {
+    modelId,
+    enabled: draft.enabledModels.includes(modelId),
+    effectiveOrder,
+    supportsTokenRouter,
+    hasOverride,
+  };
+}
+
 export function effectiveDraftOrder(draft: RoutingDraft, id: ModelId): Channel[] {
+  if (!PLATFORM_AI_MODEL_META[id].supportsTokenRouter) return ['direct'];
   const order = draft.channelOrderByModel[id] ?? draft.defaultChannelOrder;
-  return PLATFORM_AI_MODEL_META[id].supportsTokenRouter
-    ? [...order]
-    : order.filter(channel => channel === 'direct');
+  return [...order];
 }
 
 export function quotaDraftFrom(item: PlatformTeamAiQuotaItem): QuotaDraft {

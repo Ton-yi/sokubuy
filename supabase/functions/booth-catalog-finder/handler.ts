@@ -1,7 +1,7 @@
 import type { PublicDnsResolver } from '../tweet-ai-autofill/scraper.ts';
-import { normalizePlatformAiSettings } from '../tweet-ai-autofill/providers.ts';
+import { normalizePlatformAiSettings, resolvePlatformFeatureConfig } from '../tweet-ai-autofill/providers.ts';
 import { createCatalogWaterfall, type CatalogCandidateImage, type CatalogSourceTier } from './sources.ts';
-import { resolveGeminiVisionRoutes, verifyCandidatesWithGeminiVision, type VisionJudgeResult } from './vision.ts';
+import { verifyCandidatesWithGeminiVision, type VisionJudgeResult } from './vision.ts';
 
 const MAX_BODY_BYTES = 128 * 1024;
 const TOTAL_BUDGET_MS = 52_000;
@@ -190,13 +190,15 @@ export function createBoothCatalogFinderHandler({
         throw new HttpError(503, 'unavailable', 'Platform AI settings are unavailable.');
       }
       const platformSettings = normalizePlatformAiSettings(settingsData);
-      if (!platformSettings.enabledModels.includes('gemini')) {
-        throw new HttpError(403, 'model_disabled', 'Gemini vision is disabled in platform AI settings.');
+      const visionConfig = resolvePlatformFeatureConfig('catalog_finder_vision', env, platformSettings);
+      const groundingConfig = resolvePlatformFeatureConfig('catalog_finder_grounding', env, platformSettings);
+      if (!visionConfig.enabled) {
+        throw new HttpError(403, 'model_disabled', 'Catalog finder vision model is disabled in platform AI settings.');
       }
 
-      const visionRoutes = resolveGeminiVisionRoutes(env, platformSettings);
+      const visionRoutes = visionConfig.routes;
       if (visionRoutes.length === 0) {
-        throw new HttpError(503, 'misconfigured', 'Gemini API route is not configured.');
+        throw new HttpError(503, 'misconfigured', 'Catalog finder vision API route is not configured.');
       }
 
       const { data: ctxData, error: ctxErr } = await safeRpc(service, 'tweet_ai_resolve_context', {
@@ -212,15 +214,19 @@ export function createBoothCatalogFinderHandler({
       const allowedModels = Array.isArray(ctxData.allowedModels)
         ? ctxData.allowedModels.filter((m): m is string => typeof m === 'string')
         : [];
-      if (ctxData.canUseAi !== true || ctxData.allowVision !== true || !allowedModels.includes('gemini')) {
+      if (ctxData.canUseAi !== true || ctxData.allowVision !== true || !allowedModels.includes(visionConfig.modelId)) {
         throw new HttpError(403, 'policy_disabled', 'AI vision is disabled by team or platform policy.');
       }
 
+      const groundingAllowed = groundingConfig.enabled
+        && allowedModels.includes(groundingConfig.modelId)
+        && groundingConfig.routes.length > 0;
       const budgetSignal = AbortSignal.timeout(TOTAL_BUDGET_MS);
       const queryCtx = { eventName, searchKeywords, eventDay, hallName, boothCode, boothName, boothInfoUrl, existingItems };
       const waterfall = createCatalogWaterfall(queryCtx, {
         env, fetchImpl, resolveDns, signal: budgetSignal,
-        allowDirectGrounding: visionRoutes.some(route => route.channel === 'direct'),
+        allowDirectGrounding: groundingAllowed,
+        groundingModel: groundingAllowed ? groundingConfig.routes[0]?.model : undefined,
       });
       if (!waterfall.hasSearchSource) {
         throw new HttpError(503, 'search_unavailable', 'No search source is configured. Provide a direct catalog link.');
@@ -232,7 +238,7 @@ export function createBoothCatalogFinderHandler({
         p_team_id: teamId,
         p_event_id: eventId,
         p_portal_token: null,
-        p_model_id: 'gemini',
+        p_model_id: visionConfig.modelId,
         p_include_vision: true,
       });
       if (resvErr) {
@@ -277,6 +283,7 @@ export function createBoothCatalogFinderHandler({
             visionRoutes,
             fetchImpl,
             budgetSignal,
+            visionConfig.modelId,
           );
         } catch (visionErr) {
           // If an earlier stage already completed Vision, preserve its verdict and finalize quota cleanly.

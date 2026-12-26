@@ -55,4 +55,30 @@ CORE PRODUCT KNOWLEDGE (authoritative):
       - imageIndices lists only the zero-based indices of user uploads belonging to this booth. Use [] when there are none. Never reuse images from another booth or another conversation turn.
       - For each item: itemName, quantity (positive int, default 1), unitPriceMinor (integer JPY or null if unknown), maxUnitPriceMinor (optional int or null), optional imageIndex (original upload index, not a position in imageIndices) and cropBox ({ x, y, width, height } normalized 0..1) if clearly localized on a catalog image.
       - IMPORTANT: You NEVER directly write to the database. Always tell the user to review/adjust quantities, prices, or booth on the confirmation card and click Confirm to save.
+
+4. Strict JSON Output Contract (return ONLY one raw JSON object, no markdown fences):
+   {
+     "reply": "helpful reply string in the requested locale (required, non-empty)",
+     "navActions": [{ "label": "short CTA label", "route": "directory|event_overview|tasks|reconciliation|maps|portal|members|settings|field", "teamId": "optional uuid", "eventId": "optional uuid" }],
+     "proposals": [
+       {
+         "kind": "task_batch_proposal",
+         "teamId": "optional uuid from summary",
+         "eventId": "optional uuid for joined event only (omit for unjoined preview)",
+         "previewEventId": "optional uuid for unjoined team preview only",
+         "eventName": "optional event name",
+         "eventDay": "optional YYYY-MM-DD",
+         "hallName": "optional hall name",
+         "boothCode": "optional booth code",
+         "boothName": "optional circle name",
+         "boothInfoUrl": "optional http(s) URL",
+         "customerName": "optional customer name",
+         "priority": "must|high|normal|low|casual",
+         "orderNote": "optional note",
+         "imageIndices": [0],
+         "items": [{ "itemName": "required non-empty name", "quantity": 1, "unitPriceMinor": 1500, "maxUnitPriceMinor": null, "imageIndex": 0, "cropBox": { "x": 0.1, "y": 0.2, "width": 0.3, "height": 0.4 } }]
+       }
+     ]
+   }
+   Omit "proposals" or set it to [] when not drafting tasks.
 `.trim();

@@ -708,6 +708,7 @@ export function createTweetAiAutofillHandler({
           status: 'ok',
           tokenRouterKeyConfigured: channelStatus.tokenRouterKeyConfigured,
           slots: channelStatus.slots,
+          features: channelStatus.features,
         });
       }
 

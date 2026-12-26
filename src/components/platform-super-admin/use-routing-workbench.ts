@@ -1,7 +1,38 @@
 import { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { type PlatformAiSettings, type PlatformChannelStatusResult, loadPlatformAiSettings, fetchPlatformAiChannelStatus, PLATFORM_AI_MODEL_META, type PlatformAiModelOverride, PLATFORM_AI_MODELS, savePlatformAiSettings, isPlatformSuperAdminConflictError } from '../../lib/platform-super-admin.ts';
-import { type RoutingDraft, type LoadState, type FieldErrors, draftSignature, draftFromSettings, NOTICE_TIMEOUT_MS, describeError, type ModelId, type PresetKey, presetByKey, type Channel, type OverrideField, type OverrideDraft, fieldKey, overrideError } from './model.ts';
+import {
+  type PlatformAiFeatureOverride,
+  type PlatformAiSettings,
+  type PlatformChannelStatusResult,
+  loadPlatformAiSettings,
+  fetchPlatformAiChannelStatus,
+  PLATFORM_AI_FEATURES,
+  PLATFORM_AI_FEATURE_META,
+  PLATFORM_AI_MODEL_META,
+  type PlatformAiModelOverride,
+  PLATFORM_AI_MODELS,
+  savePlatformAiSettings,
+  isPlatformSuperAdminConflictError,
+} from '../../lib/platform-super-admin.ts';
+import {
+  type FeatureId,
+  type RoutingDraft,
+  type LoadState,
+  type FieldErrors,
+  draftSignature,
+  draftFromSettings,
+  NOTICE_TIMEOUT_MS,
+  describeError,
+  type ModelId,
+  type PresetKey,
+  presetByKey,
+  type Channel,
+  type OverrideField,
+  type OverrideDraft,
+  fieldKey,
+  featureFieldKey,
+  overrideError,
+} from './model.ts';
 
 /* ==========================================================================
    Hook: global AI routing workbench
@@ -189,6 +220,118 @@ export function useRoutingWorkbench(client: SupabaseClient, userId: string) {
     });
   }, [draft]);
 
+  const setFeatureModel = useCallback((fid: FeatureId, modelId: ModelId | 'inherit') => {
+    const meta = PLATFORM_AI_FEATURE_META[fid];
+    if (modelId !== 'inherit' && !meta.allowedModelIds.includes(modelId)) return;
+    const prevFeat = draft?.featureOverrides[fid];
+    const prevSlot = prevFeat && prevFeat.modelId !== 'inherit' ? prevFeat.modelId : meta.defaultModelId;
+    const nextSlot = modelId === 'inherit' ? meta.defaultModelId : modelId;
+    const slotChanged = prevSlot !== nextSlot;
+    const supportsTr = meta.supportsTokenRouter && PLATFORM_AI_MODEL_META[nextSlot].supportsTokenRouter;
+    mutate(current => {
+      const prev = current.featureOverrides[fid];
+      const currentPrevSlot = prev.modelId === 'inherit' ? meta.defaultModelId : prev.modelId;
+      const currentSlotChanged = currentPrevSlot !== nextSlot;
+      const incompatibleOrder = !supportsTr && Boolean(prev.channelOrder && !prev.channelOrder.includes('direct'));
+      return {
+        ...current,
+        featureOverrides: {
+          ...current.featureOverrides,
+          [fid]: {
+            ...prev,
+            modelId,
+            ...(incompatibleOrder ? { channelOrder: null } : {}),
+            ...(currentSlotChanged ? { direct: '', tokenRouter: '' } : supportsTr ? {} : { tokenRouter: '' }),
+          },
+        },
+      };
+    });
+    if (slotChanged || !supportsTr) {
+      setFieldErrors(prev => {
+        const next = { ...prev };
+        if (slotChanged) delete next[featureFieldKey(fid, 'direct')];
+        delete next[featureFieldKey(fid, 'tokenRouter')];
+        return next;
+      });
+    }
+  }, [draft, mutate]);
+
+  const setFeatureChannelOrder = useCallback((fid: FeatureId, key: PresetKey | 'inherit') => {
+    const meta = PLATFORM_AI_FEATURE_META[fid];
+    if (!meta.supportsChannelOrder) return;
+    mutate(current => {
+      const prev = current.featureOverrides[fid];
+      const preset = key === 'inherit' ? undefined : presetByKey(key);
+      if (key !== 'inherit' && !preset) return current;
+      const slot = prev.modelId === 'inherit' ? meta.defaultModelId : prev.modelId;
+      const supportsTr = meta.supportsTokenRouter && PLATFORM_AI_MODEL_META[slot].supportsTokenRouter;
+      if (preset && !supportsTr && !preset.order.includes('direct')) return current;
+      return {
+        ...current,
+        featureOverrides: {
+          ...current.featureOverrides,
+          [fid]: {
+            ...prev,
+            channelOrder: preset ? [...preset.order] : null,
+          },
+        },
+      };
+    });
+  }, [mutate]);
+
+  const setFeatureOverride = useCallback((fid: FeatureId, field: OverrideField, value: string) => {
+    mutate(current => {
+      const prev = current.featureOverrides[fid];
+      return {
+        ...current,
+        featureOverrides: {
+          ...current.featureOverrides,
+          [fid]: field === 'direct' ? { ...prev, direct: value } : { ...prev, tokenRouter: value },
+        },
+      };
+    });
+    setFieldErrors(prev => {
+      const key = featureFieldKey(fid, field);
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, [mutate]);
+
+  const validateFeatureField = useCallback((fid: FeatureId, field: OverrideField) => {
+    if (!draft) return;
+    const meta = PLATFORM_AI_FEATURE_META[fid];
+    const feat = draft.featureOverrides[fid];
+    const slot = feat.modelId === 'inherit' ? meta.defaultModelId : feat.modelId;
+    if (field === 'tokenRouter' && (!meta.supportsTokenRouter || !PLATFORM_AI_MODEL_META[slot].supportsTokenRouter)) return;
+    const raw = field === 'direct' ? feat.direct : feat.tokenRouter;
+    const message = overrideError(raw);
+    setFieldErrors(prev => {
+      const key = featureFieldKey(fid, field);
+      const next = { ...prev };
+      if (message) next[key] = message;
+      else delete next[key];
+      return next;
+    });
+  }, [draft]);
+
+  const clearFeatureOverride = useCallback((fid: FeatureId) => {
+    mutate(current => ({
+      ...current,
+      featureOverrides: {
+        ...current.featureOverrides,
+        [fid]: { modelId: 'inherit', channelOrder: null, direct: '', tokenRouter: '' },
+      },
+    }));
+    setFieldErrors(prev => {
+      const next = { ...prev };
+      delete next[featureFieldKey(fid, 'direct')];
+      delete next[featureFieldKey(fid, 'tokenRouter')];
+      return next;
+    });
+  }, [mutate]);
+
   const resetDraft = useCallback(() => {
     if (!base) return;
     setDraft(draftFromSettings(base));
@@ -227,6 +370,32 @@ export function useRoutingWorkbench(client: SupabaseClient, userId: string) {
         };
       }
     }
+    const featureOverrides: Partial<Record<FeatureId, PlatformAiFeatureOverride>> = {};
+    for (const fid of PLATFORM_AI_FEATURES) {
+      const meta = PLATFORM_AI_FEATURE_META[fid];
+      const feat = draft.featureOverrides[fid];
+      const slot = meta.allowedModelIds.length > 1 && feat.modelId !== 'inherit' ? feat.modelId : meta.defaultModelId;
+      const supportsTr = meta.supportsTokenRouter && PLATFORM_AI_MODEL_META[slot].supportsTokenRouter;
+      const directErr = overrideError(feat.direct);
+      if (directErr) errors[featureFieldKey(fid, 'direct')] = directErr;
+      const trErr = supportsTr ? overrideError(feat.tokenRouter) : null;
+      if (trErr) errors[featureFieldKey(fid, 'tokenRouter')] = trErr;
+      const direct = feat.direct.trim();
+      const tokenRouter = supportsTr ? feat.tokenRouter.trim() : '';
+      const validChannelOrder = meta.supportsChannelOrder && feat.channelOrder && feat.channelOrder.length > 0
+        ? (supportsTr ? [...feat.channelOrder] : feat.channelOrder.filter(ch => ch === 'direct'))
+        : [];
+      const entry: PlatformAiFeatureOverride = {
+        ...(meta.allowedModelIds.length > 1 && feat.modelId !== 'inherit' ? { modelId: feat.modelId } : {}),
+        ...(validChannelOrder.length > 0 ? { channelOrder: validChannelOrder } : {}),
+        ...(direct ? { directModel: direct } : {}),
+        ...(tokenRouter ? { tokenRouterModel: tokenRouter } : {}),
+      };
+      if (entry.modelId || entry.channelOrder || entry.directModel || entry.tokenRouterModel) {
+        featureOverrides[fid] = entry;
+      }
+    }
+
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
       setSaveError('部分模型覆盖格式无效，请修正标红字段后再保存。');
@@ -251,6 +420,7 @@ export function useRoutingWorkbench(client: SupabaseClient, userId: string) {
         defaultChannelOrder: draft.defaultChannelOrder,
         channelOrderByModel: draft.channelOrderByModel,
         modelOverrides,
+        featureOverrides,
       }, ctrl.signal);
       if (ctrl.signal.aborted) return;
       setRemote(saved);
@@ -307,6 +477,11 @@ export function useRoutingWorkbench(client: SupabaseClient, userId: string) {
     setChannelOverride,
     setOverride,
     validateField,
+    setFeatureModel,
+    setFeatureChannelOrder,
+    setFeatureOverride,
+    validateFeatureField,
+    clearFeatureOverride,
     resetDraft,
     adoptRemote,
     save,

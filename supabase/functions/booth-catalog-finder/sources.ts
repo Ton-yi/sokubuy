@@ -40,6 +40,7 @@ export type SourceDeps = {
   resolveDns?: PublicDnsResolver;
   signal: AbortSignal;
   allowDirectGrounding?: boolean;
+  groundingModel?: string;
 };
 
 const X_PROFILE_RESERVED = new Set([
@@ -186,7 +187,7 @@ export async function searchUrlsViaGeminiGrounding(
     deps.env.get('GEMINI_BASE_URL')?.trim() || 'https://generativelanguage.googleapis.com/v1beta',
   );
   const model = encodeGeminiModelPath(
-    deps.env.get('GEMINI_GROUNDING_MODEL')?.trim() || DEFAULT_GROUNDING_MODEL,
+    deps.groundingModel?.trim() || deps.env.get('GEMINI_GROUNDING_MODEL')?.trim() || DEFAULT_GROUNDING_MODEL,
   );
   const url = `${base}/models/${model}:generateContent`;
   const timeoutSignal = AbortSignal.any([deps.signal, AbortSignal.timeout(14_000)]);
