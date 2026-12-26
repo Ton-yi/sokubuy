@@ -17,7 +17,7 @@ export const workspaceCopilotZh = {
   copilotQuickAsk1: '怎么给活动开启暗号加入？',
   copilotQuickAsk2: '怎么批量给缺图摊位寻品书？',
   copilotQuickAsk3: '查看我当前活动的待办进度',
-  copilotComposerPlaceholder: '输入问题、贴入推文／聊天记录，或粘贴拖入品书图（最多 8 张）…',
+  copilotComposerPlaceholder: '问操作、贴推文，或发品书图…',
   copilotThinking: '正在分析上下文与图片…',
   copilotSyncing: '正在同步云端对话…',
   copilotJoinWrite: '加入活动并写入',

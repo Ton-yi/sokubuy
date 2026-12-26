@@ -142,20 +142,67 @@ export function swapOptimisticRows(
   ];
 }
 
+/** One key per proposal, so a reply matches whether it is stored as one packed row or as one row per proposal. */
+function replyFingerprints(row: CopilotMessage): string[] {
+  const proposals = row.proposals && row.proposals.length > 0 ? row.proposals : (row.proposal ? [row.proposal] : []);
+  if (proposals.length === 0) return [JSON.stringify([row.sourceMessageId, row.content.trim()])];
+  return proposals.map(({ boothCode, items }) =>
+    JSON.stringify([row.sourceMessageId, (boothCode ?? '').trim(), items.length, (items[0]?.itemName ?? '').trim()]));
+}
+
+/**
+ * Ids of the optimistic rows that `rows` already holds as saved replies to the same user message. Each saved row counts
+ * once, and rows in `accountedIds` never count: they belong to a batch that is already known to be saved, and two
+ * batches of one turn can read the same.
+ */
+export function matchPersistedRows(
+  optimistic: readonly CopilotMessage[],
+  rows: readonly CopilotMessage[],
+  accountedIds: ReadonlySet<string>,
+): Set<string> {
+  let available = new Map<string, number>();
+  for (const row of rows) {
+    if (row.role !== 'assistant' || !row.sourceMessageId || accountedIds.has(row.id)) continue;
+    for (const key of replyFingerprints(row)) available.set(key, (available.get(key) ?? 0) + 1);
+  }
+  const matched = new Set<string>();
+  for (const row of optimistic) {
+    if (!row.sourceMessageId) continue;
+    const rest = new Map(available);
+    const found = replyFingerprints(row).every(key => {
+      const left = rest.get(key) ?? 0;
+      rest.set(key, left - 1);
+      return left > 0;
+    });
+    if (!found) continue;
+    available = rest;
+    matched.add(row.id);
+  }
+  return matched;
+}
+
 /**
  * Confirming a card can sync the thread while later batches are still running. Keep unsaved optimistic rows, and during
- * a run also the newest rows the fetched snapshot predates.
+ * a run also the newest rows the fetched snapshot predates. Optimistic rows the snapshot already holds are dropped.
+ * With `unsavedIds` (the cards of known failed saves), an idle sync also drops any other optimistic row whose turn has
+ * saved replies, which covers a saved card that no longer reads the same.
  */
 export function mergeSyncedRows(
   rows: CopilotMessage[],
   current: readonly CopilotMessage[],
   threadId: string | null,
   running: boolean,
+  unsavedIds?: ReadonlySet<string>,
 ): CopilotMessage[] {
   const ids = new Set(rows.map(row => row.id));
   const lastKnown = current.reduce((last, row, index) => (ids.has(row.id) ? index : last), -1);
+  const optimistic = current.filter(row => isOptimisticCopilotMessage(row));
+  const matched = matchPersistedRows(optimistic, rows, new Set(current.map(row => row.id)));
+  const isSaved = (row: CopilotMessage) => matched.has(row.id) || (
+    !running && unsavedIds !== undefined && !unsavedIds.has(row.id) && Boolean(row.sourceMessageId)
+    && rows.some(item => item.role === 'assistant' && item.sourceMessageId === row.sourceMessageId));
   const carried = current.filter((row, index) => row.threadId === threadId && !ids.has(row.id)
-    && (isOptimisticCopilotMessage(row) || (running && index > lastKnown)));
+    && (isOptimisticCopilotMessage(row) ? !isSaved(row) : running && index > lastKnown));
   return carried.length > 0 ? [...rows, ...carried] : rows;
 }
 

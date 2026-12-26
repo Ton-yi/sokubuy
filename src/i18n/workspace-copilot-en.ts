@@ -19,7 +19,7 @@ export const workspaceCopilotEn: Record<keyof typeof workspaceCopilotZh, string>
   copilotQuickAsk1: 'How do I enable passphrase join for an event?',
   copilotQuickAsk2: 'How do I batch-find missing catalog images?',
   copilotQuickAsk3: 'Summarize my current event progress',
-  copilotComposerPlaceholder: 'Ask a question, paste tweet/chat logs, or drop 1–8 catalog images…',
+  copilotComposerPlaceholder: 'Ask, paste a link, or drop images…',
   copilotThinking: 'Analyzing context and images…',
   copilotSyncing: 'Syncing cloud threads…',
   copilotJoinWrite: 'Join event and save',

@@ -11,7 +11,8 @@ import {
 } from '../../lib/copilot-batch-runner.ts';
 import type { CopilotThumbItem } from './CopilotDrawerChrome.tsx';
 import {
-  NON_RETRYABLE_SEND_ERRORS, appendCopilotReplyBatchCompat, appendCopilotUserMessageCompat, errorCode, swapOptimisticRows,
+  NON_RETRYABLE_SEND_ERRORS, appendCopilotReplyBatchCompat, appendCopilotUserMessageCompat, errorCode, matchPersistedRows,
+  swapOptimisticRows,
 } from './copilot-drawer-helpers.ts';
 
 export type PendingImage = { file: File; url: string };
@@ -32,6 +33,12 @@ type SavedTurn = {
   picked: PendingImage[];
 };
 
+/** A generated batch whose save failed. `rows` reads its optimistic cards when needed. */
+type FailedSave = {
+  rows: () => readonly CopilotMessage[];
+  retry: () => Promise<CopilotMessage[]>;
+};
+
 export type CopilotSendFlowOptions = {
   client: SupabaseClient;
   userId: string;
@@ -47,7 +54,7 @@ export type CopilotSendFlowOptions = {
   setMessages: Dispatch<SetStateAction<CopilotMessage[]>>;
   setText: Dispatch<SetStateAction<string>>;
   setImages: Dispatch<SetStateAction<PendingImage[]>>;
-  setBanner: (banner: CopilotBanner | null) => void;
+  setBanner: Dispatch<SetStateAction<CopilotBanner | null>>;
   activeThreadIdRef: MutableRefObject<string | null>;
   localFilesRef: MutableRefObject<Map<string, File[]>>;
   localUrlsRef: MutableRefObject<Map<string, string>>;
@@ -77,6 +84,86 @@ export function useCopilotSendFlow({
   const abortRef = useRef<AbortController | null>(null);
   useEffect(() => () => { abortRef.current?.abort(); }, []);
 
+  // Failed saves outlive their run and the banner: thread id → `${sourceMessageId}:${batchIndex}` → retry entry.
+  const failedSavesRef = useRef(new Map<string, Map<string, FailedSave>>());
+  const retryingThreadsRef = useRef(new Set<string>());
+  /** Rows whose save response arrived. They can never be evidence that a different, failed batch was saved. */
+  const savedRowIdsRef = useRef(new Set<string>());
+  const [, setFailedSaveRevision] = useState(0);
+  const refreshFailedSaves = () => setFailedSaveRevision(revision => revision + 1);
+
+  function showBannerFor(targetThreadId: string | null, banner: CopilotBanner) {
+    if (activeThreadIdRef.current === targetThreadId) setBanner(banner);
+  }
+  function showSaveFailure(targetThreadId: string) {
+    showBannerFor(targetThreadId, { text: t('copilotSaveReplyFailed'), retry: () => void retryThreadSaves(targetThreadId) });
+  }
+  function clearSaveFailureBanner(targetThreadId: string) {
+    if (activeThreadIdRef.current !== targetThreadId) return;
+    setBanner(prev => (prev?.retry && prev.text === t('copilotSaveReplyFailed') ? null : prev));
+  }
+  function recordFailedSave(targetThreadId: string, key: string, entry: FailedSave) {
+    const entries = failedSavesRef.current.get(targetThreadId) ?? new Map<string, FailedSave>();
+    entries.set(key, entry);
+    failedSavesRef.current.set(targetThreadId, entries);
+    refreshFailedSaves();
+  }
+  function dropFailedSave(targetThreadId: string, key: string) {
+    const entries = failedSavesRef.current.get(targetThreadId);
+    if (!entries?.delete(key)) return;
+    if (entries.size === 0) failedSavesRef.current.delete(targetThreadId);
+    refreshFailedSaves();
+  }
+  /** An empty result means the save failed: the optimistic cards stay until a retry returns real rows. */
+  function landSavedRows(targetThreadId: string, optimistic: readonly CopilotMessage[], persisted: readonly CopilotMessage[]) {
+    if (persisted.length === 0) return;
+    persisted.forEach(row => savedRowIdsRef.current.add(row.id));
+    if (activeThreadIdRef.current !== targetThreadId) return;
+    const ids = new Set(optimistic.map(row => row.id));
+    setMessages(prev => swapOptimisticRows(prev, ids, persisted));
+  }
+  async function retryThreadSaves(targetThreadId: string): Promise<void> {
+    const keys = [...(failedSavesRef.current.get(targetThreadId)?.keys() ?? [])];
+    if (keys.length === 0 || retryingThreadsRef.current.has(targetThreadId)) return;
+    retryingThreadsRef.current.add(targetThreadId);
+    refreshFailedSaves();
+    try {
+      for (const key of keys) {
+        // A sync or a thread deletion may have settled this entry while an earlier one was retrying.
+        const entry = failedSavesRef.current.get(targetThreadId)?.get(key);
+        if (!entry) continue;
+        const persisted = await entry.retry().catch((): CopilotMessage[] => []);
+        if (persisted.length === 0) continue;
+        dropFailedSave(targetThreadId, key);
+        landSavedRows(targetThreadId, entry.rows(), persisted);
+      }
+    } finally {
+      retryingThreadsRef.current.delete(targetThreadId);
+      refreshFailedSaves();
+    }
+    if (failedSavesRef.current.has(targetThreadId)) showSaveFailure(targetThreadId);
+    else clearSaveFailureBanner(targetThreadId);
+  }
+  const retryFailedSaves = () => (threadId ? retryThreadSaves(threadId) : Promise.resolve());
+
+  /** Drops retries whose rows a sync found already saved, and returns the ids of the cards that are still unsaved. */
+  function prunePersistedFailedSaves(targetThreadId: string, syncedRows: readonly CopilotMessage[]): ReadonlySet<string> {
+    const unsaved = new Set<string>();
+    const entries = [...(failedSavesRef.current.get(targetThreadId) ?? [])];
+    if (entries.length === 0) return unsaved;
+    const matched = matchPersistedRows(entries.flatMap(([, entry]) => entry.rows()), syncedRows, savedRowIdsRef.current);
+    for (const [key, entry] of entries) {
+      const rows = entry.rows();
+      if (rows.length > 0 && rows.every(row => matched.has(row.id))) dropFailedSave(targetThreadId, key);
+      else rows.forEach(row => unsaved.add(row.id));
+    }
+    if (!failedSavesRef.current.has(targetThreadId)) clearSaveFailureBanner(targetThreadId);
+    return unsaved;
+  }
+  function clearThreadFailedSaves(deletedThreadId: string) {
+    if (failedSavesRef.current.delete(deletedThreadId)) refreshFailedSaves();
+  }
+
   function begin(workload: CopilotWorkloadEstimate, seed: Pick<CopilotBatchProgressEvent, 'stage' | 'percent' | 'uploadedCount' | 'totalImages'>) {
     const controller = new AbortController();
     abortRef.current = controller;
@@ -100,7 +187,8 @@ export function useCopilotSendFlow({
   }
   function cancelSend() {
     const controller = abortRef.current;
-    if (!controller || controller.signal.aborted) return;
+    // Rendering only saves replies that already exist, so there is nothing left to cancel.
+    if (!controller || controller.signal.aborted || progress?.stage === 'rendering') return;
     setCancelling(true);
     controller.abort();
   }
@@ -111,26 +199,12 @@ export function useCopilotSendFlow({
 
   async function runTurn(turn: SavedTurn, controller: AbortController): Promise<void> {
     const { signal } = controller;
-    const optimisticIdsByBatch = new Map<number, ReadonlySet<string>>();
-    const failedSaves = new Map<number, () => Promise<CopilotMessage[]>>();
+    const optimisticByBatch = new Map<number, readonly CopilotMessage[]>();
     const landed = { batches: 0, images: 0, all: false };
-
-    // An empty result means the save failed: the optimistic cards stay until a retry returns real rows.
-    const swapIn = (batchIndex: number, persisted: CopilotMessage[]) => {
-      if (persisted.length === 0 || activeThreadIdRef.current !== turn.threadId) return;
-      const ids = optimisticIdsByBatch.get(batchIndex) ?? new Set<string>();
-      setMessages(prev => swapOptimisticRows(prev, ids, persisted));
-    };
-    const showSaveFailure = () => setBanner({ text: t('copilotSaveReplyFailed'), retry: () => void retrySaves() });
-    async function retrySaves() {
-      for (const [batchIndex, retry] of [...failedSaves]) {
-        const persisted = await retry().catch((): CopilotMessage[] => []);
-        if (persisted.length === 0) continue;
-        failedSaves.delete(batchIndex);
-        swapIn(batchIndex, persisted);
-      }
-      if (failedSaves.size > 0) showSaveFailure();
-    }
+    // Keyed by turn as well as batch, so a later turn in the same thread never replaces an earlier retry.
+    const saveKeyPrefix = `${turn.sourceMessageId}:`;
+    const hasFailedSave = () =>
+      [...(failedSavesRef.current.get(turn.threadId)?.keys() ?? [])].some(key => key.startsWith(saveKeyPrefix));
     const restoreRemaining = () => {
       if (!landed.all) restoreComposer(turn.raw, landed.batches > 0 ? turn.picked.slice(landed.images) : turn.picked);
     };
@@ -157,13 +231,13 @@ export function useCopilotSendFlow({
           landed.batches += 1;
           landed.images = chunk.imageOffset + chunk.imageCount;
           landed.all = chunk.batchIndex + 1 >= chunk.totalBatches;
-          optimisticIdsByBatch.set(chunk.batchIndex, new Set(chunk.optimisticMessages.map(item => item.id)));
+          optimisticByBatch.set(chunk.batchIndex, chunk.optimisticMessages);
           if (activeThreadIdRef.current === turn.threadId) setMessages(prev => [...prev, ...chunk.optimisticMessages]);
-          void chunk.persistedPromise.then(persisted => swapIn(chunk.batchIndex, persisted));
+          void chunk.persistedPromise.then(persisted => landSavedRows(turn.threadId, chunk.optimisticMessages, persisted));
         },
         onPersistError: (_error, batchIndex, retry) => {
-          failedSaves.set(batchIndex, retry);
-          showSaveFailure();
+          recordFailedSave(turn.threadId, `${saveKeyPrefix}${batchIndex}`, { rows: () => optimisticByBatch.get(batchIndex) ?? [], retry });
+          showSaveFailure(turn.threadId);
         },
       });
       if (result.aborted && !landed.all) {
@@ -171,13 +245,13 @@ export function useCopilotSendFlow({
       }
     } catch (cause) {
       restoreRemaining();
-      if (failedSaves.size > 0) {
-        // Keep the only way to save an already generated reply; the unsent remainder is back in the composer.
-        showSaveFailure();
+      if (hasFailedSave()) {
+        // Saving an already generated reply comes first; the unsent remainder is back in the composer.
+        showSaveFailure(turn.threadId);
       } else if (!signal.aborted) {
         // Once a batch has landed, a full re-run would repeat it, so only the restored remainder can be sent again.
         const canRetry = landed.batches === 0 && !NON_RETRYABLE_SEND_ERRORS.has(errorCode(cause));
-        setBanner({ text: sendErrorText(cause), retry: canRetry ? () => retryTurn(turn) : undefined });
+        showBannerFor(turn.threadId, { text: sendErrorText(cause), retry: canRetry ? () => retryTurn(turn) : undefined });
       }
     } finally {
       finish(controller);
@@ -204,9 +278,12 @@ export function useCopilotSendFlow({
     const { signal } = controller;
     setOutgoing({ content, thumbs: picked.map(({ url, file }) => ({ url, name: file.name })) });
     let turn: SavedTurn;
+    // Until a new thread exists, an error belongs to whatever was open when the user pressed send.
+    let errorThreadId = activeThreadIdRef.current;
     try {
       const thread = threads.find(item => item.id === threadId)
         ?? await createCopilotThread(client, userId, { activeTeamId, activeEventId }, signal);
+      errorThreadId = thread.id;
       activeThreadIdRef.current = thread.id;
       setThreadId(thread.id);
       setThreads(prev => [thread, ...prev.filter(item => item.id !== thread.id)]);
@@ -237,12 +314,17 @@ export function useCopilotSendFlow({
       };
     } catch (cause) {
       restoreComposer(raw, picked);
-      if (!signal.aborted) setBanner({ text: sendErrorText(cause) });
+      if (!signal.aborted) showBannerFor(errorThreadId, { text: sendErrorText(cause) });
       finish(controller);
       return;
     }
     await runTurn(turn, controller);
   }
 
-  return { send, cancelSend, cancelling, sending, sendingRef, outgoing, progress };
+  return {
+    send, cancelSend, cancelling, sending, sendingRef, outgoing, progress,
+    hasPendingFailedSaves: Boolean(threadId && failedSavesRef.current.has(threadId)),
+    retryingFailedSaves: Boolean(threadId && retryingThreadsRef.current.has(threadId)),
+    retryFailedSaves, prunePersistedFailedSaves, clearThreadFailedSaves,
+  };
 }

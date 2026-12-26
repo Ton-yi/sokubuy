@@ -18,6 +18,9 @@ import {
 } from './copilot-drawer-helpers.ts';
 import type { DraftReader } from './CopilotProposalCard.tsx';
 
+/** `confirmCopilotBatchAtomically` accepts 2–8 drafts, while a multi-batch reply can link more. */
+const MAX_ATOMIC_BATCH = 8;
+
 export type CopilotSourceCtx = { attachments: CopilotMessage['attachments']; files: File[] | undefined };
 
 type Options = {
@@ -111,13 +114,23 @@ export function useCopilotDrawerActions({
     const drafts = group.map(row => readersRef.current.get(row.id)?.());
     if (drafts.some(draft => !draft)) return;
     if (drafts.some(draft => isProposalBlockedForBatch(draft!.proposal))) throw new Error('BATCH_JOIN_REQUIRED');
-    const results = await confirmCopilotBatchAtomically(group.map((row, idx) => {
+    const inputs = group.map((row, idx) => {
       const src = resolveProposalSourceContext(messages, messages.indexOf(row), localFilesRef.current);
       return {
         client, userId, messageId: row.id, proposal: drafts[idx]!.proposal,
         sourceFiles: src.files, sourceAttachments: src.attachments, attachCatalogImages: drafts[idx]!.attachCatalogImages,
       };
-    }));
+    });
+    // Each slice is recorded as soon as it commits, so a later failure leaves only the unsaved cards pending.
+    for (let offset = 0; offset < inputs.length; offset += MAX_ATOMIC_BATCH) {
+      const slice = inputs.slice(offset, offset + MAX_ATOMIC_BATCH);
+      if (slice.length === 1) await confirmGroupRemainder(slice[0]!);
+      else await confirmGroupSlice(slice);
+    }
+  });
+
+  async function confirmGroupSlice(slice: Parameters<typeof confirmCopilotBatchAtomically>[0]) {
+    const results = await confirmCopilotBatchAtomically(slice);
     const affected = new Map<string, CopilotExecutedResult>();
     const byId = new Map(results.map(({ id, executedResult }) => [id, executedResult]));
     for (const [id, executedResult] of byId) {
@@ -126,7 +139,19 @@ export function useCopilotDrawerActions({
     }
     setMessages(prev => prev.map(row => (byId.has(row.id) ? { ...row, proposalStatus: 'executed', executedResult: byId.get(row.id)! } : row)));
     affected.forEach(result => onTasksMutated?.(result));
-  });
+  }
+
+  /** The atomic batch needs at least two drafts, so a lone last one goes through the single-card path. */
+  async function confirmGroupRemainder(input: Parameters<typeof confirmCopilotProposalAtomically>[0]) {
+    const outcome = await confirmCopilotProposalAtomically(input);
+    if (outcome.status === 'in_progress') throw new Error('PROPOSAL_CONFLICT');
+    const patch: Partial<CopilotMessage> = outcome.status === 'already_resolved'
+      ? { proposalStatus: outcome.proposalStatus, executedResult: outcome.executedResult }
+      : { proposalStatus: 'executed', executedResult: outcome.executedResult };
+    executedRef.current.set(input.messageId, patch);
+    patchMessage(input.messageId, patch);
+    if (outcome.status !== 'already_resolved') onTasksMutated?.(outcome.executedResult);
+  }
 
   const confirmBatch = async (
     msg: CopilotMessage,
