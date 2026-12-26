@@ -45,8 +45,7 @@ body:has(.ws-shell) {
   background-color: var(--ui-canvas);
   color: var(--ui-ink);
   overscroll-behavior-x: none;
-  transition: grid-template-columns var(--ui-dur-base) var(--ui-ease-spring),
-    padding-inline-end var(--ui-dur-base) var(--ui-ease-spring);
+  transition: grid-template-columns var(--ui-dur-base) var(--ui-ease-spring);
 }
 
 .ws-shell[data-sidebar-collapsed='true'] {
