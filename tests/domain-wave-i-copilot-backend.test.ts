@@ -368,3 +368,70 @@ test('explicit and matched days stay scoped and reuse cached catalogs', async ()
   assert.equal(calls.filter(fn => fn === 'task_entry_catalog_sparse').length, 2);
   assert.ok(!calls.includes('task_entry_booth_meta'));
 });
+
+test('deferred preferred hall beats a Day 1 fallback collision and detects multi-day ambiguity', async () => {
+  const days = ['2026-12-28', '2026-12-29', '2026-12-30'];
+  const makeCase = (boothsByDay: [readonly [string, string, number], readonly [string, string, number], readonly [string, string, number]]) => {
+    const mapIds = days.map(() => crypto.randomUUID());
+    const ids = days.map(() => crypto.randomUUID());
+    const halls = [
+      { id: 'h0', venueName: 'Venue', name: 'North', day: days[0], mapId: mapIds[0], templateVersionId: 'v0', boothCount: 1, canAdd: true, activeBooths: [] },
+      { id: 'h1', venueName: 'Venue', name: 'East 1', day: days[1], mapId: mapIds[1], templateVersionId: 'v1', boothCount: 1, canAdd: true, activeBooths: [] },
+      { id: 'h2', venueName: 'Venue', name: 'East 1', day: days[2], mapId: mapIds[2], templateVersionId: 'v2', boothCount: 1, canAdd: true, activeBooths: [] },
+    ];
+    const client = {
+      auth,
+      rpc(fn: string, args: Record<string, unknown>) {
+        const execute = async () => {
+          if (fn === 'task_entry_catalog_sparse') return { data: { days, halls, customers: [], canAdd: true }, error: null };
+          if (fn === 'get_event_map_booth_dictionary') {
+            const indices = (args.p_map_ids as string[]).map(id => mapIds.findIndex(m => m === id));
+            return { data: indices.map(i => {
+              const [code, prefix, num] = boothsByDay[i]!;
+              return { mapId: mapIds[i], templateVersionId: 'v' + i, booths: [[ids[i], code, prefix, num, 'a', 'cell']] };
+            }), error: null };
+          }
+          throw new Error('Unexpected RPC: ' + fn);
+        };
+        return { setHeader() { return this; }, abortSignal: execute, then: (r: (v: unknown) => void, e: (x: unknown) => void) => execute().then(r, e) };
+      },
+    } as unknown as SupabaseClient;
+    return { client, ids };
+  };
+
+  // Day 1 (North) AND Day 2 (East 1) both contain A-01a, while proposal hints hallName='East 1' -> Day 2 wins over Day 1 fallback
+  const case1 = makeCase([['A-01a', 'A', 1], ['A-01a', 'A', 1], ['Z-99a', 'Z', 99]]);
+  const res1 = await resolveProposalCatalogBooth(
+    { client: case1.client, teamId, eventId, userId },
+    { ...proposal, eventDay: null, hallName: 'East 1', boothCode: 'A-01a', boothMatch: null },
+    new AbortController().signal,
+  );
+  assert.equal(res1.resolved?.hall.day, days[1]);
+  assert.equal(res1.resolved?.booth.id, case1.ids[1]);
+
+  // Day 2 (East 1) AND Day 3 (East 1) both contain A-01a with eventDay: null -> ambiguity rejected (null) instead of committing to wrong day
+  const case2 = makeCase([['X-01a', 'X', 1], ['A-01a', 'A', 1], ['A-01a', 'A', 1]]);
+  const res2 = await resolveProposalCatalogBooth(
+    { client: case2.client, teamId, eventId, userId },
+    { ...proposal, eventDay: null, hallName: 'East 1', boothCode: 'A-01a', boothMatch: null },
+    new AbortController().signal,
+  );
+  assert.equal(res2.resolved, null);
+});
+
+test('continuation batch strips processed tweet URLs and adds slice-only guard even on batch 0', async () => {
+  const seenMessages: string[] = [];
+  await runCopilotBatchedInference({
+    threadId: 't1', sourceMessageId: 'm1', sourceAttachments: [],
+    message: 'https://x.com/circle/status/999 帮小明整理余下品书',
+    images: [{ mimeType: 'image/webp', dataBase64: 'AA==' }],
+    continuation: true,
+    signal: new AbortController().signal,
+    invokeBatch: async ctx => { seenMessages.push(ctx.message); return answer; },
+    persistBatch: async () => [],
+    onBatchChunk: () => {},
+  });
+  assert.equal(seenMessages.length, 1);
+  assert.doesNotMatch(seenMessages[0]!, /x\.com/);
+  assert.match(seenMessages[0]!, /Continuation batch.*Draft ONLY booths\/items visible/i);
+});

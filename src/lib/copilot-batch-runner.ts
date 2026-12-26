@@ -27,7 +27,7 @@ export type CopilotBatchRunResult = {
 export type CopilotBatchInvokeContext = CopilotBatchSlice & { message: string; signal: AbortSignal };
 export type RunCopilotBatchedInferenceOptions = {
   threadId: string; sourceMessageId: string; sourceAttachments: readonly CopilotAttachment[];
-  message: string; images: readonly CopilotInlineImage[]; hasTweetUrl?: boolean; signal: AbortSignal;
+  message: string; images: readonly CopilotInlineImage[]; hasTweetUrl?: boolean; continuation?: boolean; signal: AbortSignal;
   invokeBatch: (context: CopilotBatchInvokeContext) => Promise<CopilotInvokeResult>;
   persistBatch: (batchIndex: number, answer: CopilotInvokeResult, totalBatches: number) => Promise<CopilotMessage[]>;
   onProgress?: (event: CopilotBatchProgressEvent) => void;
@@ -68,12 +68,18 @@ function isLightweightCopilotQuery(message: string, imageCount: number): boolean
 const TWEET_URL = /(?<![\w@./-])(?:https?:\/\/)?(?:[\w-]+\.)*(?:x|twitter)\.com(?![\w.-])(?:[/?#][^\s"'<>，。；！？、）】]*)?/iu;
 const containsTweetUrl = (text: string) => TWEET_URL.test(text);
 
-function messageForBatch(message: string, slice: CopilotBatchSlice, totalImages: number): string {
-  const { batchIndex, totalBatches, imageOffset, images } = slice;
-  if (batchIndex === 0 || totalBatches === 1) return message;
-  const text = message.replace(new RegExp(TWEET_URL, 'giu'), ' ')
+export function stripCopilotTweetUrls(text: string): string {
+  return text.replace(new RegExp(TWEET_URL, 'giu'), ' ')
     .split(/\r\n?|\n/).map(line => line.trim().replace(/[ \t]+/g, ' ')).filter(Boolean).join('\n');
-  const instruction = `[Batch ${batchIndex + 1}/${totalBatches}: images ${imageOffset + 1}-${imageOffset + images.length} of ${totalImages}. Draft ONLY booths/items visible in these attached images; do not repeat earlier batches or pasted links.]`;
+}
+
+function messageForBatch(message: string, slice: CopilotBatchSlice, totalImages: number, continuation = false): string {
+  const { batchIndex, totalBatches, imageOffset, images } = slice;
+  if (!continuation && (batchIndex === 0 || totalBatches === 1)) return message;
+  const text = stripCopilotTweetUrls(message);
+  const instruction = continuation && totalBatches === 1
+    ? `[Continuation batch: ${images.length} remaining image(s). Draft ONLY booths/items visible in these attached images; do not repeat earlier batches or pasted links.]`
+    : `[Batch ${batchIndex + 1}/${totalBatches}: images ${imageOffset + 1}-${imageOffset + images.length} of ${totalImages}. Draft ONLY booths/items visible in these attached images; do not repeat earlier batches or pasted links.]`;
   return text ? `${text}\n\n${instruction}` : instruction;
 }
 
@@ -136,7 +142,7 @@ function optimisticReplies(
 }
 
 export async function runCopilotBatchedInference(options: RunCopilotBatchedInferenceOptions): Promise<CopilotBatchRunResult> {
-  const { signal, message, images, hasTweetUrl = containsTweetUrl(message) } = options;
+  const { signal, message, images, continuation = false, hasTweetUrl = !continuation && containsTweetUrl(message) } = options;
   const slices = sliceCopilotImageBatches(images);
   const totalBatches = slices.length, totalImages = images.length;
   const persistPromises: Promise<CopilotMessage[]>[] = [];
@@ -160,7 +166,7 @@ export async function runCopilotBatchedInference(options: RunCopilotBatchedInfer
     let raw: CopilotInvokeResult;
     try {
       signal.throwIfAborted();
-      raw = await options.invokeBatch({ ...slice, message: messageForBatch(message, slice, totalImages), signal });
+      raw = await options.invokeBatch({ ...slice, message: messageForBatch(message, slice, totalImages, continuation), signal });
       signal.throwIfAborted();
     } catch (error) {
       if (signal.aborted) return aborted(imageOffset);

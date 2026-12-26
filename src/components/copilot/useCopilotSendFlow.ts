@@ -6,7 +6,7 @@ import {
   type CopilotAttachment, type CopilotMessage, type CopilotThread,
 } from '../../lib/ai-copilot.ts';
 import {
-  estimateCopilotWorkload, runCopilotBatchedInference,
+  estimateCopilotWorkload, runCopilotBatchedInference, stripCopilotTweetUrls,
   type CopilotBatchProgressEvent, type CopilotWorkloadEstimate,
 } from '../../lib/copilot-batch-runner.ts';
 import type { CopilotThumbItem } from './CopilotDrawerChrome.tsx';
@@ -31,6 +31,7 @@ type SavedTurn = {
   workload: CopilotWorkloadEstimate;
   raw: string;
   picked: PendingImage[];
+  continuation?: boolean;
 };
 
 /** A generated batch whose save failed. `rows` reads its optimistic cards when needed. */
@@ -82,6 +83,7 @@ export function useCopilotSendFlow({
   const [progress, setProgress] = useState<CopilotBatchProgressEvent | null>(null);
   const sendingRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
+  const partialRestoreRef = useRef<{ raw: string; remaining: PendingImage[] } | null>(null);
   useEffect(() => () => { abortRef.current?.abort(); }, []);
 
   // Failed saves outlive their run and the banner: thread id → `${sourceMessageId}:${batchIndex}` → retry entry.
@@ -205,9 +207,18 @@ export function useCopilotSendFlow({
     const saveKeyPrefix = `${turn.sourceMessageId}:`;
     const hasFailedSave = () =>
       [...(failedSavesRef.current.get(turn.threadId)?.keys() ?? [])].some(key => key.startsWith(saveKeyPrefix));
-    const restoreRemaining = () => {
-      if (!landed.all) restoreComposer(turn.raw, landed.batches > 0 ? turn.picked.slice(landed.images) : turn.picked);
+    const restorePartial = (startIndex: number) => {
+      if (landed.all) return;
+      if (landed.batches > 0) {
+        const remaining = turn.picked.slice(startIndex);
+        const restoredText = stripCopilotTweetUrls(turn.raw);
+        partialRestoreRef.current = { raw: restoredText, remaining };
+        restoreComposer(restoredText, remaining);
+      } else {
+        restoreComposer(turn.raw, turn.picked);
+      }
     };
+    const restoreRemaining = () => restorePartial(landed.images);
 
     try {
       assertActive(signal);
@@ -217,7 +228,8 @@ export function useCopilotSendFlow({
         sourceAttachments: turn.attachments,
         message: turn.content,
         images: turn.inlineImages,
-        hasTweetUrl: turn.workload.hasTweetUrl,
+        hasTweetUrl: turn.continuation ? false : turn.workload.hasTweetUrl,
+        continuation: turn.continuation,
         signal,
         invokeBatch: ctx => invokeSokubuyCopilot(client, userId, {
           message: ctx.message, images: ctx.images, history: turn.history,
@@ -241,7 +253,7 @@ export function useCopilotSendFlow({
         },
       });
       if (result.aborted && !landed.all) {
-        restoreComposer(turn.raw, result.completedBatches > 0 ? turn.picked.slice(result.remainingImageStartIndex) : turn.picked);
+        restorePartial(result.completedBatches > 0 ? result.remainingImageStartIndex : 0);
       }
     } catch (cause) {
       restoreRemaining();
@@ -270,6 +282,13 @@ export function useCopilotSendFlow({
   async function send(raw: string, picked: PendingImage[]): Promise<void> {
     if (sendingRef.current) return;
     const content = raw.trim();
+    const pendingPartial = partialRestoreRef.current;
+    const isContinuation = Boolean(
+      pendingPartial && picked.length > 0
+      && content === pendingPartial.raw.trim()
+      && picked.every(img => pendingPartial.remaining.includes(img)),
+    );
+    partialRestoreRef.current = null;
     const history = messages.filter(item => item.content.trim()).slice(-10).map(item => ({ role: item.role, content: item.content }));
     const workload = estimateCopilotWorkload({ text: content, imageCount: picked.length });
     const controller = begin(workload, {
@@ -310,7 +329,7 @@ export function useCopilotSendFlow({
       turn = {
         threadId: thread.id, sourceMessageId: saved.id, attachments,
         inlineImages: uploads.map(({ inlineImage }) => inlineImage),
-        content, history, workload, raw, picked,
+        content, history, workload, raw, picked, continuation: isContinuation,
       };
     } catch (cause) {
       restoreComposer(raw, picked);
