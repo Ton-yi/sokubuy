@@ -309,6 +309,8 @@ const PRIMARY_ROUTE_MAX_TIMEOUT_MS = 28_000;
 const BACKUP_ROUTE_RESERVE_MS = 10_000;
 const DEFAULT_OPENAI_COMPAT_MAX_TOKENS = 8192;
 const DEFAULT_GEMINI_MAX_OUTPUT_TOKENS = 8192;
+export const DEFAULT_COPILOT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_COPILOT_TOKENROUTER_GEMINI_MODEL = 'google/gemini-2.5-flash';
 const GEMINI_25_THINKING_BUDGET_TOKENS = 1024;
 const GEMINI_3_THINKING_LEVEL = 'LOW';
 const MAX_PROVIDER_RESPONSE_BYTES = 4 * 1024 * 1024;
@@ -514,6 +516,14 @@ export function normalizePlatformAiSettings(raw: unknown): PlatformAiSettings {
   };
 }
 
+function featureModelDefaults(feature: PlatformAiFeatureId, modelId: TweetAiModelId, env: TweetAiProviderEnv) {
+  if (feature !== 'copilot' || modelId !== 'gemini') return {};
+  return {
+    directModel: sanitizePlatformModelOverrideName(env.get('GEMINI_COPILOT_MODEL')) || DEFAULT_COPILOT_GEMINI_MODEL,
+    tokenRouterModel: sanitizePlatformModelOverrideName(env.get('TOKENROUTER_GEMINI_COPILOT_MODEL')) || DEFAULT_COPILOT_TOKENROUTER_GEMINI_MODEL,
+  };
+}
+
 /** Resolve effective model slot, channel order, and upstream routes for a specific platform AI feature. */
 export function resolvePlatformFeatureConfig(
   featureId: PlatformAiFeatureId,
@@ -562,6 +572,7 @@ export function resolvePlatformFeatureConfig(
     ...normalized.modelOverrides,
     [modelId]: {
       ...normalized.modelOverrides[modelId],
+      ...featureModelDefaults(featureId, modelId, env),
       ...(override?.directModel ? { directModel: override.directModel } : {}),
       ...(override?.tokenRouterModel ? { tokenRouterModel: override.tokenRouterModel } : {}),
     },
@@ -777,13 +788,14 @@ export function probeTweetAiChannelStatus(
   const features: PlatformFeatureReadiness[] = PLATFORM_AI_FEATURES.map((fid) => {
     const resolved = resolvePlatformFeatureConfig(fid, env, normalizedSettings);
     const override = normalizedSettings?.featureOverrides[fid];
+    const defaults = featureModelDefaults(fid, resolved.modelId, env);
     const slotReadiness = slots.find((slot) => slot.id === resolved.modelId);
     const effectiveDirectModel = fid === 'catalog_finder_grounding'
       ? (override?.directModel || env.get('GEMINI_GROUNDING_MODEL')?.trim() || DEFAULT_GEMINI_GROUNDING_MODEL)
-      : (override?.directModel || slotReadiness?.direct.effectiveModel || TWEET_AI_PROVIDER_REGISTRY[resolved.modelId].defaultModel);
+      : (override?.directModel || defaults.directModel || slotReadiness?.direct.effectiveModel || TWEET_AI_PROVIDER_REGISTRY[resolved.modelId].defaultModel);
     const effectiveTokenRouterModel = fid === 'catalog_finder_grounding' || !TWEET_AI_PROVIDER_REGISTRY[resolved.modelId].tokenRouter
       ? null
-      : (override?.tokenRouterModel || slotReadiness?.tokenrouter.effectiveModel || TWEET_AI_PROVIDER_REGISTRY[resolved.modelId].tokenRouter?.defaultModel || null);
+      : (override?.tokenRouterModel || defaults.tokenRouterModel || slotReadiness?.tokenrouter.effectiveModel || TWEET_AI_PROVIDER_REGISTRY[resolved.modelId].tokenRouter?.defaultModel || null);
     return {
       id: fid,
       modelId: resolved.modelId,
@@ -1345,13 +1357,15 @@ export function shouldSendTemperature(specId: TweetAiModelId, model: string): bo
   return true;
 }
 
-export function buildGeminiThinkingConfig(model: string): Record<string, unknown> | null {
+export function buildGeminiThinkingConfig(model: string, options?: { thinkingBudget?: number }): Record<string, unknown> | null {
   const leafModel = (model.split('/').pop() ?? model).trim().toLowerCase();
   if (/^gemini-2\.5(?:$|[.-])/.test(leafModel)) {
-    return { thinkingBudget: GEMINI_25_THINKING_BUDGET_TOKENS };
+    const budget = options?.thinkingBudget;
+    return { thinkingBudget: typeof budget === 'number' && Number.isFinite(budget) && budget >= 0
+      ? Math.floor(budget) : GEMINI_25_THINKING_BUDGET_TOKENS };
   }
   if (/^gemini-[3-9](?:$|[.-])/.test(leafModel)) {
-    return { thinkingLevel: GEMINI_3_THINKING_LEVEL };
+    return { thinkingLevel: options?.thinkingBudget === 0 ? 'MINIMAL' : GEMINI_3_THINKING_LEVEL };
   }
   return null;
 }

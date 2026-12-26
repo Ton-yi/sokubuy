@@ -63,7 +63,7 @@ begin
     'public.ai_copilot_list_messages(uuid,integer)',
     'public.ai_copilot_append_message(uuid,text,text,jsonb,jsonb,jsonb,text)',
     'public.ai_copilot_update_proposal_status(uuid,text,jsonb)',
-    'public.ai_copilot_read_workspace_summary(uuid,uuid)'
+    case when to_regprocedure('public.ai_copilot_read_workspace_summary(uuid,uuid,boolean)') is not null then 'public.ai_copilot_read_workspace_summary(uuid,uuid,boolean)' else 'public.ai_copilot_read_workspace_summary(uuid,uuid)' end
   ] loop
     if has_function_privilege('anon', sig, 'execute')
       or not has_function_privilege('authenticated', sig, 'execute') then

@@ -78,6 +78,30 @@ async function safeRpc(client: Pick<CopilotSupabaseLike, 'rpc'>, fn: string, par
   catch (err) { return { data: null, error: { code: 'RPC_THROW', message: err instanceof Error ? err.message : 'RPC failed' } }; }
 }
 
+const BOOTH_CODE = /(?<![a-z])[a-z]\s*-\s*\d+[ab]*|(?<![a-z])[a-z]\d{2}[ab]+(?![a-z])|[ぁ-んァ-ヶ]\s*-?\s*\d+[ab]*|[东東西南北]\s*\d+\s*(?:馆|館|ホール)?\s*[a-z]\d+/iu;
+const PRICE = /[¥￥]\s*\d|\d+\s*(?:円|日元|块|元|jpy)|单价|价格上限/i;
+const DRAFT_REQUEST = /拆单|建单|下单|录入|帮.{0,12}[记录]|记到|记一下|添加任务|新增任务|加任务|创建任务|草稿|品书|新刊|既刊|立牌|徽章|挂画|色纸|画集|套装|要\s*\d+|(?:×|(?<![a-z])x)\s*\d+|\d+\s*[套本份个张枚点]|登録|追加|下書き|お品書き|タスク作成|注文|依頼|\b(?:create|add|draft|import|log|record)\s+(?:a\s+)?(?:task|tasks|order|orders|proposal|booth|item|items)\b/iu;
+
+export function isLightweightCopilotQuery(message: string, imageCount: number): boolean {
+  const text = message.trim();
+  if (imageCount !== 0 || !text || text.length > 220 || text.split(/\r\n?|\n/, 3).length > 2) return false;
+  const normalized = text.normalize('NFKC');
+  return !/https?:\/\//i.test(normalized) && !BOOTH_CODE.test(normalized)
+    && !PRICE.test(normalized) && !DRAFT_REQUEST.test(normalized);
+}
+
+async function workspaceSummary(client: CopilotSupabaseLike, args: Record<string, unknown>, skip: boolean): Promise<RpcOutcome> {
+  const rpc = 'ai_copilot_read_workspace_summary';
+  if (!skip) return safeRpc(client, rpc, args);
+  const result = await safeRpc(client, rpc, { ...args, p_skip_hall_prefixes: true });
+  if (result.error?.code !== 'PGRST202' && result.error?.code !== '42883') return result;
+  const legacy = await safeRpc(client, rpc, args);
+  const data = legacy.data;
+  if (!isRecord(data) || !isRecord(data.activeEvent) || !Array.isArray(data.activeEvent.halls)) return legacy;
+  const halls = data.activeEvent.halls.map(hall => isRecord(hall) ? { ...hall, prefixes: [] } : hall);
+  return { ...legacy, data: { ...data, activeEvent: { ...data.activeEvent, halls } } };
+}
+
 async function readJsonCapped(request: Request): Promise<Record<string, unknown>> {
   const rawLen = request.headers.get('content-length');
   if (rawLen !== null && Number.isFinite(Number(rawLen)) && Number(rawLen) > MAX_BODY_BYTES) {
@@ -368,11 +392,18 @@ export function createSokubuyCopilotHandler({
           .map(m => ({ role: m.role as 'user' | 'assistant', content: cleanText(m.content, 2000) }))
         : [];
 
-      // 1. Read strictly caller-authorized workspace summary (also enforces non-suspended via member_actor())
-      const { data: summaryData, error: summaryErr } = await safeRpc(callerClient, 'ai_copilot_read_workspace_summary', {
-        p_team_id: activeTeamId,
-        p_event_id: activeEventId ?? previewEventId,
-      });
+      // Only the caller-scoped summary can authorize the speculative context.
+      const skipHallPrefixes = body.skipHallPrefixes === true
+        || (body.skipHallPrefixes !== false && isLightweightCopilotQuery(message, images.length));
+      const member = { p_actor_kind: 'member', p_actor_user_id: user.id, p_portal_token: null };
+      const canSpeculateContext = Boolean(activeTeamId && activeEventId && !previewEventId);
+      const [{ data: summaryData, error: summaryErr }, settings, speculative] = await Promise.all([
+        workspaceSummary(callerClient, { p_team_id: activeTeamId, p_event_id: activeEventId ?? previewEventId }, skipHallPrefixes),
+        safeRpc(service, 'tweet_ai_get_platform_settings'),
+        canSpeculateContext ? safeRpc(service, 'tweet_ai_resolve_context', {
+          ...member, p_team_id: activeTeamId, p_event_id: activeEventId,
+        }) : null,
+      ]);
       if (summaryErr || !isRecord(summaryData)) {
         if (summaryErr?.code === '42501') throw new HttpError(403, 'forbidden', 'Account cannot access Copilot.');
         throw new HttpError(503, 'unavailable', 'Unable to load workspace context.');
@@ -383,7 +414,7 @@ export function createSokubuyCopilotHandler({
       if ('error' in quotaScope) return reply(quotaScope, 403);
 
       // 2. Fail-closed platform AI settings & team quota governance
-      const { data: settingsData, error: settingsErr } = await safeRpc(service, 'tweet_ai_get_platform_settings');
+      const { data: settingsData, error: settingsErr } = settings;
       if (settingsErr || !isRecord(settingsData)) {
         throw new HttpError(503, 'unavailable', 'Platform AI settings are unavailable.');
       }
@@ -395,9 +426,10 @@ export function createSokubuyCopilotHandler({
       const routes = featureConfig.routes;
       if (routes.length === 0) throw new HttpError(503, 'misconfigured', 'No Copilot AI route configured.');
 
-      const member = { p_actor_kind: 'member', p_actor_user_id: user.id, p_portal_token: null };
       const billing = { ...member, p_team_id: quotaScope.teamId, p_event_id: quotaScope.eventId };
-      const { data: ctxData, error: ctxErr } = await safeRpc(service, 'tweet_ai_resolve_context', billing);
+      const { data: ctxData, error: ctxErr } = canSpeculateContext && speculative
+        && quotaScope.teamId === activeTeamId && quotaScope.eventId === activeEventId
+        ? speculative : await safeRpc(service, 'tweet_ai_resolve_context', billing);
       if (ctxErr || !isRecord(ctxData)) throw new HttpError(503, 'unavailable', 'Team AI governance context unavailable.');
       if (!allowsCopilot(ctxData, images.length > 0, featureConfig.modelId)) {
         throw new HttpError(403, 'policy_disabled', 'AI Copilot is disabled by team or platform policy.');
@@ -445,6 +477,9 @@ export function createSokubuyCopilotHandler({
       }
 
       const vision = activeImages.length > 0;
+      const isLightweight = !vision && !scrapedTweetUrl && isLightweightCopilotQuery(message, 0);
+      const thinkingBudget = isLightweight ? 0 : 512;
+      const maxOutputTokens = isLightweight ? 2048 : (activeImages.length >= 3 || message.length >= 800) ? 8192 : 4096;
       if (!allowsCopilot(ctxData, vision, featureConfig.modelId)) {
         throw new HttpError(403, 'policy_disabled', 'AI Copilot is disabled by team or platform policy.');
       }
@@ -496,8 +531,9 @@ export function createSokubuyCopilotHandler({
 
       let result: ReturnType<typeof sanitizeCopilotResponse> | null = null;
       let lastErr = 'Copilot AI upstream failed.';
-      for (const route of routes) {
-        const attemptSignal = AbortSignal.any([budgetSignal, AbortSignal.timeout(26_000)]);
+      for (const [routeIndex, route] of routes.entries()) {
+        const timeoutMs = isLightweight ? (routeIndex === 0 ? 10_000 : 14_000) : 22_000;
+        const attemptSignal = AbortSignal.any([budgetSignal, AbortSignal.timeout(timeoutMs)]);
         try {
           let res: Response;
           if (route.format === 'gemini_rest') {
@@ -511,10 +547,10 @@ export function createSokubuyCopilotHandler({
             // responseSchema FSM that triggers 400/state-limit failures on Gemini v1beta.
             const generationConfig: Record<string, unknown> = {
               temperature: 0.2,
-              maxOutputTokens: 8192,
+              maxOutputTokens,
               responseMimeType: 'application/json',
             };
-            const thinkingConfig = buildGeminiThinkingConfig(route.model);
+            const thinkingConfig = buildGeminiThinkingConfig(route.model, { thinkingBudget });
             if (thinkingConfig) generationConfig.thinkingConfig = thinkingConfig;
             res = await fetchImpl(endpoint, {
               method: 'POST',
@@ -547,9 +583,9 @@ export function createSokubuyCopilotHandler({
               ],
             };
             if (featureConfig.modelId === 'openai' && isOpenAiReasoningModel(route.model)) {
-              requestBody.max_completion_tokens = 8192;
+              requestBody.max_completion_tokens = maxOutputTokens;
             } else {
-              requestBody.max_tokens = 8192;
+              requestBody.max_tokens = maxOutputTokens;
             }
             if (shouldSendTemperature(featureConfig.modelId, route.model)) {
               requestBody.temperature = 0.2;

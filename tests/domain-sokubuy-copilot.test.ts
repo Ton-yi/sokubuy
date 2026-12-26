@@ -209,3 +209,88 @@ test('Copilot upstream failure returns 502 and refunds quota', async () => {
   assert.ok(rpcs.includes('tweet_ai_refund_quota'));
   assert.ok(!rpcs.includes('tweet_ai_finalize_quota'));
 });
+
+const scope = { activeTeamId: TEAM_ID, activeEventId: EVENT_ID };
+const success = () => Response.json({ candidates: [{ content: { parts: [{ text: '{"reply":"ok"}' }] } }] });
+
+test('Copilot starts summary, settings and context together, retries only missing signatures and strips legacy prefixes immutably', async () => {
+  for (const code of ['PGRST202', '42883']) {
+    const summary = {
+      events: [{ id: EVENT_ID, teamId: TEAM_ID, status: 'active' }],
+      activeEvent: { halls: [{ name: 'East', prefixes: ['secret-prefix'] }] },
+    };
+    const calls: string[] = [];
+    const args: unknown[] = [];
+    let release!: () => void;
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    let prompt = '';
+    async function rpc(fn: string, params?: Record<string, unknown>) {
+      calls.push(fn);
+      if (calls.length === 3) release();
+      await barrier;
+      if (fn === 'ai_copilot_read_workspace_summary') {
+        args.push(params);
+        if (params?.p_skip_hall_prefixes) return { data: null, error: { code } };
+        return { data: summary, error: null };
+      }
+      if (fn === 'tweet_ai_get_platform_settings') return { data: { enabledModels: ['gemini'] }, error: null };
+      if (fn === 'tweet_ai_resolve_context') {
+        assert.deepEqual(params, { p_actor_kind: 'member', p_actor_user_id: USER_ID, p_portal_token: null, p_team_id: TEAM_ID, p_event_id: EVENT_ID });
+        return { data: { canUseAi: true, allowedModels: ['gemini'] }, error: null };
+      }
+      return { data: { reservationId: RESV_ID, status: 'committed' }, error: null };
+    }
+    const handler = createSokubuyCopilotHandler({
+      caller: () => ({ auth: { getUser: async () => ({ data: { user: { id: USER_ID } }, error: null }) }, rpc }),
+      service: { rpc }, env: { get: key => key === 'GEMINI_API_KEY' ? 'fixture' : undefined },
+      fetchImpl: async (_, init) => {
+        prompt = JSON.parse(String(init?.body)).systemInstruction.parts[0].text;
+        return success();
+      },
+    });
+    const res = await handler(post({ ...scope, message: 'C109 进度怎么样？' }));
+    assert.equal(res.status, 200);
+    assert.deepEqual(calls.slice(0, 3).sort(), ['ai_copilot_read_workspace_summary', 'tweet_ai_get_platform_settings', 'tweet_ai_resolve_context']);
+    assert.equal(calls.filter(fn => fn === 'tweet_ai_resolve_context').length, 1);
+    const pair = { p_team_id: TEAM_ID, p_event_id: EVENT_ID };
+    assert.deepEqual(args, [{ ...pair, p_skip_hall_prefixes: true }, pair]);
+    assert.ok(prompt.includes('"prefixes":[]') && !prompt.includes('secret-prefix'));
+    assert.deepEqual(summary.activeEvent.halls[0].prefixes, ['secret-prefix']);
+    args.length = 0;
+    await handler(post({ ...scope, message: '你好', skipHallPrefixes: false }));
+    assert.deepEqual(args, [pair]);
+    assert.ok(prompt.includes('secret-prefix'));
+    args.length = 0;
+    await handler(post({ ...scope, message: '新刊', skipHallPrefixes: true }));
+    assert.deepEqual(args, [{ ...pair, p_skip_hall_prefixes: true }, pair]);
+  }
+});
+
+test('Copilot discards speculative permissions on a billing mismatch before reserving quota', async () => {
+  const { handler, rpcs } = makeDeps({ fetchImpl: async () => { throw new Error('unexpected inference'); } });
+  const response = await handler(post({ ...scope, activeTeamId: HALL_ID, message: '你好' }));
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, 'forbidden');
+  assert.ok(rpcs.includes('tweet_ai_resolve_context'));
+  assert.ok(!rpcs.includes('tweet_ai_reserve_quota'));
+});
+
+test('Copilot applies the post-scrape vision and drafting budgets', async t => {
+  const timeouts: number[] = [];
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    timeouts.push(ms);
+    return new AbortController().signal;
+  });
+  const configs: unknown[] = [];
+  const { handler } = makeDeps({ fetchImpl: async (_, init) => {
+    const config = JSON.parse(String(init?.body)).generationConfig;
+    configs.push([config.thinkingConfig.thinkingBudget, config.maxOutputTokens]);
+    return success();
+  } });
+  const png = { mimeType: 'image/png', dataBase64: makePngBase64() };
+  for (const input of [{ message: '你好' }, { message: '建单' }, { images: [png] }, { images: [png,png,png] }, { message: 'a'.repeat(800) }]) {
+    assert.equal((await handler(post({ ...scope, ...input }))).status, 200);
+  }
+  assert.deepEqual(configs, [[0,2048],[512,4096],[512,4096],[512,8192],[512,8192]]);
+  assert.deepEqual(timeouts.filter(ms => ms !== 52_000), [10_000,22_000,22_000,22_000,22_000]);
+});

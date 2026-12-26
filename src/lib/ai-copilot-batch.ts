@@ -11,12 +11,12 @@ import {
 import {
   confirmCopilotProposalAtomically,
   copilotCropBoxToTweetAiCropBox,
-  findCatalogBoothForProposal,
+  resolveProposalCatalogBooth,
   validateCopilotProposal,
 } from './ai-copilot-exec.ts';
 import { normalizeBoothInfoUrl } from './booth-info-url.ts';
 import { priorityForMode } from './copilot-replies.ts';
-import { createTaskEntryWriter, loadTaskEntryCatalog, type TaskEntryDraft } from './task-entry.ts';
+import { createTaskEntryWriter, type TaskEntryDraft } from './task-entry.ts';
 import { cropImageFileByBox } from './tweet-ai-cropper.ts';
 
 export function packProposalsForStorage(proposals: readonly CopilotProposal[]): CopilotProposal | null {
@@ -110,9 +110,7 @@ async function executeLegacyPackedSubProposal(input: {
   const teamId = proposal.teamId!;
   const eventId = proposal.eventId!;
   const scope = { client, userId, teamId, eventId };
-  const activeDay = proposal.eventDay?.trim() || undefined;
-  const catalog = await loadTaskEntryCatalog(scope, signal, { activeDay, loadAllDays: !activeDay });
-  const resolved = findCatalogBoothForProposal(catalog, proposal);
+  const { catalog, resolved } = await resolveProposalCatalogBooth(scope, proposal, signal);
   if (!resolved) throw new Error('BOOTH_NOT_FOUND');
   if (!catalog.canAdd || resolved.hall.canAdd === false) throw new Error('NO_PERMISSION');
   const meta = resolved.joinedPartner ? resolved.booth.joinedBooth : resolved.booth;
