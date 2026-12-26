@@ -20,6 +20,7 @@ export type CatalogCandidateImage = FetchedTweetImage & {
   postText: string;
   authorHandle: string | null;
   sourceTier: CatalogSourceTier;
+  tweetTotalPhotos?: number;
 };
 
 export type FinderQueryContext = {
@@ -325,16 +326,26 @@ export async function searchXApiV2Recent(
     const postUrl = handle
       ? `https://x.com/${handle}/status/${item.tweet.id}`
       : `https://x.com/i/web/status/${item.tweet.id}`;
-    const fetched = await fetchTweetImagesSafe(item.urls.slice(0, 3), {
+    const targetPhotoCount = Math.min(item.urls.length, 3);
+    const remainingSlots = MAX_CANDIDATE_IMAGES - results.length;
+    const fetched = await fetchTweetImagesSafe(item.urls.slice(0, Math.min(targetPhotoCount, remainingSlots)), {
       fetchImpl: deps.fetchImpl,
-      maxImages: 3,
+      maxImages: Math.min(targetPhotoCount, remainingSlots),
       maxBytesPerImage: MAX_IMAGE_BYTES,
       timeoutMs: 7_000,
       signal: deps.signal,
     });
     for (const img of fetched) {
       if (results.length >= MAX_CANDIDATE_IMAGES) break;
-      results.push({ ...img, index: results.length, postUrl, postText: item.text.slice(0, 1000), authorHandle: handle, sourceTier: tier });
+      results.push({
+        ...img,
+        index: results.length,
+        postUrl,
+        postText: item.text.slice(0, 1000),
+        authorHandle: handle,
+        sourceTier: tier,
+        tweetTotalPhotos: targetPhotoCount,
+      });
     }
   }
   return results;
@@ -535,18 +546,21 @@ export function createCatalogWaterfall(
     return addedUrls;
   };
 
-  /** Only mark a tweet as fully seen once every fetched photo from that tweet actually fit into the batch. */
+  /** Only mark a tweet as fully seen once every candidate photo from that tweet actually fit into the batch. */
   const markFullyIncludedTweets = (items: readonly CatalogCandidateImage[], addedUrls: ReadonlySet<string>) => {
-    const byTweet = new Map<string, string[]>();
+    const byTweet = new Map<string, { urls: string[]; expected: number }>();
     for (const item of items) {
       const tp = parseStrictTweetUrl(item.postUrl);
       if (!tp) continue;
-      const list = byTweet.get(tp.statusId) ?? [];
-      list.push(item.sourceUrl);
-      byTweet.set(tp.statusId, list);
+      const entry = byTweet.get(tp.statusId) ?? { urls: [], expected: item.tweetTotalPhotos ?? 0 };
+      entry.urls.push(item.sourceUrl);
+      if (typeof item.tweetTotalPhotos === 'number' && item.tweetTotalPhotos > entry.expected) {
+        entry.expected = item.tweetTotalPhotos;
+      }
+      byTweet.set(tp.statusId, entry);
     }
-    for (const [statusId, urls] of byTweet) {
-      if (urls.every(u => addedUrls.has(u) || seenImageUrls.has(u))) {
+    for (const [statusId, { urls, expected }] of byTweet) {
+      if (urls.length >= expected && urls.every(u => addedUrls.has(u) || seenImageUrls.has(u))) {
         seenTweetIds.add(statusId);
       }
     }

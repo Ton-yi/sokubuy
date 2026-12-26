@@ -934,3 +934,90 @@ test('5th image from X profile is never marked seen when skipped by 4-image Visi
   assert.ok(lateRpcs.some(c => c.fn === 'tweet_ai_finalize_quota'));
   assert.ok(!lateRpcs.some(c => c.fn === 'tweet_ai_refund_quota'));
 });
+
+test('Truncated multi-photo tweet in X profile search is NOT marked fully seen so remaining photos are verified in Stage 1', async () => {
+  const png = makeFakePngBytes();
+  let stage1SawRemainingPhoto = false;
+  const { handler } = makeMockDeps({
+    fetchImpl: async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith('https://api.twitter.com/2/tweets/search/recent')) {
+        if (decodeURIComponent(url).includes('from:multi_photo')) {
+          return Response.json({
+            data: [
+              { id: '1900000000000000701', author_id: 'u7', text: 'tweet1 daily', attachments: { media_keys: ['m1', 'm2', 'm3'] } },
+              { id: '1900000000000000702', author_id: 'u7', text: 'tweet2 cover + menu', attachments: { media_keys: ['m4', 'm5', 'm6'] } },
+            ],
+            includes: {
+              users: [{ id: 'u7', username: 'multi_photo', name: 'MultiPhoto' }],
+              media: [
+                { media_key: 'm1', type: 'photo', url: 'https://pbs.twimg.com/media/T1P1.png' },
+                { media_key: 'm2', type: 'photo', url: 'https://pbs.twimg.com/media/T1P2.png' },
+                { media_key: 'm3', type: 'photo', url: 'https://pbs.twimg.com/media/T1P3.png' },
+                { media_key: 'm4', type: 'photo', url: 'https://pbs.twimg.com/media/T2P1.png' },
+                { media_key: 'm5', type: 'photo', url: 'https://pbs.twimg.com/media/T2P2_RealMenu.png' },
+                { media_key: 'm6', type: 'photo', url: 'https://pbs.twimg.com/media/T2P3.png' },
+              ],
+            },
+          });
+        }
+        return Response.json({ data: [] });
+      }
+      if (url.includes('api.fxtwitter.com/2/status/1900000000000000702')) {
+        return Response.json({
+          tweet: {
+            id: '1900000000000000702',
+            url: 'https://x.com/multi_photo/status/1900000000000000702',
+            text: 'tweet2 cover + menu',
+            author: { name: 'MultiPhoto', screen_name: 'multi_photo' },
+            media: {
+              photos: [
+                { url: 'https://pbs.twimg.com/media/T2P1.png' },
+                { url: 'https://pbs.twimg.com/media/T2P2_RealMenu.png' },
+                { url: 'https://pbs.twimg.com/media/T2P3.png' },
+              ],
+            },
+          },
+        });
+      }
+      if (url.startsWith('https://pbs.twimg.com/media/T2P2_RealMenu')) {
+        stage1SawRemainingPhoto = true;
+        return new Response(png, { status: 200, headers: { 'content-type': 'image/png' } });
+      }
+      if (url.startsWith('https://pbs.twimg.com/media/')) {
+        return new Response(png, { status: 200, headers: { 'content-type': 'image/png' } });
+      }
+      if (url.includes(':generateContent')) {
+        const reqBody = JSON.parse(String(init?.body ?? '{}'));
+        if (Array.isArray(reqBody.tools)) {
+          return Response.json({
+            candidates: [{ content: { parts: [{ text: 'https://x.com/multi_photo/status/1900000000000000702' }] } }],
+          });
+        }
+        if (stage1SawRemainingPhoto) {
+          return Response.json({
+            candidates: [{
+              content: { parts: [{ text: JSON.stringify({ confidence: 'high', reason: 'matched T2P2', selectedIndices: [0], detectedEventLabel: 'C109', editionMismatch: false }) }] },
+            }],
+          });
+        }
+        return Response.json({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({ confidence: 'none', reason: 'not menu', selectedIndices: [], editionMismatch: false }) }] } }],
+        });
+      }
+      return new Response('not found', { status: 404 });
+    },
+  });
+  const res = await handler(makePost({
+    teamId: TEAM_ID,
+    eventId: EVENT_ID,
+    boothCode: 'A-01a',
+    boothName: 'MultiPhoto',
+    boothInfoUrl: 'https://x.com/multi_photo',
+  }));
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(stage1SawRemainingPhoto, true, 'remaining photo from truncated tweet must be fetched in Stage 1');
+  assert.equal(body.confidence, 'high');
+  assert.ok(String(body.images[0].sourceUrl).startsWith('https://pbs.twimg.com/media/T2P2_RealMenu.png'));
+});
