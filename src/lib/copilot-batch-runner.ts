@@ -53,7 +53,7 @@ export function sliceCopilotImageBatches(images: readonly CopilotInlineImage[]):
 }
 
 // Mirror the Edge classifier without pulling provider and scraper dependencies into the browser.
-const BOOTH_CODE = /(?<![a-z])[a-z]\s*-\s*\d+[ab]*|(?<![a-z])[a-z]\d{2}[ab]+(?![a-z])|[ぁ-んァ-ヶ]\s*-?\s*\d+[ab]*|[东東西南北]\s*\d+\s*(?:馆|館|ホール)?\s*[a-z]\d+/iu;
+const BOOTH_CODE = /(?<![a-z])[a-z]\s*-\s*\d+[ab]*|(?<![a-z])[a-z]\d{2}[ab]*(?![a-z0-9])|[ぁ-んァ-ヶ]\s*-?\s*\d+[ab]*|[东東西南北]\s*\d+\s*(?:馆|館|ホール)?\s*[a-z]\d+/iu;
 const PRICE = /[¥￥]\s*\d|\d+\s*(?:円|日元|块|元|jpy)|单价|价格上限/i;
 const DRAFT_REQUEST = /拆单|建单|下单|录入|帮.{0,12}[记录]|记到|记一下|添加任务|新增任务|加任务|创建任务|草稿|品书|新刊|既刊|立牌|徽章|挂画|色纸|画集|套装|要\s*\d+|(?:×|(?<![a-z])x)\s*\d+|\d+\s*[套本份个张枚点]|登録|追加|下書き|お品書き|タスク作成|注文|依頼|\b(?:create|add|draft|import|log|record)\s+(?:a\s+)?(?:task|tasks|order|orders|proposal|booth|item|items)\b/iu;
 
@@ -65,7 +65,17 @@ function isLightweightCopilotQuery(message: string, imageCount: number): boolean
     && !PRICE.test(normalized) && !DRAFT_REQUEST.test(normalized);
 }
 
-const containsTweetUrl = (text: string) => /https?:\/\/(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\/[^\s"'<>]+/i.test(text);
+const TWEET_URL = /(?<![\w@./-])(?:https?:\/\/)?(?:[\w-]+\.)*(?:x|twitter)\.com(?![\w.-])(?:[/?#][^\s"'<>，。；！？、）】]*)?/iu;
+const containsTweetUrl = (text: string) => TWEET_URL.test(text);
+
+function messageForBatch(message: string, slice: CopilotBatchSlice, totalImages: number): string {
+  const { batchIndex, totalBatches, imageOffset, images } = slice;
+  if (batchIndex === 0 || totalBatches === 1) return message;
+  const text = message.replace(new RegExp(TWEET_URL, 'giu'), ' ')
+    .split(/\r\n?|\n/).map(line => line.trim().replace(/[ \t]+/g, ' ')).filter(Boolean).join('\n');
+  const instruction = `[Batch ${batchIndex + 1}/${totalBatches}: images ${imageOffset + 1}-${imageOffset + images.length} of ${totalImages}. Draft ONLY booths/items visible in these attached images; do not repeat earlier batches or pasted links.]`;
+  return text ? `${text}\n\n${instruction}` : instruction;
+}
 
 export function estimateCopilotWorkload(input: {
   text: string; imageCount: number; detectedBoothCount?: number;
@@ -88,7 +98,7 @@ export function remapProposalImageIndices(
   return proposals.map(proposal => {
     const indices = new Set((proposal.imageIndices ?? []).filter(valid).map(idx => idx + imageOffset));
     const items = proposal.items.map(({ imageIndex, cropBox, ...item }) => {
-      if (!valid(imageIndex)) return item;
+      if (!valid(imageIndex)) return imageIndex === null ? { ...item, imageIndex: null } : item;
       const mapped = imageIndex + imageOffset;
       indices.add(mapped);
       return { ...item, imageIndex: mapped, ...(cropBox ? { cropBox } : {}) };
@@ -150,7 +160,7 @@ export async function runCopilotBatchedInference(options: RunCopilotBatchedInfer
     let raw: CopilotInvokeResult;
     try {
       signal.throwIfAborted();
-      raw = await options.invokeBatch({ ...slice, message, signal });
+      raw = await options.invokeBatch({ ...slice, message: messageForBatch(message, slice, totalImages), signal });
       signal.throwIfAborted();
     } catch (error) {
       if (signal.aborted) return aborted(imageOffset);
