@@ -3,6 +3,7 @@ import { Check, Clock, ExternalLink, ImageOff, Loader2, RotateCcw } from 'lucide
 import {
   catalogFinderImageDataUrl,
   catalogJobBucket,
+  catalogReviewDetails,
   type BatchCatalogJob,
   type CatalogFinderBucket,
   type CatalogFinderSourceTier,
@@ -30,8 +31,12 @@ const TIER_KEYS: Record<Exclude<CatalogFinderSourceTier, 'none'>, TasksMessageKe
   public_web: 'cfBatchTierPublicWeb',
 };
 const ERROR_KEYS: Partial<Record<string, TasksMessageKey>> = {
+  RATE_LIMITED: 'cfRateLimited',
   QUOTA_EXCEEDED: 'cfQuotaExceeded',
   FORBIDDEN: 'cfForbidden',
+  REFUND_PENDING: 'cfRefundPending',
+  SEARCH_UNAVAILABLE: 'cfSearchUnavailable',
+  STALE: 'cfTargetChanged',
   UNAVAILABLE: 'cfUnavailable',
 };
 
@@ -105,6 +110,9 @@ export const CatalogFinderCard = memo(function CatalogFinderCard({
       )}
       {result?.editionMismatch && result.detectedEventLabel && (
         <p className="bcf-text" data-tone="medium">{t('cfSingleEditionMismatch', { edition: result.detectedEventLabel })}</p>
+      )}
+      {result && catalogReviewDetails(result, t) && (
+        <p className="bcf-text">{catalogReviewDetails(result, t)}</p>
       )}
       {result?.reason && <p className="bcf-text" data-clamp="" title={result.reason}>{result.reason}</p>}
       {job.status === 'error' && <p className="bcf-text" data-tone="error">{t(catalogFinderErrorKey(job.error))}</p>}

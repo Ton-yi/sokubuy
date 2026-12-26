@@ -617,7 +617,23 @@ function deterministicUuid(seed: string, salt: string): string {
 }
 
 export function createTaskEntryWriter(scope: TaskManagementScope, writerOptions?: { fixedOperationId?: string }) {
-  const fixedOpId = writerOptions?.fixedOperationId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(writerOptions.fixedOperationId)
+  return createTaskEntrySession(scope, writerOptions).save;
+}
+
+const fixedOperationIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Stage media without creating tasks. Copilot commits one or more prepared commands in the claim transaction. */
+export async function prepareTaskEntryCommand(
+  scope: TaskManagementScope, operationId: string, draft: TaskEntryDraft, signal: AbortSignal,
+) {
+  if (!fixedOperationIdPattern.test(operationId)) throw new Error('PROPOSAL_CONFLICT');
+  const session = createTaskEntrySession(scope, { fixedOperationId: operationId });
+  const { current } = await session.stage(draft, signal);
+  return current.command;
+}
+
+function createTaskEntrySession(scope: TaskManagementScope, writerOptions?: { fixedOperationId?: string }) {
+  const fixedOpId = writerOptions?.fixedOperationId && fixedOperationIdPattern.test(writerOptions.fixedOperationId)
     ? writerOptions.fixedOperationId.toLowerCase()
     : null;
   const getPrepared = createDemandImagePreparer();
@@ -746,7 +762,7 @@ export function createTaskEntryWriter(scope: TaskManagementScope, writerOptions?
     return { id: fixedOpId ?? operationId(), signature, uploads, expectedTaskCount: items.length, command };
   }
 
-  return async function save(draft: TaskEntryDraft, signal: AbortSignal, onSync?: (result: BoothSyncResult) => void): Promise<string[]> {
+  async function stage(draft: TaskEntryDraft, signal: AbortSignal) {
     function prepareImages(files: File[], profile: DemandImageProfile = 'default', hd?: boolean) {
       return Promise.all(files.map(file => getPrepared(file, signal, profile, { hd })));
     }
@@ -788,6 +804,11 @@ export function createTaskEntryWriter(scope: TaskManagementScope, writerOptions?
     attempt = current;
     const pendingUploads = current.uploads.filter(({ path }) => !uploaded.has(path));
     const verified = await uploadPreparedDemandImages(scope, pendingUploads, signal, path => uploaded.add(path));
+    return { current, verified };
+  }
+
+  async function save(draft: TaskEntryDraft, signal: AbortSignal, onSync?: (result: BoothSyncResult) => void): Promise<string[]> {
+    const { current, verified } = await stage(draft, signal);
     const { client, teamId, eventId, userId } = scope;
     const taskIds = await withFieldRequestDeadline(signal, async deadline => {
       const bearer = verified ?? await mapRequestBearer(client, userId, deadline);
@@ -825,5 +846,6 @@ export function createTaskEntryWriter(scope: TaskManagementScope, writerOptions?
       uploaded.clear();
     }
     return taskIds;
-  };
+  }
+  return { stage, save };
 }

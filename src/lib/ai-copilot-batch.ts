@@ -1,13 +1,23 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   claimCopilotProposalExecution,
+  downloadCopilotAttachmentFile,
   releaseCopilotProposalClaim,
   updateCopilotProposalStatus,
   type CopilotAttachment,
   type CopilotExecutedResult,
   type CopilotProposal,
 } from './ai-copilot.ts';
-import { confirmCopilotProposalAtomically, executeCopilotTaskProposal, validateCopilotProposal } from './ai-copilot-exec.ts';
+import {
+  confirmCopilotProposalAtomically,
+  copilotCropBoxToTweetAiCropBox,
+  findCatalogBoothForProposal,
+  validateCopilotProposal,
+} from './ai-copilot-exec.ts';
+import { normalizeBoothInfoUrl } from './booth-info-url.ts';
+import { priorityForMode } from './copilot-replies.ts';
+import { createTaskEntryWriter, loadTaskEntryCatalog, type TaskEntryDraft } from './task-entry.ts';
+import { cropImageFileByBox } from './tweet-ai-cropper.ts';
 
 export function packProposalsForStorage(proposals: readonly CopilotProposal[]): CopilotProposal | null {
   if (proposals.length === 0) return null;
@@ -85,6 +95,85 @@ export function combineBatchExecutedResults(executedList: readonly CopilotExecut
   };
 }
 
+async function executeLegacyPackedSubProposal(input: {
+  client: SupabaseClient;
+  userId: string;
+  proposal: CopilotProposal;
+  operationId: string;
+  sourceFiles?: readonly File[];
+  sourceAttachments?: readonly CopilotAttachment[];
+  attachCatalogImages: boolean;
+  signal?: AbortSignal;
+}): Promise<CopilotExecutedResult> {
+  const { client, userId, proposal, operationId, sourceFiles, sourceAttachments, attachCatalogImages } = input;
+  const signal = input.signal ?? new AbortController().signal;
+  const teamId = proposal.teamId!;
+  const eventId = proposal.eventId!;
+  const scope = { client, userId, teamId, eventId };
+  const activeDay = proposal.eventDay?.trim() || undefined;
+  const catalog = await loadTaskEntryCatalog(scope, signal, { activeDay, loadAllDays: !activeDay });
+  const resolved = findCatalogBoothForProposal(catalog, proposal);
+  if (!resolved) throw new Error('BOOTH_NOT_FOUND');
+  if (!catalog.canAdd || resolved.hall.canAdd === false) throw new Error('NO_PERMISSION');
+  const meta = resolved.joinedPartner ? resolved.booth.joinedBooth : resolved.booth;
+  const downloads = new Map<string, File>();
+  async function readSourceFile(index: number): Promise<File> {
+    const local = sourceFiles?.[index];
+    if (local) return local;
+    const att = sourceAttachments?.[index];
+    if (!att) throw new Error('IMAGE_UNAVAILABLE');
+    let file = downloads.get(att.path);
+    if (!file) {
+      file = await downloadCopilotAttachmentFile(client, userId, att, signal);
+      downloads.set(att.path, file);
+    }
+    return file;
+  }
+  const files: File[] = [];
+  if (attachCatalogImages && !meta?.catalogImages?.length) {
+    const count = Math.max(sourceFiles?.length ?? 0, sourceAttachments?.length ?? 0);
+    for (let i = 0; i < count; i += 1) files.push(await readSourceFile(i));
+  }
+  const items: TaskEntryDraft['items'] = [];
+  for (const raw of proposal.items) {
+    const name = raw.itemName.trim();
+    const productImages: File[] = [];
+    if (raw.cropBox) {
+      const idx = raw.imageIndex ?? -1;
+      const box = copilotCropBoxToTweetAiCropBox(raw.cropBox, idx);
+      if (!box) throw new Error('IMAGE_UNAVAILABLE');
+      const srcFile = await readSourceFile(idx);
+      productImages.push(await cropImageFileByBox(srcFile, box, { outputName: name, signal }));
+    }
+    items.push({ name, quantity: raw.quantity, referenceUnitPriceMinor: raw.unitPriceMinor ?? null, maxUnitPriceMinor: raw.maxUnitPriceMinor ?? null, productImages });
+  }
+  const existingName = meta?.boothName ?? null;
+  const nextName = proposal.boothName?.trim();
+  const writeName = Boolean(nextName && nextName !== existingName);
+  const url = !meta?.boothInfoUrl && !meta?.boothURL && proposal.boothInfoUrl ? normalizeBoothInfoUrl(proposal.boothInfoUrl) : null;
+  const draft: TaskEntryDraft = {
+    boothId: resolved.booth.id,
+    ...(resolved.joinedPartner ? { joinedBoothId: resolved.joinedPartner.id } : {}),
+    ...(writeName ? { boothName: nextName, expectedBoothName: existingName } : {}),
+    ...(url ? { boothInfoUrl: url } : {}),
+    ...(files.length ? { catalogImages: files, catalogImagesHd: true, ...(meta?.note ? { boothNote: { text: meta.note.text, version: meta.note.version ?? null } } : {}) } : {}),
+    customerName: proposal.customerName!.trim(),
+    priority: priorityForMode(proposal.priority ?? 'normal', proposal.priorityMode),
+    ...(proposal.orderNote?.trim() ? { orderNote: { text: proposal.orderNote.trim(), images: [] } } : {}),
+    items,
+  };
+  const taskIds = await createTaskEntryWriter(scope, { fixedOperationId: operationId })(draft, signal);
+  return {
+    taskIds,
+    eventId,
+    boothCode: resolved.resolvedCode,
+    customerName: proposal.customerName!.trim(),
+    itemCount: items.length,
+    executedAt: new Date().toISOString(),
+    items: proposal.items.map(({ itemName, quantity, unitPriceMinor }) => ({ itemName: itemName.trim(), quantity, unitPriceMinor })),
+  };
+}
+
 /**
  * Execute one or multiple booth proposals sequentially with deterministic per-booth operationIds
  * and cross-device claim lease protection.
@@ -125,7 +214,6 @@ export async function confirmCopilotProposalBatch(input: {
           combinedResult: res.executedResult,
           allSucceeded: true,
           messageFinalized: true,
-          ...(res.statusSaveError ? { statusSaveError: res.statusSaveError } : {}),
         };
       }
       const fallbackResult = res.status === 'already_resolved' ? res.executedResult : null;
@@ -160,7 +248,7 @@ export async function confirmCopilotProposalBatch(input: {
       input.userId,
       input.messageId,
       undefined,
-      90,
+      300,
       firstScope ? { teamId: firstScope.teamId, eventId: firstScope.eventId } : undefined,
       input.signal,
     );
@@ -188,8 +276,10 @@ export async function confirmCopilotProposalBatch(input: {
   for (const entry of input.entries) {
     try {
       const opId = deriveBatchProposalOperationId(input.messageId, entry.index, true);
-      const executedResult = await executeCopilotTaskProposal(input.client, input.userId, entry.proposal, {
-        writerKey: `${input.messageId}:${entry.index}`,
+      const executedResult = await executeLegacyPackedSubProposal({
+        client: input.client,
+        userId: input.userId,
+        proposal: entry.proposal,
         operationId: opId,
         sourceFiles: input.sourceFiles,
         sourceAttachments: input.sourceAttachments,

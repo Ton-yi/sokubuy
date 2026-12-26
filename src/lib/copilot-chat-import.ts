@@ -26,7 +26,7 @@ export type ParsedChatImport = {
 };
 
 const FULLWIDTH_OFFSET = 0xfee0;
-const NOISE_LINE_RE = /^(?:={4,}|-{4,}|—{2,}.*?—{2,}|消息记录(?:[（(][^）)]*[）)])?|消息分组[:：].*|消息对象[:：].*|\[?(?:聊天记录|合并转发的聊天记录|转发的聊天记录)\]?|\[(?:图片|表情|动画表情|语音|视频|文件|撤回了一条消息|系统消息|Image|Sticker|Emoji)\])$/iu;
+const NOISE_LINE_RE = /^(?:={4,}|-{4,}|—{2,}.*?—{2,}|消息记录(?:[（(][^）)]*[）)])?|消息分组[:：].*|消息对象[:：].*|\[?(?:聊天记录|聊天記錄|合并转发的聊天记录|合併轉發的聊天記錄|转发的聊天记录|轉發的聊天記錄)\]?|\[(?:图片|圖片|表情|动画表情|動畫表情|语音|語音|视频|視頻|文件|撤回了一条消息|撤回了一條消息|系统消息|系統消息|Image|Sticker|Emoji)\])$/iu;
 const QQ_HEADER_RE = /^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?)\s+(.+?)(?:[(<][^)>]{3,48}[)>])?$/u;
 const SENDER_TIME_HEADER_RE = /^([^\s:：][^:：]{0,36}?)\s+(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?|\d{1,2}:\d{2}(?::\d{2})?)\s*[:：]?$/u;
 const INLINE_SENDER_TIME_RE = /^([^\s:：][^:：]{0,32}?)\s+(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?|\d{1,2}:\d{2}(?::\d{2})?)\s*[:：]\s*(.+)$/u;
@@ -131,7 +131,7 @@ function detectSourceKind(raw: string, fileName?: string): ChatImportSourceKind 
 
 function cleanMessageBody(raw: string): string {
   const stripped = raw
-    .replace(/\[(?:图片|表情|动画表情|语音|视频|Image|Sticker|Emoji)\]/giu, '')
+    .replace(/\[(?:图片|圖片|表情|动画表情|動畫表情|语音|語音|视频|視頻|Image|Sticker|Emoji)\]/giu, '')
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, ' ')
     .trim();
   return stripped;
@@ -218,8 +218,8 @@ function parsePlainChatEntries(raw: string): ParsedChatEntry[] {
     if (inlineColon && !/^https?$/i.test(inlineColon[1]!.trim()) && !/^\d+$/.test(inlineColon[1]!.trim())) {
       const candidateSender = inlineColon[1]!.trim();
       const candidateBody = cleanMessageBody(inlineColon[2]!);
-      // Avoid misclassifying "备注: xxx" or "摊位: A-12a" as a chat sender.
-      if (!/^(?:备注|摊位|摊位号|活动|日期|价格|数量|链接|社团|客户|note|booth|url|link)$/iu.test(candidateSender)) {
+      // Avoid misclassifying field labels like "备注: xxx", "摊位: A-12a", "时间: 10:30" as a chat sender.
+      if (!/^(?:备注|備註|摊位|攤位|摊位号|攤位號|活动|活動|日期|时间|時間|价格|價格|数量|數量|链接|連結|社团|社團|客户|客戶|商品|商品名|会场|會場|展厅|展廳|品书|品書|note|booth|url|link|time|item|price|qty|customer|name|date)$/iu.test(candidateSender)) {
         flush();
         currentSender = candidateSender.slice(0, 48);
         currentTime = null;
@@ -325,7 +325,26 @@ export function parseImportedChatContent(
   };
 }
 
-/** Read and parse an uploaded QQ/WeChat chat export File (.txt / .html / .json). */
+function decodeChatExportBytes(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(bytes);
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(bytes);
+  }
+  if (bytes.includes(0)) return '';
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    try {
+      return new TextDecoder('gb18030').decode(bytes);
+    } catch {
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+  }
+}
+
+/** Read and parse an uploaded QQ/WeChat chat export File (.txt / .html / .json), supporting UTF-8, UTF-16 BOM, and GB18030. */
 export async function parseImportedChatFile(
   file: File,
   locale: SupportedLocale = 'zh-CN',
@@ -333,7 +352,8 @@ export async function parseImportedChatFile(
   if (file.size > MAX_IMPORTED_CHAT_FILE_BYTES) {
     throw new Error('CHAT_FILE_TOO_LARGE');
   }
-  const text = await file.text();
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const text = decodeChatExportBytes(bytes);
   return parseImportedChatContent(text, { fileName: file.name, mimeType: file.type, locale });
 }
 

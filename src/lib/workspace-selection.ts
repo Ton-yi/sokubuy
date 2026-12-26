@@ -49,6 +49,18 @@ export interface EventRow extends Partial<EventPreferences> {
   taskCount?: number;
 }
 export interface WorkspaceSelection { teamId: string; eventId: string | null }
+
+export type EventSectionScope = {
+  userId: string | null; teamId: string | null; eventId: string | null; managementOnly: boolean;
+};
+
+/** A reload may temporarily clear both the verified user and the event rows. */
+export function eventSectionChanged(previous: EventSectionScope | null, next: EventSectionScope, loading: boolean) {
+  if (!previous) return true;
+  if (previous.managementOnly !== next.managementOnly) return true;
+  if (loading && (!next.userId || !next.eventId) && (!next.userId || previous.userId === next.userId)) return false;
+  return previous.userId !== next.userId || previous.teamId !== next.teamId || previous.eventId !== next.eventId;
+}
 interface StorageLike { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

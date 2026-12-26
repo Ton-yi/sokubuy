@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Ref } from 'react';
 import { Layers } from 'lucide-react';
 import { useWorkspaceMessages } from '../../i18n/workspace.ts';
 import type { CopilotExecutedResult, CopilotProposal, CopilotProposalStatus } from '../../lib/ai-copilot.ts';
@@ -9,15 +9,18 @@ import type {
   CopilotJoinEventRequest,
   CopilotPreviewEventInfo,
 } from './CopilotJoinGuidance.tsx';
-import { CopilotProposalCard, type CopilotEventOption } from './CopilotProposalCard.tsx';
+import { CopilotProposalCard, type CopilotEventOption, type DraftReader } from './CopilotProposalCard.tsx';
 import './copilot-enhancements.css';
 
 export type CopilotMultiProposalStackProps = {
+  readerRef?: Ref<DraftReader>;
   proposals: readonly CopilotProposal[];
   status: CopilotProposalStatus;
   executedResult: CopilotExecutedResult | null;
   events: readonly CopilotEventOption[];
   previewEvent?: CopilotPreviewEventInfo | null;
+  externalJoinedEvent?: CopilotEventOption | null;
+  onJoinedPropagate?: (event: CopilotEventOption) => void;
   hasSourceImages: boolean;
   busy?: boolean;
   error?: string | null;
@@ -41,11 +44,14 @@ type CardSlotState = {
 };
 
 export function CopilotMultiProposalStack({
+  readerRef,
   proposals,
   status,
   executedResult,
   events,
   previewEvent = null,
+  externalJoinedEvent = null,
+  onJoinedPropagate,
   hasSourceImages,
   busy = false,
   error = null,
@@ -81,11 +87,14 @@ export function CopilotMultiProposalStack({
   if (proposals.length === 1) {
     return (
       <CopilotProposalCard
+        readerRef={readerRef}
         proposal={proposals[0]!}
         status={status}
         executedResult={executedResult}
         events={events}
         previewEvent={previewEvent}
+        externalJoinedEvent={externalJoinedEvent}
+        onJoinedPropagate={onJoinedPropagate}
         hasSourceImages={hasSourceImages}
         busy={busy}
         error={error}
@@ -133,14 +142,20 @@ export function CopilotMultiProposalStack({
 
   async function dismissOne(index: number) {
     if (anyBusy) return;
+    const prevSlots = slots;
     const remainingAfter = pendingIndices.filter(idx => idx !== index);
     setSlots(prev => prev.map((slot, idx) => (idx === index ? { ...slot, status: 'dismissed', error: null } : slot)));
     if (remainingAfter.length === 0) {
-      if (executedResults.length === 0) {
-        await onDismissAll();
-      } else {
-        const combined = combineBatchExecutedResults(executedResults);
-        if (combined && onFinalizePartialBatch) await onFinalizePartialBatch(combined);
+      try {
+        if (executedResults.length === 0) {
+          await onDismissAll();
+        } else {
+          const combined = combineBatchExecutedResults(executedResults);
+          if (combined && onFinalizePartialBatch) await onFinalizePartialBatch(combined);
+        }
+      } catch (cause) {
+        setSlots(prevSlots);
+        throw cause;
       }
     }
   }

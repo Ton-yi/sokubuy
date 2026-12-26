@@ -12,9 +12,11 @@ import {
   type TweetAiProviderEnv,
 } from '../tweet-ai-autofill/providers.ts';
 import { SOKUBUY_KNOWLEDGE_PROMPT, VALID_COPILOT_ROUTES, type CopilotNavRoute } from './knowledge.ts';
+import { readWorkspaceEvents, resolveBillingEvent, resolveProposalTarget, type EventMeta } from './workspace.ts';
 
 const MAX_BODY_BYTES = 18 * 1024 * 1024;
-const MAX_IMAGES = 4;
+const MAX_IMAGES = 8;
+const MAX_PROPOSALS = 8;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_TOTAL_IMAGE_BYTES = 12 * 1024 * 1024;
 const TOTAL_BUDGET_MS = 52_000;
@@ -114,9 +116,10 @@ function decodeBase64Bytes(b64: string): Uint8Array | null {
 
 function validateInputImages(raw: unknown): { images: InlineImage[]; totalBytes: number } {
   if (!Array.isArray(raw)) return { images: [], totalBytes: 0 };
+  if (raw.length > MAX_IMAGES) throw new HttpError(413, 'payload_too_large', 'Attach at most 8 images.');
   const out: InlineImage[] = [];
   let totalBytes = 0;
-  for (const item of raw.slice(0, MAX_IMAGES)) {
+  for (const item of raw) {
     if (!isRecord(item) || typeof item.mimeType !== 'string' || typeof item.dataBase64 !== 'string') {
       throw new HttpError(400, 'invalid_request', 'Invalid image entry.');
     }
@@ -158,6 +161,52 @@ function cleanText(v: unknown, maxLen: number): string {
   return v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, ' ').trim().slice(0, maxLen);
 }
 
+const PROPOSAL_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    kind: { type: 'STRING', enum: ['task_batch_proposal'] },
+    teamId: { type: 'STRING' },
+    eventId: { type: 'STRING' },
+    eventName: { type: 'STRING' },
+    previewEventId: { type: 'STRING' },
+    imageIndices: { type: 'ARRAY', items: { type: 'INTEGER' } },
+    eventDay: { type: 'STRING' },
+    hallName: { type: 'STRING' },
+    boothCode: { type: 'STRING' },
+    boothName: { type: 'STRING' },
+    boothInfoUrl: { type: 'STRING' },
+    customerName: { type: 'STRING' },
+    priority: { type: 'STRING', enum: ['must', 'high', 'normal', 'low', 'casual'] },
+    orderNote: { type: 'STRING' },
+    items: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          itemName: { type: 'STRING' },
+          quantity: { type: 'INTEGER' },
+          unitPriceMinor: { type: 'INTEGER', nullable: true },
+          maxUnitPriceMinor: { type: 'INTEGER', nullable: true },
+          imageIndex: { type: 'INTEGER', nullable: true },
+          cropBox: {
+            type: 'OBJECT',
+            nullable: true,
+            properties: {
+              x: { type: 'NUMBER' },
+              y: { type: 'NUMBER' },
+              width: { type: 'NUMBER' },
+              height: { type: 'NUMBER' },
+            },
+            required: ['x', 'y', 'width', 'height'],
+          },
+        },
+        required: ['itemName', 'quantity'],
+      },
+    },
+  },
+  required: ['kind', 'items'],
+};
+
 const COPILOT_RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
@@ -175,50 +224,8 @@ const COPILOT_RESPONSE_SCHEMA = {
         required: ['label', 'route'],
       },
     },
-    proposal: {
-      type: 'OBJECT',
-      nullable: true,
-      properties: {
-        kind: { type: 'STRING', enum: ['task_batch_proposal'] },
-        teamId: { type: 'STRING' },
-        eventId: { type: 'STRING' },
-        eventName: { type: 'STRING' },
-        eventDay: { type: 'STRING' },
-        hallName: { type: 'STRING' },
-        boothCode: { type: 'STRING' },
-        boothName: { type: 'STRING' },
-        boothInfoUrl: { type: 'STRING' },
-        customerName: { type: 'STRING' },
-        priority: { type: 'STRING', enum: ['must', 'high', 'normal', 'low', 'casual'] },
-        orderNote: { type: 'STRING' },
-        items: {
-          type: 'ARRAY',
-          items: {
-            type: 'OBJECT',
-            properties: {
-              itemName: { type: 'STRING' },
-              quantity: { type: 'INTEGER' },
-              unitPriceMinor: { type: 'INTEGER', nullable: true },
-              maxUnitPriceMinor: { type: 'INTEGER', nullable: true },
-              imageIndex: { type: 'INTEGER', nullable: true },
-              cropBox: {
-                type: 'OBJECT',
-                nullable: true,
-                properties: {
-                  x: { type: 'NUMBER' },
-                  y: { type: 'NUMBER' },
-                  width: { type: 'NUMBER' },
-                  height: { type: 'NUMBER' },
-                },
-                required: ['x', 'y', 'width', 'height'],
-              },
-            },
-            required: ['itemName', 'quantity'],
-          },
-        },
-      },
-      required: ['kind', 'items'],
-    },
+    proposal: { ...PROPOSAL_SCHEMA, nullable: true },
+    proposals: { type: 'ARRAY', items: PROPOSAL_SCHEMA, maxItems: MAX_PROPOSALS },
   },
   required: ['reply', 'navActions'],
 };
@@ -238,7 +245,8 @@ function sanitizeCropBox(raw: unknown): { x: number; y: number; width: number; h
 
 function sanitizeCopilotResponse(
   rawText: string,
-  authorizedEventMap: ReadonlyMap<string, { teamId: string; name: string; canManage: boolean }>,
+  events: ReadonlyMap<string, EventMeta>,
+  selected: EventMeta | undefined,
   imageCount: number,
   scrapedTweetUrl: string | null,
 ) {
@@ -251,23 +259,32 @@ function sanitizeCopilotResponse(
 
   const navActions: Array<{ label: string; route: CopilotNavRoute; teamId?: string; eventId?: string }> = [];
   if (Array.isArray(parsed.navActions)) {
-    for (const item of parsed.navActions.slice(0, 4)) {
+    for (const item of parsed.navActions) {
+      if (navActions.length === 4) break;
       if (!isRecord(item) || typeof item.label !== 'string' || typeof item.route !== 'string') continue;
       const route = item.route.trim() as CopilotNavRoute;
       if (!VALID_COPILOT_ROUTES.has(route)) continue;
       const label = cleanText(item.label, 48);
       if (!label) continue;
-      const eventId = typeof item.eventId === 'string' && authorizedEventMap.has(item.eventId) ? item.eventId : undefined;
-      const teamId = eventId
-        ? authorizedEventMap.get(eventId)!.teamId
-        : (typeof item.teamId === 'string' && UUID_RE.test(item.teamId) ? item.teamId : undefined);
-      navActions.push({ label, route, ...(teamId ? { teamId } : {}), ...(eventId ? { eventId } : {}) });
+      if (route === 'directory') {
+        navActions.push({ label, route });
+        continue;
+      }
+      const ev = typeof item.eventId === 'string' && item.eventId ? events.get(item.eventId) : selected;
+      if (!ev || ev.preview || (item.teamId && item.teamId !== ev.teamId)) continue;
+      if (!ev.canManage && (route === 'tasks' || route === 'reconciliation' || route === 'portal')) continue;
+      navActions.push({ label, route, teamId: ev.teamId, eventId: ev.id });
     }
   }
 
-  let proposal: Record<string, unknown> | null = null;
-  if (isRecord(parsed.proposal) && parsed.proposal.kind === 'task_batch_proposal' && Array.isArray(parsed.proposal.items)) {
-    const rawItems = parsed.proposal.items
+  const entries: unknown[] = Array.isArray(parsed.proposals) && parsed.proposals.length
+    ? parsed.proposals
+    : parsed.proposal ? [parsed.proposal] : [];
+  if (entries.length > MAX_PROPOSALS) throw new Error('Too many Copilot proposals.');
+  const proposals: Array<Record<string, unknown>> = [];
+  for (const entry of entries) {
+    if (!isRecord(entry) || entry.kind !== 'task_batch_proposal' || !Array.isArray(entry.items)) continue;
+    const rawItems = entry.items
       .filter((it): it is Record<string, unknown> => isRecord(it) && typeof it.itemName === 'string' && it.itemName.trim().length > 0)
       .slice(0, 30)
       .map(it => {
@@ -277,7 +294,7 @@ function sanitizeCopilotResponse(
         const unitPriceMinor = unitRaw !== null && Number.isInteger(unitRaw) && unitRaw >= 0 && unitRaw <= 10_000_000 ? unitRaw : null;
         const maxRaw = it.maxUnitPriceMinor === null || it.maxUnitPriceMinor === undefined ? null : Number(it.maxUnitPriceMinor);
         const maxUnitPriceMinor = maxRaw !== null && Number.isInteger(maxRaw) && maxRaw >= 0 && maxRaw <= 10_000_000 ? maxRaw : null;
-        const idxRaw = it.imageIndex === null || it.imageIndex === undefined ? null : Number(it.imageIndex);
+        const idxRaw = typeof it.imageIndex === 'number' ? it.imageIndex : null;
         const imageIndex = idxRaw !== null && Number.isInteger(idxRaw) && idxRaw >= 0 && idxRaw < imageCount ? idxRaw : null;
         const cropBox = imageIndex !== null ? sanitizeCropBox(it.cropBox) : null;
         return {
@@ -289,35 +306,87 @@ function sanitizeCopilotResponse(
           ...(cropBox ? { cropBox } : {}),
         };
       });
+    if (!rawItems.length) continue;
 
-    if (rawItems.length > 0) {
-      const candidateEventId = typeof parsed.proposal.eventId === 'string' && authorizedEventMap.has(parsed.proposal.eventId)
-        ? parsed.proposal.eventId
-        : null;
-      const evMeta = candidateEventId ? authorizedEventMap.get(candidateEventId)! : null;
-      const rawDay = cleanText(parsed.proposal.eventDay, 16);
-      const priorityRaw = cleanText(parsed.proposal.priority, 16);
-      const mappedPriority = priorityRaw === 'urgent' ? 'must' : priorityRaw === 'optional' ? 'casual' : priorityRaw;
-      proposal = {
-        kind: 'task_batch_proposal',
-        teamId: evMeta?.teamId ?? null,
-        eventId: candidateEventId,
-        eventName: evMeta?.name ?? (cleanText(parsed.proposal.eventName, 200) || null),
-        canManageEvent: evMeta?.canManage ?? false,
-        eventDay: ISO_DAY_RE.test(rawDay) ? rawDay : null,
-        hallName: cleanText(parsed.proposal.hallName, 120) || null,
-        boothCode: cleanText(parsed.proposal.boothCode, 60) || null,
-        boothName: cleanText(parsed.proposal.boothName, 200) || null,
-        boothInfoUrl: sanitizeHttpUrl(parsed.proposal.boothInfoUrl) || sanitizeHttpUrl(scrapedTweetUrl) || null,
-        customerName: cleanText(parsed.proposal.customerName, 120) || null,
-        priority: VALID_PRIORITIES.has(mappedPriority) ? mappedPriority : 'normal',
-        orderNote: cleanText(parsed.proposal.orderNote, 500) || null,
-        items: rawItems,
-      };
+    const target = resolveProposalTarget(entry, events, selected);
+    const rawDay = cleanText(entry.eventDay, 16);
+    const priorityRaw = cleanText(entry.priority, 16);
+    const priority = priorityRaw === 'urgent' ? 'must' : priorityRaw === 'optional' ? 'casual' : priorityRaw;
+    const imageIndices = new Set<number>();
+    if (Array.isArray(entry.imageIndices)) {
+      for (const index of entry.imageIndices) {
+        if (Number.isInteger(index) && index >= 0 && index < imageCount) imageIndices.add(index);
+      }
+    } else if (entries.length === 1) {
+      // Legacy single-booth replies used every user upload as a catalog source.
+      for (let i = 0; i < imageCount; i++) imageIndices.add(i);
     }
+    for (const item of rawItems) {
+      if (item.imageIndex !== undefined) imageIndices.add(item.imageIndex);
+    }
+    proposals.push({
+      kind: 'task_batch_proposal',
+      ...target,
+      eventName: target.eventName ?? (cleanText(entry.eventName, 200) || null),
+      eventDay: ISO_DAY_RE.test(rawDay) ? rawDay : null,
+      hallName: cleanText(entry.hallName, 120) || null,
+      boothCode: cleanText(entry.boothCode, 60) || null,
+      boothName: cleanText(entry.boothName, 200) || null,
+      boothInfoUrl: sanitizeHttpUrl(entry.boothInfoUrl) ?? (entries.length === 1 ? sanitizeHttpUrl(scrapedTweetUrl) : null),
+      customerName: cleanText(entry.customerName, 120) || null,
+      priority: target.priorityMode !== 'off' && VALID_PRIORITIES.has(priority) ? priority : 'normal',
+      orderNote: cleanText(entry.orderNote, 500) || null,
+      imageIndices: [...imageIndices],
+      items: rawItems,
+    });
   }
 
-  return { reply: replyText, navActions, proposal };
+  return { reply: replyText, navActions, proposals };
+}
+
+async function alignBooth(
+  service: Pick<CopilotSupabaseLike, 'rpc'>, userId: string, proposal: Record<string, unknown>,
+) {
+  if (proposal.targetEventAccess !== 'writable' || !proposal.boothCode) return;
+  const matchRes = await safeRpc(service, 'tweet_ai_match_booth', {
+    p_team_id: proposal.teamId,
+    p_event_id: proposal.eventId,
+    p_hall_id: null,
+    p_event_day: typeof proposal.eventDay === 'string' ? proposal.eventDay : null,
+    p_booth_code: proposal.boothCode,
+    p_actor_kind: 'member',
+    p_actor_user_id: userId,
+  });
+  if (!matchRes.error && isRecord(matchRes.data) && matchRes.data.matched === true) {
+    proposal.boothMatch = {
+      matched: true,
+      boothId: matchRes.data.boothId ?? null,
+      joinedBoothId: matchRes.data.joinedBoothId ?? null,
+      hallId: matchRes.data.hallId ?? null,
+      hallName: matchRes.data.hallName ?? proposal.hallName,
+      eventDay: matchRes.data.eventDay ?? proposal.eventDay,
+      boothCode: matchRes.data.boothCode ?? proposal.boothCode,
+      existingBoothName: matchRes.data.existingBoothName ?? null,
+    };
+    if (typeof matchRes.data.hallName === 'string' && matchRes.data.hallName) proposal.hallName = matchRes.data.hallName;
+    if (typeof matchRes.data.eventDay === 'string' && matchRes.data.eventDay) proposal.eventDay = matchRes.data.eventDay;
+    if (!proposal.boothName && typeof matchRes.data.existingBoothName === 'string') {
+      proposal.boothName = matchRes.data.existingBoothName;
+    }
+  }
+}
+
+function allowsCopilot(ctx: unknown, vision: boolean) {
+  return isRecord(ctx) && ctx.canUseAi === true && Array.isArray(ctx.allowedModels)
+    && ctx.allowedModels.includes('gemini') && (!vision || ctx.allowVision === true);
+}
+
+function readId(raw: unknown): string | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string' || !UUID_RE.test(raw.trim())) {
+    throw new HttpError(400, 'invalid_request', 'Invalid workspace identifier.');
+  }
+  return raw.trim().toLowerCase();
 }
 
 export function createSokubuyCopilotHandler({
@@ -331,7 +400,6 @@ export function createSokubuyCopilotHandler({
     if (request.method !== 'POST') return reply({ error: 'method_not_allowed', message: 'Use POST.' }, 405);
 
     let reservationId: string | null = null;
-    let shouldFinalize = false;
     try {
       if (!service) throw new HttpError(503, 'unavailable', 'Copilot service is unavailable.');
 
@@ -352,8 +420,9 @@ export function createSokubuyCopilotHandler({
       if (!message && images.length === 0) {
         throw new HttpError(400, 'invalid_request', 'Provide a message or at least one image.');
       }
-      const activeTeamId = typeof body.activeTeamId === 'string' && UUID_RE.test(body.activeTeamId.trim()) ? body.activeTeamId.trim() : null;
-      const activeEventId = typeof body.activeEventId === 'string' && UUID_RE.test(body.activeEventId.trim()) ? body.activeEventId.trim() : null;
+      const activeTeamId = readId(body.activeTeamId);
+      const activeEventId = readId(body.activeEventId);
+      const previewEventId = readId(body.previewEventId);
       const locale = body.locale === 'ja' || body.locale === 'en' ? body.locale : 'zh-CN';
       const history = Array.isArray(body.history)
         ? body.history
@@ -365,45 +434,16 @@ export function createSokubuyCopilotHandler({
       // 1. Read strictly caller-authorized workspace summary (also enforces non-suspended via member_actor())
       const { data: summaryData, error: summaryErr } = await safeRpc(callerClient, 'ai_copilot_read_workspace_summary', {
         p_team_id: activeTeamId,
-        p_event_id: activeEventId,
+        p_event_id: activeEventId ?? previewEventId,
       });
       if (summaryErr || !isRecord(summaryData)) {
         if (summaryErr?.code === '42501') throw new HttpError(403, 'forbidden', 'Account cannot access Copilot.');
         throw new HttpError(503, 'unavailable', 'Unable to load workspace context.');
       }
 
-      const authorizedEventMap = new Map<string, { teamId: string; name: string; canManage: boolean; status: string }>();
-      let teamOpenScope: { teamId: string; eventId: string } | null = null;
-      let anyOpenScope: { teamId: string; eventId: string } | null = null;
-      let teamAnyScope: { teamId: string; eventId: string } | null = null;
-      let anyScope: { teamId: string; eventId: string } | null = null;
-      if (Array.isArray(summaryData.events)) {
-        for (const ev of summaryData.events) {
-          if (!isRecord(ev) || typeof ev.id !== 'string' || typeof ev.teamId !== 'string') continue;
-          const status = typeof ev.status === 'string' ? ev.status : '';
-          const meta = {
-            teamId: ev.teamId,
-            name: typeof ev.name === 'string' ? ev.name : '',
-            canManage: ev.canManage === true,
-            status,
-          };
-          authorizedEventMap.set(ev.id, meta);
-          const isOpen = status === 'active' || status === 'prepared' || status === 'draft';
-          const matchesTeam = activeTeamId !== null && ev.teamId === activeTeamId;
-          if (!teamOpenScope && matchesTeam && isOpen) teamOpenScope = { teamId: ev.teamId, eventId: ev.id };
-          if (!anyOpenScope && isOpen) anyOpenScope = { teamId: ev.teamId, eventId: ev.id };
-          if (!teamAnyScope && matchesTeam) teamAnyScope = { teamId: ev.teamId, eventId: ev.id };
-          if (!anyScope) anyScope = { teamId: ev.teamId, eventId: ev.id };
-        }
-      }
-      const quotaScope: { teamId: string; eventId: string } | null = (activeEventId && authorizedEventMap.has(activeEventId))
-        ? { teamId: authorizedEventMap.get(activeEventId)!.teamId, eventId: activeEventId }
-        : (teamOpenScope ?? anyOpenScope ?? teamAnyScope ?? anyScope);
-
-      // Fail closed when caller belongs to zero authorized events so Gemini cannot be called unmetered.
-      if (!quotaScope) {
-        throw new HttpError(403, 'policy_disabled', 'An authorized event workspace is required to use AI Copilot.');
-      }
+      const events = readWorkspaceEvents(summaryData);
+      const quotaScope = resolveBillingEvent(events, activeTeamId, activeEventId, previewEventId);
+      if ('error' in quotaScope) return reply(quotaScope, 403);
 
       // 2. Fail-closed platform AI settings & team quota governance
       const { data: settingsData, error: settingsErr } = await safeRpc(service, 'tweet_ai_get_platform_settings');
@@ -417,7 +457,15 @@ export function createSokubuyCopilotHandler({
       const routes = resolveTweetAiProviderRoutes('gemini', env, { platformSettings });
       if (routes.length === 0) throw new HttpError(503, 'misconfigured', 'No Gemini route configured.');
 
-      // Scrape embedded tweet URL if present in message (under budget, SSRF-safe)
+      const member = { p_actor_kind: 'member', p_actor_user_id: user.id, p_portal_token: null };
+      const billing = { ...member, p_team_id: quotaScope.teamId, p_event_id: quotaScope.eventId };
+      const { data: ctxData, error: ctxErr } = await safeRpc(service, 'tweet_ai_resolve_context', billing);
+      if (ctxErr || !isRecord(ctxData)) throw new HttpError(503, 'unavailable', 'Team AI governance context unavailable.');
+      if (!allowsCopilot(ctxData, images.length > 0)) {
+        throw new HttpError(403, 'policy_disabled', 'AI Copilot is disabled by team or platform policy.');
+      }
+
+      // Scrape embedded tweet URL if present in message (only after AI policy passes, under budget, SSRF-safe)
       const budgetSignal = AbortSignal.timeout(TOTAL_BUDGET_MS);
       let scrapedTweetContext = '';
       let scrapedTweetUrl: string | null = null;
@@ -436,7 +484,7 @@ export function createSokubuyCopilotHandler({
             scrapedTweetUrl = scraped.url || parsedTweet.canonicalUrl;
             scrapedTweetContext = `Scraped Tweet (${scrapedTweetUrl}, author: ${scraped.authorName ?? scraped.authorHandle ?? 'unknown'}):\n${scraped.text.slice(0, 1500)}`;
             const room = MAX_IMAGES - activeImages.length;
-            if (room > 0 && scraped.mediaUrls.length > 0) {
+            if (room > 0 && scraped.mediaUrls.length > 0 && allowsCopilot(ctxData, true)) {
               const fetched = await fetchTweetImagesSafe(scraped.mediaUrls.slice(0, room), {
                 fetchImpl,
                 maxImages: room,
@@ -458,46 +506,43 @@ export function createSokubuyCopilotHandler({
         }
       }
 
-      if (quotaScope) {
-        const { data: ctxData, error: ctxErr } = await safeRpc(service, 'tweet_ai_resolve_context', {
-          p_actor_kind: 'member',
-          p_actor_user_id: user.id,
-          p_team_id: quotaScope.teamId,
-          p_event_id: quotaScope.eventId,
-          p_portal_token: null,
-        });
-        if (ctxErr || !isRecord(ctxData)) throw new HttpError(503, 'unavailable', 'Team AI governance context unavailable.');
-        const allowed = Array.isArray(ctxData.allowedModels) ? ctxData.allowedModels : [];
-        if (ctxData.canUseAi !== true || !allowed.includes('gemini') || (activeImages.length > 0 && ctxData.allowVision !== true)) {
-          throw new HttpError(403, 'policy_disabled', 'AI Copilot is disabled by team or platform policy.');
-        }
-        const { data: resv, error: resvErr } = await safeRpc(service, 'tweet_ai_reserve_quota', {
-          p_actor_kind: 'member',
-          p_actor_user_id: user.id,
-          p_team_id: quotaScope.teamId,
-          p_event_id: quotaScope.eventId,
-          p_portal_token: null,
-          p_model_id: 'gemini',
-          p_include_vision: activeImages.length > 0,
-        });
-        if (resvErr) {
-          if (resvErr.code === '23514') throw new HttpError(429, 'quota_exceeded', 'Team AI quota exceeded.');
-          if (resvErr.code === '42501') throw new HttpError(403, 'policy_disabled', 'AI policy denied request.');
-          throw new HttpError(503, 'unavailable', 'Unable to reserve AI quota.');
-        }
-        if (isRecord(resv) && typeof resv.reservationId === 'string') reservationId = resv.reservationId;
+      const vision = activeImages.length > 0;
+      if (!allowsCopilot(ctxData, vision)) {
+        throw new HttpError(403, 'policy_disabled', 'AI Copilot is disabled by team or platform policy.');
       }
+      const { data: resv, error: resvErr } = await safeRpc(service, 'tweet_ai_reserve_quota', {
+        ...billing, p_model_id: 'gemini', p_include_vision: vision,
+      });
+      if (resvErr?.code === '23514') {
+        if (resvErr.message === 'Member hourly AI rate limit exceeded.') {
+          return reply({ error: 'rate_limited', limitKind: 'member_hourly', message: resvErr.message }, 429);
+        }
+        const monthly = resvErr.message === 'Team monthly AI quota exceeded.';
+        return reply({
+          error: 'quota_exceeded', limitKind: monthly ? 'team_monthly' : 'unknown',
+          message: monthly ? 'Team monthly AI quota exceeded.' : 'AI quota exceeded.',
+        }, 429);
+      }
+      if (resvErr?.code === '42501') throw new HttpError(403, 'policy_disabled', 'AI policy denied request.');
+      if (resvErr || !isRecord(resv) || typeof resv.reservationId !== 'string' || !UUID_RE.test(resv.reservationId)) {
+        throw new HttpError(503, 'unavailable', 'Unable to reserve AI quota.');
+      }
+      reservationId = resv.reservationId;
 
       // 3. Build Gemini conversation & call provider
       const localeNote = locale === 'ja' ? 'Reply strictly in Japanese (use スペース, never ブース).'
         : locale === 'en' ? 'Reply strictly in clear English.'
           : 'Reply strictly in Simplified Chinese (use 暗号, never 口令 or 合言葉).';
+      const previews = Array.isArray(summaryData.previewEvents) ? summaryData.previewEvents : [];
+      const teams = Array.isArray(summaryData.teams) ? summaryData.teams : [];
       const serializedContext = JSON.stringify({
+        activeTeamId: quotaScope.teamId, activeEventId, previewEventId, userImageCount: images.length,
         activeEvent: summaryData.activeEvent ?? null,
-        teams: Array.isArray(summaryData.teams) ? summaryData.teams.slice(0, 15) : [],
-        events: Array.isArray(summaryData.events) ? summaryData.events.slice(0, 20) : [],
+        previewEvents: previews.filter(ev => ev?.teamId === quotaScope.teamId).slice(0, 25),
+        events: Array.isArray(summaryData.events) ? summaryData.events.slice(0, 25) : [],
+        teams: teams.filter(isRecord).slice(0, 15).map(({ id, name }) => ({ id, name })),
       });
-      const systemText = `${SOKUBUY_KNOWLEDGE_PROMPT}\n\n${localeNote}\n\nAuthorized Workspace Summary JSON:\n${serializedContext.slice(0, 14000)}`;
+      const systemText = `${SOKUBUY_KNOWLEDGE_PROMPT}\n\n${localeNote}\n\nAuthorized Workspace Summary JSON:\n${serializedContext}`;
 
       const contents: Array<Record<string, unknown>> = history.map(m => ({
         role: m.role === 'assistant' ? 'model' : 'user',
@@ -554,83 +599,50 @@ export function createSokubuyCopilotHandler({
       if (!rawOutput) throw new Error(lastErr);
 
       // Only client-uploaded images can be indexed by client-side cropBox execution.
-      const result = sanitizeCopilotResponse(rawOutput, authorizedEventMap, images.length, scrapedTweetUrl);
+      const result = sanitizeCopilotResponse(rawOutput, events, quotaScope.selected, images.length, scrapedTweetUrl);
 
-      // Verify target team's AI policy before returning a cross-team proposal.
-      if (result.proposal && typeof result.proposal.teamId === 'string' && typeof result.proposal.eventId === 'string'
-        && result.proposal.teamId !== quotaScope.teamId) {
-        const targetCtx = await safeRpc(service, 'tweet_ai_resolve_context', {
-          p_actor_kind: 'member',
-          p_actor_user_id: user.id,
-          p_team_id: result.proposal.teamId,
-          p_event_id: result.proposal.eventId,
-          p_portal_token: null,
+      // A different event may be settled or closed even when it shares the billing team.
+      // Check each target once, including the vision policy, before any booth lookup.
+      const targetIds = new Set(result.proposals.map(p => p.eventId)
+        .filter((id): id is string => typeof id === 'string' && id !== quotaScope.eventId));
+      const permitted = new Set([quotaScope.eventId]);
+      await Promise.all([...targetIds].map(async eventId => {
+        const event = events.get(eventId);
+        if (!event || event.preview) return;
+        const target = await safeRpc(service, 'tweet_ai_resolve_context', {
+          ...member, p_team_id: event.teamId, p_event_id: eventId,
         });
-        const targetAllowed = isRecord(targetCtx.data) && Array.isArray(targetCtx.data.allowedModels)
-          ? targetCtx.data.allowedModels
-          : [];
-        if (targetCtx.error || !isRecord(targetCtx.data) || targetCtx.data.canUseAi !== true || !targetAllowed.includes('gemini')) {
-          result.proposal = null;
-        }
-      }
+        if (!target.error && allowsCopilot(target.data, vision)) permitted.add(eventId);
+      }));
+      const proposals = result.proposals.filter(proposal => {
+        if (proposal.previewEventId) return proposal.teamId === quotaScope.teamId;
+        return !proposal.eventId || permitted.has(String(proposal.eventId));
+      });
+      await Promise.all(proposals.map(proposal => alignBooth(service, member.p_actor_user_id, proposal)));
 
-      // 4. Read-only booth alignment via tweet_ai_match_booth when proposal targets an authorized event & boothCode
-      if (result.proposal && typeof result.proposal.teamId === 'string' && typeof result.proposal.eventId === 'string'
-        && typeof result.proposal.boothCode === 'string' && result.proposal.boothCode) {
-        const matchRes = await safeRpc(service, 'tweet_ai_match_booth', {
-          p_team_id: result.proposal.teamId,
-          p_event_id: result.proposal.eventId,
-          p_hall_id: null,
-          p_event_day: typeof result.proposal.eventDay === 'string' ? result.proposal.eventDay : null,
-          p_booth_code: result.proposal.boothCode,
-          p_actor_kind: 'member',
-          p_actor_user_id: user.id,
-        });
-        if (!matchRes.error && isRecord(matchRes.data) && matchRes.data.matched === true) {
-          result.proposal.boothMatch = {
-            matched: true,
-            boothId: matchRes.data.boothId ?? null,
-            joinedBoothId: matchRes.data.joinedBoothId ?? null,
-            hallId: matchRes.data.hallId ?? null,
-            hallName: matchRes.data.hallName ?? result.proposal.hallName,
-            eventDay: matchRes.data.eventDay ?? result.proposal.eventDay,
-            boothCode: matchRes.data.boothCode ?? result.proposal.boothCode,
-            existingBoothName: matchRes.data.existingBoothName ?? null,
-          };
-          if (typeof matchRes.data.hallName === 'string' && matchRes.data.hallName) result.proposal.hallName = matchRes.data.hallName;
-          if (typeof matchRes.data.eventDay === 'string' && matchRes.data.eventDay) result.proposal.eventDay = matchRes.data.eventDay;
-          if (!result.proposal.boothName && typeof matchRes.data.existingBoothName === 'string') {
-            result.proposal.boothName = matchRes.data.existingBoothName;
-          }
-        }
+      const fin = await safeRpc(service, 'tweet_ai_finalize_quota', { p_reservation_id: reservationId });
+      if (fin.error || !isRecord(fin.data) || fin.data.status !== 'committed' || fin.data.reservationId !== reservationId) {
+        throw new HttpError(503, 'unavailable', 'Unable to finalize AI quota.');
       }
-
-      let quotaPayload: unknown = null;
-      if (reservationId) {
-        const fin = await safeRpc(service, 'tweet_ai_finalize_quota', { p_reservation_id: reservationId });
-        if (fin.error) {
-          throw new HttpError(503, 'unavailable', 'Unable to finalize AI quota.');
-        }
-        quotaPayload = fin.data;
-        shouldFinalize = true;
-        reservationId = null;
-      } else {
-        shouldFinalize = true;
-      }
-
+      reservationId = null;
       return reply({
-        reply: result.reply,
-        navActions: result.navActions,
-        proposal: result.proposal,
-        quota: quotaPayload,
+        reply: result.reply, navActions: result.navActions,
+        proposal: proposals[0] ?? null, proposals, quota: fin.data,
       });
     } catch (err) {
+      if (reservationId && service) {
+        // Refund is idempotent for an already-refunded reservation. A lost acknowledgement
+        // can be retried, but an unconfirmed outcome must not be reported as a refund.
+        const refund = () => safeRpc(service, 'tweet_ai_refund_quota', { p_reservation_id: reservationId });
+        const first = await refund();
+        const outcome = first.error ? await refund() : first;
+        if (outcome.error || !isRecord(outcome.data) || outcome.data.status !== 'refunded'
+          || outcome.data.reservationId !== reservationId) {
+          return reply({ error: 'quota_refund_pending', message: 'AI quota refund could not be confirmed.' }, 503);
+        }
+      }
       if (err instanceof HttpError) return reply({ error: err.code, message: err.message }, err.status);
       return reply({ error: 'copilot_failed', message: err instanceof Error ? err.message : 'Copilot request failed.' }, 502);
-    } finally {
-      if (reservationId && !shouldFinalize && service) {
-        await safeRpc(service, 'tweet_ai_refund_quota', { p_reservation_id: reservationId });
-      }
     }
   };
 }

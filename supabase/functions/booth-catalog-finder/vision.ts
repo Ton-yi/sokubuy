@@ -6,7 +6,7 @@ import {
   type ResolvedTweetAiProviderRoute,
   type TweetAiProviderEnv,
 } from '../tweet-ai-autofill/providers.ts';
-import type { CatalogCandidateImage, FinderQueryContext } from './sources.ts';
+import { numberedEditions, type CatalogCandidateImage, type FinderQueryContext } from './sources.ts';
 
 export type CatalogVerificationConfidence = 'high' | 'medium' | 'none';
 
@@ -17,6 +17,8 @@ export type VisionJudgeResult = {
   sourceUrl: string | null;
   detectedEventLabel: string | null;
   editionMismatch: boolean;
+  boothCodeVerified: boolean;
+  circleVerified: boolean;
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -39,8 +41,10 @@ const VISION_RESPONSE_SCHEMA = {
     selectedIndices: { type: 'ARRAY', items: { type: 'INTEGER' } },
     detectedEventLabel: { type: 'STRING' },
     editionMismatch: { type: 'BOOLEAN' },
+    boothCodeVerified: { type: 'BOOLEAN' },
+    circleVerified: { type: 'BOOLEAN' },
   },
-  required: ['confidence', 'reason', 'selectedIndices', 'editionMismatch'],
+  required: ['confidence', 'reason', 'selectedIndices', 'editionMismatch', 'boothCodeVerified', 'circleVerified'],
 };
 
 function buildJudgePrompt(
@@ -63,7 +67,9 @@ function buildJudgePrompt(
     'Decide whether any of the attached candidate images is a genuine catalog/menu/shinkan list for the EXACT target booth and CURRENT event edition.',
     'CRITICAL ANTI-STALE RULE: Reject images clearly from a DIFFERENT or PREVIOUS event edition (for example C108/C107 or a past year when target is C109). If all images belong to a past edition, set editionMismatch=true, confidence="none", and selectedIndices=[].',
     'Match rules:',
-    '- "high": Image is clearly an oshinagaki/catalog/goods list AND matches the current event edition AND matches the booth code or circle name.',
+    '- Set boothCodeVerified=true only if each selected image or its own post explicitly shows the target booth code. Allow equivalent full-width, spacing and hyphen variants. Check the number and any suffix. Never infer it from the search query, account or another post.',
+    '- Set circleVerified=true only if the selected source independently matches the target circle. A matching circle alone cannot verify a booth.',
+    '- "high": Clear catalog/goods list AND confirmed current edition (include the observed event name or edition in detectedEventLabel) AND boothCodeVerified=true.',
     '- "medium": Image looks like a relevant catalog/new-release sheet from the circle or matching booth, but booth code or event edition is only partially confirmed.',
     '- "none": Unrelated image, avatar/icon, wrong circle, wrong event edition, or not a catalog/goods preview.',
     'Pick 1 to 3 best image indices (0-based) for selectedIndices (empty array when confidence is "none").',
@@ -83,12 +89,21 @@ function buildJudgePrompt(
   ].join('\n');
 }
 
-function parseJudgeResponse(rawText: string, candidates: readonly CatalogCandidateImage[]): VisionJudgeResult {
+function parseJudgeResponse(rawText: string, candidates: readonly CatalogCandidateImage[], ctx: FinderQueryContext): VisionJudgeResult {
   const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
   const parsed = JSON.parse(cleaned);
   if (!isRecord(parsed)) throw new Error('Invalid JSON judge response.');
 
-  const editionMismatch = parsed.editionMismatch === true;
+  const detectedEventLabel = typeof parsed.detectedEventLabel === 'string'
+    ? parsed.detectedEventLabel.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, 80) || null
+    : null;
+  const expected = numberedEditions(`${ctx.searchKeywords ?? ''} ${ctx.eventName}`);
+  const observed = numberedEditions(detectedEventLabel ?? '');
+  const editionMismatch = parsed.editionMismatch === true
+    || Boolean(expected.comiket && observed.comiket && expected.comiket !== observed.comiket)
+    || Boolean(expected.comitia && observed.comitia && expected.comitia !== observed.comitia);
+  const boothCodeVerified = parsed.boothCodeVerified === true;
+  const circleVerified = parsed.circleVerified === true;
   let confidence: CatalogVerificationConfidence =
     parsed.confidence === 'high' || parsed.confidence === 'medium' || parsed.confidence === 'none'
       ? parsed.confidence
@@ -113,9 +128,9 @@ function parseJudgeResponse(rawText: string, candidates: readonly CatalogCandida
   const reason = typeof parsed.reason === 'string' && parsed.reason.trim()
     ? parsed.reason.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, 240)
     : '';
-  const detectedEventLabel = typeof parsed.detectedEventLabel === 'string' && parsed.detectedEventLabel.trim()
-    ? parsed.detectedEventLabel.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, 80)
-    : null;
+  if (confidence === 'high' && (!boothCodeVerified || !detectedEventLabel || parsed.editionMismatch !== false)) {
+    confidence = 'medium';
+  }
   const primary = selectedIndices.length > 0 ? candidates[selectedIndices[0]!] : null;
 
   return {
@@ -125,6 +140,8 @@ function parseJudgeResponse(rawText: string, candidates: readonly CatalogCandida
     sourceUrl: primary?.postUrl ?? null,
     detectedEventLabel,
     editionMismatch,
+    boothCodeVerified,
+    circleVerified,
   };
 }
 
@@ -185,7 +202,7 @@ export async function verifyCandidatesWithGeminiVision(
         lastError = `Empty Vision response (${route.channel}).`;
         continue;
       }
-      return parseJudgeResponse(text, activeCandidates);
+      return parseJudgeResponse(text, activeCandidates, ctx);
     } catch (err) {
       lastError = err instanceof Error ? err.message : 'Vision request failed.';
     }

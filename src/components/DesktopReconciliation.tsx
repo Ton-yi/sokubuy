@@ -181,7 +181,12 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
     if (!desktopLedgerMatchesPurchaseStatus(explicit, purchaseStatus, linePurchaseContext(explicit))) setPurchaseStatus('all');
     if (!searched.some(line => line.taskId === explicit.taskId)) setQuery('');
   }, [active, selectedTaskId, loading, baseScoped, kind, purchaseStatus, formalForDay, searched, filters, mobile, focusRequestKey]);
-  useEffect(() => { if (!active) setMobileDetailOpen(false); }, [active]);
+  useEffect(() => {
+    if (!active) {
+      setMobileDetailOpen(false);
+      setShareTarget(null);
+    }
+  }, [active]);
   useEffect(() => { if (mobileDetailOpen && !current) setMobileDetailOpen(false); }, [mobileDetailOpen, current]);
 
   function openDay(value: string | null | undefined) { setVersionSelection(undefined); resetIndex(); onDayChange(value === undefined ? all : value ?? undated); }
@@ -255,7 +260,7 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
     allocationAvailable={allocationAvailable} allocationOpen={allocationOpen} onAllocationOpenChange={setAllocationOpen}
     pendingAllocationCount={pendingAllocationCount} allocationRevision={JSON.stringify([revision, refreshKey])}
     allocationTaskIds={allocationTaskIds} onAllocationSaved={() => { reload(); return onRevision?.(); }}
-    shareTarget={shareTarget} onCloseShare={() => setShareTarget(null)} shareGroupTitle={shareGroupTitle}
+    shareTarget={active ? shareTarget : null} onCloseShare={() => setShareTarget(null)} shareGroupTitle={shareGroupTitle}
     shareRows={shareRows} shareHasCustomerGroup={Boolean(shareGroup || shareDeckCard)} lineKind={lineKind}
     filters={isDeckShare ? DEFAULT_COMPARISON_FILTERS : filters} selectedHalls={selectedHalls}
     terms={isDeckShare ? [] : terms} purchaseStatus={isDeckShare ? 'all' : purchaseStatus}

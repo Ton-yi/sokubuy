@@ -192,6 +192,8 @@ test('Tier 0 X profile URL searches from:<handle> via X API v2 and verifies with
               parts: [{
                 text: JSON.stringify({
                   confidence: 'high',
+                  boothCodeVerified: true,
+                  circleVerified: true,
                   reason: '确认为 C109 东A-01a 星屑工房 本届品书图。',
                   selectedIndices: [0],
                   detectedEventLabel: 'C109',
@@ -315,6 +317,8 @@ test('Tier 2 Pixiv fallback fetches image bytes with Referer and blocks SSRF int
               parts: [{
                 text: JSON.stringify({
                   confidence: 'high',
+                  boothCodeVerified: true,
+                  circleVerified: true,
                   reason: 'Pixiv 品书页与 C109 社团匹配。',
                   selectedIndices: [0],
                   detectedEventLabel: 'C109',
@@ -424,6 +428,8 @@ test('Grounding Vertex redirects + filter-before-slice never starve canonical tw
               parts: [{
                 text: JSON.stringify({
                   confidence: 'high',
+                  boothCodeVerified: true,
+                  circleVerified: true,
                   reason: 'C109 匹配',
                   selectedIndices: [0],
                   detectedEventLabel: 'C109',
@@ -602,6 +608,8 @@ test('X profile returning 2 unrelated images continues waterfall after Vision re
               parts: [{
                 text: JSON.stringify({
                   confidence: 'high',
+                  boothCodeVerified: true,
+                  circleVerified: true,
                   reason: '确认 C109 东A-01a 本届品书图。',
                   selectedIndices: [0],
                   detectedEventLabel: 'C109',
@@ -690,6 +698,8 @@ test('X profile images rejected by Vision fall all the way through to Tier 2 Pix
               parts: [{
                 text: JSON.stringify({
                   confidence: 'high',
+                  boothCodeVerified: true,
+                  circleVerified: true,
                   reason: 'Pixiv C109 品书匹配',
                   selectedIndices: [0],
                   detectedEventLabel: 'C109',
@@ -748,6 +758,8 @@ test('Quota finalization error fails closed with 503 and refunds reservation on 
               parts: [{
                 text: JSON.stringify({
                   confidence: 'high',
+                  boothCodeVerified: true,
+                  circleVerified: true,
                   reason: 'C109 品书',
                   selectedIndices: [0],
                   detectedEventLabel: 'C109',
@@ -846,7 +858,7 @@ test('5th image from X profile is never marked seen when skipped by 4-image Visi
         if (promptParts.includes('5th tweet')) {
           return Response.json({
             candidates: [{
-              content: { parts: [{ text: JSON.stringify({ confidence: 'high', reason: '5th tweet matched', selectedIndices: [0], detectedEventLabel: 'C109', editionMismatch: false }) }] },
+              content: { parts: [{ text: JSON.stringify({ confidence: 'high', boothCodeVerified: true, circleVerified: true, reason: '5th tweet matched', selectedIndices: [0], detectedEventLabel: 'C109', editionMismatch: false }) }] },
             }],
           });
         }
@@ -997,7 +1009,7 @@ test('Truncated multi-photo tweet in X profile search is NOT marked fully seen s
         if (stage1SawRemainingPhoto) {
           return Response.json({
             candidates: [{
-              content: { parts: [{ text: JSON.stringify({ confidence: 'high', reason: 'matched T2P2', selectedIndices: [0], detectedEventLabel: 'C109', editionMismatch: false }) }] },
+              content: { parts: [{ text: JSON.stringify({ confidence: 'high', boothCodeVerified: true, circleVerified: true, reason: 'matched T2P2', selectedIndices: [0], detectedEventLabel: 'C109', editionMismatch: false }) }] },
             }],
           });
         }

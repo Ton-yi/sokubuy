@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Check, Pause, Play, Sparkles } from 'lucide-react';
 import {
-  buildCatalogFinderDraft, catalogFinderImageDataUrl, findBoothCatalog, runConcurrentCatalogQueue, sortBatchCatalogJobsForReview,
+  buildCatalogFinderDraft, catalogFinderImageDataUrl, catalogTargetMatches, findBoothCatalog,
+  reconcileCatalogJob, runConcurrentCatalogQueue, sortBatchCatalogJobsForReview,
   type BatchCatalogJob, type CatalogFinderConfidence, type MissingCatalogBooth,
 } from '../../lib/booth-catalog-finder.ts';
 import { BoothManagementConflictError, type BoothManagementDraft } from '../../lib/booth-management.ts';
@@ -80,7 +81,8 @@ function Workbench({
   const saveAbort = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const savedRevision = useRef('');
-  const live = { scope, booths, revision, onSaveBooth, onBatchSaved, locale, t };
+  const missing = useMemo(() => new Map(booths.map(booth => [booth.boothId, booth])), [booths]);
+  const live = { scope, booths, missing, revision, onSaveBooth, onBatchSaved, locale, t };
   const latest = useRef(live);
   latest.current = live;
 
@@ -97,19 +99,25 @@ function Workbench({
   }, []);
 
   const search = useCallback(async (id: string, signal: AbortSignal) => {
-    const { scope, booths, locale, t } = latest.current;
-    const booth = booths.find(item => item.boothId === id);
+    const { scope, missing, locale, t } = latest.current;
+    const booth = missing.get(id);
     if (!booth) { patch(id, { status: 'done' }); return; }
-    patch(id, { status: 'searching' });
+    patch(id, { booth, status: 'searching' });
     try {
       const result = await findBoothCatalog(scope, { ...booth, locale }, signal);
+      if (signal.aborted) return;
+      const current = latest.current.missing.get(id);
+      if (!current || !catalogTargetMatches(booth, current)) {
+        patch(id, { booth: current ?? booth, status: 'error', error: 'STALE', selected: false });
+        return;
+      }
       const autoSelect = result.confidence === 'high' && result.boothCodeVerified !== false && result.images.length > 0;
-      if (!signal.aborted) patch(id, { status: 'done', result, selected: autoSelect });
+      patch(id, { booth: current, status: 'done', result, selected: autoSelect });
     } catch (cause) {
       if (signal.aborted) return;
       const code = cause instanceof Error ? cause.message : '';
       patch(id, { status: 'error', error: code });
-      if (code === 'QUOTA_EXCEEDED' || code === 'FORBIDDEN') {
+      if (code === 'QUOTA_EXCEEDED' || code === 'RATE_LIMITED' || code === 'FORBIDDEN') {
         setPause(true);
         setNotice({ text: t(catalogFinderErrorKey(code)), error: true });
       }
@@ -137,8 +145,7 @@ function Workbench({
         concurrency: 3, signal,
         isPaused: () => {
           if (!pausedRef.current) return false;
-          const liveIds = new Set(latest.current.booths.map(b => b.boothId));
-          return jobsRef.current.some(job => job.status === 'queued' && liveIds.has(job.booth.boothId));
+          return jobsRef.current.some(job => job.status === 'queued' && latest.current.missing.has(job.booth.boothId));
         },
       });
     }
@@ -169,8 +176,10 @@ function Workbench({
     })) });
   }, []);
 
-  const missing = useMemo(() => new Set(booths.map(booth => booth.boothId)), [booths]);
-  const visible = saving ? jobs : jobs.filter(job => job.saved || missing.has(job.booth.boothId));
+  useEffect(() => {
+    update(job => job.status === 'done' ? reconcileCatalogJob(job, missing.get(job.booth.boothId)) : job);
+  }, [missing, update]);
+  const visible = jobs.filter(job => job.saved || saving || missing.has(job.booth.boothId));
   const inBucket = (bucket: CatalogFinderBucket) => visible.filter(job => catalogJobBucket(job) === bucket);
   const queued = inBucket('queued');
   const failed = inBucket('error');
@@ -199,12 +208,14 @@ function Workbench({
     let skippedCount = 0;
     let failedCount = 0;
     setNotice(null);
-    for (const [index, { booth: { boothId }, result, applySourceUrl }] of selected.entries()) {
+    for (const [index, { booth: searchedBooth, result, applySourceUrl }] of selected.entries()) {
       if (signal.aborted) return;
       setSaving({ done: index + 1, total });
-      const { booths, revision, onSaveBooth, t } = latest.current;
-      const booth = booths.find(item => item.boothId === boothId);
+      const { missing, revision, onSaveBooth, t } = latest.current;
+      const { boothId } = searchedBooth;
+      const booth = missing.get(boothId);
       if (!booth || !result) { skippedCount++; patch(boothId, { selected: false }); continue; }
+      if (!catalogTargetMatches(searchedBooth, booth)) { failedCount++; patch(boothId, { status: 'error', error: 'STALE', selected: false }); continue; }
       nextRev = newerRevision(nextRev, revision);
       try {
         const draft = buildCatalogFinderDraft({ booth, result, expectedEventRevision: nextRev, applySourceUrl });
@@ -233,7 +244,10 @@ function Workbench({
     return false;
   };
 
-  const backendKeywords = useMemo(() => [...new Set(jobs.flatMap(job => job.result?.effectiveKeywords ?? []))], [jobs]);
+  const backendKeywords = useMemo(() => [...new Set(jobs.flatMap(job => [
+    ...(job.result?.effectiveSearchTerms ?? []),
+    ...(job.result?.effectiveKeywords ?? []),
+  ]))], [jobs]);
   const saveEventKeywords = useCallback(async (nextKeywords: string | null, shouldRerun: boolean) => {
     const saved = await setEventSearchKeywords(scope.client, scope.userId, scope.teamId, scope.eventId, nextKeywords);
     if (!mountedRef.current) return;
