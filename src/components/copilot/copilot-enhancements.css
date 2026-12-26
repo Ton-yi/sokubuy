@@ -180,16 +180,113 @@
 .copilot-chat-chip__text { display: -webkit-box; flex: 1 1 auto; overflow: hidden; min-width: 0; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .copilot-chat-chip__clear { display: inline-grid; flex: none; place-items: center; width: 26px; height: 26px; margin: 0; padding: 0; border: 0; border-radius: var(--ui-r-pill); background-color: transparent; color: var(--ui-ink-muted); cursor: pointer; }
 
+/* ---------- Workload hint, above the import row ---------- */
+.copilot-workload-hint {
+  display: inline-flex;
+  align-items: flex-start;
+  justify-self: start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.45;
+}
+.copilot-workload-hint > svg { flex: none; margin-top: 2px; color: var(--ui-accent); }
+.copilot-workload-hint > span { min-width: 0; overflow-wrap: anywhere; }
+
+/* ---------- Progress card ---------- */
+.copilot-progress-card {
+  --copilot-progress-surface: var(--ui-surface-lowest);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-lg);
+  background-color: var(--copilot-progress-surface);
+  box-shadow: 0 1px 2px var(--ui-shadow-color), var(--ui-specular-top);
+  color: var(--ui-ink);
+}
+.copilot-progress-card__top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.copilot-progress-card__dot { position: relative; flex: none; width: 8px; height: 8px; border-radius: 50%; background-color: var(--ui-accent); }
+.copilot-progress-card__dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: var(--ui-accent);
+  animation: copilot-progress-pulse 1.8s var(--ui-ease-snappy) infinite;
+}
+@keyframes copilot-progress-pulse {
+  from { opacity: 0.5; transform: scale(1); }
+  70%, to { opacity: 0; transform: scale(2.6); }
+}
+.copilot-progress-card__copy { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.copilot-progress-card__percent { flex: none; color: var(--ui-ink-muted); font-size: 12px; font-weight: 600; }
+.copilot-progress-card__cancel {
+  position: relative;
+  flex: none;
+  min-height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: transparent;
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) ease, color var(--ui-dur-fast) ease;
+}
+.copilot-progress-card__cancel::after { content: ''; position: absolute; inset: -9px -6px; }
+.copilot-progress-card__cancel:disabled { opacity: 0.55; cursor: default; }
+
+.copilot-progress-card__track { position: relative; overflow: hidden; height: 5px; border-radius: var(--ui-r-pill); background-color: var(--ui-surface-highest); }
+/* Gaps in the card colour cut the track into four; the overlay runs 2px past the end so the last gap is clipped. */
+.copilot-progress-card__track::after {
+  content: '';
+  position: absolute;
+  inset: 0 -2px 0 0;
+  background-image: repeating-linear-gradient(to right, transparent 0 calc(25% - 2px), var(--copilot-progress-surface) calc(25% - 2px) 25%);
+}
+.copilot-progress-card__fill { display: block; height: 100%; border-radius: inherit; background-color: var(--ui-accent); transition: width var(--ui-dur-slow) var(--ui-ease-snappy); }
+
+.copilot-progress-card__steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 0; padding: 0; list-style: none; }
+.copilot-progress-card__steps > li { min-width: 0; color: var(--ui-ink-muted); font-size: 11px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; }
+.copilot-progress-card__steps > li[data-state='done'] { color: var(--ui-ink-secondary); }
+.copilot-progress-card__steps > li[data-state='active'] {
+  color: var(--ui-accent);
+  font-weight: 650;
+  text-shadow: 0 0 12px color-mix(in oklch, var(--ui-accent) 32%, transparent);
+}
+.copilot-progress-card .copilot-progress-card__slow { margin: 0; padding-top: 8px; border-top: 1px solid var(--ui-border-hairline); color: var(--ui-ink-secondary); font-size: 12px; line-height: 1.5; }
+
+/* ---------- Composer spacing. Everything stays under .copilot-foot, so the live-field chat composer is unaffected. ---------- */
+.copilot-foot .copilot-composer {
+  --ucc-gap: 8px;
+  padding: 10px 14px calc(12px + max(0px, var(--ucc-safe-bottom) - var(--chat-composer-keyboard-offset, 0px)));
+}
+
 /* ---------- Interaction, dark mode, narrow panel, touch ---------- */
-:is(.copilot-import-trigger, .copilot-import-menu__item, .copilot-chat-chip__clear, .copilot-guide__passphrase > input, .copilot-paste-sheet__input):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+:is(.copilot-progress-card__cancel, .copilot-import-trigger, .copilot-import-menu__item, .copilot-chat-chip__clear, .copilot-guide__passphrase > input, .copilot-paste-sheet__input):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 
 @media (hover: hover) {
   .copilot-import-trigger:not(:disabled, [aria-expanded='true']):hover { border-color: var(--ui-border-strong); background-color: var(--ui-surface-high); }
-  :is(.copilot-import-menu__item, .copilot-chat-chip__clear):not(:disabled):hover { background-color: var(--ui-surface-high); color: var(--ui-ink); }
+  :is(.copilot-progress-card__cancel, .copilot-import-menu__item, .copilot-chat-chip__clear):not(:disabled):hover { background-color: var(--ui-surface-high); color: var(--ui-ink); }
 }
 
 [data-ui-resolved-mode='dark'] .copilot-guide { box-shadow: inset 0 1px 0 color-mix(in oklch, var(--ui-ink) 8%, transparent); }
 [data-ui-resolved-mode='dark'] .copilot-import-menu { border-color: var(--ui-border-strong); }
+[data-ui-resolved-mode='dark'] .copilot-progress-card { --copilot-progress-surface: var(--ui-surface-base); }
+[data-ui-resolved-mode='dark'] .copilot-workload-hint { background-color: var(--ui-surface-high); }
 
 @container copilot-panel (max-width: 380px) {
   .copilot-batch-head { flex-direction: column; align-items: stretch; padding: 10px; }
@@ -201,8 +298,10 @@
   :is(.copilot-guide__actions, .copilot-batch-head, .copilot-paste-sheet__foot) > button,
   .copilot-guide .copilot-guide__passphrase > input,
   .copilot-forward-pill > .copilot-text-btn,
-  .copilot-import-trigger,
   .copilot-import-menu__item { min-height: 44px; }
+  /* A 30px capsule with a 44px touch target. */
+  .copilot-import-trigger { position: relative; min-height: 30px; padding: 0 11px; }
+  .copilot-import-trigger::after { content: ''; position: absolute; inset: -7px -4px; }
   .copilot-chat-chip__clear,
   .copilot-paste-sheet__head > .copilot-icon-btn { width: 44px; height: 44px; }
   /* 16px keeps iOS from zooming the page when a field gets focus. */
@@ -210,7 +309,56 @@
   .copilot-paste-sheet .copilot-paste-sheet__input { font-size: 16px; }
 }
 
+/* ---------- Mobile composer dock ----------
+   Attach and capsule rules keep a low specificity so the composer's own hover, hold-menu and drag-over states still win. */
+@media (max-width: 859.98px) {
+  .copilot-panel .copilot-foot {
+    border-top-color: color-mix(in oklch, var(--ui-border-subtle) 85%, transparent);
+    box-shadow: 0 -10px 26px -16px var(--ui-shadow-color-deep), var(--ui-specular-top);
+  }
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .copilot-panel .copilot-foot {
+      background: var(--ui-surface-glass-strong);
+      -webkit-backdrop-filter: blur(12px) saturate(1.25);
+      backdrop-filter: blur(12px) saturate(1.25);
+    }
+  }
+  .copilot-foot .copilot-composer {
+    --ucc-control: 42px;
+    --ucc-radius: 22px;
+    --ucc-gap: 8px;
+    --ucc-input-pad-y: 9px;
+    --ucc-input-pad-x: 14px;
+    padding: 10px 12px calc(10px + max(0px, var(--ucc-safe-bottom) - var(--chat-composer-keyboard-offset, 0px)));
+  }
+
+  .copilot-foot .copilot-import-count { padding: 4px 10px; border-color: var(--ui-border-hairline); background-color: var(--ui-surface-low); font-size: 12px; font-weight: 550; line-height: 1.45; }
+
+  .copilot-foot .ucc-field { box-shadow: inset 0 1px 2px var(--ui-shadow-color), 0 1px 0 color-mix(in oklch, var(--ui-surface-lowest) 70%, transparent); }
+  .copilot-foot .ucc-field:focus-within { border-color: var(--ui-accent); box-shadow: 0 0 0 3px var(--ui-accent-ring); }
+
+  .copilot-foot .ucc-attach { box-sizing: border-box; border: 1px solid var(--ui-border-hairline); background: var(--ui-surface-low); color: var(--ui-ink-secondary); }
+  .copilot-foot .ucc-attach::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; }
+
+  .copilot-foot .ucc .ucc-send[data-send-visual-state='ready'] {
+    box-shadow: inset 0 1px 0 color-mix(in oklch, var(--ui-accent-fg) 28%, transparent), 0 4px 12px -4px color-mix(in oklch, var(--ui-accent) 48%, transparent);
+  }
+
+  /* Dark: the dock sits above the panel, the capsule stays recessed, and round controls are lighter than both. */
+  [data-ui-resolved-mode='dark'] .copilot-panel .copilot-foot { background: color-mix(in oklch, var(--ui-surface-base) 90%, transparent); }
+  :where([data-ui-resolved-mode='dark']) .copilot-foot .ucc-field { box-shadow: inset 0 1px 2px var(--ui-shadow-color-deep); }
+  :where([data-ui-resolved-mode='dark']) .copilot-foot .ucc-attach { border-color: var(--ui-border-subtle); background: var(--ui-surface-high); }
+  [data-ui-resolved-mode='dark'] .copilot-foot :is(.copilot-import-trigger:not([aria-expanded='true']), .copilot-import-count) { background-color: var(--ui-surface-high); }
+  [data-ui-resolved-mode='dark'] .copilot-foot .ucc .ucc-send[data-send-visual-state='ready'] {
+    box-shadow: inset 0 1px 0 color-mix(in oklch, var(--ui-accent-fg) 16%, transparent), 0 3px 10px -4px color-mix(in oklch, var(--ui-accent) 34%, transparent);
+  }
+}
+/* Landscape phones: give the height back to the transcript. */
+@media (max-height: 500px) and (max-width: 859.98px) {
+  .copilot-foot .copilot-composer { --ucc-gap: 6px; padding-top: 6px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .copilot-import-menu { animation: none; }
-  .copilot-import-trigger { transition: none; }
+  .copilot-import-menu, .copilot-progress-card__dot::after { animation: none; }
+  .copilot-import-trigger, .copilot-progress-card__cancel, .copilot-progress-card__fill { transition: none; }
 }

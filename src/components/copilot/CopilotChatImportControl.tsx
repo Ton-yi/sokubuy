@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ClipboardPaste, FileText, ImagePlus, Paperclip, Sparkles, X } from 'lucide-react';
+import { ClipboardPaste, FileText, ImagePlus, Layers, Paperclip, Sparkles, X } from 'lucide-react';
 import { useLocale } from '../../i18n/index.ts';
 import { useWorkspaceMessages } from '../../i18n/workspace.ts';
 import { COPILOT_MAX_IMAGES } from '../../lib/ai-copilot.ts';
+import { estimateCopilotWorkload } from '../../lib/copilot-batch-runner.ts';
 import {
   COPILOT_CHAT_IMPORT_ACCEPT,
+  extractBoothCodesFromText,
   isLikelyChatForwardText,
   parseImportedChatContent,
   parseImportedChatFile,
@@ -75,6 +77,18 @@ export function CopilotChatImportControl({
     () => (pasteOpen && pasteDraft.trim() ? parseImportedChatContent(pasteDraft, { locale }) : null),
     [pasteOpen, pasteDraft, locale],
   );
+  const workload = useMemo(() => {
+    const detectedBoothCount = importedChat?.detectedBoothCodes.length || (text.trim() ? extractBoothCodesFromText(text).length : 0);
+    return estimateCopilotWorkload({ text, imageCount, detectedBoothCount });
+  }, [importedChat, text, imageCount]);
+
+  function workloadHintText(): string {
+    if (workload.reason === 'multi_image') {
+      return t('copilotWorkloadHintImages', { count: workload.imageCount, batches: workload.batchCount });
+    }
+    if (workload.reason === 'many_booths') return t('copilotWorkloadHintBooths', { count: workload.detectedBoothCount });
+    return t('copilotWorkloadHintLongText');
+  }
 
   async function handleChatFileChange(file: File | undefined) {
     if (!file) return;
@@ -158,6 +172,13 @@ export function CopilotChatImportControl({
           <button type="button" className="copilot-chat-chip__clear" aria-label={t('commonClose')} disabled={disabled} onClick={onClearImportedChat}>
             <X size={13} aria-hidden="true" />
           </button>
+        </div>
+      )}
+
+      {workload.heavy && (
+        <div className="copilot-workload-hint" role="status" data-reason={workload.reason ?? undefined}>
+          <Layers size={13} aria-hidden="true" />
+          <span className="ui-num">{workloadHintText()}</span>
         </div>
       )}
 
