@@ -1,17 +1,16 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { normalizeBoothInfoUrl } from './booth-info-url.ts';
 import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryDraft, TaskEntryHall } from './task-entry.ts';
-import { createTaskEntryWriter, loadTaskEntryCatalog } from './task-entry.ts';
+import { createTaskEntryWriter, loadTaskEntryCatalog, TaskEntryConflictError } from './task-entry.ts';
 import { catalogLookupIndex, taskEntryBoothCandidates } from './task-entry-booth.ts';
 import type { TaskManagementScope } from './task-management.ts';
 import { cropImageFileByBox } from './tweet-ai-cropper.ts';
 import type { TweetAiCropBox } from './tweet-ai-autofill.ts';
 import {
-  downloadCopilotAttachmentFile,
-  type CopilotAttachment,
-  type CopilotCropBox,
-  type CopilotExecutedResult,
-  type CopilotProposal,
+  claimCopilotProposalExecution, createCopilotUuid, downloadCopilotAttachmentFile,
+  releaseCopilotProposalClaim, updateCopilotProposalStatus,
+  type CopilotAttachment, type CopilotCropBox, type CopilotExecutedResult,
+  type CopilotProposal, type CopilotProposalStatus,
 } from './ai-copilot.ts';
 
 export type ResolvedProposalBooth = {
@@ -29,19 +28,19 @@ type CachedExecutionEntry = {
 
 const execCacheByClient = new WeakMap<SupabaseClient, Map<string, CachedExecutionEntry>>();
 
-function getExecutionCache(scope: TaskManagementScope, writerKey?: string): CachedExecutionEntry {
+function getExecutionCache(scope: TaskManagementScope, writerKey?: string, fixedOperationId?: string): CachedExecutionEntry {
   if (!writerKey) {
-    return { writer: createTaskEntryWriter(scope), sourceFilesByPath: new Map(), croppedFiles: new Map() };
+    return { writer: createTaskEntryWriter(scope, { fixedOperationId }), sourceFilesByPath: new Map(), croppedFiles: new Map() };
   }
   let byKey = execCacheByClient.get(scope.client);
   if (!byKey) {
     byKey = new Map();
     execCacheByClient.set(scope.client, byKey);
   }
-  const fullKey = `${scope.userId}:${scope.teamId}:${scope.eventId}:${writerKey}`;
+  const fullKey = `${scope.userId}:${scope.teamId}:${scope.eventId}:${writerKey}:${fixedOperationId ?? ''}`;
   let entry = byKey.get(fullKey);
   if (!entry) {
-    entry = { writer: createTaskEntryWriter(scope), sourceFilesByPath: new Map(), croppedFiles: new Map() };
+    entry = { writer: createTaskEntryWriter(scope, { fixedOperationId }), sourceFilesByPath: new Map(), croppedFiles: new Map() };
     byKey.set(fullKey, entry);
   }
   return entry;
@@ -151,56 +150,38 @@ export function findCatalogBoothForProposal(
 
 /** Keeps index alignment `(File | null)[]` so a single failed fetch never shifts cropBox imageIndex. */
 async function resolveProposalSourceFiles(
-  client: SupabaseClient,
-  userId: string,
-  cache: CachedExecutionEntry,
-  options: { sourceFiles?: readonly File[]; sourceAttachments?: readonly CopilotAttachment[] },
-  signal: AbortSignal,
+  client: SupabaseClient, userId: string, cache: CachedExecutionEntry,
+  options: { sourceFiles?: readonly File[]; sourceAttachments?: readonly CopilotAttachment[] }, signal: AbortSignal,
 ): Promise<Array<File | null>> {
   if (options.sourceFiles && options.sourceFiles.length > 0) return [...options.sourceFiles];
   if (!options.sourceAttachments || options.sourceAttachments.length === 0) return [];
   const files: Array<File | null> = [];
   for (const attachment of options.sourceAttachments.slice(0, 4)) {
     const cached = cache.sourceFilesByPath.get(attachment.path);
-    if (cached) {
-      files.push(cached);
-      continue;
-    }
+    if (cached) { files.push(cached); continue; }
     try {
       const downloaded = await downloadCopilotAttachmentFile(client, userId, attachment, signal);
       cache.sourceFilesByPath.set(attachment.path, downloaded);
       files.push(downloaded);
-    } catch {
-      files.push(null);
-    }
+    } catch { files.push(null); }
   }
   return files;
 }
 
 export async function executeCopilotTaskProposal(
-  client: SupabaseClient,
-  userId: string,
-  proposal: CopilotProposal,
+  client: SupabaseClient, userId: string, proposal: CopilotProposal,
   options: {
-    writerKey?: string;
-    sourceFiles?: readonly File[];
-    sourceAttachments?: readonly CopilotAttachment[];
-    attachCatalogImages?: boolean;
-    signal?: AbortSignal;
+    writerKey?: string; operationId?: string; sourceFiles?: readonly File[];
+    sourceAttachments?: readonly CopilotAttachment[]; attachCatalogImages?: boolean; signal?: AbortSignal;
   } = {},
 ): Promise<CopilotExecutedResult> {
   const errCode = validateCopilotProposal(proposal);
   if (errCode) throw new Error(errCode);
-
   const active = options.signal ?? new AbortController().signal;
   const scope: TaskManagementScope = { client, userId, teamId: proposal.teamId!, eventId: proposal.eventId! };
-  const cache = getExecutionCache(scope, options.writerKey);
-
+  const cache = getExecutionCache(scope, options.writerKey, options.operationId);
   const requestedDay = proposal.eventDay?.trim() || null;
-  const catalog = await loadTaskEntryCatalog(scope, active, {
-    activeDay: requestedDay ?? undefined,
-    loadAllDays: !requestedDay,
-  });
+  const catalog = await loadTaskEntryCatalog(scope, active, { activeDay: requestedDay ?? undefined, loadAllDays: !requestedDay });
   const resolved = findCatalogBoothForProposal(catalog, proposal);
   if (!resolved) throw new Error('BOOTH_NOT_FOUND');
 
@@ -271,12 +252,59 @@ export async function executeCopilotTaskProposal(
 
   const taskIds = await cache.writer(draft, active);
   return {
-    taskIds,
-    eventId: scope.eventId,
-    boothCode: resolved.resolvedCode,
-    itemCount: items.length,
-    customerName: draft.customerName,
-    executedAt: new Date().toISOString(),
-    items: persistedItems,
+    taskIds, eventId: scope.eventId, boothCode: resolved.resolvedCode, itemCount: items.length,
+    customerName: draft.customerName, executedAt: new Date().toISOString(), items: persistedItems,
   };
+}
+
+export type AtomicProposalConfirmOutcome =
+  | { status: 'executed'; executedResult: CopilotExecutedResult; statusSaveError?: unknown }
+  | { status: 'already_resolved'; proposalStatus: CopilotProposalStatus; executedResult: CopilotExecutedResult | null }
+  | { status: 'in_progress' };
+
+function isDefinitePreCommitFailure(cause: unknown): boolean {
+  if (cause instanceof TaskEntryConflictError) return true;
+  const msg = cause instanceof Error ? cause.message : '';
+  return /^(?:MISSING_EVENT|MISSING_BOOTH|MISSING_CUSTOMER|MISSING_ITEMS|BOOTH_NOT_FOUND)$/.test(msg)
+    || msg.startsWith('当前账号无法') || msg.startsWith('活动或该活动日当前无法接收新任务')
+    || msg.startsWith('有图片尚未保存成功') || msg.startsWith('请核对摊位')
+    || msg.startsWith('暂时无法读取活动摊位');
+}
+
+/** Atomically claims a cloud-synced proposal lease before writing tasks with a proposal-keyed operationId. */
+export async function confirmCopilotProposalAtomically(input: {
+  client: SupabaseClient; userId: string; messageId: string; proposal: CopilotProposal;
+  sourceFiles?: readonly File[]; sourceAttachments?: readonly CopilotAttachment[]; attachCatalogImages?: boolean; signal?: AbortSignal;
+}): Promise<AtomicProposalConfirmOutcome> {
+  const preErr = validateCopilotProposal(input.proposal);
+  if (preErr) throw new Error(preErr);
+  const claimToken = createCopilotUuid();
+  const claim = await claimCopilotProposalExecution(
+    input.client, input.userId, input.messageId, claimToken, 90,
+    { teamId: input.proposal.teamId, eventId: input.proposal.eventId }, input.signal,
+  );
+  if (!claim.claimed) {
+    return claim.reason === 'already_resolved'
+      ? { status: 'already_resolved', proposalStatus: claim.proposalStatus, executedResult: claim.executedResult }
+      : { status: 'in_progress' };
+  }
+  let executedResult: CopilotExecutedResult;
+  try {
+    executedResult = await executeCopilotTaskProposal(input.client, input.userId, input.proposal, {
+      writerKey: input.messageId, operationId: claim.operationId, sourceFiles: input.sourceFiles,
+      sourceAttachments: input.sourceAttachments, attachCatalogImages: input.attachCatalogImages, signal: input.signal,
+    });
+  } catch (cause) {
+    // Only release on definite pre-commit rejections; uncertain timeouts keep the lease until expiry or receipt reconciliation.
+    if (isDefinitePreCommitFailure(cause)) {
+      await releaseCopilotProposalClaim(input.client, input.userId, input.messageId, claim.claimToken);
+    }
+    throw cause;
+  }
+  try {
+    await updateCopilotProposalStatus(input.client, input.userId, input.messageId, 'executed', executedResult, input.signal);
+    return { status: 'executed', executedResult };
+  } catch (statusSaveError) {
+    return { status: 'executed', executedResult, statusSaveError };
+  }
 }

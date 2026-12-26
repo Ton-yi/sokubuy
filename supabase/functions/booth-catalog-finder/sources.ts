@@ -20,6 +20,7 @@ export type CatalogCandidateImage = FetchedTweetImage & {
   postText: string;
   authorHandle: string | null;
   sourceTier: CatalogSourceTier;
+  tweetTotalPhotos?: number;
 };
 
 export type FinderQueryContext = {
@@ -48,7 +49,7 @@ const X_PROFILE_RESERVED = new Set([
 const X_HOSTS = new Set(['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com']);
 const PIXIV_ARTWORK_RE = /^https?:\/\/(?:www\.)?pixiv\.net\/(?:[a-z]{2}\/)?artworks\/([0-9]{1,15})(?:[/?#]|$)/i;
 const VERTEX_REDIRECT_HOST = 'vertexaisearch.cloud.google.com';
-const MAX_CANDIDATE_IMAGES = 6;
+const MAX_CANDIDATE_IMAGES = 4;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_TOTAL_CANDIDATE_BYTES = 12 * 1024 * 1024;
 const MAX_PIXIV_JSON_BYTES = 512 * 1024;
@@ -325,16 +326,26 @@ export async function searchXApiV2Recent(
     const postUrl = handle
       ? `https://x.com/${handle}/status/${item.tweet.id}`
       : `https://x.com/i/web/status/${item.tweet.id}`;
-    const fetched = await fetchTweetImagesSafe(item.urls.slice(0, 3), {
+    const targetPhotoCount = Math.min(item.urls.length, 3);
+    const remainingSlots = MAX_CANDIDATE_IMAGES - results.length;
+    const fetched = await fetchTweetImagesSafe(item.urls.slice(0, Math.min(targetPhotoCount, remainingSlots)), {
       fetchImpl: deps.fetchImpl,
-      maxImages: 3,
+      maxImages: Math.min(targetPhotoCount, remainingSlots),
       maxBytesPerImage: MAX_IMAGE_BYTES,
       timeoutMs: 7_000,
       signal: deps.signal,
     });
     for (const img of fetched) {
       if (results.length >= MAX_CANDIDATE_IMAGES) break;
-      results.push({ ...img, index: results.length, postUrl, postText: item.text.slice(0, 1000), authorHandle: handle, sourceTier: tier });
+      results.push({
+        ...img,
+        index: results.length,
+        postUrl,
+        postText: item.text.slice(0, 1000),
+        authorHandle: handle,
+        sourceTier: tier,
+        tweetTotalPhotos: targetPhotoCount,
+      });
     }
   }
   return results;
@@ -477,7 +488,267 @@ export async function fetchCandidatesFromPixivArtwork(
   return out;
 }
 
-/** Run the full 4-tier retrieval waterfall (Tier 0 -> Tier 1 X -> Tier 2 Pixiv -> Tier 3 Public Web). */
+export type CatalogStageBatch = {
+  candidates: CatalogCandidateImage[];
+  /** Explicit direct catalog links (single tweet / Pixiv artwork) stop if Vision flags an edition mismatch. */
+  isExplicitDirectLink: boolean;
+};
+
+export type CatalogWaterfall = {
+  nextBatch(): Promise<CatalogStageBatch | null>;
+  getState(): { searchedTiers: string[]; usedGrounding: boolean; groundingFailed: boolean };
+};
+
+/**
+ * Staged 4-tier retrieval waterfall so Vision verification runs between stages:
+ *   Stage 0: Direct boothInfoUrl OR recent X profile images (`from:<handle>`).
+ *   Stage 1: Event-specific X profile grounding (if X profile) + Tier 1 X search.
+ *   Stage 2: Tier 2 Pixiv search.
+ *   Stage 3: Tier 3 Public webpage fallback (SSRF-guarded).
+ * Rejecting unrelated/stale profile images never skips the event-specific search or later tiers.
+ */
+export function createCatalogWaterfall(
+  ctx: FinderQueryContext,
+  deps: SourceDeps,
+): CatalogWaterfall {
+  const searchedTiers: string[] = [];
+  const seenImageUrls = new Set<string>();
+  const seenTweetIds = new Set<string>();
+  let usedGrounding = false;
+  let groundingFailed = false;
+  let stageIndex = 0;
+
+  const markTier = (tier: string) => {
+    if (!searchedTiers.includes(tier)) searchedTiers.push(tier);
+  };
+
+  const eventTerms = buildEventSearchTerms(ctx.eventName, ctx.searchKeywords);
+  const primaryEventTerm = eventTerms[0] ?? ctx.eventName.trim();
+  const boothVariants = buildBoothCodeVariants(ctx.boothCode);
+  const circleTerm = ctx.boothName?.trim() || '';
+
+  const tweetParsed = ctx.boothInfoUrl ? parseStrictTweetUrl(ctx.boothInfoUrl) : null;
+  const xHandle = ctx.boothInfoUrl ? parseXProfileHandle(ctx.boothInfoUrl) : null;
+  const pixivId = ctx.boothInfoUrl ? parsePixivArtworkId(ctx.boothInfoUrl) : null;
+
+  const collectInto = (target: CatalogCandidateImage[], items: readonly CatalogCandidateImage[], limit = MAX_CANDIDATE_IMAGES): Set<string> => {
+    let batchBytes = target.reduce((sum, item) => sum + item.byteSize, 0);
+    const addedUrls = new Set<string>();
+    for (const item of items) {
+      if (target.length >= limit) break;
+      if (seenImageUrls.has(item.sourceUrl)) continue;
+      if (item.byteSize > MAX_IMAGE_BYTES || batchBytes + item.byteSize > MAX_TOTAL_CANDIDATE_BYTES) continue;
+      seenImageUrls.add(item.sourceUrl);
+      addedUrls.add(item.sourceUrl);
+      batchBytes += item.byteSize;
+      target.push({ ...item, index: target.length });
+    }
+    return addedUrls;
+  };
+
+  /** Only mark a tweet as fully seen once every candidate photo from that tweet actually fit into the batch. */
+  const markFullyIncludedTweets = (items: readonly CatalogCandidateImage[], addedUrls: ReadonlySet<string>) => {
+    const byTweet = new Map<string, { urls: string[]; expected: number }>();
+    for (const item of items) {
+      const tp = parseStrictTweetUrl(item.postUrl);
+      if (!tp) continue;
+      const entry = byTweet.get(tp.statusId) ?? { urls: [], expected: item.tweetTotalPhotos ?? 0 };
+      entry.urls.push(item.sourceUrl);
+      if (typeof item.tweetTotalPhotos === 'number' && item.tweetTotalPhotos > entry.expected) {
+        entry.expected = item.tweetTotalPhotos;
+      }
+      byTweet.set(tp.statusId, entry);
+    }
+    for (const [statusId, { urls, expected }] of byTweet) {
+      if (urls.length >= expected && urls.every(u => addedUrls.has(u) || seenImageUrls.has(u))) {
+        seenTweetIds.add(statusId);
+      }
+    }
+  };
+
+  return {
+    getState: () => ({ searchedTiers: [...searchedTiers], usedGrounding, groundingFailed }),
+    async nextBatch(): Promise<CatalogStageBatch | null> {
+      while (stageIndex < 4) {
+        if (deps.signal?.aborted) return null;
+        const current = stageIndex;
+        stageIndex += 1;
+        const batch: CatalogCandidateImage[] = [];
+
+        if (current === 0) {
+          if (!ctx.boothInfoUrl) continue;
+          if (tweetParsed) {
+            markTier('booth_url');
+            seenTweetIds.add(tweetParsed.statusId);
+            collectInto(batch, await fetchCandidatesFromTweetUrl(tweetParsed.canonicalUrl, 'booth_url', deps));
+            if (batch.length > 0) return { candidates: batch, isExplicitDirectLink: true };
+          } else if (xHandle) {
+            markTier('x_profile');
+            const profileXQuery = `from:${xHandle} has:images -is:retweet`;
+            const profileImgs = await searchXApiV2Recent(profileXQuery, 'x_profile', deps);
+            const addedUrls = collectInto(batch, profileImgs);
+            markFullyIncludedTweets(profileImgs, addedUrls);
+            if (batch.length > 0) return { candidates: batch, isExplicitDirectLink: false };
+          } else if (pixivId) {
+            markTier('booth_url');
+            const px = await fetchCandidatesFromPixivArtwork(pixivId, deps);
+            collectInto(batch, px.map(item => ({ ...item, sourceTier: 'booth_url' as const })));
+            if (batch.length > 0) return { candidates: batch, isExplicitDirectLink: true };
+          } else if (validatePublicHttpUrl(ctx.boothInfoUrl)) {
+            markTier('booth_url');
+            const scraped = await scrapeGenericPublicUrl(ctx.boothInfoUrl, {
+              fetchImpl: deps.fetchImpl,
+              resolveDns: deps.resolveDns,
+              maxImages: 3,
+              maxBytesPerImage: MAX_IMAGE_BYTES,
+              signal: deps.signal,
+            });
+            if (scraped.status === 'ok') {
+              collectInto(batch, scraped.fetchedImages.map((img, i) => ({
+                ...img,
+                index: i,
+                postUrl: scraped.url,
+                postText: scraped.text.slice(0, 1000),
+                authorHandle: scraped.authorName,
+                sourceTier: 'booth_url' as const,
+              })));
+            }
+            if (batch.length > 0) return { candidates: batch, isExplicitDirectLink: false };
+          }
+          continue;
+        }
+
+        if (current === 1) {
+          // If booth linked to an X profile, search that specific handle with event/catalog keywords first.
+          if (xHandle) {
+            markTier('x_profile');
+            const gq = `site:x.com/${xHandle}/status ${primaryEventTerm} ${boothVariants[0] ?? ''} お品書き OR 品書 OR 新刊`;
+            const grounded = await searchUrlsViaGeminiGrounding(gq, deps);
+            if (grounded.grounded) usedGrounding = true;
+            if (grounded.failed) groundingFailed = true;
+            const tweetTargets = grounded.urls
+              .map(u => parseStrictTweetUrl(u))
+              .filter((tp): tp is NonNullable<typeof tp> => Boolean(tp && !seenTweetIds.has(tp.statusId)))
+              .slice(0, 3);
+            for (const tp of tweetTargets) {
+              seenTweetIds.add(tp.statusId);
+              collectInto(batch, await fetchCandidatesFromTweetUrl(tp.canonicalUrl, 'x_profile', deps));
+              if (batch.length >= 3) break;
+            }
+          }
+
+          if (batch.length < 2) {
+            markTier('x_search');
+            const queryParts = [
+              primaryEventTerm ? `"${primaryEventTerm}"` : '',
+              circleTerm ? `"${circleTerm}"` : (boothVariants[0] ? `"${boothVariants[0]}"` : ''),
+              'has:images -is:retweet',
+            ].filter(Boolean);
+            if (queryParts.length >= 2) {
+              const found = await searchXApiV2Recent(queryParts.join(' '), 'x_search', deps);
+              const addedUrls = collectInto(batch, found);
+              markFullyIncludedTweets(found, addedUrls);
+            }
+            if (batch.length < 2) {
+              const groundingQuery = [
+                '(site:x.com OR site:twitter.com)',
+                eventTerms.slice(0, 2).join(' '),
+                circleTerm,
+                boothVariants[0] ?? '',
+                '(お品書き OR 品書 OR 新刊)',
+              ].filter(Boolean).join(' ');
+              const grounded = await searchUrlsViaGeminiGrounding(groundingQuery, deps);
+              if (grounded.grounded) usedGrounding = true;
+              if (grounded.failed) groundingFailed = true;
+              // Classify & filter tweet URLs BEFORE slicing so non-tweet links cannot starve real tweets.
+              const tweetTargets = grounded.urls
+                .map(u => parseStrictTweetUrl(u))
+                .filter((tp): tp is NonNullable<typeof tp> => Boolean(tp && !seenTweetIds.has(tp.statusId)))
+                .slice(0, 4);
+              for (const tp of tweetTargets) {
+                seenTweetIds.add(tp.statusId);
+                collectInto(batch, await fetchCandidatesFromTweetUrl(tp.canonicalUrl, 'x_search', deps));
+                if (batch.length >= 4) break;
+              }
+            }
+          }
+          if (batch.length > 0) return { candidates: batch, isExplicitDirectLink: false };
+          continue;
+        }
+
+        if (current === 2) {
+          markTier('pixiv');
+          const pixivQuery = [
+            'site:pixiv.net/artworks',
+            eventTerms.slice(0, 2).join(' '),
+            circleTerm,
+            boothVariants[0] ?? '',
+            '(お品書き OR 新刊)',
+          ].filter(Boolean).join(' ');
+          const grounded = await searchUrlsViaGeminiGrounding(pixivQuery, deps);
+          if (grounded.grounded) usedGrounding = true;
+          if (grounded.failed) groundingFailed = true;
+          const seenPixiv = new Set<string>();
+          const pixivIds = grounded.urls
+            .map(u => parsePixivArtworkId(u))
+            .filter((id): id is string => Boolean(id && !seenPixiv.has(id) && (seenPixiv.add(id), true)))
+            .slice(0, 3);
+          for (const id of pixivIds) {
+            collectInto(batch, await fetchCandidatesFromPixivArtwork(id, deps));
+            if (batch.length >= 3) break;
+          }
+          if (batch.length > 0) return { candidates: batch, isExplicitDirectLink: false };
+          continue;
+        }
+
+        if (current === 3) {
+          markTier('public_web');
+          const webQuery = [
+            eventTerms.slice(0, 2).join(' '),
+            circleTerm,
+            boothVariants[0] ?? '',
+            'お品書き OR 新刊',
+            '-site:x.com -site:twitter.com -site:pixiv.net',
+          ].filter(Boolean).join(' ');
+          const grounded = await searchUrlsViaGeminiGrounding(webQuery, deps);
+          if (grounded.grounded) usedGrounding = true;
+          if (grounded.failed) groundingFailed = true;
+          const webTargets = grounded.urls
+            .filter(u => {
+              if (parseStrictTweetUrl(u) || parsePixivArtworkId(u)) return false;
+              const valid = validatePublicHttpUrl(u);
+              return Boolean(valid && !valid.hostname.endsWith('.google.com') && !valid.hostname.endsWith('.googleapis.com'));
+            })
+            .slice(0, 2);
+          for (const u of webTargets) {
+            const scraped = await scrapeGenericPublicUrl(u, {
+              fetchImpl: deps.fetchImpl,
+              resolveDns: deps.resolveDns,
+              maxImages: 3,
+              maxBytesPerImage: MAX_IMAGE_BYTES,
+              signal: deps.signal,
+            });
+            if (scraped.status === 'ok' && scraped.fetchedImages.length > 0) {
+              collectInto(batch, scraped.fetchedImages.map((img, i) => ({
+                ...img,
+                index: i,
+                postUrl: scraped.url,
+                postText: scraped.text.slice(0, 1000),
+                authorHandle: scraped.authorName,
+                sourceTier: 'public_web' as const,
+              })));
+              break;
+            }
+          }
+          if (batch.length > 0) return { candidates: batch, isExplicitDirectLink: false };
+        }
+      }
+      return null;
+    },
+  };
+}
+
+/** Compatibility helper returning the first non-empty candidate batch from the staged waterfall. */
 export async function retrieveCatalogCandidates(
   ctx: FinderQueryContext,
   deps: SourceDeps,
@@ -487,185 +758,7 @@ export async function retrieveCatalogCandidates(
   usedGrounding: boolean;
   groundingFailed: boolean;
 }> {
-  const candidates: CatalogCandidateImage[] = [];
-  const searchedTiers: string[] = [];
-  const seenImageUrls = new Set<string>();
-  const seenTweetIds = new Set<string>();
-  let totalImageBytes = 0;
-  let usedGrounding = false;
-  let groundingFailed = false;
-
-  const pushUnique = (items: readonly CatalogCandidateImage[]) => {
-    for (const item of items) {
-      if (candidates.length >= MAX_CANDIDATE_IMAGES) break;
-      if (seenImageUrls.has(item.sourceUrl)) continue;
-      if (item.byteSize > MAX_IMAGE_BYTES || totalImageBytes + item.byteSize > MAX_TOTAL_CANDIDATE_BYTES) continue;
-      seenImageUrls.add(item.sourceUrl);
-      totalImageBytes += item.byteSize;
-      candidates.push({ ...item, index: candidates.length });
-    }
-  };
-
-  const eventTerms = buildEventSearchTerms(ctx.eventName, ctx.searchKeywords);
-  const primaryEventTerm = eventTerms[0] ?? ctx.eventName.trim();
-  const boothVariants = buildBoothCodeVariants(ctx.boothCode);
-  const circleTerm = ctx.boothName?.trim() || '';
-
-  // Tier 0: Direct boothInfoUrl (tweet, X profile, Pixiv artwork, or generic public page)
-  if (ctx.boothInfoUrl) {
-    const tweetParsed = parseStrictTweetUrl(ctx.boothInfoUrl);
-    const xHandle = parseXProfileHandle(ctx.boothInfoUrl);
-    const pixivId = parsePixivArtworkId(ctx.boothInfoUrl);
-
-    if (tweetParsed) {
-      searchedTiers.push('booth_url');
-      seenTweetIds.add(tweetParsed.statusId);
-      pushUnique(await fetchCandidatesFromTweetUrl(tweetParsed.canonicalUrl, 'booth_url', deps));
-    } else if (xHandle) {
-      searchedTiers.push('x_profile');
-      const profileXQuery = `from:${xHandle} has:images -is:retweet`;
-      pushUnique(await searchXApiV2Recent(profileXQuery, 'x_profile', deps));
-      if (candidates.length === 0) {
-        const gq = `site:x.com/${xHandle}/status ${primaryEventTerm} ${boothVariants[0] ?? ''} お品書き OR 品書 OR 新刊`;
-        const grounded = await searchUrlsViaGeminiGrounding(gq, deps);
-        if (grounded.grounded) usedGrounding = true;
-        if (grounded.failed) groundingFailed = true;
-        const tweetTargets = grounded.urls
-          .map(u => parseStrictTweetUrl(u))
-          .filter((tp): tp is NonNullable<typeof tp> => Boolean(tp && !seenTweetIds.has(tp.statusId)))
-          .slice(0, 3);
-        for (const tp of tweetTargets) {
-          seenTweetIds.add(tp.statusId);
-          pushUnique(await fetchCandidatesFromTweetUrl(tp.canonicalUrl, 'x_profile', deps));
-          if (candidates.length >= 3) break;
-        }
-      }
-    } else if (pixivId) {
-      searchedTiers.push('booth_url');
-      const px = await fetchCandidatesFromPixivArtwork(pixivId, deps);
-      pushUnique(px.map(item => ({ ...item, sourceTier: 'booth_url' as const })));
-    } else if (validatePublicHttpUrl(ctx.boothInfoUrl)) {
-      searchedTiers.push('booth_url');
-      const scraped = await scrapeGenericPublicUrl(ctx.boothInfoUrl, {
-        fetchImpl: deps.fetchImpl,
-        resolveDns: deps.resolveDns,
-        maxImages: 3,
-        maxBytesPerImage: MAX_IMAGE_BYTES,
-        signal: deps.signal,
-      });
-      if (scraped.status === 'ok') {
-        pushUnique(scraped.fetchedImages.map((img, i) => ({
-          ...img,
-          index: i,
-          postUrl: scraped.url,
-          postText: scraped.text.slice(0, 1000),
-          authorHandle: scraped.authorName,
-          sourceTier: 'booth_url' as const,
-        })));
-      }
-    }
-  }
-
-  // Tier 1: X / Twitter search (X API v2 recent search + Gemini Grounding for >7d pinned tweets)
-  if (candidates.length < 2) {
-    searchedTiers.push('x_search');
-    const queryParts = [
-      primaryEventTerm ? `"${primaryEventTerm}"` : '',
-      circleTerm ? `"${circleTerm}"` : (boothVariants[0] ? `"${boothVariants[0]}"` : ''),
-      'has:images -is:retweet',
-    ].filter(Boolean);
-    if (queryParts.length >= 2) {
-      pushUnique(await searchXApiV2Recent(queryParts.join(' '), 'x_search', deps));
-    }
-    if (candidates.length < 2) {
-      const groundingQuery = [
-        '(site:x.com OR site:twitter.com)',
-        eventTerms.slice(0, 2).join(' '),
-        circleTerm,
-        boothVariants[0] ?? '',
-        '(お品書き OR 品書 OR 新刊)',
-      ].filter(Boolean).join(' ');
-      const grounded = await searchUrlsViaGeminiGrounding(groundingQuery, deps);
-      if (grounded.grounded) usedGrounding = true;
-      if (grounded.failed) groundingFailed = true;
-      // Classify & filter tweet URLs BEFORE slicing so non-tweet links cannot starve real tweets.
-      const tweetTargets = grounded.urls
-        .map(u => parseStrictTweetUrl(u))
-        .filter((tp): tp is NonNullable<typeof tp> => Boolean(tp && !seenTweetIds.has(tp.statusId)))
-        .slice(0, 4);
-      for (const tp of tweetTargets) {
-        seenTweetIds.add(tp.statusId);
-        pushUnique(await fetchCandidatesFromTweetUrl(tp.canonicalUrl, 'x_search', deps));
-        if (candidates.length >= 4) break;
-      }
-    }
-  }
-
-  // Tier 2: Pixiv secondary search
-  if (candidates.length === 0) {
-    searchedTiers.push('pixiv');
-    const pixivQuery = [
-      'site:pixiv.net/artworks',
-      eventTerms.slice(0, 2).join(' '),
-      circleTerm,
-      boothVariants[0] ?? '',
-      '(お品書き OR 新刊)',
-    ].filter(Boolean).join(' ');
-    const grounded = await searchUrlsViaGeminiGrounding(pixivQuery, deps);
-    if (grounded.grounded) usedGrounding = true;
-    if (grounded.failed) groundingFailed = true;
-    const seenPixiv = new Set<string>();
-    const pixivIds = grounded.urls
-      .map(u => parsePixivArtworkId(u))
-      .filter((id): id is string => Boolean(id && !seenPixiv.has(id) && (seenPixiv.add(id), true)))
-      .slice(0, 3);
-    for (const id of pixivIds) {
-      pushUnique(await fetchCandidatesFromPixivArtwork(id, deps));
-      if (candidates.length >= 3) break;
-    }
-  }
-
-  // Tier 3: Public webpage fallback (SSRF-guarded)
-  if (candidates.length === 0) {
-    searchedTiers.push('public_web');
-    const webQuery = [
-      eventTerms.slice(0, 2).join(' '),
-      circleTerm,
-      boothVariants[0] ?? '',
-      'お品書き OR 新刊',
-      '-site:x.com -site:twitter.com -site:pixiv.net',
-    ].filter(Boolean).join(' ');
-    const grounded = await searchUrlsViaGeminiGrounding(webQuery, deps);
-    if (grounded.grounded) usedGrounding = true;
-    if (grounded.failed) groundingFailed = true;
-    const webTargets = grounded.urls
-      .filter(u => {
-        if (parseStrictTweetUrl(u) || parsePixivArtworkId(u)) return false;
-        const valid = validatePublicHttpUrl(u);
-        return Boolean(valid && !valid.hostname.endsWith('.google.com') && !valid.hostname.endsWith('.googleapis.com'));
-      })
-      .slice(0, 2);
-    for (const u of webTargets) {
-      const scraped = await scrapeGenericPublicUrl(u, {
-        fetchImpl: deps.fetchImpl,
-        resolveDns: deps.resolveDns,
-        maxImages: 3,
-        maxBytesPerImage: MAX_IMAGE_BYTES,
-        signal: deps.signal,
-      });
-      if (scraped.status === 'ok' && scraped.fetchedImages.length > 0) {
-        pushUnique(scraped.fetchedImages.map((img, i) => ({
-          ...img,
-          index: i,
-          postUrl: scraped.url,
-          postText: scraped.text.slice(0, 1000),
-          authorHandle: scraped.authorName,
-          sourceTier: 'public_web' as const,
-        })));
-        break;
-      }
-    }
-  }
-
-  return { candidates, searchedTiers, usedGrounding, groundingFailed };
+  const waterfall = createCatalogWaterfall(ctx, deps);
+  const first = await waterfall.nextBatch();
+  return { candidates: first?.candidates ?? [], ...waterfall.getState() };
 }

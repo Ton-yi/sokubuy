@@ -18,6 +18,7 @@ import { captureInitialCleanRoute, parseCleanRoute, type CleanRoute } from './li
 import { isUxLabHash, parseUxLabHash, parseUxLabStudio, resolveUxLabLandingTab } from './lib/ux-lab-route.ts';
 import { resolveOfflineLastFieldLocation, shouldAutoResumeLastFieldOffline } from './lib/field-last-location.ts';
 import { cloudConfig } from './lib/supabase.ts';
+import { resolveFieldCopilotNavigation, type CopilotNavAction } from './lib/copilot-nav.ts';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
 const EventFieldPage = lazy(() => import('./components/EventFieldPage.tsx'));
 const FixtureFieldPage = lazy(() => import('./components/FixtureFieldPage.tsx'));
@@ -239,6 +240,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   const [selectedRef, setSelectedRef] = useState<string>();
   const [mapDraftLocked, setMapDraftLocked] = useState(false);
   const [navigationError, setNavigationError] = useState('');
+  const [pendingCopilotAction, setPendingCopilotAction] = useState<CopilotNavAction | null>(null);
   const fieldVisible = page === 'field' || page === 'fixture';
   const workspaceVisible = page === 'environment' || page === 'maps' || page === 'team-maps' || page === 'map-editor';
   const taskManagementVisible = page === 'task-management' && Boolean(taskLocation);
@@ -323,6 +325,27 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
     setNavigationError('');
     clearCleanPathname();
     window.location.hash = taskManagementHash(location);
+  }
+  function handleFieldCopilotNavigate(action: CopilotNavAction) {
+    if (!fieldLocation) {
+      navigate('environment');
+      return;
+    }
+    const target = resolveFieldCopilotNavigation(action, { teamId: fieldLocation.teamId, eventId: fieldLocation.eventId });
+    if (target.kind === 'stay_in_field') return;
+    if (target.kind === 'directory') {
+      setPendingCopilotAction(null);
+      navigate('environment');
+      return;
+    }
+    if (target.kind === 'task_management') {
+      setPendingCopilotAction(null);
+      openTaskManagement({ teamId: target.teamId, eventId: target.eventId, tab: target.tab });
+      return;
+    }
+    setPendingCopilotAction(target.action);
+    if (target.teamId && target.eventId) openWorkspace({ teamId: target.teamId, eventId: target.eventId });
+    else navigate('environment');
   }
   function openMapWorkspace(open: boolean) {
     if (open) {
@@ -465,7 +488,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   </RouteErrorBoundary>;
   else if (page === 'field') content = <RouteErrorBoundary resetKey={fieldLocation ? `${fieldLocation.teamId}:${fieldLocation.eventId}:${fieldLocation.mapId}` : 'field'}>
     <Suspense fallback={<div role="status" style={{ padding: 24 }}>{shellCopy[locale].loadingField}</div>}>
-      {fieldLocation ? <EventFieldPage key={`${fieldLocation.teamId}:${fieldLocation.eventId}`} client={workspaceClient} location={fieldLocation} onMapChange={switchEventField} onBack={() => openWorkspace({ teamId: fieldLocation.teamId, eventId: fieldLocation.eventId })} />
+      {fieldLocation ? <EventFieldPage key={`${fieldLocation.teamId}:${fieldLocation.eventId}`} client={workspaceClient} location={fieldLocation} onMapChange={switchEventField} onBack={() => openWorkspace({ teamId: fieldLocation.teamId, eventId: fieldLocation.eventId })} onCopilotNavigate={handleFieldCopilotNavigate} />
         : <FieldPage onBack={() => navigate('environment')} />}
     </Suspense>
   </RouteErrorBoundary>;
@@ -491,6 +514,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
         workspaceLocation={workspaceLocation} onOpenWorkspace={openWorkspace} teamMapsTeamId={teamMapsTeamId} onOpenTeamMaps={openTeamMaps} onProfile={() => navigate('environment')}
         onMapDraftLockChange={setMapDraftLocked} onEventField={openEventField} lastFieldMap={lastFieldMap} mapWorkspace={page === 'map-editor'} managementOnly={viewHash === '#maps'}
         onMapWorkspaceChange={openMapWorkspace} taskManagement={taskManagementVisible ? taskLocation : undefined}
+        pendingCopilotAction={pendingCopilotAction} onClearPendingCopilotAction={() => setPendingCopilotAction(null)}
         onTaskManagement={openTaskManagement} onCloseTaskManagement={() => taskLocation ? openWorkspace({ teamId: taskLocation.teamId, eventId: taskLocation.eventId }) : navigate('environment')} />
       </Suspense>
       </RouteErrorBoundary>

@@ -3,16 +3,21 @@ import { readFile } from 'node:fs/promises';
 import { openFullMigratedDatabase } from './pglite-snapshot.mjs';
 
 const migrations = new URL('../supabase/migrations/', import.meta.url);
-const migrationFile = '20261226120000_ai_copilot_cloud_sync.sql';
+const migrationFiles = [
+  '20261226120000_ai_copilot_cloud_sync.sql',
+  '20261226150000_ai_copilot_proposal_claim.sql',
+];
 const verifyFile = new URL('../database/verify-ai-copilot.sql', import.meta.url);
 
 let stage = 'migration encoding check';
 let db;
 
 try {
-  const migrationBytes = await readFile(new URL(migrationFile, migrations));
-  assert.ok(!migrationBytes.includes(13), `${migrationFile} requires LF line endings.`);
-  assert.ok(!migrationBytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), `${migrationFile} must omit the UTF-8 BOM.`);
+  for (const migrationFile of migrationFiles) {
+    const migrationBytes = await readFile(new URL(migrationFile, migrations));
+    assert.ok(!migrationBytes.includes(13), `${migrationFile} requires LF line endings.`);
+    assert.ok(!migrationBytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])), `${migrationFile} must omit the UTF-8 BOM.`);
+  }
 
   stage = 'verify SQL encoding check';
   const verifyBytes = await readFile(verifyFile);

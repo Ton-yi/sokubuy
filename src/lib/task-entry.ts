@@ -588,7 +588,38 @@ export function patchTaskEntryCatalog(catalog: TaskEntryCatalog, previous: reado
   return nextCatalog;
 }
 
-export function createTaskEntryWriter(scope: TaskManagementScope) {
+function deterministicUuid(seed: string, salt: string): string {
+  const input = `${seed}:${salt}`;
+  const h = [0x811c9dc5, 0x9e3779b1, 0x85ebca6b, 0xc2b2ae35];
+  for (let i = 0; i < input.length; i += 1) {
+    const c = input.charCodeAt(i);
+    h[0] = Math.imul(h[0]! ^ c, 0x01000193) >>> 0;
+    h[1] = Math.imul(h[1]! ^ (c + i), 0x85ebca6b) >>> 0;
+    h[2] = Math.imul(h[2]! ^ (c * 31 + i), 0xc2b2ae35) >>> 0;
+    h[3] = Math.imul(h[3]! ^ ((c << 3) + i), 0x27d4eb2f) >>> 0;
+  }
+  for (let r = 0; r < 4; r += 1) {
+    h[r] = Math.imul(h[r]! ^ (h[r]! >>> 15), 0x735a2d97) >>> 0;
+    h[r] = (h[r]! ^ (h[r]! >>> 16)) >>> 0;
+  }
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < 4; i += 1) {
+    const v = h[i]!;
+    bytes[i * 4] = (v >>> 24) & 0xff;
+    bytes[i * 4 + 1] = (v >>> 16) & 0xff;
+    bytes[i * 4 + 2] = (v >>> 8) & 0xff;
+    bytes[i * 4 + 3] = v & 0xff;
+  }
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function createTaskEntryWriter(scope: TaskManagementScope, writerOptions?: { fixedOperationId?: string }) {
+  const fixedOpId = writerOptions?.fixedOperationId && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(writerOptions.fixedOperationId)
+    ? writerOptions.fixedOperationId.toLowerCase()
+    : null;
   const getPrepared = createDemandImagePreparer();
   const fileIds = new WeakMap<File, string>();
   const uploaded = new Set<string>();
@@ -655,13 +686,13 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
       }
 
       let expectedTaskCount = 0;
-      const customers: TaskEntryCustomerCommand[] = draftCustomers.map(customer => {
-        const demandId = operationId();
+      const customers: TaskEntryCustomerCommand[] = draftCustomers.map((customer, custIndex) => {
+        const demandId = fixedOpId ? deterministicUuid(fixedOpId, `demand:${custIndex}`) : operationId();
         const sourceItems: TaskEntryItemDraft[] = customer.items.length > 0
           ? customer.items
           : [{ name: '', quantity: 1, referenceUnitPriceMinor: null, maxUnitPriceMinor: null, productImages: [] }];
         const items: TaskEntryItem[] = sourceItems.map(({ productImages, productImagesHd: _hd, ...item }, index) => {
-          const taskId = operationId();
+          const taskId = fixedOpId ? deterministicUuid(fixedOpId, `task:${custIndex}:${index}`) : operationId();
           return {
             ...item,
             taskId,
@@ -693,7 +724,7 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
           images: [...new Set([...(existingCatalogImagePaths ?? []), ...imagePaths(catalogImages ?? [], 'note')])],
         };
       }
-      return { id: operationId(), signature, uploads, expectedTaskCount, command };
+      return { id: fixedOpId ?? operationId(), signature, uploads, expectedTaskCount, command };
     }
 
     // A refreshed catalog may show the new name before the save receipt arrives.
@@ -703,7 +734,7 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
     if (attempt?.signature === signature) return attempt;
 
     const items: TaskEntryItem[] = draftItems.map(({ productImages, productImagesHd: _hd, ...item }, index) => {
-      const taskId = operationId();
+      const taskId = fixedOpId ? deterministicUuid(fixedOpId, `task:${index}`) : operationId();
       return { ...item, taskId, images: imagePaths(productImages, taskId),
         ...(index === 0 && orderNote ? { orderNote: { text: orderNote.text, images: imagePaths(orderNote.images, taskId) } } : {}) };
     });
@@ -712,7 +743,7 @@ export function createTaskEntryWriter(scope: TaskManagementScope) {
       command.boothNote = { ...(boothNote ?? { text: '', version: null }),
         images: [...new Set([...(existingCatalogImagePaths ?? []), ...imagePaths(catalogImages ?? [], 'note')])] };
     }
-    return { id: operationId(), signature, uploads, expectedTaskCount: items.length, command };
+    return { id: fixedOpId ?? operationId(), signature, uploads, expectedTaskCount: items.length, command };
   }
 
   return async function save(draft: TaskEntryDraft, signal: AbortSignal, onSync?: (result: BoothSyncResult) => void): Promise<string[]> {

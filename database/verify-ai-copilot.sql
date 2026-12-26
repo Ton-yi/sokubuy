@@ -214,11 +214,116 @@ begin
     '22023'
   );
 
-  -- 9. User A marks own proposal executed and verifies state transition
+  -- 8b. Cross-device proposal execution claim & release isolation
+  perform pg_temp.expect_error(
+    format('select public.ai_copilot_claim_proposal_execution(%L::uuid, %L::uuid, 90)', msg_asst_a, gen_random_uuid()),
+    '42501'
+  );
+  perform pg_temp.expect_error(
+    format('select public.ai_copilot_release_proposal_claim(%L::uuid, %L::uuid)', msg_asst_a, gen_random_uuid()),
+    '42501'
+  );
+
+  -- 9. User A claims proposal on Device 1; Device 2 is blocked until released, then executed
   perform pg_temp.set_actor(user_a, false);
+  declare
+    claim_dev1 uuid := gen_random_uuid();
+    claim_dev2 uuid := gen_random_uuid();
+    msg_receipt_a uuid;
+    msg_dismiss_receipt_a uuid;
+  begin
+    res := public.ai_copilot_claim_proposal_execution(msg_asst_a, claim_dev1, 90, team_a, event_a);
+    if (res->>'claimed')::boolean is not true or (res->>'operationId')::uuid <> msg_asst_a then
+      raise exception 'Device 1 should claim pending proposal: %', res;
+    end if;
+    -- Same device token is idempotent
+    res := public.ai_copilot_claim_proposal_execution(msg_asst_a, claim_dev1, 90, team_a, event_a);
+    if (res->>'claimed')::boolean is not true then
+      raise exception 'Device 1 re-claim with same token should succeed: %', res;
+    end if;
+    -- Device 2 cannot claim while Device 1 holds active lease
+    res := public.ai_copilot_claim_proposal_execution(msg_asst_a, claim_dev2, 90, team_a, event_a);
+    if (res->>'claimed')::boolean is not false or res->>'reason' <> 'in_progress' then
+      raise exception 'Device 2 must be blocked with in_progress while leased: %', res;
+    end if;
+    -- Dismiss while actively claimed must fail with PT409
+    perform pg_temp.expect_error(
+      format('select public.ai_copilot_update_proposal_status(%L::uuid, ''dismissed'', null)', msg_asst_a),
+      'PT409'
+    );
+    -- Wrong token cannot release Device 1 lease
+    res := public.ai_copilot_release_proposal_claim(msg_asst_a, claim_dev2);
+    if (res->>'released')::boolean is not false then
+      raise exception 'Wrong claim token must not release lease: %', res;
+    end if;
+    -- Device 1 releases lease after pre-write failure -> Device 2 can now claim
+    res := public.ai_copilot_release_proposal_claim(msg_asst_a, claim_dev1);
+    if (res->>'released')::boolean is not true then
+      raise exception 'Owner claim token must release lease: %', res;
+    end if;
+    res := public.ai_copilot_claim_proposal_execution(msg_asst_a, claim_dev2, 90, team_a, event_a);
+    if (res->>'claimed')::boolean is not true then
+      raise exception 'Device 2 should claim after Device 1 released lease: %', res;
+    end if;
+    -- Simulate stale expired lease -> Device 1 can safely recover after expiry
+    reset role;
+    update private.ai_copilot_messages
+      set execution_claimed_at = clock_timestamp() - interval '120 seconds'
+      where id = msg_asst_a;
+    set local role authenticated;
+    perform pg_temp.set_actor(user_a, false);
+    res := public.ai_copilot_claim_proposal_execution(msg_asst_a, claim_dev1, 90, team_a, event_a);
+    if (res->>'claimed')::boolean is not true then
+      raise exception 'Expired lease must be reclaimable: %', res;
+    end if;
+
+    -- Receipt reconciliation test A: lost task_entry_add response reconciles on next claim instead of re-writing
+    res := public.ai_copilot_append_message(
+      thread_a, 'assistant', 'Draft B', '[]'::jsonb, '[]'::jsonb,
+      jsonb_build_object('kind', 'task_batch_proposal', 'teamId', team_a, 'eventId', event_a, 'boothCode', 'A-01a', 'customerName', 'Alice', 'items', '[]'::jsonb),
+      'pending'
+    );
+    msg_receipt_a := (res->>'id')::uuid;
+    perform public.ai_copilot_claim_proposal_execution(msg_receipt_a, claim_dev1, 90, team_a, event_a);
+    reset role;
+    insert into public.operation_receipts(team_id, event_id, op_id, actor_id, command_type, payload_hash, outcome, revision, response)
+    values (team_a, event_a, msg_receipt_a, user_a, 'task_entry_add', repeat('a', 64), 'accepted', 9991, jsonb_build_object('taskIds', jsonb_build_array(gen_random_uuid())));
+    set local role authenticated;
+    perform pg_temp.set_actor(user_a, false);
+    res := public.ai_copilot_claim_proposal_execution(msg_receipt_a, claim_dev2, 90, team_a, event_a);
+    if (res->>'claimed')::boolean is not false or res->>'reason' <> 'already_resolved' or res->>'proposalStatus' <> 'executed' then
+      raise exception 'Committed receipt must reconcile proposal to executed on claim: %', res;
+    end if;
+
+    -- Receipt reconciliation test B: attempting to dismiss a proposal with committed receipt reconciles to executed
+    res := public.ai_copilot_append_message(
+      thread_a, 'assistant', 'Draft C', '[]'::jsonb, '[]'::jsonb,
+      jsonb_build_object('kind', 'task_batch_proposal', 'teamId', team_a, 'eventId', event_a, 'boothCode', 'A-02a', 'customerName', 'Bob', 'items', '[]'::jsonb),
+      'pending'
+    );
+    msg_dismiss_receipt_a := (res->>'id')::uuid;
+    perform public.ai_copilot_claim_proposal_execution(msg_dismiss_receipt_a, claim_dev1, 90, team_a, event_a);
+    perform public.ai_copilot_release_proposal_claim(msg_dismiss_receipt_a, claim_dev1);
+    reset role;
+    insert into public.operation_receipts(team_id, event_id, op_id, actor_id, command_type, payload_hash, outcome, revision, response)
+    values (team_a, event_a, msg_dismiss_receipt_a, user_a, 'task_entry_add', repeat('b', 64), 'accepted', 9992, jsonb_build_object('taskIds', jsonb_build_array(gen_random_uuid())));
+    set local role authenticated;
+    perform pg_temp.set_actor(user_a, false);
+    res := public.ai_copilot_update_proposal_status(msg_dismiss_receipt_a, 'dismissed', null);
+    if res->>'proposalStatus' <> 'executed' then
+      raise exception 'Dismissing a proposal with committed receipt must reconcile to executed, got %', res;
+    end if;
+  end;
+
   res := public.ai_copilot_update_proposal_status(msg_asst_a, 'executed', jsonb_build_object('createdCount', 2));
   if res->>'proposalStatus' <> 'executed' or (res->'executedResult'->>'createdCount')::int <> 2 then
     raise exception 'Unexpected proposal execution result: %', res;
+  end if;
+  -- Claiming an already-executed proposal returns already_resolved with stored result
+  res := public.ai_copilot_claim_proposal_execution(msg_asst_a, gen_random_uuid(), 90);
+  if (res->>'claimed')::boolean is not false or res->>'reason' <> 'already_resolved'
+    or res->>'proposalStatus' <> 'executed' or (res->'executedResult'->>'createdCount')::int <> 2 then
+    raise exception 'Expected already_resolved on executed proposal: %', res;
   end if;
   -- Already executed cannot be re-executed (prevents duplicate replay)
   perform pg_temp.expect_error(
