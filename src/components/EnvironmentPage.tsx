@@ -147,6 +147,7 @@ type TeamEditorRequest = { mode: 'create' } | { mode: 'edit'; teamId: string; ta
 export default function EnvironmentPage({ client: providedClient, navigationError, workspaceHidden = false, onDemo, onNavigateOverview, onMapDraftLockChange, onEventField, lastFieldMap, mapWorkspace,
   onMapWorkspaceChange, taskManagement, onTaskManagement, onCloseTaskManagement, managementOnly = false,
   cleanRoute = null, onClearCleanRoute,
+  pendingCopilotAction = null, onClearPendingCopilotAction,
   workspaceLocation, onOpenWorkspace, teamMapsTeamId, onOpenTeamMaps, onProfile }: {
   client?: SupabaseClient;
   navigationError?: string;
@@ -160,6 +161,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   managementOnly?: boolean;
   cleanRoute?: CleanRoute | null;
   onClearCleanRoute?: () => void;
+  pendingCopilotAction?: CopilotNavAction | null;
+  onClearPendingCopilotAction?: () => void;
   onMapWorkspaceChange: (open: boolean) => void;
   taskManagement?: TaskManagementLocation;
   onTaskManagement: (location: TaskManagementLocation) => void;
@@ -209,6 +212,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const teamCreateAttempt = useRef<TeamCreateAttempt | null>(null);
   const teamCreateSectionRef = useRef<HTMLElement | null>(null);
   const pendingEventSectionRef = useRef<EnvironmentEventSection | null>(null);
+  const copilotNavHandlerRef = useRef<((action: CopilotNavAction) => void) | null>(null);
   const verifiedUserId = useRef<string | null>(null);
   const setupUserId = useRef<string | null>(null);
   const mounted = useRef(false);
@@ -808,6 +812,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     joinedEventDestination.current = null;
     onOpenWorkspace({ teamId: destination.teamId, eventId: destination.eventId });
   }, [user, teamPage, workspaceLocation?.teamId, loading, busy, readError, events, onOpenWorkspace]);
+
+  useEffect(() => {
+    if (!pendingCopilotAction || workspaceHidden || loading || !user || busy) return;
+    onClearPendingCopilotAction?.();
+    copilotNavHandlerRef.current?.(pendingCopilotAction);
+  }, [pendingCopilotAction, workspaceHidden, loading, user, busy, onClearPendingCopilotAction]);
 
   const rosterKey = user && selectedTeam && canCreateEvent ? `${user.id}:${selectedTeam.id}` : '';
   const roster = eventRoster?.key === rosterKey ? eventRoster : undefined;
@@ -1453,6 +1463,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       onOpenWorkspace({ teamId: targetTeamId, eventId: targetEventId });
     }
   }
+  copilotNavHandlerRef.current = handleCopilotNavigate;
 
   const copilotAvailable = Boolean(client && user && !loading && cloudConfig.status === 'configured');
 

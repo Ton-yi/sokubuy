@@ -165,3 +165,160 @@ test('Wave G2 proposal booth lookup respects explicit eventDay without silently 
   });
   assert.equal(anyDay?.booth.id, 'b-d2');
 });
+
+test('Wave G2 cross-device proposal execution is idempotent via server claim + deterministic operationId', async () => {
+  const execMod = await import('../src/lib/ai-copilot-exec.ts') as Record<string, unknown>;
+  assert.equal(
+    typeof execMod.confirmCopilotProposalAtomically,
+    'function',
+    'ai-copilot-exec must export confirmCopilotProposalAtomically for cross-device idempotency',
+  );
+  const confirmAtomically = execMod.confirmCopilotProposalAtomically as (input: {
+    client: unknown;
+    userId: string;
+    messageId: string;
+    proposal: CopilotProposal;
+    attachCatalogImages?: boolean;
+  }) => Promise<{ status: string; executedResult?: unknown; alreadyResolved?: boolean }>;
+
+  const uid = '11111111-1111-4111-8111-111111111111';
+  const tid = '22222222-2222-4222-8222-222222222222';
+  const eid = '33333333-3333-4333-8333-333333333333';
+  const mid = '44444444-4444-4444-8444-444444444444';
+  const boothId = '55555555-5555-4555-8555-555555555555';
+
+  let activeClaimToken: string | null = null;
+  let proposalStatus: 'pending' | 'executed' = 'pending';
+  let storedResult: unknown = null;
+  const taskEntryAddCalls: Array<{ opId: string; taskIds: string[] }> = [];
+
+  function makeDeviceClient() {
+    const rpc = (fn: string, params: Record<string, unknown> = {}) => {
+      const execute = async () => {
+        if (fn === 'ai_copilot_claim_proposal_execution') {
+          if (proposalStatus !== 'pending') {
+            return { data: { claimed: false, reason: 'already_resolved', proposalStatus, executedResult: storedResult }, error: null };
+          }
+          const token = String(params.p_claim_token ?? '');
+          if (activeClaimToken && activeClaimToken !== token) {
+            return { data: { claimed: false, reason: 'in_progress', proposalStatus: 'pending', executedResult: null }, error: null };
+          }
+          activeClaimToken = token;
+          return { data: { claimed: true, claimToken: token, operationId: mid, proposalStatus: 'pending', executedResult: null }, error: null };
+        }
+        if (fn === 'ai_copilot_release_proposal_claim') {
+          if (activeClaimToken === params.p_claim_token) activeClaimToken = null;
+          return { data: { released: true }, error: null };
+        }
+        if (fn === 'ai_copilot_update_proposal_status') {
+          proposalStatus = 'executed';
+          storedResult = params.p_executed_result;
+          activeClaimToken = null;
+          return { data: { proposalStatus, executedResult: storedResult }, error: null };
+        }
+        if (fn === 'task_entry_catalog_meta' || fn === 'task_entry_catalog') {
+          return {
+            data: {
+              days: ['2026-12-30'],
+              customers: ['小明'],
+              canAdd: true,
+              halls: [{
+                id: 'hall-1',
+                day: '2026-12-30',
+                name: '东1',
+                venueName: 'Big Sight',
+                boothsLoaded: true,
+                booths: [{ id: boothId, code: 'A-12a', prefix: 'A', number: 12, suffix: 'a' }],
+              }],
+            },
+            error: null,
+          };
+        }
+        if (fn === 'task_entry_add') {
+          await new Promise(resolve => setTimeout(resolve, 25));
+          const cmd = params.p_command as { items: Array<{ taskId: string }> };
+          const taskIds = cmd.items.map(i => i.taskId);
+          taskEntryAddCalls.push({ opId: String(params.p_operation_id), taskIds });
+          return { data: { taskIds }, error: null };
+        }
+        return { data: null, error: { code: '42883', message: `Unexpected RPC ${fn}` } };
+      };
+      const req = {
+        setHeader() { return req; },
+        abortSignal() { return execute(); },
+        then(resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) {
+          return execute().then(resolve, reject);
+        },
+      };
+      return req;
+    };
+    return {
+      auth: {
+        async getSession() { return { data: { session: { access_token: 'tok', user: { id: uid } } }, error: null }; },
+        async getUser() { return { data: { user: { id: uid } }, error: null }; },
+      },
+      rpc,
+    };
+  }
+
+  const proposal: CopilotProposal = {
+    kind: 'task_batch_proposal',
+    teamId: tid,
+    eventId: eid,
+    eventName: 'C109',
+    eventDay: '2026-12-30',
+    hallName: '东1',
+    boothCode: 'A-12a',
+    boothName: 'Sample Circle',
+    boothInfoUrl: null,
+    customerName: '小明',
+    priority: 'high',
+    orderNote: null,
+    items: [{ itemName: '新刊套装', quantity: 1, unitPriceMinor: 1500 }],
+  };
+
+  // Simulate two separate devices confirming the same cloud-synced proposal at the exact same instant
+  const [res1, res2] = await Promise.all([
+    confirmAtomically({ client: makeDeviceClient(), userId: uid, messageId: mid, proposal, attachCatalogImages: false }),
+    confirmAtomically({ client: makeDeviceClient(), userId: uid, messageId: mid, proposal, attachCatalogImages: false }),
+  ]);
+
+  assert.equal(taskEntryAddCalls.length, 1, 'concurrent two-device confirmation must call task_entry_add exactly ONCE');
+  assert.equal(taskEntryAddCalls[0]!.opId, mid, 'p_operation_id must be deterministically keyed to proposal messageId');
+  const statuses = [res1.status, res2.status].sort();
+  assert.deepEqual(statuses, ['executed', 'in_progress']);
+});
+
+test('Wave G2 field-mode Copilot navigation honors target route and event instead of always calling onBack', async () => {
+  const copilotMod = await import('../src/lib/ai-copilot.ts') as Record<string, unknown>;
+  assert.equal(
+    typeof copilotMod.resolveFieldCopilotNavigation,
+    'function',
+    'ai-copilot must export resolveFieldCopilotNavigation for field-mode destination routing',
+  );
+  const resolveFieldNav = copilotMod.resolveFieldCopilotNavigation as (
+    action: { label: string; route: string; teamId?: string; eventId?: string },
+    current: { teamId: string; eventId: string },
+  ) => Record<string, unknown>;
+
+  const cur = { teamId: 't1', eventId: 'e1' };
+  assert.deepEqual(resolveFieldNav({ label: '当前现场', route: 'field' }, cur), { kind: 'stay_in_field' });
+  assert.deepEqual(resolveFieldNav({ label: '当前现场', route: 'field', eventId: 'e1', teamId: 't1' }, cur), { kind: 'stay_in_field' });
+  assert.deepEqual(resolveFieldNav({ label: '工作台首页', route: 'directory' }, cur), { kind: 'directory' });
+  assert.deepEqual(resolveFieldNav({ label: '任务管理', route: 'tasks' }, cur), { kind: 'task_management', teamId: 't1', eventId: 'e1', tab: 'tasks' });
+  assert.deepEqual(resolveFieldNav({ label: '对照结算', route: 'reconciliation' }, cur), { kind: 'task_management', teamId: 't1', eventId: 'e1', tab: 'reconciliation' });
+  assert.deepEqual(resolveFieldNav({ label: '另一活动任务', route: 'tasks', teamId: 't2', eventId: 'e2' }, cur), { kind: 'task_management', teamId: 't2', eventId: 'e2', tab: 'tasks' });
+  assert.deepEqual(resolveFieldNav({ label: '另一活动无teamId', route: 'tasks', eventId: 'e2' }, cur), { kind: 'workspace_handoff', action: { label: '另一活动无teamId', route: 'tasks', eventId: 'e2' } });
+  assert.deepEqual(resolveFieldNav({ label: '成员管理', route: 'members' }, cur), { kind: 'workspace_handoff', teamId: 't1', eventId: 'e1', action: { label: '成员管理', route: 'members' } });
+  assert.deepEqual(resolveFieldNav({ label: '错团队同活动', route: 'tasks', teamId: 'other-team' }, cur), { kind: 'task_management', teamId: 't1', eventId: 'e1', tab: 'tasks' });
+  assert.deepEqual(resolveFieldNav({ label: '另一活动现场', route: 'field', teamId: 't2', eventId: 'e2' }, cur), { kind: 'workspace_handoff', teamId: 't2', eventId: 'e2', action: { label: '另一活动现场', route: 'field', teamId: 't2', eventId: 'e2' } });
+
+  const fieldSrc = fs.readFileSync(path.join(ROOT, 'src/components/EventFieldPage.tsx'), 'utf8');
+  assert.equal(
+    /onNavigate=\{\(\)\s*=>\s*\{\s*fieldCopilot\.setOpen\(false\);\s*onBack\(\);\s*\}\}/.test(fieldSrc),
+    false,
+    'EventFieldPage must NOT discard CopilotNavAction and unconditionally invoke onBack()',
+  );
+  const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');
+  assert.match(appSrc, /onCopilotNavigate/, 'App.tsx must wire onCopilotNavigate from EventFieldPage');
+});

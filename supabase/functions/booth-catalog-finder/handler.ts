@@ -1,7 +1,7 @@
 import type { PublicDnsResolver } from '../tweet-ai-autofill/scraper.ts';
 import { normalizePlatformAiSettings, resolveEffectivePlatformChannelOrder } from '../tweet-ai-autofill/providers.ts';
-import { retrieveCatalogCandidates, type CatalogSourceTier } from './sources.ts';
-import { resolveGeminiVisionRoutes, verifyCandidatesWithGeminiVision } from './vision.ts';
+import { createCatalogWaterfall, type CatalogCandidateImage, type CatalogSourceTier } from './sources.ts';
+import { resolveGeminiVisionRoutes, verifyCandidatesWithGeminiVision, type VisionJudgeResult } from './vision.ts';
 
 const MAX_BODY_BYTES = 128 * 1024;
 const TOTAL_BUDGET_MS = 52_000;
@@ -224,7 +224,7 @@ export function createBoothCatalogFinderHandler({
       }
       reservationId = resv.reservationId;
 
-      // 3. Execute 4-tier retrieval waterfall under total server budget
+      // 3. Execute staged 4-tier retrieval + Gemini Vision verification waterfall under total server budget
       const budgetSignal = AbortSignal.timeout(TOTAL_BUDGET_MS);
       const queryCtx = {
         eventName,
@@ -236,7 +236,7 @@ export function createBoothCatalogFinderHandler({
         boothInfoUrl,
         existingItems,
       };
-      const retrieved = await retrieveCatalogCandidates(queryCtx, {
+      const waterfall = createCatalogWaterfall(queryCtx, {
         env,
         fetchImpl,
         resolveDns,
@@ -244,48 +244,86 @@ export function createBoothCatalogFinderHandler({
         allowDirectGrounding,
       });
 
-      if (retrieved.candidates.length === 0) {
-        if (!retrieved.usedGrounding && retrieved.groundingFailed) {
+      const finalizeQuotaOrThrow = async (): Promise<unknown> => {
+        const fin = await safeRpc(service, 'tweet_ai_finalize_quota', { p_reservation_id: reservationId });
+        if (fin.error) {
+          throw new HttpError(503, 'unavailable', 'Unable to finalize AI quota accounting.');
+        }
+        shouldFinalize = true;
+        reservationId = null;
+        return fin.data;
+      };
+
+      let matchedVerdict: VisionJudgeResult | null = null;
+      let matchedCandidates: CatalogCandidateImage[] = [];
+      let rejectedVerdict: VisionJudgeResult | null = null;
+      let visionCallCount = 0;
+
+      while (!budgetSignal.aborted) {
+        const stage = await waterfall.nextBatch();
+        if (!stage) break;
+        if (stage.candidates.length === 0) continue;
+
+        let verdict: VisionJudgeResult;
+        try {
+          verdict = await verifyCandidatesWithGeminiVision(
+            queryCtx,
+            stage.candidates,
+            locale,
+            visionRoutes,
+            fetchImpl,
+            budgetSignal,
+          );
+        } catch (visionErr) {
+          // If an earlier stage already completed Vision, preserve its verdict and finalize quota cleanly.
+          if (visionCallCount > 0) break;
+          throw visionErr;
+        }
+        visionCallCount += 1;
+
+        if (verdict.selectedIndices.length > 0 && verdict.confidence !== 'none') {
+          matchedVerdict = verdict;
+          matchedCandidates = stage.candidates;
+          break;
+        }
+        if (!rejectedVerdict || (!rejectedVerdict.editionMismatch && verdict.editionMismatch)) {
+          rejectedVerdict = verdict;
+        }
+        if (stage.isExplicitDirectLink && verdict.editionMismatch) {
+          break;
+        }
+      }
+
+      const state = waterfall.getState();
+
+      if (!matchedVerdict) {
+        if (visionCallCount === 0 && !state.usedGrounding && state.groundingFailed) {
           throw new HttpError(502, 'grounding_unavailable', 'Search grounding upstream failed. Quota was refunded.');
         }
-        if (retrieved.usedGrounding) shouldFinalize = true;
         let quotaPayload: unknown = null;
-        if (shouldFinalize) {
-          const fin = await safeRpc(service, 'tweet_ai_finalize_quota', { p_reservation_id: reservationId });
-          if (!fin.error) quotaPayload = fin.data;
-          reservationId = null;
+        if (visionCallCount > 0 || state.usedGrounding) {
+          quotaPayload = await finalizeQuotaOrThrow();
         } else {
           await safeRpc(service, 'tweet_ai_refund_quota', { p_reservation_id: reservationId });
           reservationId = null;
         }
         return reply({
           confidence: 'none',
-          reason: noResultReason(locale),
+          reason: rejectedVerdict?.reason || noResultReason(locale),
           sourceUrl: null,
           sourceTier: 'none',
-          detectedEventLabel: null,
-          editionMismatch: false,
+          detectedEventLabel: rejectedVerdict?.detectedEventLabel ?? null,
+          editionMismatch: rejectedVerdict?.editionMismatch ?? false,
           images: [],
-          searchedTiers: retrieved.searchedTiers,
+          searchedTiers: state.searchedTiers,
           quota: quotaPayload,
         });
       }
 
-      // 4. Verify candidate images via Gemini Flash Vision judge
-      const verdict = await verifyCandidatesWithGeminiVision(
-        queryCtx,
-        retrieved.candidates,
-        locale,
-        visionRoutes,
-        fetchImpl,
-        budgetSignal,
-      );
-      shouldFinalize = true;
-      const fin = await safeRpc(service, 'tweet_ai_finalize_quota', { p_reservation_id: reservationId });
-      reservationId = null;
+      const quotaPayload = await finalizeQuotaOrThrow();
 
-      const selectedImages = verdict.selectedIndices
-        .map(idx => retrieved.candidates[idx])
+      const selectedImages = matchedVerdict.selectedIndices
+        .map(idx => matchedCandidates[idx])
         .filter((img): img is NonNullable<typeof img> => Boolean(img))
         .slice(0, 3)
         .map((img, i) => ({
@@ -296,20 +334,20 @@ export function createBoothCatalogFinderHandler({
           dataBase64: img.dataBase64,
         }));
 
-      const primaryTier: CatalogSourceTier | 'none' = verdict.selectedIndices.length > 0
-        ? (retrieved.candidates[verdict.selectedIndices[0]!]?.sourceTier ?? 'none')
+      const primaryTier: CatalogSourceTier | 'none' = matchedVerdict.selectedIndices.length > 0
+        ? (matchedCandidates[matchedVerdict.selectedIndices[0]!]?.sourceTier ?? 'none')
         : 'none';
 
       return reply({
-        confidence: selectedImages.length > 0 ? verdict.confidence : 'none',
-        reason: verdict.reason || noResultReason(locale),
-        sourceUrl: selectedImages.length > 0 ? verdict.sourceUrl : null,
+        confidence: selectedImages.length > 0 ? matchedVerdict.confidence : 'none',
+        reason: matchedVerdict.reason || noResultReason(locale),
+        sourceUrl: selectedImages.length > 0 ? matchedVerdict.sourceUrl : null,
         sourceTier: selectedImages.length > 0 ? primaryTier : 'none',
-        detectedEventLabel: verdict.detectedEventLabel,
-        editionMismatch: verdict.editionMismatch,
+        detectedEventLabel: matchedVerdict.detectedEventLabel,
+        editionMismatch: matchedVerdict.editionMismatch,
         images: selectedImages,
-        searchedTiers: retrieved.searchedTiers,
-        quota: fin.error ? null : fin.data,
+        searchedTiers: state.searchedTiers,
+        quota: quotaPayload,
       });
     } catch (err) {
       if (err instanceof HttpError) {

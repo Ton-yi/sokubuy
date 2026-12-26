@@ -40,6 +40,7 @@ import {
 import { loadEventDays, type EventDays } from '../lib/map-management.ts';
 import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import { CopilotWorkspaceHost, useCopilotEntryState } from './copilot/CopilotWorkspaceHost.tsx';
+import { resolveFieldCopilotNavigation, type CopilotNavAction } from '../lib/copilot-nav.ts';
 
 type LoadError = { error: string; retryable: boolean };
 type Account = { userId: string; unverifiedOffline?: boolean } | LoadError;
@@ -89,13 +90,14 @@ function FieldPriorityDisplayShell({
   );
 }
 
-export default function EventFieldPage({ client: providedClient, location, priorityMode, priorityDisplayStyle, onMapChange, onBack }: {
+export default function EventFieldPage({ client: providedClient, location, priorityMode, priorityDisplayStyle, onMapChange, onBack, onCopilotNavigate }: {
   client?: SupabaseClient;
   location: FieldReminderLocation;
   priorityMode?: EventPriorityMode;
   priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   onMapChange: (mapId: string) => void;
   onBack: () => void;
+  onCopilotNavigate?: (action: CopilotNavAction) => void;
 }) {
   const { t } = useFieldDeepMessages();
   const tRef = useRef(t);
@@ -721,7 +723,13 @@ export default function EventFieldPage({ client: providedClient, location, prior
         events={fieldCopilotEvents}
         isFieldRoute
         showDesktopModeToggle={false}
-        onNavigate={() => { fieldCopilot.setOpen(false); onBack(); }}
+        onNavigate={action => {
+          fieldCopilot.setOpen(false);
+          const target = resolveFieldCopilotNavigation(action, { teamId, eventId });
+          if (target.kind === 'stay_in_field') return;
+          if (onCopilotNavigate) onCopilotNavigate(action);
+          else onBack();
+        }}
       />
     ) : undefined} />;
 

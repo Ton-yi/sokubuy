@@ -5,7 +5,7 @@ import { ArrowUpRight, MessageSquare, PanelLeft, Plus, Trash2, X } from 'lucide-
 import { useFieldDeepMessages } from '../../i18n/field-deep.ts';
 import { useLocale } from '../../i18n/index.ts';
 import { useWorkspaceMessages, type WorkspaceMessageKey } from '../../i18n/workspace.ts';
-import { executeCopilotTaskProposal } from '../../lib/ai-copilot-exec.ts';
+import { confirmCopilotProposalAtomically } from '../../lib/ai-copilot-exec.ts';
 import {
   COPILOT_IMAGE_BUCKET, COPILOT_MAX_IMAGES, appendCopilotMessage, createCopilotThread, deleteCopilotThread,
   invokeSokubuyCopilot, listCopilotMessages, listCopilotThreads, signCopilotAttachmentUrls, updateCopilotProposalStatus,
@@ -272,22 +272,14 @@ function CopilotDrawerBody({
 
   const patchMessage = (id: string, patch: Partial<CopilotMessage>) =>
     setMessages(prev => prev.map(item => (item.id === id ? { ...item, ...patch } : item)));
-  async function resolveCard(msg: CopilotMessage, action: () => Promise<void>) {
-    if (busyCardsRef.current.has(msg.id)) return;
-    busyCardsRef.current.add(msg.id);
-    setBusyCards(prev => [...prev, msg.id]);
-    setCardErrors(prev => ({ ...prev, [msg.id]: null }));
-    try {
-      // Another device may have handled this card since it was loaded; never write it twice.
-      const latest = (await listCopilotMessages(client, userId, msg.threadId)).find(item => item.id === msg.id);
-      if (latest && latest.proposalStatus !== 'pending') patchMessage(msg.id, latest);
-      else await action();
-    } catch (cause) {
-      setCardErrors(prev => ({ ...prev, [msg.id]: proposalErrorText(cause) }));
-    } finally {
-      busyCardsRef.current.delete(msg.id);
-      setBusyCards(prev => prev.filter(id => id !== msg.id));
-    }
+  async function runCardAction(msgId: string, action: () => Promise<void>) {
+    if (busyCardsRef.current.has(msgId)) return;
+    busyCardsRef.current.add(msgId);
+    setBusyCards(prev => [...prev, msgId]);
+    setCardErrors(prev => ({ ...prev, [msgId]: null }));
+    try { await action(); }
+    catch (cause) { setCardErrors(prev => ({ ...prev, [msgId]: proposalErrorText(cause) })); }
+    finally { busyCardsRef.current.delete(msgId); setBusyCards(prev => prev.filter(id => id !== msgId)); }
   }
   /** The tasks already exist here, so a failure only retries the status and never the write. */
   async function saveExecuted(id: string, thread: string, result: CopilotExecutedResult) {
@@ -298,19 +290,27 @@ function CopilotDrawerBody({
     }
   }
   const confirmCard = (msg: CopilotMessage, source: CopilotMessage | undefined, edited: CopilotProposal, attachCatalogImages: boolean) =>
-    resolveCard(msg, async () => {
-      const result = await executeCopilotTaskProposal(client, userId, edited, {
-        writerKey: msg.id, sourceFiles: source && localFilesRef.current.get(source.id), sourceAttachments: source?.attachments, attachCatalogImages,
+    runCardAction(msg.id, async () => {
+      const outcome = await confirmCopilotProposalAtomically({
+        client, userId, messageId: msg.id, proposal: edited,
+        sourceFiles: source && localFilesRef.current.get(source.id), sourceAttachments: source?.attachments, attachCatalogImages,
       });
-      const patch: Partial<CopilotMessage> = { proposal: edited, proposalStatus: 'executed', executedResult: result };
+      if (outcome.status === 'already_resolved') { patchMessage(msg.id, { proposalStatus: outcome.proposalStatus, executedResult: outcome.executedResult }); return; }
+      if (outcome.status === 'in_progress') { setBanner({ text: t('copilotSyncing') }); void sync(msg.threadId); return; }
+      const patch: Partial<CopilotMessage> = { proposal: edited, proposalStatus: 'executed', executedResult: outcome.executedResult };
       executedRef.current.set(msg.id, patch);
       patchMessage(msg.id, patch);
-      await saveExecuted(msg.id, msg.threadId, result);
-      onTasksMutated?.(result);
+      if (outcome.statusSaveError) {
+        if ((outcome.statusSaveError as { code?: string })?.code === 'PT409') void sync(msg.threadId);
+        else setBanner({ text: t('copilotErrGeneric'), retry: () => void saveExecuted(msg.id, msg.threadId, outcome.executedResult) });
+      }
+      onTasksMutated?.(outcome.executedResult);
     });
-  const dismissCard = (msg: CopilotMessage) => resolveCard(msg, async () => {
-    await updateCopilotProposalStatus(client, userId, msg.id, 'dismissed', null);
-    patchMessage(msg.id, { proposalStatus: 'dismissed', executedResult: null });
+  const dismissCard = (msg: CopilotMessage) => runCardAction(msg.id, async () => {
+    try {
+      const updated = await updateCopilotProposalStatus(client, userId, msg.id, 'dismissed', null);
+      patchMessage(msg.id, { proposalStatus: updated.proposalStatus, executedResult: updated.executedResult });
+    } catch (cause) { if ((cause as { code?: string })?.code === 'PT409') void sync(msg.threadId); else throw cause; }
   });
 
   const inSidebar = desktopEntryMode === 'sidebar';
