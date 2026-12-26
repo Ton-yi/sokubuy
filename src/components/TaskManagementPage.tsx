@@ -85,6 +85,7 @@ type Props = TaskManagementScope & {
   teamName?: string;
   priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   leaveGuard?: Ref<TaskManagementLeaveGuard>;
+  refreshTasksRef?: Ref<(eventId: string) => void>;
   onBack?: () => void;
   controlledPage?: TaskManagementSubPage;
   onPageChange?: (page: TaskManagementSubPage) => void;
@@ -97,7 +98,7 @@ type Props = TaskManagementScope & {
 };
 
 function ManagementWorkspace({
-  client, teamId, eventId, userId, eventName, teamName, priorityDisplayStyle: providedPriorityDisplayStyle, onBack, leaveGuard,
+  client, teamId, eventId, userId, eventName, teamName, priorityDisplayStyle: providedPriorityDisplayStyle, onBack, leaveGuard, refreshTasksRef,
   controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, onOpenPortalLinks, initialFilter, embedded = false,
 }: Props) {
   const { locale, t } = useTasksMessages();
@@ -513,6 +514,9 @@ function ManagementWorkspace({
   const { activeTaskId, activeBoothId } = resolveListFocus(renderedEditor, current?.row.taskId, editingBooth);
 
   useImperativeHandle(leaveGuard, () => (label, proceed) => guardSwitch(label, false, proceed));
+  useImperativeHandle(refreshTasksRef, () => changedEventId => {
+    if (changedEventId === eventId) void coordinator.refreshTasks();
+  }, [coordinator, eventId]);
   const boothDraftBlocksDelete = renderedEditor === 'booth' && dirty.booth;
 
   const {

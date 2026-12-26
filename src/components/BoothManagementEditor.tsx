@@ -3,7 +3,9 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'rea
 import { createPortal } from 'react-dom';
 import { useMobileSheetHost } from './MobileBottomSheet.tsx';
 import { ArrowUpRight, ChevronRight, Lock, Plus, Sparkles, X } from 'lucide-react';
-import { catalogFinderImageToFile, findBoothCatalog } from '../lib/booth-catalog-finder.ts';
+import {
+  catalogFinderImageToFile, catalogReviewDetails, catalogTargetMatches, findBoothCatalog, type FindBoothCatalogRequest,
+} from '../lib/booth-catalog-finder.ts';
 import { normalizeBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { BoothManagementConflictError, type BoothManagementDraft, type BoothManagementItem } from '../lib/booth-management.ts';
 import { mergeBoothExistingProducts, type BoothExistingProduct, type BoothExistingProductSource } from '../lib/booth-product-catalog.ts';
@@ -63,6 +65,7 @@ type Values = {
   boothInfoUrl: string;
   boothNote: string;
   catalogImages: ManagementPicture[];
+  finder?: { files: File[]; sourceUrl: string | null; circle: string };
   syncBoothToEventDays?: string[];
   crossDayProducts?: BoothExistingProductSource[];
   /** 新增品书图是否高清上传（默认 true）；仅在品书图有变动时随草稿发送。 */
@@ -126,6 +129,15 @@ function evaluateChanges(
   const t = getTasksTranslator(locale);
   const before = base.values;
   const draft: BoothManagementDraft = { boothId: base.tasks[0].row.eventBoothId, expectedEventRevision: revision };
+  const finder = values.finder;
+  if (finder && (finder.files.some(file => values.catalogImages.includes(file)) || finder.sourceUrl === values.boothInfoUrl)) {
+    if (finder.circle !== values.boothName.trim()) return { invalid: t('cfTargetChanged') };
+    const row = base.tasks[0].row;
+    draft.catalogGuard = {
+      boothCode: row.boothCode, boothName: before.boothName.trim() || null,
+      boothInfoUrl: before.boothInfoUrl || null, eventDay: row.eventDay ?? null,
+    };
+  }
   try {
     if (values.boothName !== before.boothName) {
       if ([...values.boothName].length > 200) throw new Error(t('bmeCircleMaxLen'));
@@ -292,7 +304,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
   const [aiNotice, setAiNotice] = useState('');
   const [findingCatalog, setFindingCatalog] = useState(false);
   const catalogFinderAbort = useRef<AbortController>(undefined);
-  const canApplyFinderRef = useRef(false);
+  const finderTargetRef = useRef<(FindBoothCatalogRequest & { boothId: string; signature: string }) | null>(null);
   const [pendingAiDemands, setPendingAiDemands] = useState<{
     payload: TweetAiApplyPayload;
     metadataSaved: boolean;
@@ -454,10 +466,20 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
     }
   }
 
-  if (!first) return <p className="task-management-empty">{t('bmeNoTasksLeft')}</p>;
+  if (!first) {
+    finderTargetRef.current = null;
+    return <p className="task-management-empty">{t('bmeNoTasksLeft')}</p>;
+  }
   const boothPhoto = taskBoothPhoto(first);
   const inputsDisabled = !canEdit || busy || stale || conflict;
-  canApplyFinderRef.current = !inputsDisabled;
+  const catalogMissing = !values.catalogImages.length && !base.values.catalogImages.length;
+  finderTargetRef.current = !inputsDisabled && catalogMissing && first.boothIsMapped !== false ? {
+    boothId: first.eventBoothId, signature: base.signature,
+    boothCode: first.boothCode, boothName: values.boothName.trim() || null,
+    hallName: first.hallName, eventDay: first.eventDay ?? null,
+    boothInfoUrl: values.boothInfoUrl.trim() || null,
+    existingItems: base.tasks.map(item => values.items[item.row.taskId].itemName.trim()).filter(Boolean).slice(0, 10),
+  } : null;
   const supportsBoothInfoUrl = Object.hasOwn(first, 'boothInfoUrl');
   const urlEditable = !inputsDisabled && supportsBoothInfoUrl;
   const navigationDisabled = busy;
@@ -629,7 +651,8 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
   }
 
   async function handleSingleFindCatalog() {
-    if (!first || inputsDisabled || findingCatalog || first.boothIsMapped === false) return;
+    const target = finderTargetRef.current;
+    if (!target || findingCatalog) return;
     catalogFinderAbort.current?.abort();
     const ctrl = new AbortController();
     catalogFinderAbort.current = ctrl;
@@ -637,54 +660,40 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
     setAiNotice(t('cfSingleSearching'));
     setError('');
     try {
-      const result = await findBoothCatalog(scope, {
-        boothCode: first.boothCode,
-        boothName: values.boothName.trim() || first.boothName,
-        hallName: first.hallName,
-        eventDay: first.eventDay ?? null,
-        boothInfoUrl: values.boothInfoUrl.trim() || resolveBoothInfoUrl(first),
-        existingItems: base.tasks.map(item => item.row.itemName).filter(Boolean),
-        locale,
-      }, ctrl.signal);
+      const result = await findBoothCatalog(scope, { ...target, locale }, ctrl.signal);
       if (ctrl.signal.aborted) return;
+      const current = finderTargetRef.current;
+      if (!current || current.signature !== target.signature || !catalogTargetMatches(target, current)) {
+        setAiNotice(t('cfTargetChanged'));
+        return;
+      }
+      const review = (notice: string) => [notice, catalogReviewDetails(result, t)].filter(Boolean).join(' · ');
       if (result.editionMismatch) {
-        setAiNotice(t('cfSingleEditionMismatch', { edition: result.detectedEventLabel || '—' }));
+        setAiNotice(review(t('cfSingleEditionMismatch', { edition: result.detectedEventLabel || '—' })));
         return;
       }
       if (result.confidence === 'none' || result.images.length === 0) {
-        setAiNotice(t('cfSingleNotFound', { reason: result.reason || t('cfBatchConfNone') }));
+        setAiNotice(review(t('cfSingleNotFound', { reason: result.reason || t('cfBatchConfNone') })));
         return;
       }
-      if (!canApplyFinderRef.current) return;
-      const files = result.images.slice(0, 3).map((img, i) => catalogFinderImageToFile(img, first.boothCode, i));
-      let addedCount = 0;
-      let filledUrl = false;
-      update(previous => {
-        const usedSlots = previous.catalogImages.filter(countsTowardCatalogLimit).length;
-        const room = Math.max(0, maxCatalogImages - usedSlots);
-        const accepted = files.slice(0, room);
-        addedCount = accepted.length;
-        const nextUrl = !previous.boothInfoUrl.trim() && result.sourceUrl && normalizeBoothInfoUrl(result.sourceUrl)
-          ? normalizeBoothInfoUrl(result.sourceUrl)!
-          : undefined;
-        filledUrl = Boolean(nextUrl);
-        return {
-          ...previous,
-          catalogImages: [...previous.catalogImages, ...accepted],
-          catalogImagesHd: previous.catalogImages.length > 0 ? (previous.catalogImagesHd ?? true) : true,
-          ...(nextUrl ? { boothInfoUrl: nextUrl } : {}),
-        };
-      });
-      if (addedCount > 0 || filledUrl) {
-        setBoothNoteExpanded(true);
-        setAiNotice(t(result.confidence === 'high' ? 'cfSingleFoundHigh' : 'cfSingleFoundMedium', { count: addedCount }));
-      } else {
-        setAiNotice(t('bmeMaxCatalogImages', { max: maxCatalogImages }));
-      }
+      const files = result.images.slice(0, 3).map((img, i) => catalogFinderImageToFile(img, target.boothCode, i));
+      const sourceUrl = supportsBoothInfoUrl && !target.boothInfoUrl && !base.values.boothInfoUrl
+        ? normalizeBoothInfoUrl(result.sourceUrl) : null;
+      update(previous => previous.catalogImages.length || previous.boothName.trim() !== (target.boothName ?? '')
+        || previous.boothInfoUrl.trim() !== (target.boothInfoUrl ?? '') ? previous : ({
+        ...previous, catalogImages: files, catalogImagesHd: true,
+        finder: { files, sourceUrl, circle: previous.boothName.trim() },
+        ...(sourceUrl ? { boothInfoUrl: sourceUrl } : {}),
+      }));
+      setBoothNoteExpanded(true);
+      setAiNotice(review(t(result.confidence === 'high' ? 'cfSingleFoundHigh' : 'cfSingleFoundMedium', { count: files.length })));
     } catch (cause) {
       if (ctrl.signal.aborted) return;
       const code = cause instanceof Error ? cause.message : '';
       if (code === 'QUOTA_EXCEEDED') setError(t('cfQuotaExceeded'));
+      else if (code === 'REFUND_PENDING') setError(t('cfRefundPending'));
+      else if (code === 'SEARCH_UNAVAILABLE') setError(t('cfSearchUnavailable'));
+      else if (code === 'RATE_LIMITED') setError(t('cfRateLimited'));
       else if (code === 'FORBIDDEN') setError(t('cfForbidden'));
       else if (code === 'UNAVAILABLE') setError(t('cfUnavailable'));
       else setError(t('cfSingleFailed'));
@@ -699,7 +708,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
     <TweetAiHeaderTrigger expanded={aiExpanded} hasDraft={aiHasDraft} disabled={inputsDisabled}
       scene={mobileSheet.scene} onClick={() => setAiExpanded(prev => !prev)} />
   );
-  const findCatalogTrigger = canEdit && first.boothIsMapped !== false && values.catalogImages.length === 0 && (
+  const findCatalogTrigger = canEdit && first.boothIsMapped !== false && catalogMissing && (
     <Button
       type="button"
       variant="tonal"
@@ -757,6 +766,18 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
       />
     )}
     {aiNotice && <p className="booth-edit-hint" role="status">{aiNotice}</p>}
+    {values.finder && <Button variant="ghost" size="sm" disabled={inputsDisabled} onClick={() => {
+      update(previous => {
+        const { finder, ...rest } = previous;
+        if (!finder) return previous;
+        return {
+          ...rest,
+          catalogImages: rest.catalogImages.filter(image => typeof image === 'string' || !finder.files.includes(image)),
+          boothInfoUrl: rest.boothInfoUrl === finder.sourceUrl ? '' : rest.boothInfoUrl,
+        };
+      });
+      setAiNotice('');
+    }}>{t('cfUndoFill')}</Button>}
     {pendingAiDemands && onAiAddDemands && (
       <div className="booth-edit-ai-handoff" role="status">
         <p>

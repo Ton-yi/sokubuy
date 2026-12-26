@@ -30,7 +30,7 @@ import {
 import { isActivityStatus } from '../lib/activity-lifecycle.ts';
 import type { TeamEditorTabId } from '../lib/team-editor-flow.ts';
 import { readEventAttempt, type EventAttempt } from '../lib/event-attempt.ts';
-import { authorizeWorkspaceSelection, isEventManager, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
+import { authorizeWorkspaceSelection, eventSectionChanged, isEventManager, loadAuthorizedWorkspace, readWorkspaceSelection, saveWorkspaceSelection, type EventSectionScope, type TeamRow, type EventRow, type WorkspaceSelection } from '../lib/workspace-selection.ts';
 import { clearPendingInviteToken } from '../lib/member-operations.ts';
 import { defaultEventMap, loadEventMaps, type EventMapLocation } from '../lib/event-maps.ts';
 import {
@@ -92,7 +92,7 @@ import type { TaskManagementLeaveGuard } from './TaskManagementPage.tsx';
 import PersonalProfile from './PersonalProfile.tsx';
 import WorkspaceShell, { type WorkspaceShellNavItem } from './WorkspaceShell.tsx';
 import { CopilotWorkspaceHost, useCopilotEntryState } from './copilot/CopilotWorkspaceHost.tsx';
-import type { CopilotNavAction } from '../lib/ai-copilot.ts';
+import { navigateWorkspaceCopilot, pendingCopilotDecision, type CopilotNavAction } from '../lib/copilot-nav.ts';
 import { ActivityJoinPreview, ProfileDirectory, TeamDirectory } from './WorkspaceDirectory.tsx';
 import {
   clearAuthReturn,
@@ -161,7 +161,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   managementOnly?: boolean;
   cleanRoute?: CleanRoute | null;
   onClearCleanRoute?: () => void;
-  pendingCopilotAction?: CopilotNavAction | null;
+  pendingCopilotAction?: (CopilotNavAction & { userId: string }) | null;
   onClearPendingCopilotAction?: () => void;
   onMapWorkspaceChange: (open: boolean) => void;
   taskManagement?: TaskManagementLocation;
@@ -211,8 +211,12 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   const [legacyRecoveryError, setLegacyRecoveryError] = useState('');
   const teamCreateAttempt = useRef<TeamCreateAttempt | null>(null);
   const teamCreateSectionRef = useRef<HTMLElement | null>(null);
-  const pendingEventSectionRef = useRef<EnvironmentEventSection | null>(null);
+  const previousSectionScope = useRef<EventSectionScope | null>(null);
+  const pendingEventSectionRef = useRef<{
+    userId: string; teamId: string; eventId: string; section: EnvironmentEventSection;
+  } | null>(null);
   const copilotNavHandlerRef = useRef<((action: CopilotNavAction) => void) | null>(null);
+  const copilotFieldRead = useRef<AbortController | null>(null);
   const verifiedUserId = useRef<string | null>(null);
   const setupUserId = useRef<string | null>(null);
   const mounted = useRef(false);
@@ -258,6 +262,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     if (workspaceHidden || mapWorkspace) copilot.setOpen(false);
   }, [workspaceHidden, mapWorkspace, copilot.setOpen]);
   const taskLeaveGuard = useRef<TaskManagementLeaveGuard | null>(null);
+  const refreshTasksRef = useRef<((eventId: string) => void) | null>(null);
+  const refreshDirectoryRef = useRef<(() => void) | null>(null);
   const [accessDraft, setAccessDraft] = useState(false);
   const accessDraftOpen = useRef(false);
   const [editorAccessDraft, setEditorAccessDraft] = useState(false);
@@ -325,14 +331,15 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     const canRefreshDirectory = () => document.visibilityState === 'visible' && !mutation.current && !Object.values(childBusy.current).some(Boolean)
       && !creationFormOpen.current && !profileFormOpen.current && !venueFormOpen.current && !mapEditorOpen.current
       && !mapEditorLocked.current && !demandDraftOpen.current && !accessDraftOpen.current && !editorAccessDraftOpen.current;
-    function refreshDirectoryOnReturn() {
+    function refreshDirectory(force: boolean) {
       const userId = verifiedUserId.current;
       const now = performance.now();
-      if (!userId || foregroundRead || now - lastDirectoryCheck < foregroundRefreshInterval || !canRefreshDirectory()) return;
+      if (!userId || (!force && (foregroundRead || now - lastDirectoryCheck < foregroundRefreshInterval || !canRefreshDirectory()))) return;
+      foregroundRead?.abort();
       const request = new AbortController();
       foregroundRead = request;
       lastDirectoryCheck = now;
-      const current = () => active && !request.signal.aborted && verifiedUserId.current === userId && canRefreshDirectory();
+      const current = () => active && !request.signal.aborted && verifiedUserId.current === userId && (force || canRefreshDirectory());
       void withFieldRequestDeadline(request.signal, signal => readDirectory(userId, current, signal))
         .catch(cause => {
           if (!request.signal.aborted && !isAbortError(cause)) {
@@ -342,6 +349,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         })
         .finally(() => { if (foregroundRead === request) foregroundRead = undefined; });
     }
+    const refreshDirectoryOnReturn = () => refreshDirectory(false);
+    refreshDirectoryRef.current = () => refreshDirectory(true);
 
     async function restore(ticket: number) {
       const request = new AbortController();
@@ -519,6 +528,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     void restore(generation);
     return () => {
       active = false;
+      refreshDirectoryRef.current = null;
       mounted.current = false;
       generation += 1;
       if (timer) clearTimeout(timer);
@@ -733,12 +743,14 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     setEventError('');
   }
   const [eventSection, setEventSection] = useState<EnvironmentEventSection>('overview');
+  // An explicit reload temporarily clears the authorized rows. Only a route or account change resets the tab.
+  const sectionUserId = accessUserId ?? (loading ? setupUserId.current : null);
   const [taskInitialFilter, setTaskInitialFilter] = useState<{ assigneeId?: string; boothCode?: string; nonce: number } | null>(null);
   const { daySelectionByEvent, calendarSync, taskManagementDays, handleCalendarSync, handleSelectEventDay, setDaySelectionForEvent, handleTaskDaysLoaded } = useEventDaySync(accessEventId);
 
   useEffect(() => {
     setPersonalSection('home');
-  }, [accessUserId]);
+  }, [sectionUserId]);
 
   useEffect(() => {
     setIsPlatformSuperAdmin(false);
@@ -764,22 +776,29 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   useEffect(() => {
     setTeamSection('events');
     setTeamMembersSubTab('members');
-  }, [accessTeamId]);
+  }, [sectionUserId, currentSelection?.teamId]);
 
   useEffect(() => {
+    const scope = {
+      userId: sectionUserId ?? null, teamId: currentSelection?.teamId ?? null,
+      eventId: currentSelection?.eventId ?? null, managementOnly,
+    };
+    if (!eventSectionChanged(previousSectionScope.current, scope, loading)) return;
+    previousSectionScope.current = scope;
     const requested = pendingEventSectionRef.current;
     pendingEventSectionRef.current = null;
-    setEventSection(requested ?? 'overview');
+    setEventSection(requested && requested.userId === scope.userId && requested.teamId === scope.teamId
+      && requested.eventId === scope.eventId ? requested.section : 'overview');
     setTaskInitialFilter(null);
     demandDraftOpen.current = false;
     setDemandDraft(false);
-  }, [accessEventId]);
+  }, [sectionUserId, currentSelection?.teamId, currentSelection?.eventId, managementOnly, loading]);
 
   useEffect(() => {
-    if (eventSection === 'portal' && !canManageEvent) {
+    if (!loading && eventSection === 'portal' && !canManageEvent) {
       setEventSection('overview');
     }
-  }, [eventSection, canManageEvent]);
+  }, [eventSection, canManageEvent, loading]);
 
   useEffect(() => {
     if (pendingEvent && selectedTeam && pendingEvent.input.teamId === selectedTeam.id) {
@@ -813,11 +832,22 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     onOpenWorkspace({ teamId: destination.teamId, eventId: destination.eventId });
   }, [user, teamPage, workspaceLocation?.teamId, loading, busy, readError, events, onOpenWorkspace]);
 
+  // A slow map lookup must not move the user away from a later selection or a different account.
+  useEffect(() => () => copilotFieldRead.current?.abort(), [
+    accessUserId, accessTeamId, accessEventId, workspaceHidden, mapWorkspace, taskManagement?.tab, eventSection, teamSection, personalSection,
+  ]);
+
   useEffect(() => {
-    if (!pendingCopilotAction || workspaceHidden || loading || !user || busy) return;
+    if (!pendingCopilotAction || workspaceHidden || loading) return;
+    const decision = pendingCopilotDecision(pendingCopilotAction, {
+      userId: platformSuspension ? undefined : accessUserId, selectedEventId: accessEventId,
+      mapsStatus: activeShellMaps?.status, blocked: busy || !!readError || accessDraft || editorAccessDraft,
+    });
+    if (decision === 'wait') return;
     onClearPendingCopilotAction?.();
-    copilotNavHandlerRef.current?.(pendingCopilotAction);
-  }, [pendingCopilotAction, workspaceHidden, loading, user, busy, onClearPendingCopilotAction]);
+    if (decision === 'navigate') copilotNavHandlerRef.current?.(pendingCopilotAction);
+  }, [pendingCopilotAction, workspaceHidden, loading, accessUserId, busy, readError, platformSuspension, activeShellMaps,
+    accessEventId, accessDraft, editorAccessDraft, onClearPendingCopilotAction]);
 
   const rosterKey = user && selectedTeam && canCreateEvent ? `${user.id}:${selectedTeam.id}` : '';
   const roster = eventRoster?.key === rosterKey ? eventRoster : undefined;
@@ -964,14 +994,14 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     teamId: string,
     eventId: string,
     preferredDay?: string | null,
+    controller = new AbortController(),
   ) => {
-    const controller = new AbortController();
     try {
       const maps = await withFieldRequestDeadline(
         controller.signal,
         signal => loadEventMaps(activeClient, teamId, eventId, signal, false, { includeOrder: true }),
       );
-      if (!mounted.current) return;
+      if (!mounted.current || controller.signal.aborted) return;
       const dayMatch = preferredDay ? maps.find(item => item.event_day === preferredDay) : undefined;
       const chosen = preferredDay ? dayMatch : defaultEventMap(maps);
       if (chosen) {
@@ -987,7 +1017,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       }
       onOpenWorkspace({ teamId, eventId });
     } catch {
-      if (!mounted.current) return;
+      if (!mounted.current || controller.signal.aborted) return;
       if (preferredDay) setDaySelectionForEvent(eventId, preferredDay);
       onOpenWorkspace({ teamId, eventId });
     }
@@ -1195,7 +1225,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   function openEventSection(section: EnvironmentEventSection) {
     if (!canSwitchSection || !selectedTeam || !selectedEvent) return;
-    if (section === 'schedule' && eventSection !== 'schedule') refreshWorkspace();
+    if (section === 'schedule' && eventSection !== 'schedule') refreshDirectoryRef.current?.();
     setSuperAdminOpen(false);
     setEventSection(section);
     if (taskManagement) {
@@ -1425,43 +1455,50 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   function handleCopilotNavigate(action: CopilotNavAction) {
     if (!canSwitchSection) return;
-    if (action.route === 'directory') {
-      leaveSuperAdminToProfile();
-      return;
-    }
-    const targetEvent = (action.eventId ? events.find(item => item.id === action.eventId) : null) ?? selectedEvent ?? null;
-    if (!targetEvent) {
-      leaveSuperAdminToProfile();
-      return;
-    }
-    const targetTeamId = targetEvent.team_id;
-    const targetEventId = targetEvent.id;
-    setSuperAdminOpen(false);
-    if (action.route === 'tasks' || action.route === 'reconciliation') {
-      chooseWorkspace({ teamId: targetTeamId, eventId: targetEventId });
-      onTaskManagement({ teamId: targetTeamId, eventId: targetEventId, tab: action.route === 'reconciliation' ? 'reconciliation' : 'tasks' });
-      return;
-    }
-    if (action.route === 'field' && selectedEvent?.id === targetEventId && fieldEntry.map?.id) {
-      copilot.setOpen(false);
-      onEventField({ teamId: targetTeamId, eventId: targetEventId, mapId: fieldEntry.map.id });
-      return;
-    }
-    const sectionMap: Partial<Record<CopilotNavAction['route'], EnvironmentEventSection>> = {
-      event_overview: 'overview',
-      maps: 'maps',
-      portal: isEventManager(targetEvent.role) ? 'portal' : 'overview',
-      members: 'members',
-      settings: 'schedule',
-      field: 'maps',
-    };
-    const nextSection = sectionMap[action.route] ?? 'overview';
-    if (selectedEvent?.id === targetEventId) {
-      openEventSection(nextSection);
-    } else {
-      pendingEventSectionRef.current = nextSection;
-      onOpenWorkspace({ teamId: targetTeamId, eventId: targetEventId });
-    }
+    copilotFieldRead.current?.abort();
+    navigateWorkspaceCopilot(action, {
+      events: copilotEvents, selectedEventId: selectedEvent?.id, taskManagement,
+      leaveGuard: taskLeaveGuard.current ? (label, proceed) => {
+        copilot.setOpen(false);
+        taskLeaveGuard.current?.(label, proceed);
+      } : null,
+    }, target => {
+      if (target.kind === 'unavailable') {
+        setSelectionMessage(t('envErrCleanRouteUnavailable'));
+        return;
+      }
+      if (target.kind === 'directory') return leaveSuperAdminToProfile();
+      const { teamId, eventId } = target;
+      setSuperAdminOpen(false);
+      if (target.kind === 'task_management') {
+        chooseWorkspace({ teamId, eventId });
+        setTaskInitialFilter(null);
+        onTaskManagement({ teamId, eventId, tab: target.tab });
+        return;
+      }
+      if (target.kind === 'field') {
+        copilot.setOpen(false);
+        if (eventId === selectedEvent?.id && fieldEntry.map?.id) {
+          onEventField({ teamId, eventId, mapId: fieldEntry.map.id });
+          return;
+        }
+        if (client && (eventId !== selectedEvent?.id || !activeShellMaps || activeShellMaps.status === 'loading')) {
+          const request = new AbortController();
+          copilotFieldRead.current = request;
+          void openFieldForEvent(client, teamId, eventId, eventId === selectedEvent?.id ? effectiveFieldDay : undefined, request);
+          return;
+        }
+        openEventSection('maps');
+        return;
+      }
+      if (selectedEvent?.id === eventId && !managementOnly) {
+        openEventSection(target.section);
+      } else {
+        if (!accessUserId) return;
+        pendingEventSectionRef.current = { userId: accessUserId, teamId, eventId, section: target.section };
+        onOpenWorkspace({ teamId, eventId });
+      }
+    });
   }
   copilotNavHandlerRef.current = handleCopilotNavigate;
 
@@ -1526,11 +1563,16 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             onChangeDesktopEntryMode={copilot.changeDesktopEntryMode}
             activeTeamId={selectedTeam?.id ?? null}
             activeEventId={selectedEvent?.id ?? null}
+            previewEventId={previewEventId ?? null}
             events={copilotEvents}
             isMapEditorRoute={mapWorkspace || workspaceHidden}
             showDesktopModeToggle
             onNavigate={handleCopilotNavigate}
-            onTasksMutated={() => refreshWorkspace()}
+            onTasksMutated={result => {
+              if (verifiedUserId.current !== user.id) return;
+              refreshTasksRef.current?.(result.eventId);
+              refreshDirectoryRef.current?.();
+            }}
           />
         ) : undefined}
       >
@@ -1605,6 +1647,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             eventName={activity.name}
             priorityDisplayStyle={activity.priorityDisplayStyle}
             leaveGuard={taskLeaveGuard}
+            refreshTasksRef={refreshTasksRef}
             embedded
             controlledPage={taskManagement.tab ?? 'tasks'}
             onPageChange={tab => onTaskManagement({ teamId: team.id, eventId: activity.id, tab })}
@@ -1791,7 +1834,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               }}
               onEventsMutated={refreshWorkspace}
               onOpenPortalLinks={eventId => {
-                pendingEventSectionRef.current = 'portal';
+                pendingEventSectionRef.current = { userId: user.id, teamId: selectedTeam.id, eventId, section: 'portal' };
                 onOpenWorkspace({ teamId: selectedTeam.id, eventId });
               }}
               onEvent={(teamId, eventId, withoutAccess) => {

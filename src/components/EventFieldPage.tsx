@@ -97,7 +97,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
   priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   onMapChange: (mapId: string) => void;
   onBack: () => void;
-  onCopilotNavigate?: (action: CopilotNavAction) => void;
+  onCopilotNavigate?: (action: CopilotNavAction, userId: string) => void;
 }) {
   const { t } = useFieldDeepMessages();
   const tRef = useRef(t);
@@ -140,6 +140,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
     userId ?? null,
     { shortcutEnabled: false },
   );
+  const [copilotAccess, setCopilotAccess] = useState<{ userId: string; eventId: string; canManage: boolean }>();
   const mapVersions = useMemo(() => new Map<string, string | undefined>(), [client, userId, teamId, eventId]);
   const mapVersionConfirmedAt = useMemo(() => new Map<string, number>(), [client, userId, teamId, eventId]);
   const currentAccessLost = userId && accessLost && accessLost.userId === userId
@@ -682,11 +683,12 @@ export default function EventFieldPage({ client: providedClient, location, prior
     onMapChange(id);
   }
   const currentCalendar = calendar && calendar.userId === userId && calendar.eventId === eventId ? calendar.value : undefined;
+  const canManage = copilotAccess?.userId === userId && copilotAccess?.eventId === eventId && copilotAccess.canManage;
   const fieldCopilotEvents = useMemo(
     () => (currentActivity?.eventName
-      ? [{ id: eventId, teamId, name: currentActivity.eventName, priorityMode: effectivePriorityMode }]
+      ? [{ id: eventId, teamId, name: currentActivity.eventName, priorityMode: effectivePriorityMode, canManage }]
       : []),
-    [currentActivity?.eventName, effectivePriorityMode, eventId, teamId],
+    [currentActivity?.eventName, effectivePriorityMode, eventId, teamId, canManage],
   );
   if (client && userId && !currentAccessLost) return <FieldPriorityDisplayShell key={userId}
     priorityMode={effectivePriorityMode}
@@ -708,7 +710,11 @@ export default function EventFieldPage({ client: providedClient, location, prior
         setDirectory(undefined);
         setDirectoryRetry(value => value + 1);
       }
-    }} onBack={onBack} onOpenCopilot={cloudConfig.status === 'configured' ? () => fieldCopilot.setOpen(true) : undefined}
+    }} onBack={onBack} copilotOpen={fieldCopilot.open}
+    onOpenCopilot={cloudConfig.status === 'configured' ? allowed => {
+      setCopilotAccess({ userId, eventId, canManage: allowed });
+      fieldCopilot.setOpen(true);
+    } : undefined}
     copilotOverlay={cloudConfig.status === 'configured' ? (
       <CopilotWorkspaceHost
         client={client}
@@ -727,7 +733,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
           fieldCopilot.setOpen(false);
           const target = resolveFieldCopilotNavigation(action, { teamId, eventId });
           if (target.kind === 'stay_in_field') return;
-          if (onCopilotNavigate) onCopilotNavigate(action);
+          if (onCopilotNavigate) onCopilotNavigate(action, userId);
           else onBack();
         }}
       />
