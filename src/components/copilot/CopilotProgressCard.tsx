@@ -55,6 +55,8 @@ export function CopilotProgressCard({ progress, elapsedSeconds, onCancel, cancel
     }
   }
   const stageCopy = describeStage();
+  // Rendering only saves finished replies, so a cancel there would never resolve.
+  const cancelDisabled = cancelling || !onCancel || progress.stage === 'rendering';
 
   // Only the stage copy is announced: the percentage and the seconds change too often for a live region.
   return (
@@ -63,7 +65,7 @@ export function CopilotProgressCard({ progress, elapsedSeconds, onCancel, cancel
         <span className="copilot-progress-card__dot" aria-hidden="true" />
         <strong className="copilot-progress-card__copy ui-num">{stageCopy}</strong>
         <span className="copilot-progress-card__percent ui-num" aria-hidden="true">{clampedPercent}%</span>
-        <button type="button" className="copilot-progress-card__cancel" disabled={cancelling || !onCancel} onClick={onCancel}>
+        <button type="button" className="copilot-progress-card__cancel" disabled={cancelDisabled} onClick={onCancel}>
           {t(cancelling ? 'copilotProgressCancelling' : 'copilotProgressCancel')}
         </button>
       </div>

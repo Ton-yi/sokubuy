@@ -19,7 +19,7 @@ export const workspaceCopilotJa: Record<keyof typeof workspaceCopilotZh, string>
   copilotQuickAsk1: 'イベントの合言葉参加を設定するには？',
   copilotQuickAsk2: 'お品書き画像がないスペースを一括検索するには？',
   copilotQuickAsk3: '現在のイベントの進捗を確認したい',
-  copilotComposerPlaceholder: '質問や投稿URL・チャット履歴を入力、またはお品書き画像を貼り付け・ドロップ（最大8枚）…',
+  copilotComposerPlaceholder: '質問・URL・お品書き画像を送る…',
   copilotThinking: 'コンテキストと画像を解析しています…',
   copilotSyncing: 'クラウド履歴を同期しています…',
   copilotJoinWrite: 'イベントに参加して登録',

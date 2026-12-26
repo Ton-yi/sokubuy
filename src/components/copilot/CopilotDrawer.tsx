@@ -70,6 +70,7 @@ function CopilotDrawerBody({
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const loadRef = useRef<AbortController | null>(null);
+  const syncRevisionRef = useRef(0);
   const imagesRef = useRef(images);
   imagesRef.current = images;
   const objectUrlsRef = useRef(new Set<string>());
@@ -81,7 +82,10 @@ function CopilotDrawerBody({
   const effectivePreviewEventId = activeEventId ? null : (previewEventId ?? previewEvent?.eventId ?? null);
   const { keyboardOffset } = useChatComposerViewport({ enabled: open, containerRef: panelRef, targetRef: panelRef });
   const sendErrorText = (cause: unknown) => t(SEND_ERRORS[errorCode(cause)] ?? 'copilotErrGeneric');
-  const { send, cancelSend, cancelling, sending, sendingRef, outgoing, progress } = useCopilotSendFlow({
+  const {
+    send, cancelSend, cancelling, sending, sendingRef, outgoing, progress,
+    hasPendingFailedSaves, retryingFailedSaves, retryFailedSaves, prunePersistedFailedSaves, clearThreadFailedSaves,
+  } = useCopilotSendFlow({
     client, userId, activeTeamId, activeEventId, effectivePreviewEventId, locale,
     threads, threadId, messages, setThreads, setThreadId, setMessages, setText, setImages, setBanner,
     activeThreadIdRef, localFilesRef, localUrlsRef, sendErrorText,
@@ -98,19 +102,22 @@ function CopilotDrawerBody({
     const controller = new AbortController();
     const { signal } = controller;
     loadRef.current = controller;
+    const rev = ++syncRevisionRef.current;
+    const isStale = () => signal.aborted || syncRevisionRef.current !== rev;
     setSyncing(true);
     try {
       const list = await listCopilotThreads(client, userId, 30, signal);
       const next = (list.find(item => item.id === preferred) ?? list[0])?.id ?? null;
       const rows = next ? await listCopilotMessages(client, userId, next, 60, signal) : [];
-      if (signal.aborted) return;
+      if (isStale()) return;
       setThreads(list); setThreadId(next);
       const fresh = rows.map(row => ({ ...row, ...executedRef.current.get(row.id) }));
-      setMessages(prev => mergeSyncedRows(fresh, prev, next, sendingRef.current));
+      const unsavedIds = next ? prunePersistedFailedSaves(next, fresh) : undefined;
+      setMessages(prev => mergeSyncedRows(fresh, prev, next, sendingRef.current, unsavedIds));
     } catch (cause) {
-      if (!signal.aborted) setBanner({ text: sendErrorText(cause), retry: () => void sync(preferred) });
+      if (!isStale()) setBanner({ text: sendErrorText(cause), retry: () => void sync(preferred) });
     } finally {
-      if (!signal.aborted) setSyncing(false);
+      if (!isStale()) setSyncing(false);
     }
   }
   useEffect(() => {
@@ -178,6 +185,7 @@ function CopilotDrawerBody({
     setSyncing(true);
     try {
       await deleteCopilotThread(client, userId, threadId);
+      clearThreadFailedSaves(threadId);
       for (const msg of messages) {
         localFilesRef.current.delete(msg.id);
         for (const att of msg.attachments) {
@@ -209,8 +217,9 @@ function CopilotDrawerBody({
   }
   function handleFootDrop(event: ReactDragEvent<HTMLDivElement>) {
     const chatFile = Array.from(event.dataTransfer?.files ?? []).find(file => CHAT_EXT_RE.test(file.name));
-    if (!chatFile) return;
-    event.preventDefault(); event.stopPropagation();
+    // Claim the drop even while locked, or the browser would navigate to the file.
+    if (chatFile) { event.preventDefault(); event.stopPropagation(); }
+    if (!chatFile || sendingRef.current || locked) return;
     void parseImportedChatFile(chatFile, locale).then(parsed => {
       if (!parsed.cleanedText) { setBanner({ text: t('copilotChatImportErrEmpty') }); return; }
       setImportedChat(parsed); setText(parsed.promptText);
@@ -325,6 +334,13 @@ function CopilotDrawerBody({
             <span>{banner.text}</span>
             {banner.retry && <button type="button" className="copilot-text-btn" disabled={locked} onClick={() => { setBanner(null); banner.retry?.(); }}>{t('commonRetry')}</button>}
             <button type="button" className="copilot-icon-btn" aria-label={t('commonClose')} onClick={() => setBanner(null)}><X size={15} aria-hidden="true" /></button>
+          </div>
+        )}
+        {/* No close button: this is the only way left to save a reply after its banner was dismissed. */}
+        {!banner && hasPendingFailedSaves && (
+          <div className="copilot-banner" role="status">
+            <span>{t('copilotSaveReplyFailed')}</span>
+            <button type="button" className="copilot-text-btn" disabled={locked || retryingFailedSaves} onClick={() => void retryFailedSaves()}>{t('commonRetry')}</button>
           </div>
         )}
         <div className="copilot-foot" onDragOver={event => { if (Array.from(event.dataTransfer?.items ?? []).some(i => i.kind === 'file')) event.preventDefault(); }} onDrop={handleFootDrop}>
