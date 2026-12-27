@@ -14,10 +14,34 @@ import { cropImageFileByBox } from './tweet-ai-cropper.ts';
 import type { TweetAiCropBox } from './tweet-ai-autofill.ts';
 import {
   claimCopilotProposalExecution, createCopilotUuid, downloadCopilotAttachmentFile, releaseCopilotProposalClaim, COPILOT_MAX_IMAGES,
-  type CopilotAttachment, type CopilotCropBox, type CopilotExecutedResult, type CopilotProposal, type CopilotProposalStatus,
+  type CopilotAttachment, type CopilotBoothCandidate, type CopilotBoothMatch, type CopilotCropBox,
+  type CopilotExecutedResult, type CopilotProposal, type CopilotProposalStatus,
 } from './ai-copilot.ts';
 
 export type ResolvedProposalBooth = { hall: TaskEntryHall; booth: TaskEntryBooth; joinedPartner?: TaskEntryBooth; resolvedCode: string };
+
+export type CopilotRealtimeBoothLookupInput = {
+  teamId: string;
+  eventId: string;
+  eventDay?: string | null;
+  hallName?: string | null;
+  boothCode: string;
+  boothName?: string | null;
+};
+
+export type CopilotRealtimeBoothLookupResult = {
+  match: CopilotBoothMatch | null;
+  candidates: CopilotBoothCandidate[];
+};
+
+export async function lookupCopilotBoothRealtime(
+  _client: SupabaseClient,
+  _userId: string,
+  _input: CopilotRealtimeBoothLookupInput,
+  _signal?: AbortSignal,
+): Promise<CopilotRealtimeBoothLookupResult> {
+  return { match: null, candidates: [] };
+}
 
 export function copilotCropBoxToTweetAiCropBox(box: CopilotCropBox, imageIndex: number): TweetAiCropBox | null {
   if (![box.x, box.y, box.width, box.height].every(Number.isFinite)) return null;

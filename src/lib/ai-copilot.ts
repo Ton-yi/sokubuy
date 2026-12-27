@@ -8,6 +8,7 @@ import { COPILOT_IMAGE_BUCKET, COPILOT_MAX_IMAGES, EXT_BY_MIME, randomUuidLower 
 import type { EventPriorityMode } from '../domain/priority.ts';
 export { COPILOT_IMAGE_MAX_EDGE, COPILOT_IMAGE_TARGET_BYTES, COPILOT_UPLOAD_CONCURRENCY } from './copilot-images.ts';
 export { COPILOT_IMAGE_BUCKET, COPILOT_MAX_IMAGES, buildCopilotImagePath, uploadCopilotAttachment, uploadCopilotImages } from './copilot-images.ts';
+export const COPILOT_HANDOFF_MAX_IMAGES = 20;
 import type { SupportedLocale } from '../i18n/index.ts';
 
 import type { CopilotNavAction, CopilotNavRoute } from './copilot-nav.ts';
@@ -30,6 +31,25 @@ export type CopilotBoothMatch = {
   boothCode: string | null; existingBoothName: string | null;
 };
 
+export type CopilotBoothCandidateReason =
+  | 'exact'
+  | 'tolerant'
+  | 'hall_stripped'
+  | 'homoglyph'
+  | 'circle_lookup'
+  | 'nearby';
+
+export type CopilotBoothCandidate = {
+  boothId: string;
+  joinedBoothId: string | null;
+  hallId: string | null;
+  hallName: string | null;
+  eventDay: string | null;
+  boothCode: string;
+  existingBoothName: string | null;
+  reason?: CopilotBoothCandidateReason;
+};
+
 export type CopilotProposalAccessStatus = 'manageable' | 'runner_only' | 'unjoined_joinable' | 'unjoined_passphrase';
 export type CopilotProposal = {
   kind: 'task_batch_proposal'; teamId: string | null; eventId: string | null;
@@ -39,8 +59,10 @@ export type CopilotProposal = {
   eventAccessStatus?: CopilotProposalAccessStatus; canJoinDirectly?: boolean;
   eventName: string | null; canManageEvent?: boolean; eventDay: string | null;
   hallName: string | null; boothCode: string | null; boothName: string | null;
+  circleName?: string | null;
   boothInfoUrl: string | null; customerName: string | null; priority: DemandPriority;
   orderNote: string | null; items: CopilotProposalItem[]; boothMatch?: CopilotBoothMatch | null;
+  boothCandidates?: CopilotBoothCandidate[];
   extraProposals?: CopilotProposal[];
 };
 

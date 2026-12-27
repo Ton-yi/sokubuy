@@ -5,7 +5,7 @@ export const MAX_IMPORTED_CHAT_CHARS = 6800;
 export const MAX_IMPORTED_CHAT_FILE_BYTES = 2 * 1024 * 1024;
 export const COPILOT_CHAT_IMPORT_ACCEPT = '.txt,.html,.htm,.json,text/plain,text/html,application/json';
 
-export type ChatImportSourceKind = 'qq' | 'wechat' | 'generic';
+export type ChatImportSourceKind = 'qq' | 'wechat' | 'line' | 'discord' | 'generic';
 
 export type ParsedChatEntry = {
   sender: string | null;
@@ -20,6 +20,7 @@ export type ParsedChatImport = {
   messageCount: number;
   senders: string[];
   detectedBoothCodes: string[];
+  overrideCustomerName?: string | null;
   cleanedText: string;
   promptText: string;
   truncated: boolean;
@@ -271,7 +272,7 @@ function buildImportPrompt(cleanedText: string, boothCount: number, locale: Supp
 /** Parse pasted QQ/WeChat forward text or exported .txt / .html / .json chat file into structured Copilot input. */
 export function parseImportedChatContent(
   raw: string,
-  options: { fileName?: string; mimeType?: string; locale?: SupportedLocale } = {},
+  options: { fileName?: string; mimeType?: string; locale?: SupportedLocale; overrideCustomerName?: string | null } = {},
 ): ParsedChatImport {
   const fileName = options.fileName;
   const lowerName = (fileName ?? '').toLowerCase();
