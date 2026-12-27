@@ -5,7 +5,7 @@ import { ArrowUpRight, Layers } from 'lucide-react';
 import { useFieldDeepMessages } from '../../i18n/field-deep.ts';
 import { useLocale } from '../../i18n/index.ts';
 import { useWorkspaceMessages } from '../../i18n/workspace.ts';
-import { detectBulkHandoffNeed, stageAiBulkHandoff } from '../../lib/ai-bulk-handoff.ts';
+import { detectBulkHandoffNeed, stageAiBulkHandoff, subscribeAiBulkHandoffConsumed } from '../../lib/ai-bulk-handoff.ts';
 import {
   COPILOT_HANDOFF_MAX_IMAGES, COPILOT_MAX_IMAGES, deleteCopilotThread, listCopilotMessages, listCopilotThreads, signCopilotAttachmentUrls,
   type CopilotDesktopEntryMode, type CopilotExecutedResult, type CopilotMessage, type CopilotNavAction, type CopilotThread,
@@ -74,6 +74,8 @@ function CopilotDrawerBody({
   const syncRevisionRef = useRef(0);
   const imagesRef = useRef(images);
   imagesRef.current = images;
+  const pendingHandoffRef = useRef<{ id: string; urls: string[] } | null>(null);
+  const lastConsumedHandoffIdRef = useRef<string | null>(null);
   const objectUrlsRef = useRef(new Set<string>());
   const localUrlsRef = useRef(new Map<string, string>());
   const localFilesRef = useRef(new Map<string, File[]>());
@@ -221,22 +223,40 @@ function CopilotDrawerBody({
     const detectedBoothCount = importedChat?.detectedBoothCodes.length || (text.trim() ? extractBoothCodesFromText(text).length : 0);
     return detectBulkHandoffNeed({ text, imageCount: images.length, detectedBoothCount });
   }, [text, images.length, importedChat]);
-  /** Stages everything in the composer for the Tasks page without discarding the draft before Wave J2 consumes it. */
+  useEffect(() => subscribeAiBulkHandoffConsumed(consumed => {
+    lastConsumedHandoffIdRef.current = consumed.id;
+    if (pendingHandoffRef.current?.id !== consumed.id) return;
+    const urls = new Set([...pendingHandoffRef.current.urls, ...imagesRef.current.map(i => i.url)]);
+    pendingHandoffRef.current = null;
+    urls.forEach(releaseUrl);
+    setText(''); setImages([]); setImportedChat(null);
+    if (isCompactViewport()) closeRef.current();
+  }), []);
+
   function handleBulkHandoff() {
     if (sendingRef.current || locked) return;
     const useActive = Boolean(activeTeamId && activeEventId);
     const fallback = useActive ? undefined : events.find(item => item.joined !== false && item.canManage !== false);
     const targetTeamId = useActive ? activeTeamId : fallback?.teamId ?? null;
     const targetEventId = useActive ? activeEventId : fallback?.id ?? null;
-    stageAiBulkHandoff({
+    const urls = images.map(item => item.url);
+    const staged = stageAiBulkHandoff({
       source: 'copilot_drawer', reason: bulkHandoffNeed.reason ?? 'manual', teamId: targetTeamId, eventId: targetEventId,
       text, files: images.map(item => item.file), importedChat, overrideCustomerName: importedChat?.overrideCustomerName ?? null,
     });
+    // An already mounted Tasks page can consume the payload inside stageAiBulkHandoff.
+    if (lastConsumedHandoffIdRef.current === staged.id) {
+      pendingHandoffRef.current = null;
+      urls.forEach(releaseUrl);
+      setText(''); setImages([]); setImportedChat(null);
+      if (isCompactViewport()) closeRef.current();
+    } else {
+      pendingHandoffRef.current = { id: staged.id, urls };
+    }
     onNavigate?.({
       label: t('copilotBulkHandoffNavLabel'), route: 'tasks',
       ...(targetTeamId ? { teamId: targetTeamId } : {}), ...(targetEventId ? { eventId: targetEventId } : {}),
     });
-    if (isCompactViewport()) onClose();
   }
 
   function submitComposer() {
