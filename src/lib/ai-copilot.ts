@@ -1,93 +1,36 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { DemandPriority } from './cloud-demand.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
 import { downloadManagedMediaBlob, signManagedMediaPaths } from './media-storage.ts';
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 import { COPILOT_IMAGE_BUCKET, COPILOT_MAX_IMAGES, EXT_BY_MIME, randomUuidLower } from './copilot-images.ts';
-import type { EventPriorityMode } from '../domain/priority.ts';
-export { COPILOT_IMAGE_MAX_EDGE, COPILOT_IMAGE_TARGET_BYTES, COPILOT_UPLOAD_CONCURRENCY } from './copilot-images.ts';
+export {
+  COPILOT_IMAGE_HD_MAX_EDGE,
+  COPILOT_IMAGE_HD_QUALITY,
+  COPILOT_IMAGE_MAX_EDGE,
+  COPILOT_IMAGE_TARGET_BYTES,
+  COPILOT_UPLOAD_CONCURRENCY,
+} from './copilot-images.ts';
 export { COPILOT_IMAGE_BUCKET, COPILOT_MAX_IMAGES, buildCopilotImagePath, uploadCopilotAttachment, uploadCopilotImages } from './copilot-images.ts';
+export const COPILOT_HANDOFF_MAX_IMAGES = 20;
 import type { SupportedLocale } from '../i18n/index.ts';
 
 import type { CopilotNavAction, CopilotNavRoute } from './copilot-nav.ts';
 export { resolveFieldCopilotNavigation, type CopilotNavAction, type CopilotNavRoute, type FieldCopilotNavigationTarget } from './copilot-nav.ts';
-
-export type CopilotDesktopEntryMode = 'floating' | 'sidebar';
-export type CopilotAttachment = {
-  bucket?: string; path: string; mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; name?: string;
-};
-export type CopilotCropBox = { x: number; y: number; width: number; height: number };
-
-export type CopilotProposalItem = {
-  itemName: string; quantity: number; unitPriceMinor: number | null;
-  maxUnitPriceMinor?: number | null; imageIndex?: number | null; cropBox?: CopilotCropBox | null;
-};
-
-export type CopilotBoothMatch = {
-  matched: boolean; boothId: string | null; joinedBoothId: string | null;
-  hallId: string | null; hallName: string | null; eventDay: string | null;
-  boothCode: string | null; existingBoothName: string | null;
-};
-
-export type CopilotProposalAccessStatus = 'manageable' | 'runner_only' | 'unjoined_joinable' | 'unjoined_passphrase';
-export type CopilotProposal = {
-  kind: 'task_batch_proposal'; teamId: string | null; eventId: string | null;
-  imageIndices?: number[]; previewEventId?: string | null; canJoinToWrite?: boolean;
-  priorityMode?: EventPriorityMode;
-  targetEventAccess?: 'writable' | 'readonly_member' | 'unjoined_team_event' | 'unknown';
-  eventAccessStatus?: CopilotProposalAccessStatus; canJoinDirectly?: boolean;
-  eventName: string | null; canManageEvent?: boolean; eventDay: string | null;
-  hallName: string | null; boothCode: string | null; boothName: string | null;
-  boothInfoUrl: string | null; customerName: string | null; priority: DemandPriority;
-  orderNote: string | null; items: CopilotProposalItem[]; boothMatch?: CopilotBoothMatch | null;
-  extraProposals?: CopilotProposal[];
-};
-
-export type CopilotProposalStatus = 'pending' | 'executed' | 'dismissed';
-
-export type CopilotExecutedResult = {
-  taskIds: string[]; eventId: string; boothCode: string;
-  itemCount: number; customerName: string; executedAt: string;
-  items?: Array<{ itemName: string; quantity: number; unitPriceMinor: number | null }>;
-};
-
-export type CopilotThread = {
-  id: string; title: string; activeTeamId: string | null; activeEventId: string | null;
-  createdAt: string; updatedAt: string; messageCount: number;
-};
-
-export type CopilotMessage = {
-  id: string;
-  threadId: string;
-  role: 'user' | 'assistant';
-  content: string;
-  attachments: CopilotAttachment[];
-  sourceMessageId?: string;
-  sourceAttachments?: CopilotAttachment[];
-  navActions: CopilotNavAction[];
-  proposal: CopilotProposal | null;
-  proposals?: CopilotProposal[];
-  proposalStatus: CopilotProposalStatus | null;
-  executedResult: CopilotExecutedResult | null;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type CopilotInvokeResult = {
-  reply: string;
-  navActions: CopilotNavAction[];
-  proposal: CopilotProposal | null;
-  proposals: CopilotProposal[];
-  quota?: unknown;
-};
+import type {
+  CopilotAttachment, CopilotDesktopEntryMode, CopilotExecutedResult, CopilotInvokeResult,
+  CopilotMessage, CopilotProposal, CopilotProposalClaimResult, CopilotProposalStatus, CopilotThread,
+} from './ai-copilot-types.ts';
+export type {
+  CopilotAttachment, CopilotBoothCandidate, CopilotBoothCandidateReason, CopilotBoothMatch,
+  CopilotCropBox, CopilotDesktopEntryMode, CopilotExecutedResult, CopilotInvokeResult,
+  CopilotMessage, CopilotProposal, CopilotProposalAccessStatus, CopilotProposalClaimResult,
+  CopilotProposalItem, CopilotProposalStatus, CopilotThread,
+} from './ai-copilot-types.ts';
 
 const VALID_NAV_ROUTES = new Set<CopilotNavRoute>([
   'directory', 'event_overview', 'tasks', 'reconciliation', 'maps', 'portal', 'members', 'settings', 'field',
 ]);
-export type CopilotProposalClaimResult =
-  | { claimed: true; claimToken: string; operationId: string }
-  | { claimed: false; reason: 'in_progress' | 'already_resolved'; proposalStatus: CopilotProposalStatus; executedResult: CopilotExecutedResult | null };
 
 export function createCopilotUuid(): string {
   return randomUuidLower();

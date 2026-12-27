@@ -1,24 +1,25 @@
-import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { ArrowUpRight, Layers, X } from 'lucide-react';
+import { ArrowUpRight, Layers } from 'lucide-react';
 import { useFieldDeepMessages } from '../../i18n/field-deep.ts';
 import { useLocale } from '../../i18n/index.ts';
 import { useWorkspaceMessages } from '../../i18n/workspace.ts';
+import { detectBulkHandoffNeed, stageAiBulkHandoff } from '../../lib/ai-bulk-handoff.ts';
 import {
-  COPILOT_MAX_IMAGES, deleteCopilotThread, listCopilotMessages, listCopilotThreads, signCopilotAttachmentUrls,
+  COPILOT_HANDOFF_MAX_IMAGES, COPILOT_MAX_IMAGES, deleteCopilotThread, listCopilotMessages, listCopilotThreads, signCopilotAttachmentUrls,
   type CopilotDesktopEntryMode, type CopilotExecutedResult, type CopilotMessage, type CopilotNavAction, type CopilotThread,
 } from '../../lib/ai-copilot.ts';
 import { isOptimisticCopilotMessage } from '../../lib/copilot-batch-runner.ts';
 import { pendingReplyGroup } from '../../lib/copilot-replies.ts';
-import { parseImportedChatFile, type ParsedChatImport } from '../../lib/copilot-chat-import.ts';
+import { extractBoothCodesFromText, type ParsedChatImport } from '../../lib/copilot-chat-import.ts';
 import { Button } from '../../ui/index.ts';
 import { UnifiedChatComposer } from '../chat-composer/UnifiedChatComposer.tsx';
 import { useChatComposerViewport } from '../chat-composer/useChatComposerViewport.ts';
 import { CopilotChatImportControl } from './CopilotChatImportControl.tsx';
-import { CopilotDrawerChrome, CopilotThumbs } from './CopilotDrawerChrome.tsx';
+import { CopilotDrawerBanner, CopilotDrawerChrome, CopilotDrawerFoot, CopilotEmptyState, CopilotThumbs } from './CopilotDrawerChrome.tsx';
 import {
-  CHAT_EXT_RE, OTHER_OPEN_LAYERS, QUICK_ASKS, SEND_ERRORS, errorCode, hasFinePointer, isCompactViewport,
+  OTHER_OPEN_LAYERS, SEND_ERRORS, errorCode, hasFinePointer, isCompactViewport,
   matchesMedia, mergeSyncedRows, resolveAssignedAttachments, resolveProposalSourceContext,
 } from './copilot-drawer-helpers.ts';
 import type { CopilotJoinEventOutcome, CopilotJoinEventRequest, CopilotPreviewEventInfo } from './CopilotJoinGuidance.tsx';
@@ -199,12 +200,13 @@ function CopilotDrawerBody({
       setBanner({ text: sendErrorText(cause) }); setSyncing(false);
     }
   }
+  /** One run takes 8 images. The rest of the room is for a handoff to the Tasks page. */
   function attachFiles(files: File[]) {
-    const room = Math.max(0, COPILOT_MAX_IMAGES - images.length);
-    if (files.length > room) setBanner({ text: tComposer('uccMaxImagesTitle', { max: COPILOT_MAX_IMAGES }) });
+    const room = Math.max(0, COPILOT_HANDOFF_MAX_IMAGES - images.length);
+    if (files.length > room) setBanner({ text: tComposer('uccMaxImagesTitle', { max: COPILOT_HANDOFF_MAX_IMAGES }) });
     const added = files.slice(0, room).map(file => ({ file, url: URL.createObjectURL(file) }));
     added.forEach(({ url }) => objectUrlsRef.current.add(url));
-    setImages(prev => [...prev, ...added].slice(0, COPILOT_MAX_IMAGES));
+    setImages(prev => [...prev, ...added].slice(0, COPILOT_HANDOFF_MAX_IMAGES));
   }
   /** Images restored after a cancel share their URL with the saved message's thumbnail, so revoke only the last use. */
   function releaseUrl(url: string) {
@@ -215,21 +217,32 @@ function CopilotDrawerBody({
     releaseUrl(url);
     setImages(prev => prev.filter(item => item.url !== url));
   }
-  function handleFootDrop(event: ReactDragEvent<HTMLDivElement>) {
-    const chatFile = Array.from(event.dataTransfer?.files ?? []).find(file => CHAT_EXT_RE.test(file.name));
-    // Claim the drop even while locked, or the browser would navigate to the file.
-    if (chatFile) { event.preventDefault(); event.stopPropagation(); }
-    if (!chatFile || sendingRef.current || locked) return;
-    void parseImportedChatFile(chatFile, locale).then(parsed => {
-      if (!parsed.cleanedText) { setBanner({ text: t('copilotChatImportErrEmpty') }); return; }
-      setImportedChat(parsed); setText(parsed.promptText);
-    }).catch(cause => {
-      setBanner({ text: t(errorCode(cause) === 'CHAT_FILE_TOO_LARGE' ? 'copilotChatImportErrTooLarge' : 'copilotChatImportErrEmpty') });
+  const bulkHandoffNeed = useMemo(() => {
+    const detectedBoothCount = importedChat?.detectedBoothCodes.length || (text.trim() ? extractBoothCodesFromText(text).length : 0);
+    return detectBulkHandoffNeed({ text, imageCount: images.length, detectedBoothCount });
+  }, [text, images.length, importedChat]);
+  /** Stages everything in the composer for the Tasks page without discarding the draft before Wave J2 consumes it. */
+  function handleBulkHandoff() {
+    if (sendingRef.current || locked) return;
+    const useActive = Boolean(activeTeamId && activeEventId);
+    const fallback = useActive ? undefined : events.find(item => item.joined !== false && item.canManage !== false);
+    const targetTeamId = useActive ? activeTeamId : fallback?.teamId ?? null;
+    const targetEventId = useActive ? activeEventId : fallback?.id ?? null;
+    stageAiBulkHandoff({
+      source: 'copilot_drawer', reason: bulkHandoffNeed.reason ?? 'manual', teamId: targetTeamId, eventId: targetEventId,
+      text, files: images.map(item => item.file), importedChat, overrideCustomerName: importedChat?.overrideCustomerName ?? null,
     });
+    onNavigate?.({
+      label: t('copilotBulkHandoffNavLabel'), route: 'tasks',
+      ...(targetTeamId ? { teamId: targetTeamId } : {}), ...(targetEventId ? { eventId: targetEventId } : {}),
+    });
+    if (isCompactViewport()) onClose();
   }
 
   function submitComposer() {
     if (sendingRef.current || locked || (!text.trim() && images.length === 0)) return;
+    // Enter in the text field lands here too, and one run never takes more than 8 images.
+    if (images.length > COPILOT_MAX_IMAGES) return;
     const outgoingText = text; const outgoingImages = images;
     setText(''); setImages([]); setImportedChat(null);
     void send(outgoingText, outgoingImages);
@@ -268,20 +281,15 @@ function CopilotDrawerBody({
           onRemoveThread={() => void removeThread()}
         />
         <div ref={listRef} className="copilot-list" role="log" aria-live="polite" aria-busy={syncing}>
-          {messages.length === 0 && !outgoing && !syncing && (
-            <div className="copilot-empty">
-              <h3>{t('copilotEmptyTitle')}</h3><p>{t('copilotEmptyHint')}</p>
-              <div className="copilot-empty__asks">{QUICK_ASKS.map(key => (
-                <button key={key} type="button" disabled={locked} onClick={() => void send(t(key), [])}>{t(key)}<ArrowUpRight size={15} aria-hidden="true" /></button>
-              ))}</div>
-            </div>
-          )}
+          {messages.length === 0 && !outgoing && !syncing && <CopilotEmptyState disabled={locked} onAsk={question => void send(question, [])} />}
           {messages.map((msg, index) => {
             const proposals = msg.proposals && msg.proposals.length > 0 ? msg.proposals : (msg.proposal ? [msg.proposal] : []);
             const src = proposals.length > 0 ? resolveProposalSourceContext(messages, index, localFilesRef.current) : { attachments: [], files: undefined };
             const assigned = proposals.length === 1 && msg.proposal?.imageIndices ? resolveAssignedAttachments(src.attachments, msg.proposal.imageIndices) : null;
             const group = msg.proposalStatus === 'pending' ? pendingReplyGroup(messages, msg) : [];
             const sourceKey = msg.sourceMessageId ?? '';
+            // One reply is saved as one message per booth, so its cards are numbered and folded across messages.
+            const siblings = sourceKey ? messages.filter(row => row.role === 'assistant' && row.sourceMessageId === sourceKey && row.proposal) : [];
             const optimistic = isOptimisticCopilotMessage(msg);
             return (
               <article key={msg.id} className="copilot-msg" data-role={msg.role}>
@@ -299,6 +307,9 @@ function CopilotDrawerBody({
                 {proposals.length > 0 && (
                   <CopilotMultiProposalStack
                     readerRef={read => { if (read) readersRef.current.set(msg.id, read); else readersRef.current.delete(msg.id); }}
+                    client={client} userId={userId}
+                    indexLabel={siblings.length > 1 ? t('copilotBatchBoothLabel', { index: siblings.indexOf(msg) + 1 }) : undefined}
+                    defaultExpanded={siblings.length > 1 && group.length > 0 ? group[0]!.id === msg.id : undefined}
                     proposals={proposals} status={msg.proposalStatus ?? 'pending'} executedResult={msg.executedResult}
                     events={events} previewEvent={previewEvent} externalJoinedEvent={sourceKey ? sharedJoinedBySource[sourceKey] ?? null : null}
                     onJoinedPropagate={sourceKey ? joined => setSharedJoinedBySource(prev => ({ ...prev, [sourceKey]: joined })) : undefined}
@@ -329,35 +340,24 @@ function CopilotDrawerBody({
           {(syncing || (sending && !progress)) && <div className="copilot-status">{t(syncing ? 'copilotSyncing' : 'copilotThinking')}</div>}
           {progress && <CopilotProgressCard progress={progress} onCancel={cancelSend} cancelling={cancelling} />}
         </div>
-        {banner && (
-          <div className="copilot-banner" role="alert">
-            <span>{banner.text}</span>
-            {banner.retry && <button type="button" className="copilot-text-btn" disabled={locked} onClick={() => { setBanner(null); banner.retry?.(); }}>{t('commonRetry')}</button>}
-            <button type="button" className="copilot-icon-btn" aria-label={t('commonClose')} onClick={() => setBanner(null)}><X size={15} aria-hidden="true" /></button>
-          </div>
-        )}
-        {/* No close button: this is the only way left to save a reply after its banner was dismissed. */}
-        {!banner && hasPendingFailedSaves && (
-          <div className="copilot-banner" role="status">
-            <span>{t('copilotSaveReplyFailed')}</span>
-            <button type="button" className="copilot-text-btn" disabled={locked || retryingFailedSaves} onClick={() => void retryFailedSaves()}>{t('commonRetry')}</button>
-          </div>
-        )}
-        <div className="copilot-foot" onDragOver={event => { if (Array.from(event.dataTransfer?.items ?? []).some(i => i.kind === 'file')) event.preventDefault(); }} onDrop={handleFootDrop}>
+        <CopilotDrawerBanner banner={banner} locked={locked} onDismiss={() => setBanner(null)}
+          unsavedReply={hasPendingFailedSaves} savingReply={retryingFailedSaves} onSaveReply={() => void retryFailedSaves()} />
+        <CopilotDrawerFoot>
           <UnifiedChatComposer className="copilot-composer" scene="crisp" value={text} onChange={setText} onSend={submitComposer} sending={sending}
-            canSendOverride={locked ? false : undefined} placeholder={t('copilotComposerPlaceholder')} maxLength={8000} textareaRef={inputRef} onKeyDown={composeKey}
-            showAttach maxImages={COPILOT_MAX_IMAGES} onAttachFiles={attachFiles} keepFocusOnActions
+            canSendOverride={locked || bulkHandoffNeed.mustHandoff ? false : undefined}
+            placeholder={t('copilotComposerPlaceholder')} maxLength={8000} textareaRef={inputRef} onKeyDown={composeKey}
+            showAttach maxImages={COPILOT_HANDOFF_MAX_IMAGES} onAttachFiles={attachFiles} keepFocusOnActions
             topSlot={
               <CopilotChatImportControl
                 disabled={locked} text={text} imageCount={images.length} importedChat={importedChat}
-                onAttachImages={attachFiles}
+                bulkHandoffNeed={bulkHandoffNeed} onTriggerBulkHandoff={handleBulkHandoff} onContinueInDrawer={submitComposer}
                 onApplyImportedChat={parsed => { setImportedChat(parsed); setText(parsed.promptText); inputRef.current?.focus({ preventScroll: true }); }}
                 onClearImportedChat={() => { setImportedChat(null); setText(''); }}
                 onError={message => setBanner({ text: message })}
               />
             }
             pendingImages={images.map(({ url, file }) => ({ id: url, previewUrl: url, label: file.name, onRemove: () => removeImage(url) }))} />
-        </div>
+        </CopilotDrawerFoot>
       </aside>
     </div>
   );

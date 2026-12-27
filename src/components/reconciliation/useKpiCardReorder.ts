@@ -11,6 +11,8 @@ const LANDED = { scale: '1', boxShadow: 'none', zIndex: 2 };
 
 const prefersStill = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const buzz = (ms: number) => { try { navigator.vibrate?.(ms); } catch { /* Haptics are optional. */ } };
+/** Keeps text selection and native drag-and-drop out of a gesture, from the press to the release. */
+const blockNative = (event: Event) => event.preventDefault();
 
 export type KeyTrail = { signature: string; keys: readonly string[]; before: readonly string[] };
 
@@ -98,6 +100,11 @@ export function useCardReorder(stripRef: RefObject<HTMLDivElement | null>, trail
     if (!enabled || !strip || !event.isPrimary || event.button !== 0) return;
     if (event.target instanceof Element && event.target.closest('.rv2-kpi-tools')) return;
     stopRef.current?.();
+    // Attached during the press, as a selection can start before React commits the hold. The press keeps its default, so a swipe still scrolls.
+    document.addEventListener('selectstart', blockNative, true);
+    document.addEventListener('dragstart', blockNative, true);
+    // Selected text would be dragged instead of the card. A caret in a focused field stays: this press may turn out to be a scroll.
+    if (!window.getSelection()?.isCollapsed) window.getSelection()?.removeAllRanges();
     const { pointerId } = event;
     let startX = event.clientX;
     let startY = event.clientY;
@@ -131,7 +138,7 @@ export function useCardReorder(stripRef: RefObject<HTMLDivElement | null>, trail
       move: ({ clientX, clientY }) => {
         const [dx, dy] = [clientX - startX, clientY - startY];
         const rects = rectsRef.current;
-        // Moving before the hold completes is a scroll or a text selection, so the gesture bows out.
+        // Moving before the hold completes is a scroll or a stray drag, so the gesture bows out.
         if (!rects && Math.hypot(dx, dy) > HOLD_SLOP) stopRef.current?.();
         if (!rects) return;
         const { frame, slots } = rects;
@@ -153,6 +160,8 @@ export function useCardReorder(stripRef: RefObject<HTMLDivElement | null>, trail
       end: committed => {
         window.clearTimeout(timer);
         window.removeEventListener('scroll', measure, true);
+        document.removeEventListener('selectstart', blockNative, true);
+        document.removeEventListener('dragstart', blockNative, true);
         stopRef.current = null;
         setHoldingIndex(null);
         const slots = rectsRef.current?.slots;

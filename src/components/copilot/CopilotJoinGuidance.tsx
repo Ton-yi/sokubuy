@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { ArrowRight, CheckCircle2, KeyRound, ShieldAlert, UserPlus } from 'lucide-react';
 import { useWorkspaceMessages } from '../../i18n/workspace.ts';
+import type { CopilotProposal } from '../../lib/ai-copilot.ts';
 import type { EventRole } from '../../lib/workspace-selection.ts';
 import { Button } from '../../ui/index.ts';
 import type { CopilotEventOption } from './CopilotProposalCard.tsx';
@@ -49,6 +50,14 @@ export type CopilotJoinGuidanceProps = {
   onPickManageableAlternative?: () => void;
 };
 
+/** What a draft takes over from the event it was just joined to. */
+export const joinedEventPatch = (event: CopilotEventOption): Partial<CopilotProposal> => ({
+  eventId: event.id, previewEventId: null, teamId: event.teamId, eventName: event.name,
+  canManageEvent: event.canManage, canJoinToWrite: false, priorityMode: event.priorityMode,
+  targetEventAccess: event.canManage === false ? 'readonly_member' : 'writable',
+  eventAccessStatus: event.canManage === false ? 'runner_only' : 'manageable',
+});
+
 export function CopilotJoinGuidance({
   target,
   busy = false,
@@ -65,15 +74,20 @@ export function CopilotJoinGuidance({
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const passInputRef = useRef<HTMLInputElement>(null);
+  const focusPassphraseRef = useRef(false);
 
   useEffect(() => {
+    focusPassphraseRef.current = false;
     setPassphraseOpen(target.kind === 'join_passphrase');
     setPassphrase('');
     setJoinError(null);
   }, [target.kind, target.kind !== 'joined_ready' ? target.eventId : target.name]);
 
+  // Only a field the user asked for takes focus: a card that arrives with it open must not pull focus from the composer.
   useEffect(() => {
-    if (passphraseOpen) passInputRef.current?.focus({ preventScroll: true });
+    if (!passphraseOpen || !focusPassphraseRef.current) return;
+    focusPassphraseRef.current = false;
+    passInputRef.current?.focus({ preventScroll: true });
   }, [passphraseOpen]);
 
   if (target.kind === 'joined_ready') {
@@ -120,6 +134,11 @@ export function CopilotJoinGuidance({
     );
   }
 
+  function openPassphrase() {
+    focusPassphraseRef.current = true;
+    setPassphraseOpen(true);
+  }
+
   async function handleDirectJoin() {
     if (!onJoinEvent || joining || busy || (target.kind !== 'join_direct' && target.kind !== 'join_passphrase')) return;
     setJoining(true);
@@ -130,7 +149,7 @@ export function CopilotJoinGuidance({
         onJoinedSelect?.(outcome.event);
       } else {
         setJoinError(outcome.message || t('copilotGuideJoinErrGeneric'));
-        if (outcome.reason === 'invalid') setPassphraseOpen(true);
+        if (outcome.reason === 'invalid') openPassphrase();
       }
     } catch {
       setJoinError(t('copilotGuideJoinErrGeneric'));
@@ -176,6 +195,12 @@ export function CopilotJoinGuidance({
     }
   }
 
+  function submitOnEnter(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    void handlePassphraseJoin();
+  }
+
   const isDirect = target.kind === 'join_direct';
   return (
     <div className="copilot-guide" data-tone="info" role="region" aria-label={target.name}>
@@ -202,7 +227,7 @@ export function CopilotJoinGuidance({
               </Button>
             )}
             {!passphraseOpen && (
-              <Button variant={isDirect ? 'ghost' : 'primary'} size="sm" scene="crisp" disabled={busy || joining} onClick={() => setPassphraseOpen(true)}>
+              <Button variant={isDirect ? 'ghost' : 'primary'} size="sm" scene="crisp" disabled={busy || joining} onClick={openPassphrase}>
                 <KeyRound size={13} aria-hidden="true" />
                 {t('copilotGuidePassphraseOpenBtn', { name: target.name })}
               </Button>
@@ -223,12 +248,7 @@ export function CopilotJoinGuidance({
                 placeholder={t('copilotGuidePassphrasePh')}
                 aria-label={t('copilotGuidePassphrasePh')}
                 onChange={event => { setPassphrase(event.currentTarget.value); setJoinError(null); }}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    void handlePassphraseJoin();
-                  }
-                }}
+                onKeyDown={submitOnEnter}
               />
               <input
                 type="text"
@@ -239,6 +259,7 @@ export function CopilotJoinGuidance({
                 placeholder={t('copilotGuideDisplayNamePh')}
                 aria-label={t('copilotGuideDisplayNamePh')}
                 onChange={event => setDisplayName(event.currentTarget.value)}
+                onKeyDown={submitOnEnter}
               />
               <div className="copilot-guide__actions">
                 <Button variant="primary" size="sm" scene="crisp" loading={joining} disabled={busy || joining || !passphrase.trim()} onClick={() => void handlePassphraseJoin()}>

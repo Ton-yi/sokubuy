@@ -1,11 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { TaskManagementScope } from './task-management.ts';
 import { normalizeBoothInfoUrl } from './booth-info-url.ts';
-import {
-  ensureDayBoothDictionariesLoaded, loadTaskEntryBoothMeta, loadTaskEntryCatalog, prepareTaskEntryCommand,
-  type TaskEntryBooth, type TaskEntryCatalog, type TaskEntryDraft, type TaskEntryHall,
-} from './task-entry.ts';
-import { catalogLookupIndex, taskEntryBoothCandidates } from './task-entry-booth.ts';
+import { prepareTaskEntryCommand, type TaskEntryCatalog, type TaskEntryDraft } from './task-entry.ts';
 import { priorityForMode } from './copilot-replies.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -16,8 +11,11 @@ import {
   claimCopilotProposalExecution, createCopilotUuid, downloadCopilotAttachmentFile, releaseCopilotProposalClaim, COPILOT_MAX_IMAGES,
   type CopilotAttachment, type CopilotCropBox, type CopilotExecutedResult, type CopilotProposal, type CopilotProposalStatus,
 } from './ai-copilot.ts';
-
-export type ResolvedProposalBooth = { hall: TaskEntryHall; booth: TaskEntryBooth; joinedPartner?: TaskEntryBooth; resolvedCode: string };
+import { resolveProposalCatalogBooth } from './copilot-booth-lookup.ts';
+export {
+  findCatalogBoothForProposal, lookupCopilotBoothRealtime, resolveProposalCatalogBooth,
+  type CopilotRealtimeBoothLookupInput, type CopilotRealtimeBoothLookupResult, type ResolvedProposalBooth,
+} from './copilot-booth-lookup.ts';
 
 export function copilotCropBoxToTweetAiCropBox(box: CopilotCropBox, imageIndex: number): TweetAiCropBox | null {
   if (![box.x, box.y, box.width, box.height].every(Number.isFinite)) return null;
@@ -36,88 +34,6 @@ export function validateCopilotProposal(proposal: CopilotProposal): string | nul
     || ['runner_only', 'unjoined_joinable', 'unjoined_passphrase'].includes(proposal.eventAccessStatus ?? '')) return 'NO_PERMISSION';
   if (!proposal.items.length || proposal.items.some(it => !it.itemName.trim() || !Number.isInteger(it.quantity) || it.quantity < 1)) return 'MISSING_ITEMS';
   return null;
-}
-
-function normalizeJoinedResolution(
-  index: ReturnType<typeof catalogLookupIndex>, hall: TaskEntryHall, booth: TaskEntryBooth, explicitPartnerId?: string | null,
-): ResolvedProposalBooth {
-  const jb = booth.joinedBooth;
-  if (jb) {
-    const left = index.byId.get(jb.boothIds[0])?.booth ?? booth;
-    const right = index.byId.get(jb.boothIds[1])?.booth;
-    return { hall, booth: left, joinedPartner: right?.id !== left.id ? right : undefined, resolvedCode: jb.code };
-  }
-  if (explicitPartnerId && explicitPartnerId !== booth.id) {
-    const partner = index.byId.get(explicitPartnerId)?.booth;
-    if (partner) return { hall, booth, joinedPartner: partner, resolvedCode: booth.code };
-  }
-  return { hall, booth, resolvedCode: booth.code };
-}
-
-export function findCatalogBoothForProposal(
-  catalog: TaskEntryCatalog, proposal: Pick<CopilotProposal, 'boothCode' | 'hallName' | 'eventDay' | 'boothMatch'>,
-): ResolvedProposalBooth | null {
-  const index = catalogLookupIndex(catalog);
-  const requestedDay = proposal.eventDay?.trim() || null;
-  const found = proposal.boothMatch?.boothId && index.byId.get(proposal.boothMatch.boothId);
-  if (found && (!requestedDay || found.hall.day === requestedDay)) {
-    return normalizeJoinedResolution(index, found.hall, found.booth, proposal.boothMatch?.joinedBoothId);
-  }
-  const rawCode = proposal.boothCode?.trim() ?? '';
-  if (!rawCode) return null;
-  const hallHint = (proposal.hallName ?? '').trim().toLowerCase();
-  const eligibleHalls = catalog.halls.filter(h => h.boothsLoaded !== false && h.booths.length && (!requestedDay || h.day === requestedDay));
-  const preferred = hallHint ? eligibleHalls.filter(h => matchesHall(h, hallHint)) : [];
-  for (const halls of preferred.length ? [preferred, eligibleHalls] : [eligibleHalls]) {
-    const matches = matchHalls(index, halls, rawCode);
-    if (matches.size) return matches.size === 1 ? [...matches.values()][0] : null;
-  }
-  return null;
-}
-
-const matchesHall = (h: TaskEntryHall, hint: string) => h.name.toLowerCase().includes(hint) || h.venueName.toLowerCase().includes(hint);
-function matchHalls(index: ReturnType<typeof catalogLookupIndex>, halls: readonly TaskEntryHall[], rawCode: string) {
-  const matches = new Map<string, ResolvedProposalBooth>();
-  for (const hall of halls) {
-    const { joined, match } = taskEntryBoothCandidates(hall.booths, rawCode, hall.numbering);
-    const resolved = joined ? { hall, booth: joined.left, joinedPartner: joined.right, resolvedCode: joined.code }
-      : match ? normalizeJoinedResolution(index, hall, match) : null;
-    if (resolved) matches.set(resolved.booth.id, resolved);
-  }
-  return matches;
-}
-
-export async function resolveProposalCatalogBooth(
-  scope: TaskManagementScope, proposal: CopilotProposal, signal: AbortSignal, catalogs?: Map<string, TaskEntryCatalog>,
-) {
-  const resolvedDay = proposal.eventDay?.trim() || proposal.boothMatch?.eventDay?.trim() || undefined;
-  if (!resolvedDay && proposal.boothMatch?.boothId) {
-    const meta = await loadTaskEntryBoothMeta(scope, proposal.boothMatch.boothId, signal);
-    if (meta?.mapId) {
-      const catalog = await loadTaskEntryCatalog(scope, signal, { activeDay: meta.day ?? undefined, mapIds: new Set([meta.mapId]), loadAllDays: false });
-      const resolved = findCatalogBoothForProposal(catalog, { ...proposal, eventDay: proposal.eventDay ?? meta.day });
-      if (resolved) return { catalog, resolved };
-    }
-  }
-  const key = JSON.stringify([scope.teamId, scope.eventId, resolvedDay]);
-  let catalog = catalogs?.get(key) ?? await loadTaskEntryCatalog(scope, signal, { ...(resolvedDay ? { activeDay: resolvedDay } : {}), loadAllDays: false });
-  catalogs?.set(key, catalog);
-  if (resolvedDay) return { catalog, resolved: findCatalogBoothForProposal(catalog, { ...proposal, eventDay: resolvedDay }) };
-  const hydrate = async (halls: readonly TaskEntryHall[]) => {
-    for (const day of new Set(halls.filter(h => h.boothsLoaded === false).map(h => h.day))) {
-      catalog = await ensureDayBoothDictionariesLoaded(catalog, scope, day, signal);
-      catalogs?.set(key, catalog);
-    }
-  };
-  const hint = proposal.hallName?.trim().toLowerCase() ?? '';
-  const hintHalls = hint ? catalog.halls.filter(h => matchesHall(h, hint)) : [];
-  await hydrate(hintHalls);
-  if (hintHalls.length) {
-    const matches = matchHalls(catalogLookupIndex(catalog), catalog.halls.filter(h => h.boothsLoaded !== false && h.booths.length && matchesHall(h, hint)), proposal.boothCode?.trim() ?? '');
-    if (matches.size) return { catalog, resolved: matches.size === 1 ? [...matches.values()][0] : null };
-  }
-  await hydrate(catalog.halls);
-  return { catalog, resolved: findCatalogBoothForProposal(catalog, proposal) };
 }
 
 type ProposalInput = {

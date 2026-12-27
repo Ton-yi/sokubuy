@@ -48,21 +48,22 @@
 /* ==================== KPI strip ==================== */
 .rv2-kpis { --rv2-glint: oklch(0.995 0.008 220 / 0.9); position: relative; min-width: 0; }
 [data-ui-resolved-mode='dark'] .rv2-kpis { --rv2-glint: oklch(0.93 0.03 220 / 0.3); }
-/* No overflow clipping here: the slot menus float out of the strip. */
+/* No overflow clipping here: the slot menus float out of the strip. No text selection either: it would start before the hold completes. */
 .rv2-kpi-strip {
   display: grid; grid-template-columns: repeat(var(--rv2-kpi-cols, 4), minmax(0, 1fr)); min-width: 0;
   border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-xl); background: var(--ui-surface-lowest);
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .rv2-kpi-strip[data-count='1'] { --rv2-kpi-cols: 1; }
 .rv2-kpi-strip[data-count='2'] { --rv2-kpi-cols: 2; }
 .rv2-kpi-strip[data-count='3'] { --rv2-kpi-cols: 3; }
-.rv2-kpi { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.rv2-kpi { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; -webkit-user-drag: none; }
 .rv2-kpi + .rv2-kpi { border-left: 1px solid var(--ui-border-hairline); }
 .rv2-kpi[data-open] { z-index: 30; }
 /* The face layers share one cell, so a rising metric covers the outgoing one without moving the layout. */
 .rv2-kpi-layer {
   position: relative; grid-area: 1 / 1; display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 15px 18px 16px;
-  max-width: 100%; border-radius: calc(var(--ui-r-xl) - 1px); background: var(--ui-surface-lowest);
+  max-width: 100%; border-radius: calc(var(--ui-r-xl) - 1px); background: var(--ui-surface-lowest); -webkit-user-drag: none;
   /* The way home after a drag. The width returns in one step at the end, never as an animation. */
   transition: translate 280ms var(--ui-ease-spring), scale 280ms var(--ui-ease-spring), box-shadow 280ms var(--ui-ease-spring), max-width 0s 280ms;
 }
@@ -100,7 +101,7 @@
   scale: 0.985; box-shadow: 0 0 0 1px var(--ui-accent-soft-border);
   transition: translate 280ms var(--ui-ease-spring), scale 260ms ease-out, box-shadow 260ms ease-out;
 }
-.rv2-kpi-strip[data-reordering] { cursor: grabbing; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.rv2-kpi-strip[data-reordering] { cursor: grabbing; }
 /* The triggers belong to the slots and would show through the moving faces. */
 .rv2-kpi-strip[data-reordering] .rv2-kpi-trigger { opacity: 0; transition-delay: 0s; }
 /* 2. Neighbours make room. A narrower destination caps the width at once, so a full-width third card never leaves the strip. */

@@ -29,6 +29,12 @@ export function normalizeBoothPrefix(prefix: string): string {
 export function normalizeBoothCodeInput(code: string): string {
   return normalizeBoothPrefix(code).replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/gu, '-');
 }
+/** Only fold suffixes at input boundaries. Prefixes, including a repeated prefix, are case-sensitive. */
+export function normalizeTolerantBoothCodeInput(code: string): string {
+  return normalizeBoothCodeInput(code)
+    .replace(/(\d)[aA]([+.·・/,、&-](?:[^\d]*\d+)?)?[bB]$/u, '$1a$2b')
+    .replace(/\d[A-Z]$/u, tail => tail.toLowerCase());
+}
 export function isValidBoothPrefix(prefix: string, maxLegacyLength = 16): boolean {
   const value = normalizeBoothPrefix(prefix);
   const maxLength = legacyPrefixPattern.test(value) ? maxLegacyLength : 16;
@@ -214,10 +220,11 @@ export function findBooth(map: EventMapSnapshot, input: string, context: { event
 }
 /** For imports that supply a complete label inside an already scoped event map. */
 export function matchBoothLabel(map: EventMapSnapshot, input: string): BoothUnit | undefined {
-  const parts = boothLabelPattern.exec(normalizeBoothCodeInput(input));
+  const normalized = normalizeTolerantBoothCodeInput(input);
+  const parts = boothLabelPattern.exec(normalized);
   if (!parts) return undefined;
   try {
-    return findBooth(map, input, { eventMapId: map.id, hallId: map.hallId, prefix: parts[1], suffix: parts[2] });
+    return findBooth(map, normalized, { eventMapId: map.id, hallId: map.hallId, prefix: parts[1], suffix: parts[2] });
   } catch (error) {
     if (error instanceof DomainError && (error.code === 'BOOTH_CODE_MISMATCH' || error.code === 'INVALID_INTEGER' || error.code === 'INVALID_PREFIX')) return undefined;
     throw error;

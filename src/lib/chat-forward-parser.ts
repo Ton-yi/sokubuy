@@ -1,42 +1,149 @@
 /** Parse locally. Copilot receives only the editable message text, never the export itself. */
 export type ChatForwardMessage = { sender: string | null; text: string };
-export type ChatForward = { recognized: boolean; messages: ChatForwardMessage[]; text: string };
+export type ChatForwardOptions = { overrideCustomerName?: string | null };
+export type ChatForward = {
+  recognized: boolean;
+  messages: ChatForwardMessage[];
+  text: string;
+  overrideCustomerName?: string | null;
+};
 type ChatFormat = 'txt' | 'html' | 'json';
 
 const TITLE = /^(?:[-—=]{2,}\s*)?(?:[【[]?(?:QQ|微信)?(?:合[并併][转轉][发發]|聊天[记記][录錄])[】\]]?|.{1,90}的聊天[记記][录錄]|(?:消息分[组組]|消息[对對]象|消息[记記][录錄])\s*[:：].*?)(?:\s*[-—=]{2,}|[:：])?$/iu;
+const LINE_TITLE = /^(?:\[LINE\]\s+.+|(?:保存日時|Saved on|儲存時間|保存时间)\s*[:：]\s*.+)$/iu;
 const DAY_SEPARATOR = /^[-—=]{2,}\s*(?:\d{2,4}[-/.年])?\d{1,2}[-/.月]\d{1,2}日?\s*[-—=]{2,}$/u;
-const NOISE = /^(?:[-—=]{3,}|\[(?:图片|圖片|表情|动画表情|语音|視頻|视频|文件)\]|(?:系统消息|系統消息|系统提示)[:：].*|.{1,80}撤回了一[条條]消息|以上[为為是].*聊天[记記][录錄])$/u;
+const LINE_DATE_HEADER = /^(?:(?:\d{4}[/.年-]\d{1,2}[/.月-]\d{1,2}日?\s*(?:[(（](?:[日月火水木金土]|Mon|Tue|Wed|Thu|Fri|Sat|Sun)[)）]|(?:星期|周|週)[一二三四五六日天]))|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+\d{1,2}\/\d{1,2}\/\d{2,4})$/iu;
+const NOISE = /^(?:[-—=]{3,}|\[(?:图片|圖片|表情|动画表情|動畫表情|语音|語音|視頻|视频|文件|写真|スタンプ|動画|ボイスメッセージ|通話|不在着信|Photo|Sticker|Emoji|Video|Voice message|File|Image)\]|(?:系统消息|系統消息|系统提示)[:：].*|.{1,80}撤回了一[条條]消息|以上[为為是].*聊天[记記][录錄])$/iu;
 const FIELD = /^(?:https?|ftp|time|link|item|price|qty|booth|customer|name|date|摊位号?|攤位號?|商品名?|数量|數量|备注|備註|链接|連結|时间|時間|价格|價格|客户|客戶|社团|社團|日期|会场|會場|展厅|展廳|品书|品書)$/iu;
 const TIME = String.raw`(?:(?:\d{2,4}[-/.年])?\d{1,2}[-/.月]\d{1,2}日?\s{0,8}|(?:今天|昨天|前天|星期[一二三四五六日])\s{0,8})?(?:(?:上午|下午|晚上|凌晨)\s{0,8})?\d{1,2}[:：]\d{2}(?:[:：]\d{2})?`;
 const FIRST = new RegExp('^[\\[【(（]?(' + TIME + ')[\\]】)）]?(?:\\s+|$)', 'u');
 const LAST = new RegExp('^([^:：]{1,80}?)\\s+[\\[【(（]?(' + TIME + ')[\\]】)）]?(?:(?:[:：]|\\s+)(.*))?$', 'u');
+const LINE_TAB = /^(?:(?:午前|午後|上午|下午)\s*)?\d{1,2}[:：]\d{2}(?:\s*(?:AM|PM))?\t([^\t]{1,80})(?:\t(.*))?$/iu;
+const LINE_SPACE = /^(?:(?:午前|午後|上午|下午)\s*)?\d{1,2}[:：]\d{2}(?:\s*(?:AM|PM))?\s+([^\s:：][^:：]{0,79})$/iu;
+const DISCORD_STAMP = String.raw`(?:(?:Today|Yesterday)\s+at\s+\d{1,2}:\d{2}(?:\s*(?:AM|PM))?|(?:今天|昨天|今日|昨日)\s*(?:上午|下午|午前|午後)?\s*\d{1,2}[:：]\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4}(?:,?\s+\d{1,2}:\d{2}(?:\s*(?:AM|PM))?)?|\d{4}[/-]\d{1,2}[/-]\d{1,2}(?:,?\s+\d{1,2}[:：]\d{2}(?:\s*(?:AM|PM))?)?)`;
+const DISCORD_HEADER = new RegExp('^(.{1,80}?)(?:\\s+(?:\\[(?:APP|BOT)\\]|(?:APP|BOT)))?\\s+[—–]\\s+' + DISCORD_STAMP + '$', 'iu');
+const DISCORD_SPLIT_TIME = new RegExp('^[—–]\\s+' + DISCORD_STAMP + '$', 'iu');
 const QQ_NUMBER = /\s*[（(<]\d{5,15}[）)>]$/u;
-
-function nickname(value: string): string {
-  return value.replace(/^[【[][^】\]]{1,12}[】\]]\s*(?=.)/u, '').replace(QQ_NUMBER, '').trim();
+const CONFIRMATION_TOKEN = '(?:好的|好滴|好哒|好呀|好嘞|好呢|嗯+|收到啦?|了解(?:です|しました)?|明白|知道了?|知道啦|没问题|沒問題|可以(?:的)?|行呀?|没啥问题|放心|交给我|交給我|包在我身上|我记下了|我記下了|已记下|已記下|记下了|記下了|ok+|okay|sure|got\\s*it|roger|np|no\\s*problem|noted|will\\s*do|承知しました|承知いたしました|りょうかい|おけ|オッケー|わかりました|分かりました|はい|かしこまりました|お任せください)';
+const CONFIRMATION_CHATTER = new RegExp(
+  '^(?:' + CONFIRMATION_TOKEN + '[!！。.~～?？,，、\\s👍👌🙏✨]*){1,3}$',
+  'iu',
+);
+function isConfirmationChatter(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.length > 0 && trimmed.length <= 48 && CONFIRMATION_CHATTER.test(trimmed);
 }
 
-function assemble(messages: ChatForwardMessage[]): ChatForward {
+function nickname(value: string): string {
+  return value
+    .replace(/^[【[][^】\]]{1,12}[】\]]\s*(?=.)/u, '')
+    .replace(/\s+\[(?:APP|BOT)\]$/iu, '')
+    .replace(QQ_NUMBER, '')
+    .trim();
+}
+
+function cleanOverrideName(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().slice(0, 80);
+  return trimmed || null;
+}
+
+function stripQuotedLineWrap(text: string): string {
+  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+    return text.slice(1, -1).replace(/""/g, '"').trim();
+  }
+  return text;
+}
+
+function applyOverride(messages: ChatForwardMessage[], override: string | null): ChatForwardMessage[] {
+  if (!override) return messages;
+  return messages
+    .filter(message => !isConfirmationChatter(message.text))
+    .map(message => ({ sender: override, text: message.text }));
+}
+
+function assemble(messages: ChatForwardMessage[], override: string | null = null): ChatForward {
+  const finalMessages = applyOverride(messages, override);
   return {
-    recognized: true, messages,
-    text: messages.map(({ sender, text }) => sender ? sender + '：' + text : text).join('\n'),
+    recognized: true,
+    messages: finalMessages,
+    text: finalMessages.map(({ sender, text }) => sender ? sender + '：' + text : text).join('\n'),
+    ...(override ? { overrideCustomerName: override } : {}),
   };
 }
 
-function parseLines(raw: string, explicit: boolean): ChatForward {
+function parseLines(raw: string, explicit: boolean, override: string | null): ChatForward {
   const lines = raw.split(/\r\n?|\n/u).map(line => line.trim()).filter(Boolean);
-  const titled = lines.some(line => TITLE.test(line));
+  const titled = lines.some(line => TITLE.test(line) || LINE_TITLE.test(line));
   const messages: ChatForwardMessage[] = [];
   let sender: string | null = null;
   let body: string[] = [];
   let hasChatHeader = false;
+  let hasLineCue = lines.some(line => LINE_TITLE.test(line));
   let inlineTimes = 0;
   function finish() {
-    if (body.length) messages.push({ sender, text: body.join('\n') });
+    if (body.length) {
+      const joined = stripQuotedLineWrap(body.join('\n').trim());
+      if (joined && !NOISE.test(joined)) messages.push({ sender, text: joined });
+    }
     body = [];
   }
   for (const line of lines) {
-    if (TITLE.test(line) || DAY_SEPARATOR.test(line) || NOISE.test(line)) continue;
+    if (TITLE.test(line) || LINE_TITLE.test(line) || DAY_SEPARATOR.test(line) || NOISE.test(line)) {
+      if (LINE_TITLE.test(line)) hasLineCue = true;
+      continue;
+    }
+    if (LINE_DATE_HEADER.test(line)) {
+      finish();
+      hasLineCue = true;
+      hasChatHeader = true;
+      continue;
+    }
+    const lineTab = LINE_TAB.exec(line);
+    if (lineTab) {
+      const name = nickname(lineTab[1]);
+      if (name && !FIELD.test(name)) {
+        finish();
+        hasLineCue = true;
+        hasChatHeader = true;
+        sender = name;
+        const content = (lineTab[2] ?? '').trim();
+        if (content && !NOISE.test(content)) body.push(content);
+        continue;
+      }
+    }
+    const discord = DISCORD_HEADER.exec(line);
+    if (discord) {
+      const name = nickname(discord[1]);
+      if (name && !FIELD.test(name)) {
+        finish();
+        hasChatHeader = true;
+        sender = name;
+        continue;
+      }
+    }
+    if (DISCORD_SPLIT_TIME.test(line) && body.length > 0) {
+      const candidate = nickname(body[body.length - 1]);
+      if (candidate && candidate.length <= 80 && !FIELD.test(candidate)) {
+        body.pop();
+        finish();
+        hasChatHeader = true;
+        sender = candidate;
+        continue;
+      }
+    }
+    if (hasLineCue) {
+      const lineSpace = LINE_SPACE.exec(line);
+      if (lineSpace) {
+        const name = nickname(lineSpace[1]);
+        if (name && !FIELD.test(name)) {
+          finish();
+          hasChatHeader = true;
+          sender = name;
+          continue;
+        }
+      }
+    }
     const first = FIRST.exec(line);
     if (first?.[0] === line) { hasChatHeader ||= first[1].length > 8; continue; }
     const last = !first && LAST.exec(line);
@@ -60,9 +167,9 @@ function parseLines(raw: string, explicit: boolean): ChatForward {
   finish();
   // Untitled name/value lines also occur in ordinary questions. Leave the paste untouched.
   if (!explicit && !titled && ((!hasChatHeader && inlineTimes < 2) || !messages.some(message => message.sender))) {
-    return { recognized: false, messages: [], text: raw };
+    return { recognized: false, messages: [], text: raw, ...(override ? { overrideCustomerName: override } : {}) };
   }
-  return assemble(messages);
+  return assemble(messages, override);
 }
 
 function decodeText(text: string): string {
@@ -135,13 +242,20 @@ function jsonMessages(raw: string): ChatForwardMessage[] {
   return result;
 }
 
-export function parseChatForward(input: string, format?: ChatFormat): ChatForward {
+export function parseChatForward(
+  input: string,
+  formatOrOptions?: ChatFormat | ChatForwardOptions,
+  maybeOptions?: ChatForwardOptions,
+): ChatForward {
+  const format: ChatFormat | undefined = typeof formatOrOptions === 'string' ? formatOrOptions : undefined;
+  const options: ChatForwardOptions | undefined = typeof formatOrOptions === 'string' ? maybeOptions : formatOrOptions;
+  const override = cleanOverrideName(options?.overrideCustomerName);
   const raw = input.replace(/^\uFEFF/u, '');
-  if (format === 'json') return assemble(jsonMessages(raw));
-  return parseLines(format === 'html' ? htmlText(raw) : raw, format !== undefined);
+  if (format === 'json') return assemble(jsonMessages(raw), override);
+  return parseLines(format === 'html' ? htmlText(raw) : raw, format !== undefined, override);
 }
 
-export async function readChatExport(file: File): Promise<string> {
+export async function readChatExport(file: File, options?: ChatForwardOptions): Promise<string> {
   if (file.size > 1024 * 1024) throw new Error('FILE_TOO_LARGE');
   const ext = file.name.split('.').pop()?.toLowerCase();
   if (ext !== 'txt' && ext !== 'json' && ext !== 'html') throw new Error('INVALID_FORMAT');
@@ -152,7 +266,7 @@ export async function readChatExport(file: File): Promise<string> {
   try { raw = new TextDecoder(encoding, { fatal: true }).decode(bytes); }
   catch { raw = new TextDecoder('gb18030', { fatal: true }).decode(bytes); }
   if (raw.includes('\0')) throw new Error('INVALID_FORMAT');
-  const parsed = parseChatForward(raw, ext);
+  const parsed = parseChatForward(raw, ext, options);
   if (!parsed.text) throw new Error('EMPTY_CHAT');
   return parsed.text;
 }

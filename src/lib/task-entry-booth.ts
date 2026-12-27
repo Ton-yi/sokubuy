@@ -1,22 +1,34 @@
-import { BOOTH_PREFIX_CHAR_CLASS, normalizeBoothCodeInput } from '../domain/booths.ts';
+import { BOOTH_PREFIX_CHAR_CLASS, normalizeBoothCodeInput, normalizeTolerantBoothCodeInput } from '../domain/booths.ts';
 import type { NumberingRule } from '../domain/types.ts';
 import { compareMapPrefixes, stepMapPrefix } from '../domain/map-order.ts';
 import type { TaskEntryBooth, TaskEntryHall } from './task-entry.ts';
 
 const noBooths: readonly TaskEntryBooth[] = [];
 const prefixAndNumber = `^([${BOOTH_PREFIX_CHAR_CLASS}]+)-?([0-9]+)`;
-const singleCode = new RegExp(prefixAndNumber + '([a-z]?)$', 'u');
-const suffixPair = new RegExp(prefixAndNumber + 'ab$', 'u');
+const singleCode = new RegExp(prefixAndNumber + '([A-Za-z]?)$', 'u');
+const suffixPair = new RegExp(prefixAndNumber + '[aA](?:[+.·・/,、&-](?:(?:\\1-?)?\\2)?)?[bB]$', 'u');
+const hallAndCode = new RegExp('^([東东][1-8]?|[西南][1-4]?)[-·・/]?(?=[' + BOOTH_PREFIX_CHAR_CLASS + ']+-?[0-9]+)([' + BOOTH_PREFIX_CHAR_CLASS + ']+-?[0-9]+.*)$', 'u');
 const incrementPairs = [
   String.raw`[+.·・/-]\1-?([0-9]+)$`,
   String.raw`[+.·・/-]([0-9]+)$`,
   String.raw`\1-?([0-9]+)$`,
 ].map(ending => new RegExp(prefixAndNumber + ending, 'u'));
 
+export function cleanTaskEntryBoothLookup(raw: string) {
+  const normalized = normalizeBoothCodeInput(raw);
+  const dayMatch = /(?:([1-4])日目|day([1-4]))/iu.exec(normalized);
+  const dayOrdinal = dayMatch ? Number(dayMatch[1] ?? dayMatch[2]) : null;
+  const cleanedCode = normalized
+    .replace(/\([月火水木金土日]\)|[月火水木金土日]曜日|[1-4]日目|day[1-4]/giu, '')
+    .replace(/[“”"「」『』()【】\[\]〈〉《》]|ブロック|ホール|スペース|地区|館|馆|エリア/gu, '');
+  const hall = hallAndCode.exec(cleanedCode);
+  return { cleanedCode, hallHint: hall?.[1] ?? null, strippedCode: hall?.[2] ?? null, dayOrdinal };
+}
+
 export function splitTaskEntryBoothInput(value: string) {
   const input = value.trimStart();
   let codeEnd = input.length;
-  const boundaries = [...input.matchAll(/[ \u3000]/gu)].map(match => match.index);
+  const boundaries = [...input.matchAll(/\s/gu)].map(match => match.index);
   for (const end of [...boundaries, input.length]) {
     const normalized = normalizeBoothCodeInput(input.slice(0, end));
     if (suffixPair.test(normalized) || incrementPairs.some(pattern => pattern.test(normalized))) {
@@ -27,7 +39,7 @@ export function splitTaskEntryBoothInput(value: string) {
       codeEnd = end;
       // Allow spaces around an explicit joining separator. Otherwise the first
       // complete single booth owns the remaining text as its circle name.
-      if (!/^[+.·・/-]/u.test(normalizeBoothCodeInput(input.slice(end)))) break;
+      if (!/^[+.·・/,、&-]/u.test(normalizeBoothCodeInput(input.slice(end)))) break;
     }
   }
   const suffix = input.slice(codeEnd);
@@ -251,7 +263,7 @@ function findPair(booths: readonly TaskEntryBooth[], prefix: string, n1: number,
 }
 
 export function taskEntryBoothCandidates(booths: readonly TaskEntryBooth[], query: string, numbering?: NumberingRule): BoothCandidates {
-  const code = normalizeBoothCodeInput(query);
+  const code = normalizeTolerantBoothCodeInput(query);
   if (!code) return { suggestions: booths };
 
   const index = hallBoothIndex(booths);

@@ -9,9 +9,11 @@ import { mapWithConcurrency } from './upload-concurrency.ts';
 export const COPILOT_IMAGE_BUCKET = 'stallrun-copilot-images';
 export const COPILOT_MAX_IMAGES = 8;
 export const COPILOT_IMAGE_MAX_EDGE = 1536;
+export const COPILOT_IMAGE_HD_MAX_EDGE = 2048;
+export const COPILOT_IMAGE_HD_QUALITY = 0.86;
 export const COPILOT_IMAGE_TARGET_BYTES = 450 * 1024;
 export const COPILOT_UPLOAD_CONCURRENCY = 4;
-export type UploadCopilotAttachmentOptions = { signal?: AbortSignal; bearer?: string };
+export type UploadCopilotAttachmentOptions = { signal?: AbortSignal; bearer?: string; maxEdge?: number; quality?: number };
 export type UploadCopilotImagesOptions = { signal?: AbortSignal; onProgress?: (completed: number, total: number) => void };
 // Keep eight inline images below both the 12 MiB decoded and 18 MiB JSON limits.
 const IMAGE_BYTES = 1.25 * 1024 * 1024;
@@ -55,8 +57,12 @@ export async function uploadCopilotAttachment(
   const options: UploadCopilotAttachmentOptions = signalOrOptions && 'aborted' in signalOrOptions
     ? { signal: signalOrOptions } : signalOrOptions ?? {};
   const active = options.signal ?? new AbortController().signal;
+  const maxEdge = typeof options.maxEdge === 'number' && Number.isFinite(options.maxEdge) && options.maxEdge >= 1
+    ? Math.round(options.maxEdge)
+    : COPILOT_IMAGE_MAX_EDGE;
   const { mimeType, dataBase64, name } = await fileToManualTweetImageInput(file, active, IMAGE_BYTES, {
-    maxEdge: COPILOT_IMAGE_MAX_EDGE, preferWebp: true, targetBytes: COPILOT_IMAGE_TARGET_BYTES,
+    maxEdge, preferWebp: true, targetBytes: COPILOT_IMAGE_TARGET_BYTES,
+    ...(options.quality !== undefined ? { quality: options.quality } : {}),
   });
   const binary = atob(dataBase64);
   const bytes = new Uint8Array(binary.length);
@@ -104,9 +110,14 @@ export async function uploadCopilotImages(
   active.throwIfAborted();
   if (!files.length) return [];
   const bearer = await mapRequestBearer(client, userId, active);
+  const encodeOptions = files.length >= 1 && files.length <= 2
+    ? { maxEdge: COPILOT_IMAGE_HD_MAX_EDGE, quality: COPILOT_IMAGE_HD_QUALITY }
+    : { maxEdge: COPILOT_IMAGE_MAX_EDGE };
   let completed = 0;
   return mapWithConcurrency(files, COPILOT_UPLOAD_CONCURRENCY, async file => {
-    const result = await uploadCopilotAttachment(client, userId, threadId, file, { signal: active, bearer });
+    const result = await uploadCopilotAttachment(client, userId, threadId, file, {
+      signal: active, bearer, ...encodeOptions,
+    });
     active.throwIfAborted();
     options.onProgress?.(++completed, files.length);
     return result;
