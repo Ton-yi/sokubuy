@@ -29,6 +29,34 @@ export type AiBulkHandoffNeed = {
 
 let pendingPayload: AiBulkHandoffPayload | null = null;
 let sequence = 0;
+type HandoffListener = (payload: AiBulkHandoffPayload) => void;
+const stagedListeners = new Set<HandoffListener>();
+const consumedListeners = new Set<HandoffListener>();
+
+function emitHandoff(listeners: ReadonlySet<HandoffListener>, payload: AiBulkHandoffPayload): void {
+  for (const listener of [...listeners]) {
+    try { listener(payload); } catch { /* Listener isolation. */ }
+  }
+}
+
+export function matchesBulkHandoffScope(
+  payload: Pick<AiBulkHandoffPayload, 'teamId' | 'eventId'>,
+  scope: { teamId: string; eventId: string },
+): boolean {
+  if (payload.teamId && payload.teamId !== scope.teamId) return false;
+  if (payload.eventId && payload.eventId !== scope.eventId) return false;
+  return true;
+}
+
+export function subscribeAiBulkHandoff(listener: HandoffListener): () => void {
+  stagedListeners.add(listener);
+  return () => { stagedListeners.delete(listener); };
+}
+
+export function subscribeAiBulkHandoffConsumed(listener: HandoffListener): () => void {
+  consumedListeners.add(listener);
+  return () => { consumedListeners.delete(listener); };
+}
 
 export function isTabularPasteText(raw: string): boolean {
   const lines = raw.split(/\r\n?|\n/u).map(line => line.trim()).filter(Boolean);
@@ -83,6 +111,7 @@ export function stageAiBulkHandoff(
     createdAt: Date.now(),
   };
   pendingPayload = payload;
+  emitHandoff(stagedListeners, payload);
   return payload;
 }
 
@@ -95,6 +124,7 @@ export function consumeAiBulkHandoff(expectedId?: string): AiBulkHandoffPayload 
   if (expectedId && pendingPayload.id !== expectedId) return null;
   const current = pendingPayload;
   pendingPayload = null;
+  emitHandoff(consumedListeners, current);
   return current;
 }
 
