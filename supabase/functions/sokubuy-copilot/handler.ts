@@ -19,6 +19,7 @@ import {
   type TweetAiProviderEnv,
 } from '../tweet-ai-autofill/providers.ts';
 import { SOKUBUY_KNOWLEDGE_PROMPT, VALID_COPILOT_ROUTES, type CopilotNavRoute } from './knowledge.ts';
+import { guardBoothAgainstEventHalls, sanitizeBoothAndCircleFields, type CopilotHallSummary } from './booth-guard.ts';
 import { readWorkspaceEvents, resolveBillingEvent, resolveProposalTarget, type EventMeta } from './workspace.ts';
 
 const MAX_BODY_BYTES = 18 * 1024 * 1024;
@@ -294,14 +295,20 @@ function sanitizeCopilotResponse(
     for (const item of rawItems) {
       if (item.imageIndex !== undefined) imageIndices.add(item.imageIndex);
     }
+    const fields = sanitizeBoothAndCircleFields({
+      boothCode: cleanText(entry.boothCode, 200) || null,
+      circleName: cleanText(entry.circleName ?? entry.boothName, 200) || null,
+      hallName: cleanText(entry.hallName, 120) || null,
+    });
     proposals.push({
       kind: 'task_batch_proposal',
       ...target,
       eventName: target.eventName ?? (cleanText(entry.eventName, 200) || null),
       eventDay: ISO_DAY_RE.test(rawDay) ? rawDay : null,
-      hallName: cleanText(entry.hallName, 120) || null,
-      boothCode: cleanText(entry.boothCode, 60) || null,
-      boothName: cleanText(entry.boothName, 200) || null,
+      hallName: fields.hallName,
+      boothCode: cleanText(fields.boothCode, 60) || null,
+      boothName: fields.circleName,
+      ...(fields.circleName !== null ? { circleName: fields.circleName } : {}),
       boothInfoUrl: sanitizeHttpUrl(entry.boothInfoUrl) ?? (entries.length === 1 ? sanitizeHttpUrl(scrapedTweetUrl) : null),
       customerName: cleanText(entry.customerName, 120) || null,
       priority: target.priorityMode !== 'off' && VALID_PRIORITIES.has(priority) ? priority : 'normal',
@@ -316,18 +323,29 @@ function sanitizeCopilotResponse(
 
 async function alignBooth(
   service: Pick<CopilotSupabaseLike, 'rpc'>, userId: string, proposal: Record<string, unknown>,
+  halls: readonly CopilotHallSummary[],
 ) {
-  if (proposal.targetEventAccess !== 'writable' || !proposal.boothCode) return;
-  const matchRes = await safeRpc(service, 'tweet_ai_match_booth', {
+  if (proposal.targetEventAccess !== 'writable' || (!proposal.boothCode && !proposal.boothName)) return;
+  const guard = guardBoothAgainstEventHalls({
+    boothCode: typeof proposal.boothCode === 'string' ? proposal.boothCode : null,
+    hallName: typeof proposal.hallName === 'string' ? proposal.hallName : null,
+    eventDay: typeof proposal.eventDay === 'string' ? proposal.eventDay : null,
+  }, halls);
+  proposal.boothCode = guard.normalizedBoothCode;
+  proposal.hallName ??= guard.resolvedHallName;
+  const lookup = (boothCode: unknown, hallId: string | null, day: string | null) => safeRpc(service, 'tweet_ai_match_booth', {
     p_team_id: proposal.teamId,
     p_event_id: proposal.eventId,
-    p_hall_id: null,
-    p_event_day: typeof proposal.eventDay === 'string' ? proposal.eventDay : null,
-    p_booth_code: proposal.boothCode,
+    p_hall_id: hallId,
+    p_event_day: day,
+    p_booth_code: boothCode,
+    p_circle_name: proposal.boothName ?? proposal.circleName ?? null,
     p_actor_kind: 'member',
     p_actor_user_id: userId,
   });
-  if (!matchRes.error && isRecord(matchRes.data) && matchRes.data.matched === true) {
+  const matchRes = await lookup(proposal.boothCode, guard.resolvedHallId, guard.resolvedDay);
+  if (matchRes.error || !isRecord(matchRes.data)) return;
+  if (matchRes.data.matched === true) {
     proposal.boothMatch = {
       matched: true,
       boothId: matchRes.data.boothId ?? null,
@@ -338,12 +356,40 @@ async function alignBooth(
       boothCode: matchRes.data.boothCode ?? proposal.boothCode,
       existingBoothName: matchRes.data.existingBoothName ?? null,
     };
+    if (typeof matchRes.data.boothCode === 'string' && matchRes.data.boothCode) proposal.boothCode = matchRes.data.boothCode;
     if (typeof matchRes.data.hallName === 'string' && matchRes.data.hallName) proposal.hallName = matchRes.data.hallName;
     if (typeof matchRes.data.eventDay === 'string' && matchRes.data.eventDay) proposal.eventDay = matchRes.data.eventDay;
     if (!proposal.boothName && typeof matchRes.data.existingBoothName === 'string') {
       proposal.boothName = matchRes.data.existingBoothName;
+      proposal.circleName = matchRes.data.existingBoothName;
+    }
+    return;
+  }
+
+  const candidates: Record<string, unknown>[] = [];
+  function append(row: Record<string, unknown>) {
+    if (candidates.length >= 3 || typeof row.boothId !== 'string' || !row.boothId
+      || typeof row.boothCode !== 'string' || !row.boothCode) return;
+    const joinedBoothId = row.joinedBoothId ?? null;
+    if (candidates.some(c => c.boothId === row.boothId && c.joinedBoothId === joinedBoothId)) return;
+    candidates.push({
+      boothId: row.boothId, joinedBoothId, boothCode: row.boothCode, hallId: row.hallId ?? null,
+      hallName: row.hallName ?? null, eventDay: row.eventDay ?? null,
+      existingBoothName: row.existingBoothName ?? null, reason: row.reason,
+    });
+  }
+  if (Array.isArray(matchRes.data.candidates)) {
+    for (const item of matchRes.data.candidates) if (isRecord(item)) append(item);
+  }
+  // A visual probe can only supply a suggestion, never a confirmed identity.
+  for (const probe of guard.homoglyphProbes) {
+    if (candidates.length === 3) break;
+    const { data, error } = await lookup(probe.boothCode, probe.hallId, probe.eventDay);
+    if (!error && isRecord(data) && data.matched === true) {
+      append({ ...probe, ...data, reason: 'homoglyph' });
     }
   }
+  if (candidates.length) proposal.boothCandidates = candidates;
 }
 
 function allowsCopilot(ctx: unknown, vision: boolean, modelId: TweetAiModelId) {
@@ -656,7 +702,12 @@ export function createSokubuyCopilotHandler({
         if (proposal.previewEventId) return proposal.teamId === quotaScope.teamId;
         return !proposal.eventId || permitted.has(String(proposal.eventId));
       });
-      await Promise.all(proposals.map(proposal => alignBooth(service, member.p_actor_user_id, proposal)));
+      const active = isRecord(summaryData.activeEvent) ? summaryData.activeEvent : null;
+      const halls = Array.isArray(active?.halls) ? active.halls.filter((h): h is CopilotHallSummary =>
+        isRecord(h) && typeof h.name === 'string' && Array.isArray(h.prefixes)) : [];
+      const hallEventId = active?.eventId ?? active?.id ?? activeEventId;
+      await Promise.all(proposals.map(proposal => alignBooth(service, member.p_actor_user_id, proposal,
+        !hallEventId || hallEventId === proposal.eventId ? halls : [])));
 
       const fin = await safeRpc(service, 'tweet_ai_finalize_quota', { p_reservation_id: reservationId });
       if (fin.error || !isRecord(fin.data) || fin.data.status !== 'committed' || fin.data.reservationId !== reservationId) {

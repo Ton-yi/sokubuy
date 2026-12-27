@@ -44,8 +44,9 @@ export function detectBulkHandoffNeed(input: {
   imageCount: number;
   detectedBoothCount?: number;
 }): AiBulkHandoffNeed {
-  const imageCount = Math.max(0, input.imageCount);
-  const detectedBoothCount = Math.max(0, input.detectedBoothCount ?? 0);
+  const imageCount = Number.isFinite(input.imageCount) ? Math.max(0, Math.floor(input.imageCount)) : 0;
+  const rawBoothCount = input.detectedBoothCount ?? 0;
+  const detectedBoothCount = Number.isFinite(rawBoothCount) ? Math.max(0, Math.floor(rawBoothCount)) : 0;
   const charCount = input.text.trim().length;
   const isTabular = isTabularPasteText(input.text);
   const mustHandoff = imageCount > COPILOT_MAX_IMAGES;
@@ -71,8 +72,12 @@ export function detectBulkHandoffNeed(input: {
 export function stageAiBulkHandoff(
   input: Omit<AiBulkHandoffPayload, 'id' | 'createdAt'>,
 ): AiBulkHandoffPayload {
+  const overrideCustomerName = typeof input.overrideCustomerName === 'string' && input.overrideCustomerName.trim()
+    ? input.overrideCustomerName.trim().slice(0, 80)
+    : null;
   const payload: AiBulkHandoffPayload = {
     ...input,
+    overrideCustomerName,
     files: input.files.slice(0, AI_BULK_HANDOFF_MAX_IMAGES),
     id: `handoff-${Date.now()}-${++sequence}`,
     createdAt: Date.now(),

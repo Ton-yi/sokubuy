@@ -6,7 +6,13 @@ import { downloadManagedMediaBlob, signManagedMediaPaths } from './media-storage
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 import { COPILOT_IMAGE_BUCKET, COPILOT_MAX_IMAGES, EXT_BY_MIME, randomUuidLower } from './copilot-images.ts';
 import type { EventPriorityMode } from '../domain/priority.ts';
-export { COPILOT_IMAGE_MAX_EDGE, COPILOT_IMAGE_TARGET_BYTES, COPILOT_UPLOAD_CONCURRENCY } from './copilot-images.ts';
+export {
+  COPILOT_IMAGE_HD_MAX_EDGE,
+  COPILOT_IMAGE_HD_QUALITY,
+  COPILOT_IMAGE_MAX_EDGE,
+  COPILOT_IMAGE_TARGET_BYTES,
+  COPILOT_UPLOAD_CONCURRENCY,
+} from './copilot-images.ts';
 export { COPILOT_IMAGE_BUCKET, COPILOT_MAX_IMAGES, buildCopilotImagePath, uploadCopilotAttachment, uploadCopilotImages } from './copilot-images.ts';
 export const COPILOT_HANDOFF_MAX_IMAGES = 20;
 import type { SupportedLocale } from '../i18n/index.ts';

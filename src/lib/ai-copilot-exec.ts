@@ -5,7 +5,7 @@ import {
   ensureDayBoothDictionariesLoaded, loadTaskEntryBoothMeta, loadTaskEntryCatalog, prepareTaskEntryCommand,
   type TaskEntryBooth, type TaskEntryCatalog, type TaskEntryDraft, type TaskEntryHall,
 } from './task-entry.ts';
-import { catalogLookupIndex, taskEntryBoothCandidates } from './task-entry-booth.ts';
+import { catalogLookupIndex, cleanTaskEntryBoothLookup, formatJoinedBoothCode, taskEntryBoothCandidates } from './task-entry-booth.ts';
 import { priorityForMode } from './copilot-replies.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
 import { mapRequestBearer } from './map-request-auth.ts';
@@ -34,13 +34,51 @@ export type CopilotRealtimeBoothLookupResult = {
   candidates: CopilotBoothCandidate[];
 };
 
+function readBoothCandidate(value: unknown): CopilotBoothCandidate | null {
+  if (!value || typeof value !== 'object') return null;
+  const row = value as Record<string, unknown>;
+  const text = (key: string) => typeof row[key] === 'string' ? row[key].trim() || null : null;
+  const boothId = text('boothId'), boothCode = text('boothCode');
+  if (!boothId || !boothCode) return null;
+  const reason = text('reason');
+  return {
+    boothId, boothCode, joinedBoothId: text('joinedBoothId'), hallId: text('hallId'),
+    hallName: text('hallName'), eventDay: text('eventDay'), existingBoothName: text('existingBoothName'),
+    ...(reason === 'exact' || reason === 'tolerant' || reason === 'hall_stripped' || reason === 'homoglyph'
+      || reason === 'circle_lookup' || reason === 'nearby' ? { reason } : {}),
+  };
+}
+
 export async function lookupCopilotBoothRealtime(
-  _client: SupabaseClient,
-  _userId: string,
-  _input: CopilotRealtimeBoothLookupInput,
-  _signal?: AbortSignal,
+  client: SupabaseClient,
+  userId: string,
+  input: CopilotRealtimeBoothLookupInput,
+  signal?: AbortSignal,
 ): Promise<CopilotRealtimeBoothLookupResult> {
-  return { match: null, candidates: [] };
+  const empty: CopilotRealtimeBoothLookupResult = { match: null, candidates: [] };
+  signal?.throwIfAborted();
+  if (!input.teamId?.trim() || !input.eventId?.trim() || (!input.boothCode?.trim() && !input.boothName?.trim())) return empty;
+  try {
+    const { data, error } = await rpcAsMember(client, userId, 'ai_copilot_lookup_booth', {
+      p_team_id: input.teamId, p_event_id: input.eventId, p_event_day: input.eventDay?.trim() || null,
+      p_hall_name: input.hallName?.trim() || null, p_booth_code: input.boothCode?.trim() || null,
+      p_circle_name: input.boothName?.trim() || null,
+    }, signal);
+    signal?.throwIfAborted();
+    if (error || !data || typeof data !== 'object') return empty;
+    const hit = data.matched === true && data.match?.matched !== false && readBoothCandidate(data.match);
+    if (hit) return { match: { ...hit, matched: true }, candidates: [] };
+    const candidates: CopilotBoothCandidate[] = [];
+    for (const row of Array.isArray(data.candidates) ? data.candidates : []) {
+      const item = readBoothCandidate(row);
+      if (item && !candidates.some(c => c.boothId === item.boothId && c.joinedBoothId === item.joinedBoothId)) candidates.push(item);
+      if (candidates.length === 3) break;
+    }
+    return { match: null, candidates };
+  } catch {
+    signal?.throwIfAborted();
+    return empty;
+  }
 }
 
 export function copilotCropBoxToTweetAiCropBox(box: CopilotCropBox, imageIndex: number): TweetAiCropBox | null {
@@ -72,8 +110,10 @@ function normalizeJoinedResolution(
     return { hall, booth: left, joinedPartner: right?.id !== left.id ? right : undefined, resolvedCode: jb.code };
   }
   if (explicitPartnerId && explicitPartnerId !== booth.id) {
-    const partner = index.byId.get(explicitPartnerId)?.booth;
-    if (partner) return { hall, booth, joinedPartner: partner, resolvedCode: booth.code };
+    const partner = index.byId.get(explicitPartnerId);
+    if (partner?.hall === hall && partner.booth.cellId === booth.cellId) {
+      return { hall, booth, joinedPartner: partner.booth, resolvedCode: formatJoinedBoothCode(booth, partner.booth) };
+    }
   }
   return { hall, booth, resolvedCode: booth.code };
 }
@@ -89,17 +129,32 @@ export function findCatalogBoothForProposal(
   }
   const rawCode = proposal.boothCode?.trim() ?? '';
   if (!rawCode) return null;
-  const hallHint = (proposal.hallName ?? '').trim().toLowerCase();
+  const lookup = cleanTaskEntryBoothLookup(rawCode);
+  const hallHint = proposal.hallName?.trim() || lookup.hallHint;
   const eligibleHalls = catalog.halls.filter(h => h.boothsLoaded !== false && h.booths.length && (!requestedDay || h.day === requestedDay));
   const preferred = hallHint ? eligibleHalls.filter(h => matchesHall(h, hallHint)) : [];
-  for (const halls of preferred.length ? [preferred, eligibleHalls] : [eligibleHalls]) {
-    const matches = matchHalls(index, halls, rawCode);
-    if (matches.size) return matches.size === 1 ? [...matches.values()][0] : null;
+  for (const code of new Set([rawCode, lookup.cleanedCode, lookup.strippedCode])) {
+    if (!code) continue;
+    const matches = matchHalls(index, code === lookup.strippedCode && preferred.length ? preferred : eligibleHalls, code);
+    if (!matches.size) continue;
+    const hits = [...matches.values()];
+    if (hits.length === 1) return hits[0];
+    const narrowed = hits.filter(hit => preferred.includes(hit.hall));
+    return narrowed.length === 1 ? narrowed[0] : null;
   }
   return null;
 }
 
-const matchesHall = (h: TaskEntryHall, hint: string) => h.name.toLowerCase().includes(hint) || h.venueName.toLowerCase().includes(hint);
+function matchesHall(h: TaskEntryHall, hint: string) {
+  const key = (s: string) => s.normalize('NFKC').toLowerCase().replace(/东/g, '東').replace(/ホール|[館馆\s]/gu, '');
+  const target = key(hint);
+  if (!target) return false;
+  const name = key(h.name);
+  if (name.includes(target)) return true;
+  if (/^[東西南][1-8]$/u.test(target) && name.includes(target[0]) && name.includes(target[1])) return true;
+  // 東京ビッグサイト is shared by west and south halls as well.
+  return !/^[東西南]\d?$/u.test(target) && key(h.venueName).includes(target);
+}
 function matchHalls(index: ReturnType<typeof catalogLookupIndex>, halls: readonly TaskEntryHall[], rawCode: string) {
   const matches = new Map<string, ResolvedProposalBooth>();
   for (const hall of halls) {
@@ -133,12 +188,22 @@ export async function resolveProposalCatalogBooth(
       catalogs?.set(key, catalog);
     }
   };
-  const hint = proposal.hallName?.trim().toLowerCase() ?? '';
+  const rawCode = proposal.boothCode?.trim() ?? '';
+  const lookup = cleanTaskEntryBoothLookup(rawCode);
+  const hint = proposal.hallName?.trim() || lookup.hallHint;
   const hintHalls = hint ? catalog.halls.filter(h => matchesHall(h, hint)) : [];
   await hydrate(hintHalls);
-  if (hintHalls.length) {
-    const matches = matchHalls(catalogLookupIndex(catalog), catalog.halls.filter(h => h.boothsLoaded !== false && h.booths.length && matchesHall(h, hint)), proposal.boothCode?.trim() ?? '');
-    if (matches.size) return { catalog, resolved: matches.size === 1 ? [...matches.values()][0] : null };
+  if (hint && hintHalls.length) {
+    const halls = catalog.halls.filter(h => h.boothsLoaded !== false && h.booths.length && matchesHall(h, hint));
+    for (const code of new Set([rawCode, lookup.cleanedCode])) {
+      const matches = matchHalls(catalogLookupIndex(catalog), halls, code);
+      if (matches.size) return { catalog, resolved: matches.size === 1 ? [...matches.values()][0] : null };
+    }
+    // A numbered hall cannot be a literal booth prefix. Bare 東/西/南 can.
+    if (lookup.strippedCode && /\d$/.test(lookup.hallHint ?? '')) {
+      const matches = matchHalls(catalogLookupIndex(catalog), halls, lookup.strippedCode);
+      return { catalog, resolved: matches.size === 1 ? [...matches.values()][0] : null };
+    }
   }
   await hydrate(catalog.halls);
   return { catalog, resolved: findCatalogBoothForProposal(catalog, proposal) };

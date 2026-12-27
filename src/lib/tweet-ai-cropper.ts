@@ -330,7 +330,7 @@ export async function cropImageFileByBox(
   }
 }
 
-export type ManualTweetImageEncodeOptions = { maxEdge?: number; preferWebp?: boolean; targetBytes?: number };
+export type ManualTweetImageEncodeOptions = { maxEdge?: number; preferWebp?: boolean; targetBytes?: number; quality?: number };
 
 export async function fileToManualTweetImageInput(
   file: File,
@@ -389,7 +389,9 @@ export async function fileToManualTweetImageInput(
     const initialScale = longEdge > maxLongEdge ? maxLongEdge / longEdge : 1;
     let width = Math.max(1, Math.round(image.naturalWidth * initialScale));
     let height = Math.max(1, Math.round(image.naturalHeight * initialScale));
-    let quality = 0.88;
+    let quality = typeof options?.quality === 'number' && Number.isFinite(options.quality)
+      ? clamp(options.quality, 0.5, 1)
+      : 0.88;
 
     const preferred = options?.preferWebp ? 'image/webp' : 'image/jpeg';
     const fallback = options?.preferWebp ? 'image/jpeg' : 'image/webp';

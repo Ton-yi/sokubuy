@@ -907,6 +907,124 @@ function normalizeCropBox(raw: unknown, imageCount: number): TweetAiCropBox | nu
   };
 }
 
+// Kept here so tweet-ai-autofill is independently deployable. Copilot imports the
+// same pure parser, including the conservative boundaries for mixed circle text.
+const lookupPrefix = '[A-Za-zぁ-ゖァ-ヺー\\p{Script=Han}々〆ㄱ-ㅣ가-힣]';
+const leadingHall = new RegExp('^([東东][1-8]?|[西南][1-4]?)[-·・/]?(' + lookupPrefix + '+-?\\d+.*)$', 'u');
+const codePrefix = new RegExp('^(' + lookupPrefix + '+|[ΛΔ〇⊂×]|[01825](?=-))(?=-?\\d)', 'u');
+const joinedSuffix = /^([^\d-]+|[01825])(-?)(\d+)[aA](?:[+.·・/,、&-](?:(?:\1-?)?\3)?)?[bB]$/u;
+const simpleBooth = new RegExp('^(' + lookupPrefix + '{1,3}|[ΛΔ〇01825⊂×])-?\\d{1,8}(?:ab|[a-z]|[+.·・/-](?:\\1-?)?\\d{1,8}|\\1-?\\d{1,8})?$', 'u');
+
+export function cleanBoothLookupText(raw: string) {
+  // Compatibility normalization of Han can merge two distinct catalog prefixes.
+  const cleanedCode = raw.replace(/[^\p{Script=Han}\u3131-\u3163]+/gu, s => s.normalize('NFKC'))
+    .replace(/\s/gu, '').replace(/[‐‑‒–—―−﹣－]/gu, '-')
+    .replace(/\([月火水木金土日]\)|[月火水木金土日]曜日|[1-4]日目|day[1-4]/giu, '')
+    .replace(/[“”"「」『』()【】\[\]〈〉《》]|ブロック|ホール|スペース|地区|館|馆|エリア/gu, '');
+  const hall = leadingHall.exec(cleanedCode);
+  return { cleanedCode, hallHint: hall?.[1] ?? null, strippedCode: hall?.[2] ?? null };
+}
+
+export function normalizeTolerantBoothCode(raw: string): string {
+  const { cleanedCode, hallHint, strippedCode } = cleanBoothLookupText(raw);
+  if (hallHint && strippedCode && /\d$/.test(hallHint)) return hallHint + normalizeBoothSuffix(strippedCode);
+  return normalizeBoothSuffix(cleanedCode);
+}
+
+function normalizeBoothSuffix(code: string): string {
+  return code.replace(joinedSuffix, '$1$2$3ab').replace(/\d[A-Z]$/u, s => s.toLowerCase());
+}
+
+export function looksLikeBoothCode(raw: string): boolean {
+  const { cleanedCode, strippedCode } = cleanBoothLookupText(raw);
+  const code = normalizeBoothSuffix(strippedCode ?? cleanedCode);
+  // A year or a hall on its own is not a booth. A numeric OCR prefix needs a dash.
+  return !/^(?:[東东][1-8]$|[西南][1-4]$|\d\d)/u.test(code) && simpleBooth.test(code);
+}
+
+// Work on original offsets so we never normalize, lowercase or trim characters inside a name.
+function extractBooth(raw: string | null, fromCircle = false) {
+  if (!raw || !/[0-9０-９]/u.test(raw)) return null;
+  const boundaries = /[\s“”"「」『』()（）【】\[\]〈〉《》@＠]+/gu;
+  const starts = [0], ends: number[] = [];
+  for (const m of raw.matchAll(boundaries)) {
+    ends.push(m.index);
+    starts.push(m.index + m[0].length);
+  }
+  ends.push(raw.length);
+  for (let i = 0; i < starts.length; i++) {
+    // Include a day, hall, quoted prefix and spaced join, but never absorb an
+    // unrelated word preceding a complete label (e.g. "Studio A-04a").
+    for (let j = Math.min(i + 10, ends.length - 1); j >= i; j--) {
+      const fragment = raw.slice(starts[i], ends[j]);
+      if (!fragment || !looksLikeBoothCode(fragment)) continue;
+      if (fromCircle && /^(?:C1\d{2}|CP\d{2}|FF\d{2})$/i.test(fragment.normalize('NFKC').trim())) continue;
+      const first = raw.slice(starts[i], ends[i]);
+      if (i < j && !/[0-9０-９]/u.test(first) && !/^(?:[東东西南]|.*(?:地区|ホール|館|馆)|Day|[月火水木金土日](?:曜日)?)$/iu.test(first)
+        && looksLikeBoothCode(raw.slice(starts[i + 1], ends[j]))) continue;
+      const before = raw.slice(0, starts[i]).replace(/[\s“"「『(（【\[〈《/／|｜@＠:：・·-]+$/gu, '');
+      const after = raw.slice(ends[j]).replace(/^[\s”"」』)）】\]〉》/／|｜@＠:：・·-]+/gu, '');
+      const { cleanedCode, hallHint, strippedCode } = cleanBoothLookupText(fragment);
+      // A hall number cannot belong to a letter prefix. A bare direction may be
+      // part of a real prefix, so keep it until the map's prefix set is available.
+      const code = hallHint && /\d$/.test(hallHint) && strippedCode ? strippedCode : cleanedCode;
+      return { code: normalizeBoothSuffix(code), hallHint, rest: [before, after].filter(Boolean).join(' ').trim() || null };
+    }
+  }
+  return null;
+}
+
+type BoothFields = { boothCode: string | null; circleName: string | null; hallName: string | null };
+
+export function sanitizeBoothAndCircleFields(input: BoothFields) {
+  const booth = input.boothCode?.trim() || null;
+  const circle = input.circleName?.trim() || null;
+  const fromBooth = extractBooth(booth, false);
+  const fromCircle = extractBooth(circle, true);
+  const swapped = !!booth && !fromBooth && !!fromCircle;
+  const source = fromBooth ?? fromCircle;
+  const circleName = swapped ? booth : (fromCircle ? fromCircle.rest : circle) ?? fromBooth?.rest ?? null;
+  return {
+    boothCode: source?.code ?? booth, circleName,
+    hallName: input.hallName?.trim() || source?.hallHint || fromCircle?.hallHint || null,
+    swapped, extractedFromCircle: !!fromCircle && !fromBooth,
+  };
+}
+
+export type BoothLookupHall = Omit<TweetAiHallContext, 'id'> & { id?: string; hallId?: string };
+
+export function resolveBoothPrefix(
+  input: { boothCode: string | null; hallName: string | null; eventDay: string | null },
+  halls: readonly BoothLookupHall[],
+) {
+  const { cleanedCode, strippedCode, hallHint } = cleanBoothLookupText(input.boothCode ?? '');
+  const key = (name: string) => name.normalize('NFKC').toLowerCase().replace(/东/g, '東').replace(/ホール|[館馆\s]/gu, '');
+  const matchesHint = (name: string, hintKey: string) => {
+    const norm = key(name);
+    if (norm.includes(hintKey)) return true;
+    if (/^[東西南][1-8]$/u.test(hintKey)) return norm.includes(hintKey[0]) && norm.includes(hintKey[1]);
+    return false;
+  };
+  const hint = key(input.hallName?.trim() || hallHint || '');
+  const dayScope = halls.filter(h => !input.eventDay || !h.day || h.day === input.eventDay);
+  const hintScope = hint ? dayScope.filter(h => matchesHint(h.name, hint)) : [];
+  const scope = hintScope.length ? hintScope : dayScope;
+  const rawPrefix = hallHint && /\d$/.test(hallHint) ? undefined : codePrefix.exec(cleanedCode)?.[1];
+  const rawHits = rawPrefix ? scope.filter(h => h.prefixes?.includes(rawPrefix)) : [];
+  const probeCode = normalizeBoothSuffix(strippedCode ?? cleanedCode);
+  const prefix = codePrefix.exec(probeCode)?.[1];
+  const hits = rawHits.length || !prefix ? rawHits : scope.filter(h => h.prefixes?.includes(prefix));
+  const resolved = hits.length === 1 ? hits[0] : null;
+  const hallStripped = !!strippedCode && !rawHits.length && !!resolved;
+  return {
+    normalizedBoothCode: hallStripped ? probeCode : normalizeTolerantBoothCode(cleanedCode) || null,
+    resolvedHallName: resolved?.name ?? input.hallName ?? hallHint,
+    resolvedHallId: resolved?.hallId ?? resolved?.id ?? null,
+    resolvedDay: resolved?.day ?? input.eventDay, hallStripped,
+    probeCode, prefix, probeHalls: hits.length ? [] : scope,
+  };
+}
+
 export function normalizeParsedDraft(
   raw: unknown,
   options: {
@@ -914,11 +1032,13 @@ export function normalizeParsedDraft(
     hasUserPurchaseNote: boolean;
     validHallIds?: readonly string[];
     validDays?: readonly string[];
+    halls?: readonly TweetAiHallContext[];
   },
 ): TweetAiParsedDraft {
   const safeImageCount = Number.isFinite(options.imageCount) ? Math.max(0, Math.floor(options.imageCount)) : 0;
   const validDaySet = options.validDays ? new Set(options.validDays) : null;
-  const validHallIdSet = options.validHallIds ? new Set(options.validHallIds) : null;
+  const validHallIdSet = options.validHallIds ? new Set(options.validHallIds)
+    : options.halls ? new Set(options.halls.map(h => h.id)) : null;
 
   if (!isRecord(raw)) {
     return {
@@ -942,9 +1062,16 @@ export function normalizeParsedDraft(
     hallId = null;
   }
 
-  const hallName = cleanBoundedString(raw.hallName, 120);
-  const boothCode = cleanBoundedString(raw.boothCode, 64);
-  const circleName = cleanBoundedString(raw.circleName, 200);
+  const fields = sanitizeBoothAndCircleFields({
+    hallName: cleanBoundedString(raw.hallName, 120),
+    boothCode: cleanBoundedString(raw.boothCode, 200),
+    circleName: cleanBoundedString(raw.circleName, 200),
+  });
+  const { circleName } = fields;
+  const resolved = resolveBoothPrefix({ ...fields, eventDay }, (options.halls ?? []).filter(h => !hallId || h.id === hallId));
+  const boothCode = cleanBoundedString(resolved.normalizedBoothCode, 64);
+  const hallName = fields.hallName ?? resolved.resolvedHallName;
+  if (!hallId && resolved.resolvedHallId && validHallIdSet?.has(resolved.resolvedHallId)) hallId = resolved.resolvedHallId;
   const boothNotice = cleanBoundedString(raw.boothNotice, 500, true);
 
   const products: TweetAiParsedProduct[] = [];
@@ -997,6 +1124,8 @@ export function normalizeParsedDraft(
     products,
   };
 }
+
+export const normalizeTweetAiDraft = normalizeParsedDraft;
 
 export function extractJsonFromLlmText(rawText: string): unknown {
   const trimmed = rawText.trim();
@@ -1057,6 +1186,9 @@ export function buildTweetAiSystemPrompt(): string {
     '',
     'Strict domain rules:',
     '1. Booth & Hall matching: Match eventDay strictly against event.days and hallId strictly against event.halls using hall name, day, numbering format, and prefixes. Preserve joined booth codes (e.g. シ01ab, A-01ab) completely.',
+    '   - Hall names (東/西/南, 東1..東8, 西1..西4, 南1..南4) are NEVER part of the boothCode prefix. Put halls only in hallName/hallId.',
+    '   - The boothCode prefix MUST come from event.halls[].prefixes with exact case and script. NEVER invent kanji like 東人 or 沖人 by fusing a hall and a letter.',
+    '   - NEVER swap boothCode and circleName. Keep circleName free of booth codes and hall prefixes, even for names starting with digits like 70年式悠久機関.',
     '2. Prices vs Purchase Limits: referenceUnitPriceMinor is an integer unit price (e.g. 800 for 800円 / ¥800, 0 for 無料配布) or null when unknown. Put per-item purchase limits (e.g. 1会計2点まで, お一人様1限, 限购2个) ONLY in purchaseLimitText. NEVER treat a purchase limit as a price and NEVER invent a maximum unit price.',
     '3. User Purchase Note fusion:',
     '   - When userPurchaseNote is provided: still extract ALL catalog products into products[], set selected=true and the exact requested integer quantity (1..999) ONLY for products requested by userPurchaseNote, and set selected=false and quantity=1 for all unrequested catalog products.',
@@ -1601,6 +1733,7 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
         hasUserPurchaseNote: Boolean(options.userPurchaseNote?.trim()),
         validHallIds,
         validDays,
+        halls: options.halls,
       });
     } catch (error) {
       const diag = classifyRouteError(route.channel, error, options.signal);
