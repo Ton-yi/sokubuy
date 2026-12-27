@@ -1,4 +1,4 @@
-import { ClipboardCheck, FileSpreadsheet, FileUp, Link2, Sparkles } from 'lucide-react';
+import { ClipboardCheck, FileSpreadsheet, FileUp, Layers, Link2, Sparkles } from 'lucide-react';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import { MoreMenu, type MoreMenuItem } from '../../ui/index.ts';
 
@@ -13,6 +13,9 @@ export interface TaskToolbarMoreMenuProps {
   onOpenPortalLinks?: () => void;
   missingCatalogCount?: number;
   onOpenBatchCatalogFinder?: () => void;
+  /** Falls back to `writable && hasCatalog` when omitted. */
+  canAdd?: boolean;
+  onOpenBulkAi?: () => void;
   reviewActive?: boolean;
   reviewDisabled?: boolean;
   /** Pass only when the toolbar has no review button of its own. */
@@ -23,6 +26,7 @@ export interface TaskToolbarMoreMenuProps {
 export default function TaskToolbarMoreMenu({
   scene, isMobile, writable, hasCatalog, onExportExcel, onImportExcel, onOpenPortalLinks,
   missingCatalogCount = 0, onOpenBatchCatalogFinder,
+  canAdd, onOpenBulkAi,
   reviewActive = false, reviewDisabled = false, onToggleReview,
 }: TaskToolbarMoreMenuProps) {
   const { t } = useTasksMessages();
@@ -55,6 +59,17 @@ export default function TaskToolbarMoreMenu({
       disabled: !writable || missingCatalogCount === 0,
       disabledReason: !writable ? t('tmCannotWriteTasks') : missingCatalogCount === 0 ? t('cfBatchEmpty') : undefined,
       onSelect: () => onOpenBatchCatalogFinder?.(),
+    },
+    {
+      id: 'bulk-ai-entry',
+      group: 'common',
+      label: t('tbaMenuBtn'),
+      title: t('tbaMenuTitle'),
+      icon: <Layers size={14} aria-hidden="true" />,
+      hidden: !onOpenBulkAi,
+      disabled: !(canAdd ?? (writable && hasCatalog)),
+      disabledReason: !writable ? t('tmCannotWriteTasks') : !hasCatalog ? t('tbaMenuNoCatalog') : undefined,
+      onSelect: () => onOpenBulkAi?.(),
     },
     {
       id: 'export-excel',
