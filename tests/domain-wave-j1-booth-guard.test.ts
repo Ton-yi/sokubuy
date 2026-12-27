@@ -62,6 +62,7 @@ import {
   buildTweetAiSystemPrompt,
   normalizeParsedDraft,
   normalizeTweetAiDraft,
+  resolveBoothPrefix,
 } from '../supabase/functions/tweet-ai-autofill/providers.ts';
 
 async function openMigratedDb(): Promise<PGlite> {
@@ -831,6 +832,7 @@ test('Wave J1.9: review regressions — preserve numbered circle names, literal 
 
   // Explicit day ordinal constrains lookup and contradictory hall refuses silent cross-hall match
   const catalog: TaskEntryCatalog = {
+    days: ['2026-12-30', '2026-12-31'],
     canAdd: true,
     customers: [],
     halls: [
@@ -842,7 +844,7 @@ test('Wave J1.9: review regressions — preserve numbered circle names, literal 
         day: '2026-12-31',
         numbering: { format: 'hyphenated', numberWidth: 2, splitNumbering: 'suffix' },
         booths: [
-          { id: 'b-w1', cellId: 'c1', code: 'A-04a', prefix: 'A', number: 4, suffix: 'a', boothName: null, note: null, catalogImages: [], items: [] },
+          { id: 'b-w1', cellId: 'c1', code: 'A-04a', prefix: 'A', number: 4, suffix: 'a', boothName: null, catalogImages: [] },
         ],
         boothsLoaded: true,
         canAdd: true,
@@ -855,7 +857,7 @@ test('Wave J1.9: review regressions — preserve numbered circle names, literal 
         day: '2026-12-30',
         numbering: { format: 'hyphenated', numberWidth: 2, splitNumbering: 'suffix' },
         booths: [
-          { id: 'b-e7', cellId: 'c2', code: 'B-09a', prefix: 'B', number: 9, suffix: 'a', boothName: null, note: null, catalogImages: [], items: [] },
+          { id: 'b-e7', cellId: 'c2', code: 'B-09a', prefix: 'B', number: 9, suffix: 'a', boothName: null, catalogImages: [] },
         ],
         boothsLoaded: true,
         canAdd: true,
