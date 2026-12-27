@@ -967,11 +967,11 @@ function extractBooth(raw: string | null, fromCircle = false) {
         && looksLikeBoothCode(raw.slice(starts[i + 1], ends[j]))) continue;
       const before = raw.slice(0, starts[i]).replace(/[\s“"「『(（【\[〈《/／|｜@＠:：・·-]+$/gu, '');
       const after = raw.slice(ends[j]).replace(/^[\s”"」』)）】\]〉》/／|｜@＠:：・·-]+/gu, '');
-      const { cleanedCode, hallHint, strippedCode } = cleanBoothLookupText(fragment);
+      const { cleanedCode, hallHint, strippedCode, dayOrdinal } = cleanBoothLookupText(fragment);
       // A hall number cannot belong to a letter prefix. A bare direction may be
       // part of a real prefix, so keep it until the map's prefix set is available.
       const code = hallHint && /\d$/.test(hallHint) && strippedCode ? strippedCode : cleanedCode;
-      return { code: normalizeBoothSuffix(code), hallHint, rest: [before, after].filter(Boolean).join(' ').trim() || null };
+      return { code: normalizeBoothSuffix(code), hallHint, dayOrdinal, rest: [before, after].filter(Boolean).join(' ').trim() || null };
     }
   }
   return null;
@@ -1003,6 +1003,7 @@ export function sanitizeBoothAndCircleFields(input: BoothFields) {
   return {
     boothCode: source?.code ?? booth, circleName,
     hallName: input.hallName?.trim() || source?.hallHint || (stripCircleToken ? fromCircle?.hallHint : null) || null,
+    dayOrdinal: source?.dayOrdinal ?? (stripCircleToken ? fromCircle?.dayOrdinal : null) ?? null,
     swapped, extractedFromCircle: !!fromCircle && !fromBooth,
   };
 }
@@ -1010,10 +1011,12 @@ export function sanitizeBoothAndCircleFields(input: BoothFields) {
 export type BoothLookupHall = Omit<TweetAiHallContext, 'id'> & { id?: string; hallId?: string };
 
 export function resolveBoothPrefix(
-  input: { boothCode: string | null; hallName: string | null; eventDay: string | null },
+  input: { boothCode: string | null; hallName: string | null; eventDay: string | null; dayOrdinal?: number | null },
   halls: readonly BoothLookupHall[],
+  validDays?: readonly string[],
 ) {
-  const { cleanedCode, strippedCode, hallHint, dayOrdinal } = cleanBoothLookupText(input.boothCode ?? '');
+  const { cleanedCode, strippedCode, hallHint, dayOrdinal: parsedOrdinal } = cleanBoothLookupText(input.boothCode ?? '');
+  const dayOrdinal = input.dayOrdinal ?? parsedOrdinal;
   const key = (name: string) => name.normalize('NFKC').toLowerCase().replace(/东/g, '東').replace(/ホール|[館馆\s]/gu, '');
   const matchesHint = (name: string, hintKey: string) => {
     const norm = key(name);
@@ -1022,11 +1025,15 @@ export function resolveBoothPrefix(
     return false;
   };
   let targetDay = input.eventDay;
+  let unresolvedDay = false;
   if (!targetDay && dayOrdinal !== null) {
-    const days = [...new Set(halls.map(h => h.day).filter((d): d is string => Boolean(d)))].sort();
-    targetDay = days[dayOrdinal - 1] ?? '__UNRESOLVED_DAY__';
+    const dayPool = validDays?.length
+      ? [...new Set(validDays)].sort()
+      : [...new Set(halls.map(h => h.day).filter((d): d is string => Boolean(d)))].sort();
+    targetDay = dayPool[dayOrdinal - 1] ?? null;
+    if (!targetDay) unresolvedDay = true;
   }
-  const dayScope = halls.filter(h => !targetDay || !h.day || h.day === targetDay);
+  const dayScope = unresolvedDay ? [] : halls.filter(h => !targetDay || !h.day || h.day === targetDay);
   const explicitHint = key(input.hallName?.trim() || '');
   const inferredHint = key(hallHint || '');
   const hint = explicitHint || inferredHint;
@@ -1050,7 +1057,7 @@ export function resolveBoothPrefix(
     normalizedBoothCode: hallStripped ? probeCode : normalizeTolerantBoothCode(cleanedCode) || null,
     resolvedHallName: resolved?.name ?? input.hallName ?? hallHint,
     resolvedHallId: resolved?.hallId ?? resolved?.id ?? null,
-    resolvedDay: resolved?.day ?? (targetDay === '__UNRESOLVED_DAY__' ? null : targetDay), hallStripped,
+    resolvedDay: resolved?.day ?? targetDay, unresolvedDay, hallStripped,
     probeCode, prefix, probeHalls: hits.length ? [] : (hintScope.length ? hintScope : dayScope),
   };
 }
@@ -1098,9 +1105,16 @@ export function normalizeParsedDraft(
     circleName: cleanBoundedString(raw.circleName, 200),
   });
   const { circleName } = fields;
-  const resolved = resolveBoothPrefix({ ...fields, eventDay }, (options.halls ?? []).filter(h => !hallId || h.id === hallId));
+  const resolved = resolveBoothPrefix(
+    { ...fields, eventDay },
+    (options.halls ?? []).filter(h => !hallId || h.id === hallId),
+    options.validDays,
+  );
   const boothCode = cleanBoundedString(resolved.normalizedBoothCode, 64);
   const hallName = fields.hallName ?? resolved.resolvedHallName;
+  if (!eventDay && resolved.resolvedDay && (!validDaySet || validDaySet.has(resolved.resolvedDay))) {
+    eventDay = resolved.resolvedDay;
+  }
   if (!hallId && resolved.resolvedHallId && validHallIdSet?.has(resolved.resolvedHallId)) hallId = resolved.resolvedHallId;
   const boothNotice = cleanBoundedString(raw.boothNotice, 500, true);
 

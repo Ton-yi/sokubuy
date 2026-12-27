@@ -882,4 +882,22 @@ test('Wave J1.9: review regressions — preserve numbered circle names, literal 
   // Chat booth extraction preserves A/B after 東 and keeps A-04a distinct from a-04a
   const extracted = extractBoothCodesFromText('東A-04a 新刊、東B-04a 既刊、a-04a 套装、A-04A 重复');
   assert.deepEqual(extracted, ['A-04a', 'B-04a', 'a-04a']);
+
+  // Sanitization preserves explicit dayOrdinal ("2日目 東7 A-04a") so Day 1 is never mis-matched
+  const day2Sanitized = sanitizeBoothAndCircleFields({ boothCode: '2日目 東7 A-04a', circleName: '星屑', hallName: null });
+  assert.equal(day2Sanitized.dayOrdinal, 2);
+  const day2Draft = normalizeParsedDraft(
+    { boothCode: '2日目 東7 A-04a', circleName: '星屑', products: [{ name: '新刊', quantity: 1 }] },
+    {
+      imageCount: 0,
+      hasUserPurchaseNote: false,
+      validDays: ['2026-12-30', '2026-12-31'],
+      halls: [
+        { id: 'h-d1', name: '東7', day: '2026-12-30', prefixes: ['A'] },
+        { id: 'h-d2', name: '東7', day: '2026-12-31', prefixes: ['B'] },
+      ],
+    },
+  );
+  assert.equal(day2Draft.eventDay, '2026-12-31');
+  assert.notEqual(day2Draft.hallId, 'h-d1');
 });

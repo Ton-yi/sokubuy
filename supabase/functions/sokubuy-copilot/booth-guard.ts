@@ -24,10 +24,11 @@ for (const group of ['シツ', 'ソン', 'カ力', 'タ夕', 'ハ八', 'ニ二',
 }
 
 export function guardBoothAgainstEventHalls(
-  input: { boothCode: string | null; hallName: string | null; eventDay: string | null },
+  input: { boothCode: string | null; hallName: string | null; eventDay: string | null; dayOrdinal?: number | null },
   halls: readonly CopilotHallSummary[],
+  validDays?: readonly string[],
 ) {
-  const { prefix, probeCode, probeHalls, ...resolved } = resolveBoothPrefix(input, halls);
+  const { prefix, probeCode, probeHalls, ...resolved } = resolveBoothPrefix(input, halls, validDays);
   const homoglyphProbes: BoothProbe[] = [];
   if (!prefix) return { ...resolved, homoglyphProbes };
   for (const replacement of alternatives.get(prefix) ?? []) {
@@ -35,7 +36,7 @@ export function guardBoothAgainstEventHalls(
       if (!hall.prefixes?.includes(replacement)) continue;
       homoglyphProbes.push({
         boothCode: replacement + probeCode.slice(prefix.length),
-        hallName: hall.name, hallId: hall.hallId ?? hall.id ?? null, eventDay: hall.day ?? input.eventDay,
+        hallName: hall.name, hallId: hall.hallId ?? hall.id ?? null, eventDay: hall.day ?? resolved.resolvedDay,
       });
       if (homoglyphProbes.length === 3) return { ...resolved, homoglyphProbes };
     }

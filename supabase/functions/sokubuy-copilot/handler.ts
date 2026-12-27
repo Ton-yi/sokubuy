@@ -215,6 +215,8 @@ function sanitizeCropBox(raw: unknown): { x: number; y: number; width: number; h
   };
 }
 
+const proposalDayOrdinals = new WeakMap<Record<string, unknown>, number>();
+
 function sanitizeCopilotResponse(
   rawText: string,
   events: ReadonlyMap<string, EventMeta>,
@@ -300,7 +302,7 @@ function sanitizeCopilotResponse(
       circleName: cleanText(entry.circleName ?? entry.boothName, 200) || null,
       hallName: cleanText(entry.hallName, 120) || null,
     });
-    proposals.push({
+    const proposalObj: Record<string, unknown> = {
       kind: 'task_batch_proposal',
       ...target,
       eventName: target.eventName ?? (cleanText(entry.eventName, 200) || null),
@@ -315,7 +317,9 @@ function sanitizeCopilotResponse(
       orderNote: cleanText(entry.orderNote, 500) || null,
       imageIndices: [...imageIndices],
       items: rawItems,
-    });
+    };
+    if (fields.dayOrdinal !== null) proposalDayOrdinals.set(proposalObj, fields.dayOrdinal);
+    proposals.push(proposalObj);
   }
 
   return { reply: replyText, navActions, proposals };
@@ -326,13 +330,17 @@ async function alignBooth(
   halls: readonly CopilotHallSummary[],
 ) {
   if (proposal.targetEventAccess !== 'writable' || (!proposal.boothCode && !proposal.boothName)) return;
+  const dayOrdinal = proposalDayOrdinals.get(proposal) ?? null;
   const guard = guardBoothAgainstEventHalls({
     boothCode: typeof proposal.boothCode === 'string' ? proposal.boothCode : null,
     hallName: typeof proposal.hallName === 'string' ? proposal.hallName : null,
     eventDay: typeof proposal.eventDay === 'string' ? proposal.eventDay : null,
+    dayOrdinal,
   }, halls);
   proposal.boothCode = guard.normalizedBoothCode;
   proposal.hallName ??= guard.resolvedHallName;
+  if (!proposal.eventDay && guard.resolvedDay) proposal.eventDay = guard.resolvedDay;
+  if (guard.unresolvedDay) return;
   const lookup = async (boothCode: unknown, hallId: string | null, day: string | null) => {
     const base = {
       p_team_id: proposal.teamId,
