@@ -1,13 +1,16 @@
 import type { ParsedChatImport } from './copilot-chat-import.ts';
 import { COPILOT_MAX_IMAGES } from './copilot-images.ts';
+import { isTabularPasteText, TASK_BULK_AI_MAX_IMAGES } from './task-ai-bulk-parse.ts';
 
-export const AI_BULK_HANDOFF_MAX_IMAGES = 20;
+export { isTabularPasteText };
+export const AI_BULK_HANDOFF_MAX_IMAGES = TASK_BULK_AI_MAX_IMAGES;
 
 export type AiBulkHandoffReason = 'multi_image' | 'many_booths' | 'long_text' | 'tabular_paste' | 'manual';
 
 export type AiBulkHandoffPayload = {
   id: string;
   createdAt: number;
+  userId?: string | null;
   source: 'copilot_drawer';
   reason: AiBulkHandoffReason;
   teamId: string | null;
@@ -29,14 +32,35 @@ export type AiBulkHandoffNeed = {
 
 let pendingPayload: AiBulkHandoffPayload | null = null;
 let sequence = 0;
+type HandoffListener = (payload: AiBulkHandoffPayload) => void;
+const stagedListeners = new Set<HandoffListener>();
+const consumedListeners = new Set<HandoffListener>();
 
-export function isTabularPasteText(raw: string): boolean {
-  const lines = raw.split(/\r\n?|\n/u).map(line => line.trim()).filter(Boolean);
-  if (lines.length < 3) return false;
-  const tabRows = lines.filter(line => line.split('\t').length >= 3).length;
-  if (tabRows >= 3) return true;
-  const pipeRows = lines.filter(line => (line.match(/\|/g)?.length ?? 0) >= 2).length;
-  return pipeRows >= 3;
+function emitHandoff(listeners: ReadonlySet<HandoffListener>, payload: AiBulkHandoffPayload): void {
+  for (const listener of [...listeners]) {
+    try { listener(payload); } catch { /* Listener isolation. */ }
+  }
+}
+
+export function matchesBulkHandoffScope(
+  payload: Pick<AiBulkHandoffPayload, 'userId' | 'teamId' | 'eventId'>,
+  scope: { userId?: string | null; teamId: string; eventId: string },
+): boolean {
+  if (!scope.teamId || !scope.eventId) return false;
+  if (payload.userId && (!scope.userId || payload.userId !== scope.userId)) return false;
+  if (payload.teamId && payload.teamId !== scope.teamId) return false;
+  if (payload.eventId && payload.eventId !== scope.eventId) return false;
+  return true;
+}
+
+export function subscribeAiBulkHandoff(listener: HandoffListener): () => void {
+  stagedListeners.add(listener);
+  return () => { stagedListeners.delete(listener); };
+}
+
+export function subscribeAiBulkHandoffConsumed(listener: HandoffListener): () => void {
+  consumedListeners.add(listener);
+  return () => { consumedListeners.delete(listener); };
 }
 
 export function detectBulkHandoffNeed(input: {
@@ -83,6 +107,7 @@ export function stageAiBulkHandoff(
     createdAt: Date.now(),
   };
   pendingPayload = payload;
+  emitHandoff(stagedListeners, payload);
   return payload;
 }
 
@@ -92,9 +117,10 @@ export function peekAiBulkHandoff(): AiBulkHandoffPayload | null {
 
 export function consumeAiBulkHandoff(expectedId?: string): AiBulkHandoffPayload | null {
   if (!pendingPayload) return null;
-  if (expectedId && pendingPayload.id !== expectedId) return null;
+  if (expectedId !== undefined && pendingPayload.id !== expectedId) return null;
   const current = pendingPayload;
   pendingPayload = null;
+  emitHandoff(consumedListeners, current);
   return current;
 }
 

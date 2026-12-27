@@ -7,6 +7,7 @@ import {
 import { DEFAULT_PRIORITY_DISPLAY_STYLE, type ResolvedPriorityDisplayStyle } from '../domain/priority.ts';
 import { createTaskRefreshCoordinator, isTaskCatalogVisible, subscribeTaskManagementChanges } from '../lib/booth-management.ts';
 import { useTaskCatalogFinderHost } from './task-management/useTaskCatalogFinderHost.tsx';
+import { useTaskBulkAiHost } from './task-management/useTaskBulkAiHost.tsx';
 import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import { taskBoothPhoto } from '../lib/field-task-images.ts';
 import { FieldReadAccessError, withFieldRequestDeadline } from '../lib/field-operations.ts';
@@ -842,6 +843,8 @@ function ManagementWorkspace({
     onRefreshTasks: coordinator.refreshTasks,
     onBatchSavedNotice: msg => { setNotice(msg); setMetadataAttempt(v => v + 1); void Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog()]); },
   });
+  const bulkAi = useTaskBulkAiHost({ scope, eventName, days, defaultDay: filterDay && filterDay !== noDay ? filterDay : days[0] ?? null, priorityMode, existingTasks: tasks, authorized, canAdd, scene: viewport.scene,
+    onCommittedNotice: msg => { setNotice(msg); setMetadataAttempt(v => v + 1); void Promise.allSettled([coordinator.refreshTasks(), coordinator.refreshCatalog()]); } });
 
   const emptyTasksAlt = writable && !isMobile ? { label: t('emptyTasksAltImport'), disabled: !catalog, run: () => setExcelModal('import') }
     : onOpenPortalLinks ? { label: t('emptyTasksAltPortal'), disabled: false, run: requestOpenPortalLinks } : undefined;
@@ -908,7 +911,7 @@ function ManagementWorkspace({
         </div>
         {page === 'tasks' && authorized && <div className="task-management-heading-actions">
           <TaskToolbarMoreMenu scene={viewport.scene} isMobile={isMobile} writable={writable} hasCatalog={Boolean(catalog)}
-            missingCatalogCount={catalogFinder.missingCount} onOpenBatchCatalogFinder={catalogFinder.openBatch}
+            missingCatalogCount={catalogFinder.missingCount} onOpenBatchCatalogFinder={catalogFinder.openBatch} canAdd={canAdd} onOpenBulkAi={bulkAi.openBulkAi}
             onExportExcel={() => setExcelModal('export')} onImportExcel={() => setExcelModal('import')}
             onOpenPortalLinks={onOpenPortalLinks ? requestOpenPortalLinks : undefined} />
           <Button variant={review ? 'tonal' : 'ghost'} size="sm" scene={viewport.scene} disabled={!review && !tasks.length}
@@ -1185,6 +1188,7 @@ function ManagementWorkspace({
       </RouteErrorBoundary>
     )}
     {catalogFinder.modal}
+    {bulkAi.modal}
   </section>
   </PriorityDisplayStyleProvider>;
 }

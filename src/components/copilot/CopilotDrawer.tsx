@@ -5,7 +5,9 @@ import { ArrowUpRight, Layers } from 'lucide-react';
 import { useFieldDeepMessages } from '../../i18n/field-deep.ts';
 import { useLocale } from '../../i18n/index.ts';
 import { useWorkspaceMessages } from '../../i18n/workspace.ts';
-import { detectBulkHandoffNeed, stageAiBulkHandoff } from '../../lib/ai-bulk-handoff.ts';
+import {
+  clearAiBulkHandoff, detectBulkHandoffNeed, peekAiBulkHandoff, stageAiBulkHandoff, subscribeAiBulkHandoffConsumed,
+} from '../../lib/ai-bulk-handoff.ts';
 import {
   COPILOT_HANDOFF_MAX_IMAGES, COPILOT_MAX_IMAGES, deleteCopilotThread, listCopilotMessages, listCopilotThreads, signCopilotAttachmentUrls,
   type CopilotDesktopEntryMode, type CopilotExecutedResult, type CopilotMessage, type CopilotNavAction, type CopilotThread,
@@ -72,8 +74,12 @@ function CopilotDrawerBody({
   closeRef.current = onClose;
   const loadRef = useRef<AbortController | null>(null);
   const syncRevisionRef = useRef(0);
+  const textRef = useRef(text);
+  textRef.current = text;
   const imagesRef = useRef(images);
   imagesRef.current = images;
+  const pendingHandoffRef = useRef<{ id: string; text: string; urls: string[] } | null>(null);
+  const lastConsumedHandoffIdRef = useRef<string | null>(null);
   const objectUrlsRef = useRef(new Set<string>());
   const localUrlsRef = useRef(new Map<string, string>());
   const localFilesRef = useRef(new Map<string, File[]>());
@@ -127,7 +133,11 @@ function CopilotDrawerBody({
     else if (open) void sync(threadId);
     return () => loadRef.current?.abort();
   }, [open, client]);
-  useEffect(() => () => objectUrlsRef.current.forEach(url => URL.revokeObjectURL(url)), []);
+  useEffect(() => () => {
+    const id = pendingHandoffRef.current?.id;
+    if (id && peekAiBulkHandoff()?.id === id) clearAiBulkHandoff();
+    objectUrlsRef.current.forEach(url => URL.revokeObjectURL(url));
+  }, []);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -221,28 +231,52 @@ function CopilotDrawerBody({
     const detectedBoothCount = importedChat?.detectedBoothCodes.length || (text.trim() ? extractBoothCodesFromText(text).length : 0);
     return detectBulkHandoffNeed({ text, imageCount: images.length, detectedBoothCount });
   }, [text, images.length, importedChat]);
-  /** Stages everything in the composer for the Tasks page without discarding the draft before Wave J2 consumes it. */
+  function dropPendingHandoff() {
+    const id = pendingHandoffRef.current?.id;
+    if (id && peekAiBulkHandoff()?.id === id) clearAiBulkHandoff();
+    pendingHandoffRef.current = null;
+  }
+  useEffect(() => subscribeAiBulkHandoffConsumed(consumed => {
+    lastConsumedHandoffIdRef.current = consumed.id;
+    const pending = pendingHandoffRef.current;
+    if (pending?.id !== consumed.id) return;
+    pendingHandoffRef.current = null;
+    const sameUrls = imagesRef.current.length === pending.urls.length && imagesRef.current.every((item, i) => item.url === pending.urls[i]);
+    if (textRef.current !== pending.text || !sameUrls) return;
+    pending.urls.forEach(releaseUrl);
+    setText(''); setImages([]); setImportedChat(null);
+    if (isCompactViewport()) closeRef.current();
+  }), []);
+
   function handleBulkHandoff() {
     if (sendingRef.current || locked) return;
     const useActive = Boolean(activeTeamId && activeEventId);
     const fallback = useActive ? undefined : events.find(item => item.joined !== false && item.canManage !== false);
     const targetTeamId = useActive ? activeTeamId : fallback?.teamId ?? null;
     const targetEventId = useActive ? activeEventId : fallback?.id ?? null;
-    stageAiBulkHandoff({
-      source: 'copilot_drawer', reason: bulkHandoffNeed.reason ?? 'manual', teamId: targetTeamId, eventId: targetEventId,
+    const urls = images.map(item => item.url);
+    const staged = stageAiBulkHandoff({
+      userId, source: 'copilot_drawer', reason: bulkHandoffNeed.reason ?? 'manual', teamId: targetTeamId, eventId: targetEventId,
       text, files: images.map(item => item.file), importedChat, overrideCustomerName: importedChat?.overrideCustomerName ?? null,
     });
+    if (lastConsumedHandoffIdRef.current === staged.id) {
+      pendingHandoffRef.current = null;
+      urls.forEach(releaseUrl);
+      setText(''); setImages([]); setImportedChat(null);
+      if (isCompactViewport()) closeRef.current();
+    } else {
+      pendingHandoffRef.current = { id: staged.id, text, urls };
+    }
     onNavigate?.({
       label: t('copilotBulkHandoffNavLabel'), route: 'tasks',
       ...(targetTeamId ? { teamId: targetTeamId } : {}), ...(targetEventId ? { eventId: targetEventId } : {}),
     });
-    if (isCompactViewport()) onClose();
   }
 
   function submitComposer() {
     if (sendingRef.current || locked || (!text.trim() && images.length === 0)) return;
-    // Enter in the text field lands here too, and one run never takes more than 8 images.
     if (images.length > COPILOT_MAX_IMAGES) return;
+    dropPendingHandoff();
     const outgoingText = text; const outgoingImages = images;
     setText(''); setImages([]); setImportedChat(null);
     void send(outgoingText, outgoingImages);
@@ -343,7 +377,7 @@ function CopilotDrawerBody({
         <CopilotDrawerBanner banner={banner} locked={locked} onDismiss={() => setBanner(null)}
           unsavedReply={hasPendingFailedSaves} savingReply={retryingFailedSaves} onSaveReply={() => void retryFailedSaves()} />
         <CopilotDrawerFoot>
-          <UnifiedChatComposer className="copilot-composer" scene="crisp" value={text} onChange={setText} onSend={submitComposer} sending={sending}
+          <UnifiedChatComposer className="copilot-composer" scene="crisp" value={text} onChange={value => { setText(value); if (importedChat) setImportedChat(null); }} onSend={submitComposer} sending={sending}
             canSendOverride={locked || bulkHandoffNeed.mustHandoff ? false : undefined}
             placeholder={t('copilotComposerPlaceholder')} maxLength={8000} textareaRef={inputRef} onKeyDown={composeKey}
             showAttach maxImages={COPILOT_HANDOFF_MAX_IMAGES} onAttachFiles={attachFiles} keepFocusOnActions
@@ -352,7 +386,7 @@ function CopilotDrawerBody({
                 disabled={locked} text={text} imageCount={images.length} importedChat={importedChat}
                 bulkHandoffNeed={bulkHandoffNeed} onTriggerBulkHandoff={handleBulkHandoff} onContinueInDrawer={submitComposer}
                 onApplyImportedChat={parsed => { setImportedChat(parsed); setText(parsed.promptText); inputRef.current?.focus({ preventScroll: true }); }}
-                onClearImportedChat={() => { setImportedChat(null); setText(''); }}
+                onClearImportedChat={() => { dropPendingHandoff(); setImportedChat(null); setText(''); }}
                 onError={message => setBanner({ text: message })}
               />
             }

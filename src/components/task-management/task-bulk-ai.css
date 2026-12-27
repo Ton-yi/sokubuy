@@ -1,0 +1,965 @@
+/* Bulk AI workbench for tasks: intake on top, one review card per booth below, a footer that always tells the total. */
+
+.tba-dialog .tba-subtitle {
+  color: var(--ui-ink-muted);
+}
+
+.tba-scroll {
+  container: tba-body / inline-size;
+}
+
+.tba-dialog .tba-scroll {
+  padding: 14px 20px 24px;
+}
+
+.tba-intake,
+.tba-drafts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.tba-drafts {
+  gap: 10px;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+/* ---- Small buttons shared by the intake and the cards ---- */
+
+:is(.tba-intake, .tba-drafts, .tba-card) .tba-text-btn,
+:is(.tba-intake, .tba-card) .tba-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-sm);
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+:is(.tba-intake, .tba-drafts, .tba-card) .tba-text-btn {
+  min-height: 32px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+:is(.tba-intake, .tba-card) .tba-icon-btn {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  color: var(--ui-ink-muted);
+}
+
+:is(.tba-text-btn, .tba-icon-btn):disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tba-text-btn[aria-expanded='true'] {
+  background: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+@media (hover: hover) {
+  :is(.tba-intake, .tba-drafts, .tba-card) :is(.tba-text-btn, .tba-icon-btn):not(:disabled):hover {
+    background: var(--ui-surface-high);
+    color: var(--ui-ink);
+  }
+}
+
+:is(.tba-text-btn, .tba-icon-btn, .tba-attach, .tba-card__toggle, .tba-card__link, .tba-thumbs button):focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+/* ---- Handoff banner and run feedback ---- */
+
+.tba-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.tba-banner p {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  min-width: 0;
+  margin: 0;
+}
+
+.tba-banner strong {
+  font-weight: 600;
+}
+
+.tba-intake .tba-banner .tba-icon-btn {
+  color: inherit;
+}
+
+.tba-feedback {
+  margin: 0;
+  padding: 9px 14px;
+  border: 1px solid var(--ui-info-border);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.tba-feedback[data-tone='ok'] {
+  border-color: var(--ui-ok-border);
+  background: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+.tba-feedback[data-tone='warn'] {
+  border-color: var(--ui-warn-border);
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.tba-feedback[data-tone='danger'] {
+  border-color: var(--ui-danger-border);
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+/* ---- One frame for text and images ---- */
+
+.tba-intake-box {
+  position: relative;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-r-lg);
+  background: var(--ui-surface-lowest);
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy), box-shadow var(--ui-dur-fast) var(--ui-ease-snappy), background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tba-intake-box:focus-within {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.tba-intake-box[data-drag-over] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.tba-intake-box > textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 148px;
+  max-height: 42vh;
+  margin: 0;
+  padding: 12px 14px;
+  /* Keeps typed text clear of the attach button in the corner. */
+  padding-bottom: 42px;
+  border: 0;
+  border-radius: inherit;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  resize: none;
+  field-sizing: content;
+}
+
+.tba-intake-box > textarea::placeholder {
+  color: var(--ui-ink-subtle);
+}
+
+.tba-intake-box > textarea:read-only {
+  color: var(--ui-ink-secondary);
+}
+
+.tba-intake-tools {
+  position: absolute;
+  right: 7px;
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.tba-count {
+  padding: 2px 8px;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tba-intake-box .tba-attach {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink-muted);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tba-intake-box .tba-attach:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .tba-intake-box .tba-attach:not(:disabled):hover {
+    background: var(--ui-accent-soft);
+    color: var(--ui-accent-soft-fg);
+  }
+}
+
+.tba-thumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 14px 2px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  list-style: none;
+  scrollbar-width: thin;
+}
+
+.tba-thumbs > li {
+  position: relative;
+  flex: none;
+  width: 60px;
+  height: 60px;
+  margin: 0;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-high);
+}
+
+.tba-thumbs > li.tba-thumbs__clear {
+  width: auto;
+  height: auto;
+  background: transparent;
+}
+
+.tba-thumbs img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+.tba-thumbs > li:not(.tba-thumbs__clear) > button {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-pill);
+  background: color-mix(in oklch, var(--ui-surface-lowest) 88%, transparent);
+  color: var(--ui-ink);
+  box-shadow: 0 1px 3px var(--ui-shadow-color-deep);
+  cursor: pointer;
+}
+
+/* The visible cross stays small while its tap area covers most of the thumbnail corner. */
+.tba-thumbs > li:not(.tba-thumbs__clear) > button::after {
+  content: '';
+  position: absolute;
+  inset: -3px -3px -10px -10px;
+}
+
+/* ---- Controls under the frame ---- */
+
+.tba-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.tba-chip {
+  padding: 3px 10px;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tba-customer {
+  display: flex;
+  flex: 0 1 280px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ui-ink-muted);
+  font-size: 13px;
+}
+
+.tba-customer > span {
+  flex: none;
+}
+
+.tba-cta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+
+:is(.tba-customer, .tba-field) > :is(input, select),
+.tba-item input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  min-height: 0;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  outline: none;
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 14px;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy), box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+:is(.tba-customer, .tba-field) > :is(input, select):focus,
+.tba-item input:focus {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+:is(.tba-customer, .tba-field) > :is(input, select):disabled,
+.tba-item input:disabled {
+  background: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  opacity: 1;
+}
+
+.tba-field > input[aria-invalid='true'],
+.tba-item input[aria-invalid='true'] {
+  border-color: var(--ui-danger-border);
+  background: var(--ui-danger-bg);
+}
+
+:is(.tba-customer, .tba-field) > input::placeholder,
+.tba-item input::placeholder {
+  color: var(--ui-ink-subtle);
+}
+
+/* ---- Four-stage run progress ---- */
+
+.tba-run {
+  display: grid;
+  gap: 10px;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-low);
+}
+
+.tba-run__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--ui-ink-muted);
+  font-size: 13px;
+}
+
+.tba-run__head strong {
+  color: var(--ui-ink);
+  font-weight: 600;
+}
+
+.tba-run__percent {
+  margin-left: auto;
+  color: var(--ui-ink);
+  font-weight: 600;
+}
+
+.tba-run__stages {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tba-run__stages > li {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ui-ink-subtle);
+  font-size: 12px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tba-run__stages > li::before {
+  content: '';
+  display: block;
+  height: 4px;
+  margin-bottom: 6px;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-highest);
+  transition: background-color var(--ui-dur-base) var(--ui-ease-snappy);
+}
+
+.tba-run__stages > li[data-state='done'] {
+  color: var(--ui-ink-muted);
+}
+
+.tba-run__stages > li[data-state='active'] {
+  color: var(--ui-ink);
+}
+
+.tba-run__stages > li:is([data-state='done'], [data-state='active'])::before {
+  background: var(--ui-accent);
+}
+
+.tba-run__stages > li[data-state='active']::before {
+  animation: tba-stage-breathe 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes tba-stage-breathe {
+  from { opacity: 0.4; }
+  to { opacity: 1; }
+}
+
+/* ---- Draft list ---- */
+
+.tba-drafts__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--ui-ink-muted);
+  font-size: 13px;
+}
+
+.tba-drafts__head h3 {
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.tba-drafts__head [data-tone='ok'] {
+  color: var(--ui-ok-fg);
+}
+
+.tba-drafts__head [data-tone='danger'] {
+  color: var(--ui-danger-fg);
+}
+
+.tba-drafts .tba-drafts__head .tba-text-btn {
+  margin-left: auto;
+}
+
+.tba-card {
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-lg);
+  background: var(--ui-card-bg);
+  box-shadow: 0 1px 2px var(--ui-shadow-color);
+  transition: border-color var(--ui-dur-base) var(--ui-ease-snappy), background-color var(--ui-dur-base) var(--ui-ease-snappy);
+}
+
+.tba-card[data-status='error'] {
+  border-color: var(--ui-danger-border);
+}
+
+.tba-card:is([data-status='saved'], [data-status='dismissed']) {
+  border-color: var(--ui-border-hairline);
+  background: var(--ui-surface-low);
+  box-shadow: none;
+}
+
+.tba-card__head {
+  margin: 0;
+  font: inherit;
+}
+
+.tba-card .tba-card__toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: var(--ui-r-lg);
+  background: transparent;
+  color: var(--ui-ink);
+  font: inherit;
+  font-size: 14px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.tba-card__index {
+  flex: none;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+}
+
+.tba-card__lead {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.tba-card__circle {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-ink-secondary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tba-card__facts {
+  flex: none;
+  color: var(--ui-ink-secondary);
+  font-size: 13px;
+}
+
+.tba-card__dupe,
+.tba-card__status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-pill);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.tba-card__dupe {
+  border-color: var(--ui-warn-border);
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.tba-card__status {
+  background: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+}
+
+.tba-card[data-status='saving'] .tba-card__status {
+  background: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+}
+
+.tba-card[data-status='saved'] .tba-card__status {
+  background: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+.tba-card[data-status='error'] .tba-card__status {
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.tba-card[data-status='dismissed'] :is(.tba-card__lead, .tba-card__circle, .tba-card__facts) {
+  color: var(--ui-ink-muted);
+}
+
+.tba-card__chevron {
+  flex: none;
+  color: var(--ui-ink-muted);
+  transition: transform var(--ui-dur-base) var(--ui-ease-snappy);
+}
+
+.tba-card[data-expanded] .tba-card__chevron {
+  transform: rotate(180deg);
+}
+
+.tba-card__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 4px 14px 14px;
+}
+
+.tba-card__dupes {
+  padding: 9px 12px;
+  border: 1px solid var(--ui-warn-border);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.tba-card__dupes p {
+  margin: 0;
+}
+
+.tba-card__dupes ul {
+  margin: 4px 0 0;
+  padding-inline-start: 18px;
+}
+
+.tba-card__dupes li {
+  overflow-wrap: anywhere;
+}
+
+.tba-card__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.tba-card__fields > :is([data-wide], .copilot-verify) {
+  grid-column: 1 / -1;
+}
+
+.tba-field {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tba-field__label {
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.tba-card__items {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  justify-items: start;
+}
+
+.tba-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.tba-item__numbers {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ui-ink-muted);
+  font-size: 13px;
+}
+
+.tba-item .tba-item__qty {
+  width: 64px;
+}
+
+.tba-item .tba-item__price {
+  width: 104px;
+}
+
+.tba-item__cap {
+  padding: 1px 7px;
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-surface-high);
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tba-card__link {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 28px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-pill);
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.tba-card__link > svg {
+  flex: none;
+}
+
+.tba-card__link > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .tba-card__link:hover {
+    border-color: var(--ui-border-strong);
+    color: var(--ui-ink);
+  }
+}
+
+.tba-card__check {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 8px;
+  color: var(--ui-ink-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.tba-card__error {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--ui-danger-border);
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.tba-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.tba-card__actions[data-compact] {
+  padding: 0 10px 10px;
+}
+
+.tba-card__receipt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 14px 12px;
+  color: var(--ui-ok-fg);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.tba-card__receipt > svg {
+  flex: none;
+}
+
+/* ---- Footer ---- */
+
+.tba-footer {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tba-footer__copy {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--ui-ink-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.tba-footer__copy p {
+  margin: 0;
+}
+
+.tba-footer__notice:empty {
+  display: none;
+}
+
+.tba-footer__notice[data-tone='ok'] {
+  color: var(--ui-ok-fg);
+}
+
+.tba-footer__notice[data-tone='warn'] {
+  color: var(--ui-warn-fg);
+}
+
+/* ---- Dark mode: raised cards read from a lit top edge, since a drop shadow barely shows ---- */
+
+[data-ui-resolved-mode='dark'] .tba-card:not([data-status='saved'], [data-status='dismissed']) {
+  box-shadow: inset 0 1px 0 var(--ui-specular-top), 0 1px 3px var(--ui-shadow-color-deep);
+}
+
+[data-ui-resolved-mode='dark'] .tba-thumbs img {
+  filter: brightness(0.92);
+}
+
+[data-ui-resolved-mode='dark'] :is(.tba-field > :is(input, select), .tba-customer > input, .tba-item input) {
+  color-scheme: dark;
+}
+
+/* ---- Narrow dialogs, whatever the screen size ---- */
+
+@container tba-body (max-width: 620px) {
+  .tba-card .tba-card__toggle {
+    display: grid;
+    grid-template-areas: 'index lead status chevron' 'index facts dupe dupe';
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 4px 10px;
+  }
+
+  .tba-card__index { grid-area: index; align-self: start; line-height: 1.8; }
+  .tba-card__lead { grid-area: lead; }
+  .tba-card__facts { grid-area: facts; }
+  .tba-card__dupe { grid-area: dupe; justify-self: end; }
+  .tba-card__status { grid-area: status; }
+  .tba-card__chevron { grid-area: chevron; }
+
+  .tba-item {
+    grid-template-areas: 'name remove' 'numbers numbers';
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 8px;
+    padding-bottom: 6px;
+  }
+
+  .tba-item__name { grid-area: name; }
+  .tba-item__numbers { grid-area: numbers; flex-wrap: wrap; }
+  .tba-item > .tba-icon-btn { grid-area: remove; }
+
+  .tba-customer { flex: 1 1 100%; }
+  .tba-cta { flex: 1 1 100%; }
+  .tba-cta > * { flex: 1 1 auto; }
+}
+
+@media (max-width: 640px) {
+  .tba-dialog .tba-scroll {
+    padding: 12px 14px 20px;
+  }
+
+  .tba-intake-box > textarea {
+    min-height: 128px;
+    font-size: 16px;
+  }
+
+  :is(.tba-customer, .tba-field) > :is(input, select),
+  .tba-item input {
+    font-size: 16px;
+  }
+
+  .tba-footer__copy {
+    flex-basis: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  :is(.tba-intake, .tba-drafts, .tba-card) .tba-text-btn,
+  :is(.tba-customer, .tba-field) > :is(input, select),
+  .tba-item input,
+  .tba-card__link,
+  .tba-card__check,
+  .tba-card__actions > *,
+  .tba-cta > *,
+  .tba-run__head > button {
+    min-height: 44px;
+  }
+
+  .tba-intake-box > textarea,
+  :is(.tba-customer, .tba-field) > :is(input, select),
+  .tba-item input {
+    font-size: 16px;
+  }
+
+  :is(.tba-intake, .tba-card) .tba-icon-btn,
+  .tba-intake-box .tba-attach {
+    width: 44px;
+    height: 44px;
+  }
+
+  .tba-intake-box > textarea {
+    padding-bottom: 54px;
+  }
+
+  .tba-thumbs > li:not(.tba-thumbs__clear) {
+    width: 72px;
+    height: 72px;
+  }
+
+  .tba-thumbs > li:not(.tba-thumbs__clear) > button {
+    width: 24px;
+    height: 24px;
+  }
+
+  .tba-thumbs > li:not(.tba-thumbs__clear) > button::after {
+    inset: -3px -3px -17px -17px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tba-intake-box,
+  .tba-intake-box .tba-attach,
+  :is(.tba-intake, .tba-drafts, .tba-card) :is(.tba-text-btn, .tba-icon-btn),
+  :is(.tba-customer, .tba-field) > :is(input, select),
+  .tba-item input,
+  .tba-card,
+  .tba-card__chevron,
+  .tba-run__stages > li::before {
+    transition: none;
+  }
+
+  .tba-run__stages > li[data-state='active']::before {
+    animation: none;
+  }
+}

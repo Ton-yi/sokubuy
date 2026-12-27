@@ -451,6 +451,12 @@ export function parseImportedChatContent(
   };
 }
 
+/** Reconstruct full untruncated cleaned text across all parsed entries for bulk multi-chunk AI parsing. */
+export function formatFullImportedChatText(chat: ParsedChatImport): string {
+  if (!chat.truncated || chat.entries.length === 0) return chat.cleanedText;
+  return chat.entries.map(entry => (entry.sender ? `[${entry.sender}] ${entry.text}` : entry.text)).join('\n');
+}
+
 function decodeChatExportBytes(bytes: Uint8Array): string {
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
     return new TextDecoder('utf-16le').decode(bytes);

@@ -40,6 +40,23 @@ function readBoothCandidate(value: unknown): CopilotBoothCandidate | null {
   };
 }
 
+const REALTIME_LOOKUP_TTL_MS = 15_000;
+const REALTIME_LOOKUP_MAX_CACHE = 128;
+const realtimeLookupCache = new WeakMap<SupabaseClient, Map<string, { at: number; promise: Promise<CopilotRealtimeBoothLookupResult> }>>();
+
+function raceAbort<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      value => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      cause => { signal.removeEventListener('abort', onAbort); reject(cause); },
+    );
+  });
+}
+
 export async function lookupCopilotBoothRealtime(
   client: SupabaseClient,
   userId: string,
@@ -48,28 +65,48 @@ export async function lookupCopilotBoothRealtime(
 ): Promise<CopilotRealtimeBoothLookupResult> {
   const empty: CopilotRealtimeBoothLookupResult = { match: null, candidates: [] };
   signal?.throwIfAborted();
-  if (!input.teamId?.trim() || !input.eventId?.trim() || (!input.boothCode?.trim() && !input.boothName?.trim())) return empty;
-  try {
-    const { data, error } = await rpcAsMember(client, userId, 'ai_copilot_lookup_booth', {
-      p_team_id: input.teamId, p_event_id: input.eventId, p_event_day: input.eventDay?.trim() || null,
-      p_hall_name: input.hallName?.trim() || null, p_booth_code: input.boothCode?.trim() || null,
-      p_circle_name: input.boothName?.trim() || null,
-    }, signal);
-    signal?.throwIfAborted();
-    if (error || !data || typeof data !== 'object') return { match: null, candidates: [], unavailable: true };
-    const hit = data.matched === true && data.match?.matched !== false && readBoothCandidate(data.match);
-    if (hit) return { match: { ...hit, matched: true }, candidates: [] };
-    const candidates: CopilotBoothCandidate[] = [];
-    for (const row of Array.isArray(data.candidates) ? data.candidates : []) {
-      const item = readBoothCandidate(row);
-      if (item && !candidates.some(c => c.boothId === item.boothId && c.joinedBoothId === item.joinedBoothId)) candidates.push(item);
-      if (candidates.length === 3) break;
-    }
-    return { match: null, candidates };
-  } catch {
-    signal?.throwIfAborted();
-    return { match: null, candidates: [], unavailable: true };
+  const teamId = input.teamId?.trim() ?? '';
+  const eventId = input.eventId?.trim() ?? '';
+  const boothCode = input.boothCode?.trim() || null;
+  const boothName = input.boothName?.trim() || null;
+  if (!teamId || !eventId || (!boothCode && !boothName)) return empty;
+  const eventDay = input.eventDay?.trim() || null;
+  const hallName = input.hallName?.trim() || null;
+  const key = JSON.stringify([userId, teamId, eventId, eventDay, hallName, boothCode, boothName]);
+  let cache = realtimeLookupCache.get(client);
+  if (!cache) { cache = new Map(); realtimeLookupCache.set(client, cache); }
+  const now = Date.now();
+  const hitEntry = cache.get(key);
+  let shared = hitEntry && now - hitEntry.at < REALTIME_LOOKUP_TTL_MS ? hitEntry.promise : null;
+  if (!shared) {
+    if (cache.size >= REALTIME_LOOKUP_MAX_CACHE) cache.delete(cache.keys().next().value!);
+    const run = (async (): Promise<CopilotRealtimeBoothLookupResult> => {
+      try {
+        const { data, error } = await rpcAsMember(client, userId, 'ai_copilot_lookup_booth', {
+          p_team_id: teamId, p_event_id: eventId, p_event_day: eventDay,
+          p_hall_name: hallName, p_booth_code: boothCode, p_circle_name: boothName,
+        });
+        if (error || !data || typeof data !== 'object') return { match: null, candidates: [], unavailable: true };
+        const hit = data.matched === true && data.match?.matched !== false && readBoothCandidate(data.match);
+        if (hit) return { match: { ...hit, matched: true }, candidates: [] };
+        const candidates: CopilotBoothCandidate[] = [];
+        for (const row of Array.isArray(data.candidates) ? data.candidates : []) {
+          const item = readBoothCandidate(row);
+          if (item && !candidates.some(c => c.boothId === item.boothId && c.joinedBoothId === item.joinedBoothId)) candidates.push(item);
+          if (candidates.length === 3) break;
+        }
+        return { match: null, candidates };
+      } catch {
+        return { match: null, candidates: [], unavailable: true };
+      }
+    })();
+    cache.set(key, { at: now, promise: run });
+    run.then(res => { if (res.unavailable && cache!.get(key)?.promise === run) cache!.delete(key); });
+    shared = run;
   }
+  const result = await raceAbort(shared, signal);
+  signal?.throwIfAborted();
+  return result;
 }
 
 function normalizeJoinedResolution(
