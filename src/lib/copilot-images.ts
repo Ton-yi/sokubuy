@@ -8,6 +8,11 @@ import { mapWithConcurrency } from './upload-concurrency.ts';
 
 export const COPILOT_IMAGE_BUCKET = 'stallrun-copilot-images';
 export const COPILOT_MAX_IMAGES = 8;
+export const COPILOT_IMAGE_MAX_EDGE = 1536;
+export const COPILOT_IMAGE_TARGET_BYTES = 450 * 1024;
+export const COPILOT_UPLOAD_CONCURRENCY = 4;
+export type UploadCopilotAttachmentOptions = { signal?: AbortSignal; bearer?: string };
+export type UploadCopilotImagesOptions = { signal?: AbortSignal; onProgress?: (completed: number, total: number) => void };
 // Keep eight inline images below both the 12 MiB decoded and 18 MiB JSON limits.
 const IMAGE_BYTES = 1.25 * 1024 * 1024;
 const MAX_RETRIES = 2;
@@ -44,18 +49,26 @@ function waitToRetry(ms: number, signal: AbortSignal) {
 }
 
 export async function uploadCopilotAttachment(
-  client: SupabaseClient, userId: string, threadId: string, file: File, signal?: AbortSignal,
+  client: SupabaseClient, userId: string, threadId: string, file: File,
+  signalOrOptions?: AbortSignal | UploadCopilotAttachmentOptions,
 ): Promise<{ attachment: CopilotAttachment; inlineImage: { mimeType: CopilotAttachment['mimeType']; dataBase64: string } }> {
-  const active = signal ?? new AbortController().signal;
-  const { mimeType, dataBase64, name } = await fileToManualTweetImageInput(file, active, IMAGE_BYTES);
+  const options: UploadCopilotAttachmentOptions = signalOrOptions && 'aborted' in signalOrOptions
+    ? { signal: signalOrOptions } : signalOrOptions ?? {};
+  const active = options.signal ?? new AbortController().signal;
+  const { mimeType, dataBase64, name } = await fileToManualTweetImageInput(file, active, IMAGE_BYTES, {
+    maxEdge: COPILOT_IMAGE_MAX_EDGE, preferWebp: true, targetBytes: COPILOT_IMAGE_TARGET_BYTES,
+  });
   const binary = atob(dataBase64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   const blob = new Blob([bytes], { type: mimeType });
   // A lost upload acknowledgement must retry the same object with identical bytes.
   const path = buildCopilotImagePath(userId, threadId, mimeType);
-  for (let attempt = 0; ; attempt++) {
-    const bearer = await mapRequestBearer(client, userId, active);
+  let bearer = options.bearer;
+  let canRefresh = bearer !== undefined;
+  for (let attempt = 0; ; ) {
+    active.throwIfAborted();
+    bearer ??= await mapRequestBearer(client, userId, active);
     try {
       await uploadManagedMedia(client, COPILOT_IMAGE_BUCKET, path, blob, active, {
         contentType: mimeType, headers: { Authorization: bearer },
@@ -65,8 +78,13 @@ export async function uploadCopilotAttachment(
       active.throwIfAborted();
       const error = cause as { status?: unknown; statusCode?: unknown } | null;
       const status = Number(error?.status ?? error?.statusCode);
+      if (status === 401 && canRefresh) {
+        canRefresh = false;
+        bearer = undefined;
+        continue;
+      }
       if (attempt >= MAX_RETRIES || (status >= 400 && status < 500 && ![408, 409, 429].includes(status))) throw cause;
-      await waitToRetry(250 * 2 ** attempt, active);
+      await waitToRetry(250 * 2 ** attempt++, active);
     }
   }
   return {
@@ -76,8 +94,21 @@ export async function uploadCopilotAttachment(
 }
 
 export async function uploadCopilotImages(
-  client: SupabaseClient, userId: string, threadId: string, files: readonly File[], signal?: AbortSignal,
+  client: SupabaseClient, userId: string, threadId: string, files: readonly File[],
+  signalOrOptions?: AbortSignal | UploadCopilotImagesOptions,
 ) {
   if (files.length > COPILOT_MAX_IMAGES) throw new RangeError('TOO_MANY_IMAGES');
-  return mapWithConcurrency(files, 2, file => uploadCopilotAttachment(client, userId, threadId, file, signal), signal);
+  const options: UploadCopilotImagesOptions = signalOrOptions && 'aborted' in signalOrOptions
+    ? { signal: signalOrOptions } : signalOrOptions ?? {};
+  const active = options.signal ?? new AbortController().signal;
+  active.throwIfAborted();
+  if (!files.length) return [];
+  const bearer = await mapRequestBearer(client, userId, active);
+  let completed = 0;
+  return mapWithConcurrency(files, COPILOT_UPLOAD_CONCURRENCY, async file => {
+    const result = await uploadCopilotAttachment(client, userId, threadId, file, { signal: active, bearer });
+    active.throwIfAborted();
+    options.onProgress?.(++completed, files.length);
+    return result;
+  }, active);
 }

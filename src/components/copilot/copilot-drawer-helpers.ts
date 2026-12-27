@@ -3,12 +3,14 @@ import type { WorkspaceMessageKey } from '../../i18n/workspace.ts';
 import {
   appendCopilotMessage,
   appendCopilotReply,
+  appendCopilotReplyBatch,
   type CopilotAttachment,
   type CopilotInvokeResult,
   type CopilotMessage,
   type CopilotProposal,
 } from '../../lib/ai-copilot.ts';
 import { packProposalsForStorage } from '../../lib/ai-copilot-batch.ts';
+import { isOptimisticCopilotMessage } from '../../lib/copilot-batch-runner.ts';
 import { resolveReplySource } from '../../lib/copilot-replies.ts';
 
 export const QUICK_ASKS = ['copilotQuickAsk1', 'copilotQuickAsk2', 'copilotQuickAsk3'] as const;
@@ -34,6 +36,12 @@ export const NON_RETRYABLE_SEND_ERRORS = new Set(['JOIN_REQUIRED', 'TEAM_REQUIRE
 export const isConflictError = (cause: unknown) =>
   (cause as { code?: unknown } | null)?.code === 'PT409'
   || (cause instanceof Error && cause.message === 'PROPOSAL_CONFLICT');
+/** Matches an abort by name, directly or as the wrapped `cause`. It does not say who aborted: check the signal for that. */
+export function isAbortError(cause: unknown): boolean {
+  const rec = cause as { name?: unknown; cause?: unknown } | null | undefined;
+  if (rec?.name === 'AbortError') return true;
+  return (rec?.cause as { name?: unknown } | null | undefined)?.name === 'AbortError';
+}
 export const isProposalBlockedForBatch = (draft: CopilotProposal) => Boolean(
   draft.previewEventId
   || draft.targetEventAccess === 'unjoined_team_event'
@@ -59,7 +67,7 @@ function isMissingReplyRpcError(cause: unknown): boolean {
   const rec = root as { code?: unknown; message?: unknown } | null;
   if (rec?.code === 'PGRST202' || rec?.code === '42883') return true;
   const msg = typeof rec?.message === 'string' ? rec.message : '';
-  return /ai_copilot_append_reply|could not find the function|does not exist/i.test(msg);
+  return /ai_copilot_append_reply(?:_batch)?|could not find the function|does not exist/i.test(msg);
 }
 
 /**
@@ -85,6 +93,117 @@ export async function appendCopilotReplyCompat(
     });
     return [{ ...saved, ...(list.length > 0 ? { proposals: list, proposal: list[0]! } : {}) }];
   }
+}
+
+/**
+ * Persist one batch of a multi-batch reply using `ai_copilot_append_reply_batch`. On a database without that RPC,
+ * batch 0 uses the single-reply path and later batches become plain assistant rows linked to the source locally.
+ */
+export async function appendCopilotReplyBatchCompat(
+  client: SupabaseClient,
+  userId: string,
+  threadId: string,
+  sourceMessageId: string,
+  batchIndex: number,
+  totalBatches: number,
+  answer: CopilotInvokeResult,
+): Promise<CopilotMessage[]> {
+  if (totalBatches <= 1) return appendCopilotReplyCompat(client, userId, threadId, sourceMessageId, answer);
+  try {
+    return await appendCopilotReplyBatch(client, userId, threadId, sourceMessageId, batchIndex, answer);
+  } catch (cause) {
+    if (!isMissingReplyRpcError(cause)) throw cause;
+    if (batchIndex === 0) return appendCopilotReplyCompat(client, userId, threadId, sourceMessageId, answer);
+    const list = answer.proposals.length > 0 ? answer.proposals : (answer.proposal ? [answer.proposal] : []);
+    const storedProposal = packProposalsForStorage(list);
+    const saved = await appendCopilotMessage(client, userId, {
+      threadId, role: 'assistant', content: answer.reply, navActions: answer.navActions,
+      proposal: storedProposal, proposalStatus: storedProposal ? 'pending' : null,
+    });
+    return [{ ...saved, sourceMessageId, ...(list.length > 0 ? { proposals: list, proposal: list[0]! } : {}) }];
+  }
+}
+
+/** Replace a batch's optimistic rows with its saved rows in the same position, without duplicating rows a sync already loaded. */
+export function swapOptimisticRows(
+  current: readonly CopilotMessage[],
+  optimisticIds: ReadonlySet<string>,
+  persisted: readonly CopilotMessage[],
+): CopilotMessage[] {
+  const at = current.findIndex(row => optimisticIds.has(row.id));
+  const loaded = new Map(current.map(row => [row.id, row] as const));
+  if (at < 0) return [...current, ...persisted.filter(row => !loaded.has(row.id))];
+  const savedIds = new Set(persisted.map(row => row.id));
+  const keep = (row: CopilotMessage) => !optimisticIds.has(row.id) && !savedIds.has(row.id);
+  return [
+    ...current.slice(0, at).filter(keep),
+    ...persisted.map(row => loaded.get(row.id) ?? row),
+    ...current.slice(at).filter(keep),
+  ];
+}
+
+/** One key per proposal, so a reply matches whether it is stored as one packed row or as one row per proposal. */
+function replyFingerprints(row: CopilotMessage): string[] {
+  const proposals = row.proposals && row.proposals.length > 0 ? row.proposals : (row.proposal ? [row.proposal] : []);
+  if (proposals.length === 0) return [JSON.stringify([row.sourceMessageId, row.content.trim()])];
+  return proposals.map(({ boothCode, items }) =>
+    JSON.stringify([row.sourceMessageId, (boothCode ?? '').trim(), items.length, (items[0]?.itemName ?? '').trim()]));
+}
+
+/**
+ * Ids of the optimistic rows that `rows` already holds as saved replies to the same user message. Each saved row counts
+ * once, and rows in `accountedIds` never count: they belong to a batch that is already known to be saved, and two
+ * batches of one turn can read the same.
+ */
+export function matchPersistedRows(
+  optimistic: readonly CopilotMessage[],
+  rows: readonly CopilotMessage[],
+  accountedIds: ReadonlySet<string>,
+): Set<string> {
+  let available = new Map<string, number>();
+  for (const row of rows) {
+    if (row.role !== 'assistant' || !row.sourceMessageId || accountedIds.has(row.id)) continue;
+    for (const key of replyFingerprints(row)) available.set(key, (available.get(key) ?? 0) + 1);
+  }
+  const matched = new Set<string>();
+  for (const row of optimistic) {
+    if (!row.sourceMessageId) continue;
+    const rest = new Map(available);
+    const found = replyFingerprints(row).every(key => {
+      const left = rest.get(key) ?? 0;
+      rest.set(key, left - 1);
+      return left > 0;
+    });
+    if (!found) continue;
+    available = rest;
+    matched.add(row.id);
+  }
+  return matched;
+}
+
+/**
+ * Confirming a card can sync the thread while later batches are still running. Keep unsaved optimistic rows, and during
+ * a run also the newest rows the fetched snapshot predates. Optimistic rows the snapshot already holds are dropped.
+ * With `unsavedIds` (the cards of known failed saves), an idle sync also drops any other optimistic row whose turn has
+ * saved replies, which covers a saved card that no longer reads the same.
+ */
+export function mergeSyncedRows(
+  rows: CopilotMessage[],
+  current: readonly CopilotMessage[],
+  threadId: string | null,
+  running: boolean,
+  unsavedIds?: ReadonlySet<string>,
+): CopilotMessage[] {
+  const ids = new Set(rows.map(row => row.id));
+  const lastKnown = current.reduce((last, row, index) => (ids.has(row.id) ? index : last), -1);
+  const optimistic = current.filter(row => isOptimisticCopilotMessage(row));
+  const matched = matchPersistedRows(optimistic, rows, new Set(current.map(row => row.id)));
+  const isSaved = (row: CopilotMessage) => matched.has(row.id) || (
+    !running && unsavedIds !== undefined && !unsavedIds.has(row.id) && Boolean(row.sourceMessageId)
+    && rows.some(item => item.role === 'assistant' && item.sourceMessageId === row.sourceMessageId));
+  const carried = current.filter((row, index) => row.threadId === threadId && !ids.has(row.id)
+    && (isOptimisticCopilotMessage(row) ? !isSaved(row) : running && index > lastKnown));
+  return carried.length > 0 ? [...rows, ...carried] : rows;
 }
 
 /**

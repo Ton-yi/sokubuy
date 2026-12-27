@@ -6,21 +6,12 @@ import { downloadManagedMediaBlob, signManagedMediaPaths } from './media-storage
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 import { COPILOT_IMAGE_BUCKET, COPILOT_MAX_IMAGES, EXT_BY_MIME, randomUuidLower } from './copilot-images.ts';
 import type { EventPriorityMode } from '../domain/priority.ts';
+export { COPILOT_IMAGE_MAX_EDGE, COPILOT_IMAGE_TARGET_BYTES, COPILOT_UPLOAD_CONCURRENCY } from './copilot-images.ts';
 export { COPILOT_IMAGE_BUCKET, COPILOT_MAX_IMAGES, buildCopilotImagePath, uploadCopilotAttachment, uploadCopilotImages } from './copilot-images.ts';
 import type { SupportedLocale } from '../i18n/index.ts';
 
-import {
-  resolveFieldCopilotNavigation,
-  type CopilotNavAction,
-  type CopilotNavRoute,
-  type FieldCopilotNavigationTarget,
-} from './copilot-nav.ts';
-export {
-  resolveFieldCopilotNavigation,
-  type CopilotNavAction,
-  type CopilotNavRoute,
-  type FieldCopilotNavigationTarget,
-};
+import type { CopilotNavAction, CopilotNavRoute } from './copilot-nav.ts';
+export { resolveFieldCopilotNavigation, type CopilotNavAction, type CopilotNavRoute, type FieldCopilotNavigationTarget } from './copilot-nav.ts';
 
 export type CopilotDesktopEntryMode = 'floating' | 'sidebar';
 export type CopilotAttachment = {
@@ -62,13 +53,8 @@ export type CopilotExecutedResult = {
 };
 
 export type CopilotThread = {
-  id: string;
-  title: string;
-  activeTeamId: string | null;
-  activeEventId: string | null;
-  createdAt: string;
-  updatedAt: string;
-  messageCount: number;
+  id: string; title: string; activeTeamId: string | null; activeEventId: string | null;
+  createdAt: string; updatedAt: string; messageCount: number;
 };
 
 export type CopilotMessage = {
@@ -222,7 +208,21 @@ export async function appendCopilotMessage(
 export async function appendCopilotReply(
   client: SupabaseClient, userId: string, threadId: string, sourceMessageId: string, answer: CopilotInvokeResult,
 ): Promise<CopilotMessage[]> {
-  const data = await copilotRpc(client, userId, 'ai_copilot_append_reply', {
+  return saveReply(client, userId, threadId, sourceMessageId, answer);
+}
+
+export function appendCopilotReplyBatch(
+  client: SupabaseClient, userId: string, threadId: string, sourceMessageId: string, batchIndex: number, answer: CopilotInvokeResult,
+): Promise<CopilotMessage[]> {
+  return saveReply(client, userId, threadId, sourceMessageId, answer, batchIndex);
+}
+
+async function saveReply(
+  client: SupabaseClient, userId: string, threadId: string, sourceMessageId: string, answer: CopilotInvokeResult, batchIndex?: number,
+): Promise<CopilotMessage[]> {
+  const rpc = batchIndex === undefined ? 'ai_copilot_append_reply' : 'ai_copilot_append_reply_batch';
+  const data = await copilotRpc(client, userId, rpc, {
+    ...(batchIndex === undefined ? {} : { p_batch_index: batchIndex }),
     p_thread_id: threadId, p_source_message_id: sourceMessageId, p_content: answer.reply,
     p_nav_actions: answer.navActions, p_proposals: answer.proposals,
   }, 'COPILOT_APPEND_FAILED').catch(cause => { throw new Error('COPILOT_APPEND_FAILED', { cause }); });
@@ -302,7 +302,7 @@ export async function invokeSokubuyCopilot(
   client: SupabaseClient, userId: string, input: {
     message: string; images?: ReadonlyArray<{ mimeType: CopilotAttachment['mimeType']; dataBase64: string }>;
     history?: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>;
-    activeTeamId?: string | null; activeEventId?: string | null; previewEventId?: string | null; locale?: SupportedLocale;
+    activeTeamId?: string | null; activeEventId?: string | null; previewEventId?: string | null; locale?: SupportedLocale; skipHallPrefixes?: boolean;
   }, signal?: AbortSignal,
 ): Promise<CopilotInvokeResult> {
   if ((input.images?.length ?? 0) > COPILOT_MAX_IMAGES) throw new Error('PAYLOAD_TOO_LARGE');
@@ -312,6 +312,7 @@ export async function invokeSokubuyCopilot(
     const { data, error } = await client.functions.invoke('sokubuy-copilot', {
       body: {
         message: input.message,
+        ...(typeof input.skipHallPrefixes === 'boolean' ? { skipHallPrefixes: input.skipHallPrefixes } : {}),
         ...(input.images?.length ? { images: input.images.slice(0, COPILOT_MAX_IMAGES) } : {}),
         ...(input.history?.length ? { history: input.history.slice(-10) } : {}),
         ...(input.activeTeamId ? { activeTeamId: input.activeTeamId } : {}),

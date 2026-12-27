@@ -78,6 +78,8 @@ test('resolvePlatformFeatureConfig & probeTweetAiChannelStatus apply per-feature
     },
   });
 
+  const defaults = resolvePlatformFeatureConfig('copilot', env, { ...settings, featureOverrides: {} });
+  assert.deepEqual(defaults.routes.map(r => r.model), ['gemini-2.5-flash', 'google/gemini-2.5-flash']);
   const copilot = resolvePlatformFeatureConfig('copilot', env, settings);
   assert.equal(copilot.modelId, 'openai');
   assert.equal(copilot.enabled, true);
@@ -143,7 +145,12 @@ test('resolvePlatformFeatureConfig & probeTweetAiChannelStatus apply per-feature
   assert.equal(status.features.find(f => f.id === 'catalog_finder_grounding')?.effectiveDirectModel, 'gemini-2.5-flash-lite');
 });
 
-test('sokubuy-copilot fixes 19:29 JST 502: omits bloated responseSchema, filters thought parts, falls back to backup route, and honors OpenAI feature override', async () => {
+test('sokubuy-copilot fixes 19:29 JST 502: omits bloated responseSchema, filters thought parts, falls back to backup route, and honors OpenAI feature override', async t => {
+  const timeouts: number[] = [];
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    timeouts.push(ms);
+    return new AbortController().signal;
+  });
   // 1. Gemini route with thought part + direct HTTP 400 fallback -> tokenrouter succeeds cleanly
   const seenUrls: string[] = [];
   const seenBodies: Array<Record<string, unknown>> = [];
@@ -196,6 +203,7 @@ test('sokubuy-copilot fixes 19:29 JST 502: omits bloated responseSchema, filters
   assert.equal(res1.status, 200);
   const body1 = await res1.json();
   assert.equal(body1.reply, '你好！有什么可以帮你？');
+  assert.deepEqual(timeouts, [52_000, 10_000, 14_000]);
   assert.equal(seenUrls.length, 2, 'must fall back to tokenrouter when primary returns unparseable output');
   assert.equal((seenBodies[0]?.generationConfig as Record<string, unknown>)?.responseSchema, undefined, 'must not send bloated responseSchema FSM to Gemini');
 

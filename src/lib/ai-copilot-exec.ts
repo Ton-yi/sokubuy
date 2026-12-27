@@ -1,7 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { TaskManagementScope } from './task-management.ts';
 import { normalizeBoothInfoUrl } from './booth-info-url.ts';
-import type { TaskEntryBooth, TaskEntryCatalog, TaskEntryDraft, TaskEntryHall } from './task-entry.ts';
-import { loadTaskEntryCatalog, prepareTaskEntryCommand } from './task-entry.ts';
+import {
+  ensureDayBoothDictionariesLoaded, loadTaskEntryBoothMeta, loadTaskEntryCatalog, prepareTaskEntryCommand,
+  type TaskEntryBooth, type TaskEntryCatalog, type TaskEntryDraft, type TaskEntryHall,
+} from './task-entry.ts';
 import { catalogLookupIndex, taskEntryBoothCandidates } from './task-entry-booth.ts';
 import { priorityForMode } from './copilot-replies.ts';
 import { withFieldRequestDeadline } from './field-operations.ts';
@@ -10,27 +13,18 @@ import { rpcAsMember, MemberRpcFailure } from './member-operations.ts';
 import { cropImageFileByBox } from './tweet-ai-cropper.ts';
 import type { TweetAiCropBox } from './tweet-ai-autofill.ts';
 import {
-  claimCopilotProposalExecution, createCopilotUuid, downloadCopilotAttachmentFile,
-  releaseCopilotProposalClaim, COPILOT_MAX_IMAGES,
-  type CopilotAttachment, type CopilotCropBox, type CopilotExecutedResult,
-  type CopilotProposal, type CopilotProposalStatus,
+  claimCopilotProposalExecution, createCopilotUuid, downloadCopilotAttachmentFile, releaseCopilotProposalClaim, COPILOT_MAX_IMAGES,
+  type CopilotAttachment, type CopilotCropBox, type CopilotExecutedResult, type CopilotProposal, type CopilotProposalStatus,
 } from './ai-copilot.ts';
 
-export type ResolvedProposalBooth = {
-  hall: TaskEntryHall;
-  booth: TaskEntryBooth;
-  joinedPartner?: TaskEntryBooth;
-  resolvedCode: string;
-};
+export type ResolvedProposalBooth = { hall: TaskEntryHall; booth: TaskEntryBooth; joinedPartner?: TaskEntryBooth; resolvedCode: string };
 
 export function copilotCropBoxToTweetAiCropBox(box: CopilotCropBox, imageIndex: number): TweetAiCropBox | null {
-  if (!Number.isFinite(box.x) || !Number.isFinite(box.y) || !Number.isFinite(box.width) || !Number.isFinite(box.height)) {
-    return null;
-  }
-  const xmin = Math.max(0, Math.min(990, Math.round(box.x * 1000)));
-  const ymin = Math.max(0, Math.min(990, Math.round(box.y * 1000)));
-  const xmax = Math.max(xmin + 10, Math.min(1000, Math.round((box.x + box.width) * 1000)));
-  const ymax = Math.max(ymin + 10, Math.min(1000, Math.round((box.y + box.height) * 1000)));
+  if (![box.x, box.y, box.width, box.height].every(Number.isFinite)) return null;
+  const start = (v: number) => Math.max(0, Math.min(990, Math.round(v * 1000)));
+  const end = (min: number, v: number) => Math.max(min + 10, Math.min(1000, Math.round(v * 1000)));
+  const xmin = start(box.x), ymin = start(box.y);
+  const xmax = end(xmin, box.x + box.width), ymax = end(ymin, box.y + box.height);
   return { imageIndex, xmin, ymin, xmax, ymax };
 }
 
@@ -38,20 +32,14 @@ export function validateCopilotProposal(proposal: CopilotProposal): string | nul
   if (!proposal.teamId || !proposal.eventId) return 'MISSING_EVENT';
   if (!proposal.boothCode || !proposal.boothCode.trim()) return 'MISSING_BOOTH';
   if (!proposal.customerName || !proposal.customerName.trim()) return 'MISSING_CUSTOMER';
-  if (proposal.canManageEvent === false || proposal.targetEventAccess === 'readonly_member'
-    || proposal.targetEventAccess === 'unjoined_team_event'
-    || proposal.eventAccessStatus === 'runner_only'
-    || proposal.eventAccessStatus === 'unjoined_joinable'
-    || proposal.eventAccessStatus === 'unjoined_passphrase') return 'NO_PERMISSION';
+  if (proposal.canManageEvent === false || ['readonly_member', 'unjoined_team_event'].includes(proposal.targetEventAccess ?? '')
+    || ['runner_only', 'unjoined_joinable', 'unjoined_passphrase'].includes(proposal.eventAccessStatus ?? '')) return 'NO_PERMISSION';
   if (!proposal.items.length || proposal.items.some(it => !it.itemName.trim() || !Number.isInteger(it.quantity) || it.quantity < 1)) return 'MISSING_ITEMS';
   return null;
 }
 
 function normalizeJoinedResolution(
-  index: ReturnType<typeof catalogLookupIndex>,
-  hall: TaskEntryHall,
-  booth: TaskEntryBooth,
-  explicitPartnerId?: string | null,
+  index: ReturnType<typeof catalogLookupIndex>, hall: TaskEntryHall, booth: TaskEntryBooth, explicitPartnerId?: string | null,
 ): ResolvedProposalBooth {
   const jb = booth.joinedBooth;
   if (jb) {
@@ -67,43 +55,69 @@ function normalizeJoinedResolution(
 }
 
 export function findCatalogBoothForProposal(
-  catalog: TaskEntryCatalog,
-  proposal: Pick<CopilotProposal, 'boothCode' | 'hallName' | 'eventDay' | 'boothMatch'>,
+  catalog: TaskEntryCatalog, proposal: Pick<CopilotProposal, 'boothCode' | 'hallName' | 'eventDay' | 'boothMatch'>,
 ): ResolvedProposalBooth | null {
   const index = catalogLookupIndex(catalog);
   const requestedDay = proposal.eventDay?.trim() || null;
-  const directBoothId = proposal.boothMatch?.boothId ?? null;
-  if (directBoothId) {
-    const found = index.byId.get(directBoothId);
-    if (found && (!requestedDay || found.hall.day === requestedDay)) {
-      return normalizeJoinedResolution(index, found.hall, found.booth, proposal.boothMatch?.joinedBoothId);
-    }
+  const found = proposal.boothMatch?.boothId && index.byId.get(proposal.boothMatch.boothId);
+  if (found && (!requestedDay || found.hall.day === requestedDay)) {
+    return normalizeJoinedResolution(index, found.hall, found.booth, proposal.boothMatch?.joinedBoothId);
   }
-
   const rawCode = proposal.boothCode?.trim() ?? '';
   if (!rawCode) return null;
-
   const hallHint = (proposal.hallName ?? '').trim().toLowerCase();
-  const eligibleHalls = catalog.halls.filter(
-    h => h.boothsLoaded !== false && h.booths.length > 0 && (!requestedDay || h.day === requestedDay),
-  );
-  const preferredHalls = hallHint
-    ? eligibleHalls.filter(h => h.name.toLowerCase().includes(hallHint) || h.venueName.toLowerCase().includes(hallHint))
-    : [];
-  const tiers = preferredHalls.length > 0 ? [preferredHalls, eligibleHalls] : [eligibleHalls];
-
-  for (const halls of tiers) {
-    const matches = new Map<string, ResolvedProposalBooth>();
-    for (const hall of halls) {
-      const { joined, match } = taskEntryBoothCandidates(hall.booths, rawCode, hall.numbering);
-      const resolved = joined
-        ? { hall, booth: joined.left, joinedPartner: joined.right, resolvedCode: joined.code }
-        : match ? normalizeJoinedResolution(index, hall, match) : null;
-      if (resolved) matches.set(resolved.booth.id, resolved);
-    }
+  const eligibleHalls = catalog.halls.filter(h => h.boothsLoaded !== false && h.booths.length && (!requestedDay || h.day === requestedDay));
+  const preferred = hallHint ? eligibleHalls.filter(h => matchesHall(h, hallHint)) : [];
+  for (const halls of preferred.length ? [preferred, eligibleHalls] : [eligibleHalls]) {
+    const matches = matchHalls(index, halls, rawCode);
     if (matches.size) return matches.size === 1 ? [...matches.values()][0] : null;
   }
   return null;
+}
+
+const matchesHall = (h: TaskEntryHall, hint: string) => h.name.toLowerCase().includes(hint) || h.venueName.toLowerCase().includes(hint);
+function matchHalls(index: ReturnType<typeof catalogLookupIndex>, halls: readonly TaskEntryHall[], rawCode: string) {
+  const matches = new Map<string, ResolvedProposalBooth>();
+  for (const hall of halls) {
+    const { joined, match } = taskEntryBoothCandidates(hall.booths, rawCode, hall.numbering);
+    const resolved = joined ? { hall, booth: joined.left, joinedPartner: joined.right, resolvedCode: joined.code }
+      : match ? normalizeJoinedResolution(index, hall, match) : null;
+    if (resolved) matches.set(resolved.booth.id, resolved);
+  }
+  return matches;
+}
+
+export async function resolveProposalCatalogBooth(
+  scope: TaskManagementScope, proposal: CopilotProposal, signal: AbortSignal, catalogs?: Map<string, TaskEntryCatalog>,
+) {
+  const resolvedDay = proposal.eventDay?.trim() || proposal.boothMatch?.eventDay?.trim() || undefined;
+  if (!resolvedDay && proposal.boothMatch?.boothId) {
+    const meta = await loadTaskEntryBoothMeta(scope, proposal.boothMatch.boothId, signal);
+    if (meta?.mapId) {
+      const catalog = await loadTaskEntryCatalog(scope, signal, { activeDay: meta.day ?? undefined, mapIds: new Set([meta.mapId]), loadAllDays: false });
+      const resolved = findCatalogBoothForProposal(catalog, { ...proposal, eventDay: proposal.eventDay ?? meta.day });
+      if (resolved) return { catalog, resolved };
+    }
+  }
+  const key = JSON.stringify([scope.teamId, scope.eventId, resolvedDay]);
+  let catalog = catalogs?.get(key) ?? await loadTaskEntryCatalog(scope, signal, { ...(resolvedDay ? { activeDay: resolvedDay } : {}), loadAllDays: false });
+  catalogs?.set(key, catalog);
+  if (resolvedDay) return { catalog, resolved: findCatalogBoothForProposal(catalog, { ...proposal, eventDay: resolvedDay }) };
+  const hydrate = async (halls: readonly TaskEntryHall[]) => {
+    for (const day of new Set(halls.filter(h => h.boothsLoaded === false).map(h => h.day))) {
+      catalog = await ensureDayBoothDictionariesLoaded(catalog, scope, day, signal);
+      catalogs?.set(key, catalog);
+    }
+  };
+  const hint = proposal.hallName?.trim().toLowerCase() ?? '';
+  const hintHalls = hint ? catalog.halls.filter(h => matchesHall(h, hint)) : [];
+  await hydrate(hintHalls);
+  if (hintHalls.length) {
+    const matches = matchHalls(catalogLookupIndex(catalog), catalog.halls.filter(h => h.boothsLoaded !== false && h.booths.length && matchesHall(h, hint)), proposal.boothCode?.trim() ?? '');
+    if (matches.size) return { catalog, resolved: matches.size === 1 ? [...matches.values()][0] : null };
+  }
+  await hydrate(catalog.halls);
+  return { catalog, resolved: findCatalogBoothForProposal(catalog, proposal) };
 }
 
 type ProposalInput = {
@@ -128,17 +142,15 @@ async function prepareImages(
   const allowed = new Set(proposal.imageIndices ?? (batch
     ? proposal.items.flatMap(it => it.imageIndex == null ? [] : [it.imageIndex])
     : Array.from({ length: count }, (_, i) => i)));
-  const selected = new Map<number, File>();
   async function read(index: number) {
     if (!Number.isInteger(index) || index < 0 || index >= COPILOT_MAX_IMAGES || !allowed.has(index)) throw new Error('IMAGE_UNAVAILABLE');
     const attachment = sourceAttachments?.[index];
-    let file = selected.get(index) ?? sourceFiles?.[index];
+    let file = sourceFiles?.[index];
     if (!file && attachment) {
       file = cache.downloads.get(attachment.path) ?? await downloadCopilotAttachmentFile(client, userId, attachment, signal);
       cache.downloads.set(attachment.path, file);
     }
     if (!file) throw new Error('IMAGE_UNAVAILABLE');
-    selected.set(index, file);
     return file;
   }
   const catalogImages: File[] = [];
@@ -168,32 +180,23 @@ async function stageProposal({ input, operationId, claimToken }: Claimed, batch:
   const { proposal, client, userId } = input;
   const teamId = proposal.teamId!, eventId = proposal.eventId!;
   const scope = { client, userId, teamId, eventId };
-  const activeDay = proposal.eventDay?.trim() || undefined;
-  const key = JSON.stringify([teamId, eventId, activeDay]);
-  const catalog = cache.catalogs.get(key) ?? await loadTaskEntryCatalog(scope, signal, { activeDay, loadAllDays: !activeDay });
-  cache.catalogs.set(key, catalog);
-  const resolved = findCatalogBoothForProposal(catalog, proposal);
+  const { catalog, resolved } = await resolveProposalCatalogBooth(scope, proposal, signal, cache.catalogs);
   if (!resolved) throw new Error('BOOTH_NOT_FOUND');
   if (!catalog.canAdd || resolved.hall.canAdd === false) throw new Error('NO_PERMISSION');
   const meta = resolved.joinedPartner ? resolved.booth.joinedBooth : resolved.booth;
   const boothKey = `${teamId}:${eventId}:${resolved.booth.id}:${resolved.joinedPartner?.id ?? ''}`;
   const prior = batch ? cache.touched.get(boothKey) : undefined;
-  const existingName = meta?.boothName ?? null;
-  const nextName = proposal.boothName?.trim();
+  const existingName = meta?.boothName ?? null, nextName = proposal.boothName?.trim();
   const writeName = Boolean(!prior?.wroteName && nextName && nextName !== existingName);
   const url = !prior?.wroteUrl && !meta?.boothInfoUrl && !meta?.boothURL && proposal.boothInfoUrl ? normalizeBoothInfoUrl(proposal.boothInfoUrl) : null;
   const attach = !prior?.wroteNote && input.attachCatalogImages !== false && !meta?.catalogImages?.length;
   const { catalogImages, items } = await prepareImages(input, attach, batch, cache, signal);
   if (batch && (writeName || url || catalogImages.length)) {
-    cache.touched.set(boothKey, {
-      wroteName: Boolean(prior?.wroteName || writeName),
-      wroteUrl: Boolean(prior?.wroteUrl || url),
-      wroteNote: Boolean(prior?.wroteNote || catalogImages.length),
-    });
+    cache.touched.set(boothKey, { wroteName: Boolean(prior?.wroteName || writeName),
+      wroteUrl: Boolean(prior?.wroteUrl || url), wroteNote: Boolean(prior?.wroteNote || catalogImages.length) });
   }
   const draft: TaskEntryDraft = {
-    boothId: resolved.booth.id,
-    ...(resolved.joinedPartner ? { joinedBoothId: resolved.joinedPartner.id } : {}),
+    boothId: resolved.booth.id, ...(resolved.joinedPartner ? { joinedBoothId: resolved.joinedPartner.id } : {}),
     ...(writeName ? { boothName: nextName, expectedBoothName: existingName } : {}),
     ...(url ? { boothInfoUrl: url } : {}),
     ...(catalogImages.length ? {
@@ -205,8 +208,7 @@ async function stageProposal({ input, operationId, claimToken }: Claimed, batch:
     items,
   };
   const prepared = await prepareTaskEntryCommand(scope, operationId, draft, signal);
-  const command = { ...prepared, copilot: { claimToken, boothCode: resolved.resolvedCode } };
-  return { teamId, eventId, operationId, command };
+  return { teamId, eventId, operationId, command: { ...prepared, copilot: { claimToken, boothCode: resolved.resolvedCode } } };
 }
 
 async function commitProposals(claims: Claimed[], signal: AbortSignal): Promise<Completed[]> {
@@ -215,7 +217,7 @@ async function commitProposals(claims: Claimed[], signal: AbortSignal): Promise<
   const cache: ExecutionCache = { catalogs: new Map(), downloads: new Map(), touched: new Map() };
   const entries: Awaited<ReturnType<typeof stageProposal>>[] = [];
   for (const claim of claims) entries.push(await stageProposal(claim, batch, cache, signal));
-  const entry = entries[0];
+  const [entry] = entries;
   const { data: raw, error, status } = await withFieldRequestDeadline(signal, deadline => rpcAsMember(
     client, userId, batch ? 'ai_copilot_commit_batch' : 'task_entry_add',
     batch ? { p_entries: entries } : {
@@ -234,12 +236,11 @@ async function commitProposals(claims: Claimed[], signal: AbortSignal): Promise<
   if (!batch && data?.executedResult) results.push({ id: entry.operationId, executedResult: data.executedResult });
   if (!batch && !data?.executedResult && Array.isArray(data?.taskIds)) {
     const { proposal } = claims[0].input;
-    const executedResult = {
+    results.push({ id: entry.operationId, executedResult: {
       taskIds: data.taskIds, eventId: entry.eventId, boothCode: entry.command.copilot.boothCode,
       customerName: proposal.customerName!.trim(), itemCount: proposal.items.length, executedAt: new Date().toISOString(),
       items: proposal.items.map(({ itemName, quantity, unitPriceMinor }) => ({ itemName: itemName.trim(), quantity, unitPriceMinor })),
-    };
-    results.push({ id: entry.operationId, executedResult });
+    } });
   }
   if (!Array.isArray(results) || results.length !== claims.length) throw new Error('COPILOT_COMMIT_FAILED');
   return entries.map(({ operationId, eventId, command }) => {

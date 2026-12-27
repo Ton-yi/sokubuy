@@ -9,12 +9,14 @@ const migrationFiles = [
   '20261226162000_copilot_replies.sql',
   '20261226163000_copilot_preview.sql',
   '20261226164000_copilot_commit.sql',
+  '20261227040000_copilot_summary_fast.sql',
 ];
 const verifications = [
   ['verify-ai-copilot.sql', 'ai_copilot_cloud_sync_verified'],
   ['verify-copilot-replies.sql', 'copilot_replies_verified'],
   ['verify-copilot-preview.sql', 'copilot_preview_verified'],
   ['verify-copilot-commit.sql', 'ai_copilot_commit_verified'],
+  ['verify-copilot-summary-fast.sql', 'copilot_summary_fast_verified'],
 ];
 
 let stage = 'migration encoding check';

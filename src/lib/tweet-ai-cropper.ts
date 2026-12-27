@@ -330,10 +330,13 @@ export async function cropImageFileByBox(
   }
 }
 
+export type ManualTweetImageEncodeOptions = { maxEdge?: number; preferWebp?: boolean; targetBytes?: number };
+
 export async function fileToManualTweetImageInput(
   file: File,
   signal?: AbortSignal,
   maxOutputBytes = MAX_MANUAL_HARD_BYTES,
+  options?: ManualTweetImageEncodeOptions,
 ): Promise<TweetAiManualImageInput> {
   signal?.throwIfAborted();
   if (!file || file.size <= 0) {
@@ -341,6 +344,9 @@ export async function fileToManualTweetImageInput(
   }
 
   const byteLimit = Math.min(MAX_MANUAL_HARD_BYTES, maxOutputBytes);
+  const maxLongEdge = options?.maxEdge ?? MAX_MANUAL_IMAGE_LONG_EDGE;
+  const targetBytes = Math.min(byteLimit, options?.targetBytes ?? MAX_MANUAL_TARGET_BYTES);
+  const passthroughLimit = options ? targetBytes : Math.min(MAX_MANUAL_PASSTHROUGH_BYTES, byteLimit);
   const canUseCanvas = typeof document !== 'undefined'
     && typeof Image !== 'undefined'
     && typeof URL !== 'undefined'
@@ -349,7 +355,7 @@ export async function fileToManualTweetImageInput(
     throw new Error('品书图片体积过大，请缩小后重试。');
   }
   // Large originals are decoded via object URL. Do not keep a second copy during encoding.
-  const canPassThrough = !canUseCanvas || file.size <= Math.min(MAX_MANUAL_PASSTHROUGH_BYTES, byteLimit);
+  const canPassThrough = !canUseCanvas || file.size <= passthroughLimit;
   const rawBytes = canPassThrough ? new Uint8Array(await file.arrayBuffer()) : null;
   signal?.throwIfAborted();
   const sniffedRaw = rawBytes && sniffStrictImageMime(rawBytes);
@@ -372,7 +378,7 @@ export async function fileToManualTweetImageInput(
   const canvas = document.createElement('canvas');
   try {
     const longEdge = Math.max(image.naturalWidth, image.naturalHeight);
-    if (rawBytes && sniffedRaw && longEdge <= MAX_MANUAL_IMAGE_LONG_EDGE) {
+    if (rawBytes && sniffedRaw && longEdge <= maxLongEdge && rawBytes.byteLength <= passthroughLimit) {
       return {
         mimeType: sniffedRaw,
         dataBase64: bytesToBase64(rawBytes),
@@ -380,12 +386,14 @@ export async function fileToManualTweetImageInput(
       };
     }
 
-    const initialScale = longEdge > MAX_MANUAL_IMAGE_LONG_EDGE ? MAX_MANUAL_IMAGE_LONG_EDGE / longEdge : 1;
+    const initialScale = longEdge > maxLongEdge ? maxLongEdge / longEdge : 1;
     let width = Math.max(1, Math.round(image.naturalWidth * initialScale));
     let height = Math.max(1, Math.round(image.naturalHeight * initialScale));
     let quality = 0.88;
 
-    for (let attempt = 0; attempt < 8; attempt += 1) {
+    const preferred = options?.preferWebp ? 'image/webp' : 'image/jpeg';
+    const fallback = options?.preferWebp ? 'image/jpeg' : 'image/webp';
+    for (let attempt = 0; attempt < (options ? 16 : 8); attempt += 1) {
       signal?.throwIfAborted();
       canvas.width = width;
       canvas.height = height;
@@ -399,11 +407,11 @@ export async function fileToManualTweetImageInput(
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(image, 0, 0, width, height);
 
-      let encoded = await canvasToBlobAsync(canvas, 'image/jpeg', quality, signal);
-      if (!encoded || encoded.type !== 'image/jpeg') {
-        encoded = await canvasToBlobAsync(canvas, 'image/webp', quality, signal);
+      let encoded = await canvasToBlobAsync(canvas, preferred, quality, signal);
+      if (encoded?.type !== preferred) {
+        encoded = await canvasToBlobAsync(canvas, fallback, quality, signal);
       }
-      if (!encoded) {
+      if (!encoded || (options && encoded.type !== fallback && encoded.type !== preferred)) {
         encoded = await canvasToBlobAsync(canvas, 'image/png', undefined, signal);
       }
       if (!encoded) {
@@ -418,7 +426,7 @@ export async function fileToManualTweetImageInput(
       }
 
       if (encodedBytes.byteLength <= byteLimit
-        && (encodedBytes.byteLength <= MAX_MANUAL_TARGET_BYTES || (width <= 640 && height <= 640))) {
+        && (encodedBytes.byteLength <= targetBytes || (width <= 640 && height <= 640))) {
         return {
           mimeType: sniffed,
           dataBase64: bytesToBase64(encodedBytes),
