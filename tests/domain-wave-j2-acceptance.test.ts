@@ -1130,7 +1130,7 @@ test('Wave J2.6: TaskBulkAiModal/DraftCard reuse J1 components, embed image uplo
   assert.ok(lineCount(modalSrc) <= 380, `${modalRel} must stay <= 380 lines (got ${lineCount(modalSrc)})`);
   assert.match(
     modalSrc,
-    /import\s+[^;\n]*\bCopilotChatPastePanel\b[^;\n]*from\s+['"]\.\.\/copilot\/CopilotChatPastePanel(?:\.tsx)?['"]/,
+    /import\s+[^;]*\bCopilotChatPastePanel\b[^;]*from\s+['"]\.\.\/copilot\/CopilotChatPastePanel(?:\.tsx)?['"]/,
     'TaskBulkAiModal.tsx must directly import Wave J1 CopilotChatPastePanel',
   );
   assert.match(modalSrc, /<CopilotChatPastePanel\b/, 'TaskBulkAiModal.tsx must mount <CopilotChatPastePanel />');
@@ -1153,7 +1153,7 @@ test('Wave J2.6: TaskBulkAiModal/DraftCard reuse J1 components, embed image uplo
   assert.ok(lineCount(cardSrc) <= 350, `${cardRel} must stay <= 350 lines (got ${lineCount(cardSrc)})`);
   assert.match(
     cardSrc,
-    /import\s+[^;\n]*\bCopilotBoothVerifyBar\b[^;\n]*from\s+['"]\.\.\/copilot\/CopilotBoothVerifyBar(?:\.tsx)?['"]/,
+    /import\s+[^;]*\bCopilotBoothVerifyBar\b[^;]*from\s+['"]\.\.\/copilot\/CopilotBoothVerifyBar(?:\.tsx)?['"]/,
     'TaskBulkAiDraftCard.tsx must directly import Wave J1 CopilotBoothVerifyBar',
   );
   assert.match(cardSrc, /\bCopilotBoothCode\b/, 'TaskBulkAiDraftCard.tsx must import & mount Wave J1 CopilotBoothCode');
