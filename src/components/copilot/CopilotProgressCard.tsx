@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Check } from 'lucide-react';
 import { useWorkspaceMessages } from '../../i18n/workspace.ts';
 import type { CopilotBatchProgressEvent, CopilotProgressStage } from '../../lib/copilot-batch-runner.ts';
 import './copilot-enhancements.css';
@@ -77,7 +78,8 @@ export function CopilotProgressCard({ progress, elapsedSeconds, onCancel, cancel
           const state = index < activeIndex ? 'done' : index === activeIndex ? 'active' : 'pending';
           return (
             <li key={stage.id} data-step={stage.id} data-state={state} aria-current={state === 'active' ? 'step' : undefined}>
-              {t(stage.label)}
+              {state === 'done' && <Check size={11} strokeWidth={3} aria-hidden="true" />}
+              <span>{t(stage.label)}</span>
             </li>
           );
         })}
