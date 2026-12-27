@@ -57,9 +57,10 @@ function formatSubtotal(items: readonly CopilotProposalItem[]): string | null {
 
 /** What the card's fields mean once they are written: trimmed text, no blank item rows, at least one of everything. */
 export function tidyTaskBulkAiProposal(proposal: CopilotProposal): CopilotProposal {
+  const boothName = (proposal.boothName === '' ? '' : (proposal.boothName ?? proposal.circleName))?.trim() || null;
   return {
     ...proposal,
-    boothCode: proposal.boothCode?.trim() || null, boothName: proposal.boothName?.trim() || null,
+    boothCode: proposal.boothCode?.trim() || null, boothName, circleName: boothName,
     customerName: proposal.customerName?.trim() || null, orderNote: proposal.orderNote?.trim() || null,
     items: proposal.items.filter(item => item.itemName.trim())
       .map(item => ({ ...item, itemName: item.itemName.trim(), quantity: Math.max(1, item.quantity) })),
@@ -67,8 +68,9 @@ export function tidyTaskBulkAiProposal(proposal: CopilotProposal): CopilotPropos
 }
 
 /** Two drafts with the same key order the same things for the same person at the same booth. */
-export const taskBulkAiOrderKey = ({ eventDay, boothCode, boothName, customerName, items }: CopilotProposal) =>
-  JSON.stringify([eventDay, boothCode, boothName, customerName, items.map(item => [item.itemName, item.quantity])]);
+export const taskBulkAiOrderKey = ({ eventDay, hallName, boothCode, boothName, customerName, priority, orderNote, items }: CopilotProposal) =>
+  JSON.stringify([eventDay, hallName, boothCode, boothName, customerName, priority, orderNote,
+    items.map(item => [item.itemName, item.quantity, item.unitPriceMinor ?? null, item.maxUnitPriceMinor ?? null])]);
 
 function Field({ label, wide = false, children }: { label: string; wide?: boolean; children: ReactNode }) {
   return (
@@ -100,7 +102,7 @@ export function TaskBulkAiDraftCard({
   }
 
   const verification = useCopilotBoothVerify({
-    client, userId, draft: proposal, enabled: editable,
+    client, userId, draft: proposal, enabled: editable && (expanded || index < 8),
     onMatch: match => onChange(draft.id, current => ({ ...current, proposal: applyBoothMatch(current.proposal, match) })),
   });
 
@@ -130,7 +132,7 @@ export function TaskBulkAiDraftCard({
   const codeState = status !== 'saved'
     ? verification.state
     : verification.state === 'matched' && shownCode === proposal.boothCode ? 'matched' : 'unknown';
-  const circleName = (proposal.boothName || proposal.circleName)?.trim();
+  const circleName = (proposal.boothName === '' ? '' : (proposal.boothName ?? proposal.circleName))?.trim();
   const listed = proposal.items.filter(item => item.itemName.trim());
   const facts = [t('tbaCardItemCount', { count: listed.length }), formatSubtotal(listed)].filter(Boolean).join(' · ');
   const dayOptions = !days?.length ? null
@@ -157,10 +159,11 @@ export function TaskBulkAiDraftCard({
     updateProposal(current => ({ ...dropBoothMatch(current), eventDay }));
   }
   const textField = (key: 'boothName' | 'customerName' | 'orderNote', maxLength: number) => ({
-    type: 'text', maxLength, autoComplete: 'off', disabled: locked, value: proposal[key] ?? '',
+    type: 'text', maxLength, autoComplete: 'off', disabled: locked,
+    value: (key === 'boothName' ? (proposal.boothName === '' ? '' : (proposal.boothName ?? proposal.circleName)) : proposal[key]) ?? '',
     onChange: (event: ChangeEvent<HTMLInputElement>) => {
       const { value } = event.currentTarget;
-      updateProposal(current => ({ ...current, [key]: value }));
+      updateProposal(current => ({ ...current, [key]: value, ...(key === 'boothName' ? { circleName: value } : {}) }));
     },
   });
   /** The pressed button disappears with the status change, so keyboard focus moves to the card header first. */

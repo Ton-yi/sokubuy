@@ -10,6 +10,7 @@ export type AiBulkHandoffReason = 'multi_image' | 'many_booths' | 'long_text' | 
 export type AiBulkHandoffPayload = {
   id: string;
   createdAt: number;
+  userId?: string | null;
   source: 'copilot_drawer';
   reason: AiBulkHandoffReason;
   teamId: string | null;
@@ -42,10 +43,11 @@ function emitHandoff(listeners: ReadonlySet<HandoffListener>, payload: AiBulkHan
 }
 
 export function matchesBulkHandoffScope(
-  payload: Pick<AiBulkHandoffPayload, 'teamId' | 'eventId'>,
-  scope: { teamId: string; eventId: string },
+  payload: Pick<AiBulkHandoffPayload, 'userId' | 'teamId' | 'eventId'>,
+  scope: { userId?: string | null; teamId: string; eventId: string },
 ): boolean {
   if (!scope.teamId || !scope.eventId) return false;
+  if (payload.userId && (!scope.userId || payload.userId !== scope.userId)) return false;
   if (payload.teamId && payload.teamId !== scope.teamId) return false;
   if (payload.eventId && payload.eventId !== scope.eventId) return false;
   return true;

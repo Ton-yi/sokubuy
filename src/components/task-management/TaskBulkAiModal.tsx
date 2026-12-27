@@ -4,7 +4,7 @@ import type { EventPriorityMode } from '../../domain/priority.ts';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import { isTabularPasteText, type AiBulkHandoffPayload } from '../../lib/ai-bulk-handoff.ts';
 import { validateCopilotProposal } from '../../lib/ai-copilot-exec.ts';
-import type { ParsedChatImport } from '../../lib/copilot-chat-import.ts';
+import { formatFullImportedChatText, type ParsedChatImport } from '../../lib/copilot-chat-import.ts';
 import {
   TASK_BULK_AI_MAX_IMAGES, commitTaskBulkAiDraft, commitTaskBulkAiDrafts, createTaskBulkAiDraft, findExistingTaskDuplicates,
   parseTabularBulkOrders, runTaskBulkAiParse, type TaskBulkAiCommitReceipt, type TaskBulkAiDraft, type TaskBulkAiDraftStatus,
@@ -45,11 +45,12 @@ const toSourceImages = (files: readonly File[]): SourceImage[] => files.map(file
 const codeOf = (cause: unknown) => (cause instanceof Error && cause.message ? cause.message : 'UNKNOWN');
 
 function intakeFrom(handoff?: AiBulkHandoffPayload | null): Intake {
-  const text = handoff?.importedChat?.cleanedText || handoff?.text || '';
+  const chat = handoff?.importedChat ?? null, rawText = handoff?.text ?? '';
+  const edited = Boolean(chat && rawText.trim() && rawText.trim() !== chat.promptText.trim() && rawText.trim() !== chat.cleanedText.trim());
+  const text = edited ? rawText : (chat ? formatFullImportedChatText(chat) : rawText);
   const images = toSourceImages(handoff?.files.slice(0, TASK_BULK_AI_MAX_IMAGES) ?? []);
   return {
-    text, images, chat: handoff?.importedChat ?? null,
-    customer: handoff?.overrideCustomerName ?? handoff?.importedChat?.overrideCustomerName ?? '',
+    text, images, chat: edited ? null : chat, customer: handoff?.overrideCustomerName ?? chat?.overrideCustomerName ?? '',
     handoffBanner: handoff ? { images: images.length, hasText: Boolean(text.trim()) } : null,
   };
 }
@@ -109,16 +110,10 @@ export function TaskBulkAiWorkbench({
   const [pasteOpen, setPasteOpen] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [fold, setFold] = useState<{ epoch: number; expanded?: boolean }>({ epoch: 0 });
-  const draftsRef = useRef(drafts);
-  /** Drafts point at images by position, so each keeps the list its run was started with, whatever is removed later. */
-  const sources = useRef(new Map<string, readonly File[]>());
-  const seenOrders = useRef(new Map<string, readonly File[]>());
+  const draftsRef = useRef(drafts), sources = useRef(new Map<string, readonly File[]>()), seenOrders = useRef(new Map<string, readonly File[]>());
   const pasteDraft = useRef<CopilotChatPasteDraft>({ text: '', customerName: '' });
-  const parseAbort = useRef<AbortController | null>(null);
-  const commitAbort = useRef<AbortController | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const areaRef = useRef<HTMLTextAreaElement>(null);
-  const pasteToggleRef = useRef<HTMLButtonElement>(null);
+  const parseAbort = useRef<AbortController | null>(null), commitAbort = useRef<AbortController | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null), areaRef = useRef<HTMLTextAreaElement>(null), pasteToggleRef = useRef<HTMLButtonElement>(null);
   const ownGuard = useRef<() => boolean>(() => true);
   if (initialHandoff && initialHandoff.id !== handoffId) { setHandoffId(initialHandoff.id); setIntake(intakeFrom(initialHandoff)); }
 
@@ -194,7 +189,7 @@ export function TaskBulkAiWorkbench({
     if (dropped.length > 0) addImages(dropped); else setFeedback({ tone: 'warn', text: t('tbaDropImagesOnly') });
   }
   function applyChat(parsed: ParsedChatImport) {
-    editIntake({ text: parsed.cleanedText, chat: parsed, ...(parsed.overrideCustomerName ? { customer: parsed.overrideCustomerName } : {}) });
+    editIntake({ text: formatFullImportedChatText(parsed), chat: parsed, customer: parsed.overrideCustomerName ?? '' });
     pasteDraft.current = { text: '', customerName: '' };
     setFeedback(null); setPasteOpen(false);
     areaRef.current?.focus({ preventScroll: true });
@@ -209,7 +204,7 @@ export function TaskBulkAiWorkbench({
     setFeedback(shown ? { tone, text: shown } : null);
   }
   function parseTable() {
-    const defaults = { teamId: scope.teamId, eventId: scope.eventId, eventName, defaultDay, overrideCustomerName };
+    const defaults = { teamId: scope.teamId, eventId: scope.eventId, eventName, eventDays: days, defaultDay, overrideCustomerName };
     const { recognized, proposals, skippedRows } = parseTabularBulkOrders(text, defaults);
     if (!recognized || proposals.length === 0) { report('warn', [t('tbaTableUnrecognized')]); return; }
     const repeats = addDrafts(proposals.map(p => createTaskBulkAiDraft(p, { sourceKind: 'tabular', existingTasks, hasSourceImages: false })), []);
@@ -232,11 +227,10 @@ export function TaskBulkAiWorkbench({
       });
       if (signal.aborted) return;
       repeats += addDrafts(result.drafts, files);
-      const failed = result.failedBatches.length;
-      const empty = result.drafts.length === 0;
-      report(failed > 0 || empty ? 'warn' : 'info', [
+      const failed = result.failedBatches.length, empty = result.drafts.length === 0, warn = result.warnings?.join(' ') || false;
+      report(failed > 0 || empty || warn ? 'warn' : 'info', [
         failed > 0 && `${t('tbaBatchesFailed', { failed, total: result.totalBatches })} ${runErrorText(result.failedBatches[0]?.error)}`,
-        failed === 0 && empty && t('tbaNoDraftsFound'),
+        failed === 0 && empty && t('tbaNoDraftsFound'), warn,
         repeats > 0 && t('tbaRepeatsSkipped', { count: repeats }),
       ]);
     } catch (cause) { if (!signal.aborted) report('danger', [runErrorText(codeOf(cause))]); }
@@ -340,7 +334,7 @@ export function TaskBulkAiWorkbench({
           <button type="button" className="tba-text-btn" onClick={() => setFold({ epoch: fold.epoch + 1, expanded: fold.expanded === false })}>{fold.expanded === false ? t('tbaExpandAll') : t('tbaCollapseAll')}</button>
         </div>
         {drafts.map((draft, i) => <TaskBulkAiDraftCard key={`${draft.id}:${fold.epoch}`} draft={draft} index={i} client={scope.client} userId={scope.userId}
-          days={days} priorityMode={priorityMode} hasSourceImages={filesOf(draft).length > 0} busy={committing} defaultExpanded={fold.expanded} onChange={changeDraft}
+          days={days} priorityMode={priorityMode} hasSourceImages={filesOf(draft).length > 0} busy={committing} defaultExpanded={fold.expanded ?? (drafts.length > 8 ? i < 6 : undefined)} onChange={changeDraft}
           onCommitSingle={id => commit(draftsRef.current.filter(item => item.id === id), 'single')} onDismiss={id => patchDraft(id, { status: 'dismissed', error: null })} />)}
       </section>}
     </DialogScrollBody>

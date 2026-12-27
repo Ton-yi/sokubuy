@@ -79,16 +79,16 @@ export function boothComparisonKey(raw: string): string {
 }
 
 const aliases = {
-  booth: '摊位 摊位号 摊位编号 攤位 攤位號 攤位編號 スペース スペース番号 配置 配置番号 booth boothcode space code',
-  circle: '社团 社团名 社團 社團名 サークル サークル名 circle circlename',
-  item: '商品 商品名 商品名称 商品名稱 品名 颁布物 頒布物 item itemname product title name',
-  qty: '数量 數量 数 点数 點數 qty quantity count',
-  price: '单价 單價 价格 價格 単価 価格 price unitprice yen jpy',
-  customer: '客户 客戶 顾客 顧客 委托人 委託人 依頼者 customer customername client buyer',
-  day: '日期 活动日 活動日 開催日 日程 day date eventday',
-  hall: '展厅 展廳 ホール 地区 地區 hall hallname',
-  note: '备注 備註 メモ note notes remark remarks memo',
-  url: '链接 連結 url link',
+  booth: '摊位 摊位号 摊位编号 攤位 攤位號 攤位編號 スペース スペースno スペース番号 配置 配置番号 booth boothcode boothno space code',
+  circle: '社团 社团名 社團 社團名 サークル サークル名 摊主 circle circlename boothname',
+  item: '商品 商品名 商品名称 商品名稱 品名 颁布物 頒布物 頒布物名 摊位商品 攤位商品 作品名 item itemname product title name',
+  qty: '数量 數量 数 需求数量 需求數量 依頼数量 希望数 希望數 点数 點數 件数 個数 冊数 qty quantity count',
+  price: '单价 單價 参考单价 参考单价日元 參考單價 参考价 颁布价 頒布价 頒布価格 价格 價格 単価 価格 参考価格 参考価格円 参考単価 参考単価円 price unitprice referenceprice yen jpy',
+  customer: '客户 客户名 客戶 客戶名 顾客 顧客 顧客名 委托人 委託人 依頼者 依頼者名 ご依頼者 customer customername client buyer',
+  day: '日期 举办日 舉辦日 活动日 活動日 開催日 日程 日序 day date eventday',
+  hall: '展厅 展廳 展馆 展館 馆区 ホール 地区 地區 hall hallname',
+  note: '备注 備註 订单备注 訂單備註 订单备注同摊共享 注文備考 注文備考スペース共通 依頼メモ メモ note notes ordernote remark remarks memo',
+  url: '链接 連結 摊位链接 攤位連結 摊位链接x品书网址 摊位资讯链接 攤位資訊連結 品书链接 参考链接 お品書きurl サークルurl サークルリンク boothurl boothinfourl url link',
 };
 type Column = keyof typeof aliases;
 type Columns = Partial<Record<Column, number>>;
@@ -97,10 +97,11 @@ for (const column of Object.keys(aliases) as Column[]) {
   for (const label of aliases[column].split(' ')) labels.set(label, column);
 }
 const fold = (value: string) => value.normalize('NFKC').trim().toLowerCase();
+const headerToken = (value: string) => fold(value).replace(/[\s\u3000_\-・()/（）【】［］\[\]:：*＊.。]+/gu, '');
 function header(row: string[]): Columns {
   const columns: Columns = {};
   row.forEach((value, i) => {
-    const key = labels.get(fold(value).replace(/[\s*:_]/gu, ''));
+    const key = labels.get(headerToken(value));
     if (key) columns[key] ??= i;
   });
   return columns;
@@ -176,8 +177,11 @@ function price(value: string): number | null {
   return Number.isSafeInteger(amount) ? amount : null;
 }
 
+const qtyUnit = '(?:[本份套个個枚点部冊册つ張张]|セット|set)';
+const qtyRegex = new RegExp(`^(?:×|x)?\\s*(\\d+)\\s*${qtyUnit}?$`, 'u');
+const qtyTaggedRegex = new RegExp(`^(?:[×x]\\s*\\d+|\\d+\\s*${qtyUnit})$`, 'u');
 function quantity(value: string): number {
-  const match = /^(?:×|x)?\s*(\d+)\s*[本份套个個枚点部]?$/.exec(fold(value));
+  const match = qtyRegex.exec(fold(value));
   return match ? Math.max(1, Math.min(999, Number(match[1]))) : 1;
 }
 
@@ -189,14 +193,17 @@ function inferColumns(rows: string[][]): Columns {
     const values = rows.map(row => row[i]).filter(Boolean);
     if (!values.length) continue;
     if (values.some(value => normalizeBoothInfoUrl(value))) columns.url ??= i;
-    else if (values.some(value => /^(?:[×x]\s*\d+|\d+\s*[本份套个個枚点部])$/.test(fold(value)))) columns.qty ??= i;
+    else if (values.some(value => qtyTaggedRegex.test(fold(value)))) columns.qty ??= i;
     else if (values.some(value => price(value) !== null && !/^\d+$/.test(fold(value)))) columns.price ??= i;
     else if (values.every(value => fold(value) === '0')) columns.price ??= i;
     else if (values.some(value => /^\d+$/.test(fold(value)))) numeric.push(i);
     else columns.customer ??= i;
   }
   // With two bare numeric columns prefer the larger amounts as prices. A lone small count is a quantity.
-  const peak = (i: number) => rows.reduce((max, row) => Math.max(max, Number(fold(row[i] ?? ''))), 0);
+  const peak = (i: number) => rows.reduce((max, row) => {
+    const num = Number(fold(row[i] ?? ''));
+    return Number.isFinite(num) ? Math.max(max, num) : max;
+  }, 0);
   numeric.sort((a, b) => peak(b) - peak(a));
   if (columns.price == null && numeric.length && (columns.qty != null || numeric.length > 1 || peak(numeric[0]) >= 100)) {
     columns.price = numeric.shift();
@@ -205,8 +212,28 @@ function inferColumns(rows: string[][]): Columns {
   return columns;
 }
 
+const dayOrdRe = /^(?:第\s*([1-9])\s*[天日]|([1-9])\s*日目|day\s*([1-9])|d([1-9]))(?:\s*[（(][^）)]{1,12}[）)])?$/iu;
+function resolveRowDay(rawDay: string, boothOrd: number | null, sortedDays: readonly string[], defaultDay: string | null) {
+  const text = rawDay.trim();
+  if (!text && boothOrd == null) return { eventDay: defaultDay, groupDay: defaultDay ?? '', note: '' };
+  const iso = /^(\d{4})([/-])(\d{1,2})\2(\d{1,2})$/.exec(text);
+  if (iso) {
+    const y = Number(iso[1]), m = Number(iso[3]), d = Number(iso[4]);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d) {
+      const eventDay = `${iso[1]}-${iso[3].padStart(2, '0')}-${iso[4].padStart(2, '0')}`;
+      return { eventDay, groupDay: eventDay, note: '' };
+    }
+  }
+  const m = text ? dayOrdRe.exec(fold(text)) : null;
+  const ord = m ? Number(m[1] ?? m[2] ?? m[3] ?? m[4]) : (!text ? boothOrd : null);
+  if (ord != null && sortedDays[ord - 1]) return { eventDay: sortedDays[ord - 1], groupDay: sortedDays[ord - 1], note: '' };
+  const label = text || `${boothOrd}日目`;
+  return { eventDay: null, groupDay: ord != null ? `ord:${ord}` : `raw:${fold(label)}`, note: label };
+}
+
 export function parseTabularBulkOrders(raw: string, defaults: {
-  teamId: string; eventId: string; eventName?: string | null; defaultDay?: string | null; overrideCustomerName?: string | null;
+  teamId: string; eventId: string; eventName?: string | null; eventDays?: readonly string[]; defaultDay?: string | null; overrideCustomerName?: string | null;
 }): TabularBulkParseResult {
   const result: TabularBulkParseResult = { recognized: false, proposals: [], skippedRows: 0 };
   const rows = readTable(raw)?.rows;
@@ -219,6 +246,7 @@ export function parseTabularBulkOrders(raw: string, defaults: {
     columns = inferColumns(data);
   }
   result.recognized = true;
+  const sortedDays = defaults.eventDays?.length ? [...new Set(defaults.eventDays.filter(Boolean))].sort() : [];
   const groups = new Map<string, CopilotProposal>();
   for (const row of rows) {
     const get = (column: Column) => row[columns[column] ?? -1] ?? '';
@@ -228,12 +256,9 @@ export function parseTabularBulkOrders(raw: string, defaults: {
     const customerName = defaults.overrideCustomerName?.trim() || get('customer') || null;
     const hallName = get('hall') || hallHint;
     const circleName = get('circle') || null;
-    const day = get('day') || (dayOrdinal ? `${dayOrdinal}日目` : '');
-    const dateParts = /^(\d{4})([/-])(\d{1,2})\2(\d{1,2})$/.exec(day);
-    const validDate = dateParts && Number(dateParts[3]) >= 1 && Number(dateParts[3]) <= 12 && Number(dateParts[4]) >= 1 && Number(dateParts[4]) <= 31;
-    const eventDay = validDate ? `${dateParts[1]}-${dateParts[3].padStart(2, '0')}-${dateParts[4].padStart(2, '0')}` : defaults.defaultDay ?? null;
+    const { eventDay, groupDay, note: dayNote } = resolveRowDay(get('day'), dayOrdinal, sortedDays, defaults.defaultDay ?? null);
     const normalizedHall = fold(hallName ?? '').replace(/\s+/gu, '').replace(/东/g, '東');
-    const group = JSON.stringify([eventDay ?? '', normalizedHall, key, fold(customerName ?? '')]);
+    const group = JSON.stringify([groupDay, normalizedHall, key, fold(customerName ?? '')]);
     let proposal = groups.get(group);
     if (!proposal || proposal.items.length >= 30) {
       proposal = {
@@ -246,7 +271,7 @@ export function parseTabularBulkOrders(raw: string, defaults: {
     }
     if (circleName && !proposal.boothName) proposal.boothName = proposal.circleName = circleName;
     proposal.boothInfoUrl ??= normalizeBoothInfoUrl(get('url'));
-    const notes = new Set([...(proposal.orderNote?.split('\n') ?? []), validDate ? '' : day, get('note')]);
+    const notes = new Set([...(proposal.orderNote?.split('\n') ?? []), dayNote, get('note')]);
     proposal.orderNote = [...notes].filter(Boolean).join('\n') || null;
     proposal.items.push({ itemName, quantity: quantity(get('qty')), unitPriceMinor: price(get('price')) });
   }

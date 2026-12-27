@@ -47,6 +47,7 @@ export function dropBoothMatch(proposal: CopilotProposal): CopilotProposal {
     boothMatch: null,
     boothCandidates: [],
     boothName: copiedName && proposal.boothName === copiedName ? null : proposal.boothName,
+    ...(copiedName && proposal.circleName === copiedName ? { circleName: null } : {}),
   };
 }
 

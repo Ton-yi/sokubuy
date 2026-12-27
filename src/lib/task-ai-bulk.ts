@@ -4,7 +4,7 @@ import type { ManagedTask, TaskManagementScope } from './task-management.ts';
 import { invokeSokubuyCopilot, type CopilotInvokeResult, type CopilotProposal } from './ai-copilot.ts';
 import { copilotCropBoxToTweetAiCropBox, validateCopilotProposal } from './ai-copilot-exec.ts';
 import { normalizeBoothInfoUrl } from './booth-info-url.ts';
-import { remapProposalImageIndices } from './copilot-batch-runner.ts';
+import { remapProposalImageIndices, stripCopilotTweetUrls } from './copilot-batch-runner.ts';
 import { resolveProposalCatalogBooth } from './copilot-booth-lookup.ts';
 import {
   COPILOT_IMAGE_HD_MAX_EDGE, COPILOT_IMAGE_HD_QUALITY, COPILOT_IMAGE_MAX_EDGE,
@@ -62,11 +62,8 @@ export type RunTaskBulkAiParseOptions = TaskManagementScope & {
 };
 
 export type TaskBulkAiParseResult = {
-  drafts: TaskBulkAiDraft[];
-  completedBatches: number;
-  totalBatches: number;
-  aborted: boolean;
-  failedBatches: Array<{ batchIndex: number; error: string }>;
+  drafts: TaskBulkAiDraft[]; completedBatches: number; totalBatches: number; aborted: boolean;
+  failedBatches: Array<{ batchIndex: number; error: string }>; warnings?: string[];
 };
 
 type TouchedBooth = { wroteNote?: boolean; wroteName?: boolean; wroteUrl?: boolean };
@@ -81,10 +78,7 @@ export type CommitTaskBulkAiDraftOptions = TaskManagementScope & {
 };
 
 export type TaskBulkAiCommitReceipt = {
-  taskIds: string[];
-  boothCode: string;
-  itemCount: number;
-  customerName: string;
+  taskIds: string[]; boothCode: string; itemCount: number; customerName: string;
 };
 
 export type TaskBulkAiCommitOutcome =
@@ -134,19 +128,21 @@ export async function runTaskBulkAiParse(options: RunTaskBulkAiParseOptions): Pr
   const { client, userId, teamId, eventId, locale, signal, text, files, existingTasks } = options;
   const totalImages = files.length;
   const slices = sliceBulkAiImages(files, TASK_BULK_AI_BATCH_SIZE);
-  const chunks = totalImages ? [] : chunkLongChatForBulkAi(text, 6400);
-  const totalBatches = slices.length || chunks.length;
+  const textChunks = chunkLongChatForBulkAi(text, 6400);
+  const extraChunks = totalImages ? textChunks.slice(1) : [];
+  const totalBatches = totalImages ? slices.length + extraChunks.length : textChunks.length;
   const result: TaskBulkAiParseResult = { drafts: [], completedBatches: 0, totalBatches, aborted: false, failedBatches: [] };
   const aborted = () => ({ ...result, aborted: true });
   const customer = options.overrideCustomerName?.trim();
   const instruction = customer ? `\n\nSet customerName=${JSON.stringify(customer)} for every order. Ignore confirmation replies.` : '';
+  const sharedContext = totalImages && textChunks.length === 1 ? stripCopilotTweetUrls(textChunks[0]).slice(0, 1200) : '';
   const start = totalImages ? 25 : 0;
   let lastPercent = 0;
   function emit(stage: TaskBulkAiRunStage, percent: number, currentBatch: number, completedImages: number) {
     lastPercent = Math.min(100, Math.max(lastPercent, Math.round(percent)));
     options.onProgress?.({
       stage, percent: lastPercent, currentBatch, totalBatches, completedImages, totalImages,
-      ...(!totalImages ? { chunkIndex: Math.max(0, currentBatch - 1), totalChunks: totalBatches } : {}),
+      ...(!totalImages || extraChunks.length ? { chunkIndex: Math.max(0, currentBatch - 1), totalChunks: totalBatches } : {}),
     });
   }
 
@@ -168,27 +164,34 @@ export async function runTaskBulkAiParse(options: RunTaskBulkAiParseOptions): Pr
     if (signal.aborted) return aborted();
     const slice = slices[batchIndex];
     const imageOffset = slice?.imageOffset ?? 0, length = slice?.files.length ?? 0;
-    emit('analyzing', start + (90 - start) * batchIndex / totalBatches, batchIndex + 1, imageOffset);
+    emit('analyzing', start + (90 - start) * batchIndex / totalBatches, batchIndex + 1, slice ? imageOffset : totalImages);
     if (signal.aborted) return aborted();
-    const prompt = chunks[batchIndex] ?? (batchIndex === 0
-      ? text.trim() || 'Draft task proposals for all booths and items in the attached images.'
-      : `Continuation batch ${batchIndex + 1}/${totalBatches}. Draft only booths and items in these images.`);
+    const cont = `Continuation batch ${batchIndex + 1}/${totalBatches}. Draft only booths and items in these images.`;
+    const prompt = !totalImages ? textChunks[batchIndex]!
+      : !slice ? extraChunks[batchIndex - slices.length]!
+      : batchIndex === 0 ? textChunks[0] ?? 'Draft task proposals for all booths and items in the attached images.'
+      : sharedContext ? `${sharedContext}\n\n${cont}` : cont;
     let batchDrafts: TaskBulkAiDraft[];
     try {
-      const images = encoded.slice(imageOffset, imageOffset + length).map(image => {
+      const images = slice ? encoded.slice(imageOffset, imageOffset + length).map(image => {
         if (image instanceof Error) throw image;
         return image;
-      });
+      }) : [];
       const raw = await abortable(invoke({
         batchIndex, totalBatches, imageOffset, message: prompt + instruction, images,
         activeTeamId: teamId, activeEventId: eventId, locale, skipHallPrefixes: false, signal,
       }), signal);
-      const proposals = remapProposalImageIndices(raw.proposals, imageOffset, length);
-      batchDrafts = proposals.map(proposal => createTaskBulkAiDraft({
-        ...proposal, teamId, eventId, eventName: options.eventName ?? proposal.eventName ?? null,
-        eventDay: proposal.eventDay || options.defaultDay || null, priorityMode: options.priorityMode ?? proposal.priorityMode,
-        customerName: customer || proposal.customerName,
-      }, { existingTasks, sourceKind: totalImages ? 'ai_batch' : 'chat', hasSourceImages: Boolean(totalImages) }));
+      if (raw.proposals.length >= 8 && raw.reply?.trim()) (result.warnings ??= []).push(raw.reply.trim());
+      const proposals = slice ? remapProposalImageIndices(raw.proposals, imageOffset, length) : raw.proposals;
+      batchDrafts = proposals.map(proposal => {
+        const foreign = Boolean((proposal.teamId && proposal.teamId !== teamId) || (proposal.eventId && proposal.eventId !== eventId));
+        return createTaskBulkAiDraft({
+          ...proposal, teamId, eventId, eventName: options.eventName ?? proposal.eventName ?? null,
+          eventDay: (foreign ? null : proposal.eventDay) || options.defaultDay || null,
+          ...(foreign ? { hallName: null, boothMatch: null, boothCandidates: [] } : {}),
+          priorityMode: options.priorityMode ?? proposal.priorityMode, customerName: customer || proposal.customerName,
+        }, { existingTasks, sourceKind: slice ? 'ai_batch' : 'chat', hasSourceImages: Boolean(slice) });
+      });
     } catch (cause) {
       if (signal.aborted) return aborted();
       result.failedBatches.push({ batchIndex, error: errorMessage(cause) });
@@ -238,8 +241,8 @@ async function prepareBulkImages(proposal: CopilotProposal, files: readonly File
   return { catalogImages, items };
 }
 
-// Receipts compare the entire command. Reuse uploaded paths if a response was lost.
-const preparedByProposal = new WeakMap<CopilotProposal, {
+// Receipts compare the entire command. Reuse uploaded paths across cloned-proposal retries if an ack was lost.
+const preparedByOp = new Map<string, {
   signature: string; files: readonly File[]; command: Awaited<ReturnType<typeof prepareTaskEntryCommand>>;
 }>();
 
@@ -260,12 +263,14 @@ export async function commitTaskBulkAiDraft(options: CommitTaskBulkAiDraftOption
   const key = JSON.stringify([teamId, eventId, booth.id, joinedPartner?.id]);
   const prior = touched?.get(key);
   const customerName = proposal.customerName!.trim();
-  const signature = JSON.stringify([userId, key, draft.operationId, draft.attachCatalogImages, prior ?? null, proposal]);
-  const cached = preparedByProposal.get(draft.proposal);
+  const opKey = JSON.stringify([userId, teamId, eventId, draft.operationId]);
+  const signature = JSON.stringify([key, draft.attachCatalogImages, proposal]);
+  const cached = preparedByOp.get(opKey);
   let prepared = cached?.signature === signature && cached.files.length === sourceFiles.length
     && cached.files.every((file, i) => file === sourceFiles[i]) ? cached.command : undefined;
   if (!prepared) {
-    const name = !prior?.wroteName && !meta?.boothName?.trim() && (proposal.boothName?.trim() || proposal.circleName?.trim());
+    const circle = proposal.boothName === '' ? '' : (proposal.boothName?.trim() || proposal.circleName?.trim() || '');
+    const name = !prior?.wroteName && !meta?.boothName?.trim() && circle;
     const url = !prior?.wroteUrl && !meta?.boothInfoUrl && !meta?.boothURL && normalizeBoothInfoUrl(proposal.boothInfoUrl);
     const attach = draft.attachCatalogImages && !prior?.wroteNote && !meta?.catalogImages?.length;
     const { catalogImages, items } = await prepareBulkImages(proposal, sourceFiles, attach, activeSignal);
@@ -282,7 +287,8 @@ export async function commitTaskBulkAiDraft(options: CommitTaskBulkAiDraftOption
       items,
     };
     prepared = await prepareTaskEntryCommand(scope, draft.operationId, taskEntryDraft, activeSignal);
-    preparedByProposal.set(draft.proposal, { signature, files: [...sourceFiles], command: prepared });
+    if (preparedByOp.size >= 64) preparedByOp.delete(preparedByOp.keys().next().value!);
+    preparedByOp.set(opKey, { signature, files: [...sourceFiles], command: prepared });
   }
   const { data, error, status } = await withFieldRequestDeadline(activeSignal, deadline => rpcAsMember(
     client, userId, 'task_entry_add', {
@@ -291,7 +297,7 @@ export async function commitTaskBulkAiDraft(options: CommitTaskBulkAiDraftOption
   ));
   await mapRequestBearer(client, userId, activeSignal);
   if (error) {
-    if (status >= 400 && status < 500) preparedByProposal.delete(draft.proposal);
+    if (status >= 400 && status < 500) preparedByOp.delete(opKey);
     if (error.code === '42501') throw new Error('NO_PERMISSION');
     if (error.code === 'PT409') throw new Error('PROPOSAL_CONFLICT');
     if (error.code === '23503') throw new Error('IMAGE_UNAVAILABLE');
@@ -301,7 +307,7 @@ export async function commitTaskBulkAiDraft(options: CommitTaskBulkAiDraftOption
   if (!Array.isArray(taskIds) || taskIds.length !== proposal.items.length || !taskIds.every(id => typeof id === 'string')) {
     throw new Error('COPILOT_COMMIT_FAILED');
   }
-  // A failed write must leave the next card free to supply this booth's missing metadata.
+  preparedByOp.delete(opKey);
   touched?.set(key, {
     wroteName: Boolean(prior?.wroteName || prepared.boothName), wroteUrl: Boolean(prior?.wroteUrl || prepared.boothInfoUrl),
     wroteNote: Boolean(prior?.wroteNote || prepared.boothNote?.images.length),

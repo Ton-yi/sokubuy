@@ -7,6 +7,8 @@ import {
   peekAiBulkHandoff, stageAiBulkHandoff, subscribeAiBulkHandoff, subscribeAiBulkHandoffConsumed,
 } from '../src/lib/ai-bulk-handoff.ts';
 import type { CopilotInvokeResult, CopilotProposal } from '../src/lib/ai-copilot.ts';
+import { lookupCopilotBoothRealtime } from '../src/lib/copilot-booth-lookup.ts';
+import { formatFullImportedChatText, parseImportedChatContent } from '../src/lib/copilot-chat-import.ts';
 import {
   TASK_BULK_AI_MAX_IMAGES, boothComparisonKey, canonicalizeBulkBoothCode, chunkLongChatForBulkAi,
   commitTaskBulkAiDraft, commitTaskBulkAiDrafts, createTaskBulkAiDraft, findExistingTaskDuplicates,
@@ -62,7 +64,7 @@ test('staging notifies synchronously, only the matching consume notifies once, a
   assert.equal(events.length, 4);
 });
 
-test('scope requires both target IDs and matches each non-wildcard payload ID', () => {
+test('scope requires both target IDs, matches each non-wildcard payload ID, and isolates accounts by userId', () => {
   const wildcard = { teamId: null, eventId: null };
   for (const payload of [context, wildcard, { ...context, teamId: null }, { ...context, eventId: null }]) {
     assert.ok(matchesBulkHandoffScope(payload, context));
@@ -71,6 +73,9 @@ test('scope requires both target IDs and matches each non-wildcard payload ID', 
   }
   assert.ok(!matchesBulkHandoffScope(context, { ...context, teamId: 'other' }));
   assert.ok(!matchesBulkHandoffScope(context, { ...context, eventId: 'other' }));
+  assert.ok(matchesBulkHandoffScope({ ...context, userId: 'user-a' }, { ...context, userId: 'user-a' }));
+  assert.ok(!matchesBulkHandoffScope({ ...context, userId: 'user-a' }, { ...context, userId: 'user-b' }));
+  assert.ok(!matchesBulkHandoffScope({ ...context, userId: 'user-a' }, context));
 });
 
 test('handoff thresholds distinguish tabular data from chat and prose', () => {
@@ -104,32 +109,73 @@ test('booth normalization keeps prefix case and literal 東 while folding joined
   assert.equal(boothComparisonKey('a-04a'), 'a:4:a');
 });
 
-test('Excel TSV groups by normalized booth, customer, day and hall, retaining hints, notes and valid URLs', () => {
+test('Excel TSV groups by normalized booth, customer, day and hall, resolves day ordinals, and supports exported headers', () => {
   const raw = [
     '**攤位編號：**\tサークル名\t商品\t數量\t单价\t依頼者\t活动日\tHall Name\t備註\t链接',
     'A-04A\t星\t新刊\t×2\t¥1,500\tＡlice\t2026/12/30\tHall A\t签名\thttps://example.com',
     'A4a\t星\t既刊\t2本\t1500円\t alice \t1日目\thall a\t蓝色\t',
     'A4a\t星\t卡\t0\t無料\tBob\tDay 1\tHall A\t\tjavascript:alert(1)',
-    'A4a\t星\t包\t1234\t0円\tBob\t2026-12-31\tHall A\t\t',
+    'A4a\t星\t包\t1234\t0円\tBob\t2日目\tHall A\t\t',
     'A4a\t星\t纸\tbad\t\tBob\t\tHall B\t\t',
     '\t星\t挂画\t1\t免费', 'B-02\t星\t\t1\t免費',
   ].join('\r\n');
-  const { proposals, recognized, skippedRows } = parseTabularBulkOrders(raw, context);
+  const eventDays = ['2026-12-30', '2026-12-31'];
+  const { proposals, recognized, skippedRows } = parseTabularBulkOrders(raw, { ...context, eventDays });
   assert.ok(recognized);
   assert.equal(skippedRows, 2);
   assert.equal(proposals.length, 4);
   assert.deepEqual(proposals[0], proposal({
     teamId: context.teamId, eventId: context.eventId, eventName: context.eventName,
-    eventDay: context.defaultDay, hallName: 'Hall A', boothCode: 'A-04a', circleName: '星', boothName: '星',
-    boothInfoUrl: 'https://example.com/', customerName: 'Ａlice', orderNote: '签名\n1日目\n蓝色', priority: 'normal',
+    eventDay: '2026-12-30', hallName: 'Hall A', boothCode: 'A-04a', circleName: '星', boothName: '星',
+    boothInfoUrl: 'https://example.com/', customerName: 'Ａlice', orderNote: '签名\n蓝色', priority: 'normal',
     items: [{ itemName: '新刊', quantity: 2, unitPriceMinor: 1500 }, { itemName: '既刊', quantity: 2, unitPriceMinor: 1500 }],
   }));
-  assert.equal(proposals[1].orderNote, 'Day 1');
+  assert.equal(proposals[1].eventDay, '2026-12-30');
   assert.equal(proposals[1].boothInfoUrl, null);
   assert.equal(proposals[2].eventDay, '2026-12-31');
   assert.deepEqual(proposals.slice(1).map(p => [p.items[0].quantity, p.items[0].unitPriceMinor]), [[1, 0], [999, 0], [1, null]]);
-  const override = parseTabularBulkOrders(raw, { ...context, overrideCustomerName: '  Chris ' });
+  const override = parseTabularBulkOrders(raw, { ...context, eventDays, overrideCustomerName: '  Chris ' });
   assert.deepEqual(override.proposals.map(p => [p.customerName, p.items.length]), [['Chris', 3], ['Chris', 1], ['Chris', 1]]);
+
+  // Unresolved day ordinals never silently collapse onto defaultDay or merge with each other.
+  const multiOrd = parseTabularBulkOrders('摊位号\t商品\t客户\t举办日\nA-04a\t新刊1\t小明\t1日目\nA-04a\t新刊2\t小明\t2日目\nA-04a\t新刊3\t小明\t3日目', {
+    ...context, eventDays,
+  });
+  assert.deepEqual(multiOrd.proposals.map(p => [p.eventDay, p.orderNote, p.items[0].itemName]), [
+    ['2026-12-30', null, '新刊1'], ['2026-12-31', null, '新刊2'], [null, '3日目', '新刊3'],
+  ]);
+  const noEventDays = parseTabularBulkOrders('摊位号\t商品\t客户\t举办日\nA-04a\t新刊1\t小明\t1日目\nA-04a\t新刊2\t小明\t2日目', context);
+  assert.equal(noEventDays.proposals.length, 2);
+  assert.deepEqual(noEventDays.proposals.map(p => [p.eventDay, p.orderNote]), [[null, '1日目'], [null, '2日目']]);
+
+  // App's own exported zh-CN and ja Excel headers + Japanese/Chinese quantity units + NaN-safe column inference.
+  const exportedZh = [
+    '客户名 *\t举办日 *\t展厅 *\t摊位号 *\t社团名\t摊位链接（X/品书网址）\t商品名 *\t参考单价(日元)\t需求数量 *\t订单备注（同摊共享）',
+    '小明\t2日目\t東7\tA-04A\t星屑\thttps://example.com/x\t新刊\t1500\t2冊\t先买',
+  ].join('\n');
+  const expZhRes = parseTabularBulkOrders(exportedZh, { ...context, eventDays });
+  assert.equal(expZhRes.recognized, true);
+  assert.equal(expZhRes.proposals[0].customerName, '小明');
+  assert.equal(expZhRes.proposals[0].eventDay, '2026-12-31');
+  assert.equal(expZhRes.proposals[0].boothInfoUrl, 'https://example.com/x');
+  assert.deepEqual(expZhRes.proposals[0].items, [{ itemName: '新刊', quantity: 2, unitPriceMinor: 1500 }]);
+
+  const exportedJa = [
+    '顧客名 *\t開催日 *\tホール *\tスペースNo. *\tサークル名\tお品書きURL\t頒布物名 *\t参考価格(円)\t希望数 *\t注文備考（スペース共通）',
+    '太郎\t1日目\t東123\tア49AB\t星屑\thttps://example.com/j\t新刊セット\t2000\t3セット\t優先',
+  ].join('\n');
+  const expJaRes = parseTabularBulkOrders(exportedJa, { ...context, eventDays });
+  assert.equal(expJaRes.recognized, true);
+  assert.equal(expJaRes.proposals[0].boothCode, 'ア-49ab');
+  assert.equal(expJaRes.proposals[0].customerName, '太郎');
+  assert.deepEqual(expJaRes.proposals[0].items, [{ itemName: '新刊セット', quantity: 3, unitPriceMinor: 2000 }]);
+
+  const nanPriceTable = 'A01\tBook\t-\t2冊\nB02\tPen\t1500\t1セット';
+  const nanRes = parseTabularBulkOrders(nanPriceTable, context);
+  assert.deepEqual(nanRes.proposals.map(p => p.items[0]), [
+    { itemName: 'Book', quantity: 2, unitPriceMinor: null },
+    { itemName: 'Pen', quantity: 1, unitPriceMinor: 1500 },
+  ]);
 });
 
 test('Markdown skips separators, accepts reordered headers and a single data row', () => {
@@ -565,15 +611,117 @@ test('failed writes retry with the same operation and deterministic task IDs', a
   assert.deepEqual(writes[0].p_command, writes[1].p_command);
 });
 
-test('lost image-write acknowledgment replays the exact command including generated Storage paths', async () => {
+test('lost image-write acknowledgment replays the exact command across cloned proposals and different touched maps', async () => {
   const { scope, writes, uploads } = writer({ loseResponse: true });
   const draft = card('A01a', { imageIndices: [0] }, true);
   const sourceFiles = files(1);
   await assert.rejects(commitTaskBulkAiDraft({ ...scope, draft, sourceFiles }), /response lost/);
-  const receipt = await commitTaskBulkAiDraft({ ...scope, draft: { ...draft, status: 'error' }, sourceFiles: [...sourceFiles] });
+  // Simulate TaskBulkAiModal.prepare() creating a fresh cloned proposal object on retry.
+  const clonedRetry: TaskBulkAiDraft = {
+    ...draft, status: 'error',
+    proposal: { ...draft.proposal, items: draft.proposal.items.map(item => ({ ...item })) },
+  };
+  const touched = new Map([[JSON.stringify([scope.teamId, scope.eventId, 'booth-0', undefined]), { wroteNote: true }]]);
+  const receipt = await commitTaskBulkAiDraft({ ...scope, draft: clonedRetry, sourceFiles: [...sourceFiles], touched });
   assert.equal(uploads.length, 1);
   assert.deepEqual(writes[0], writes[1]);
   assert.deepEqual(receipt.taskIds, writes[0].p_command.items.map(item => item.taskId));
+});
+
+test('cross-event boothMatch stripping, mixed long-text+image overflow, batch warnings, cleared circleName, full chat rebuild, and realtime lookup dedup', async () => {
+  // 1. Cross-event boothMatch/hall bleed is stripped when Copilot responds with another event's proposal.
+  const foreignHarness = harness(1, {
+    invokeBatch: async () => answer(proposal({
+      teamId: 'other-team', eventId: 'other-event', eventDay: '2027-01-01', hallName: '西1',
+      boothMatch: { matched: true, boothId: 'foreign-booth', joinedBoothId: null, hallId: 'h', hallName: '西1', eventDay: '2027-01-01', boothCode: 'A-01a', existingBoothName: 'Wrong' },
+      boothCandidates: [{ boothId: 'foreign-booth', joinedBoothId: null, hallId: 'h', hallName: '西1', eventDay: '2027-01-01', boothCode: 'A-01a', existingBoothName: 'Wrong' }],
+    })),
+  });
+  const foreignRes = await runTaskBulkAiParse(foreignHarness.options);
+  assert.equal(foreignRes.drafts[0].proposal.teamId, context.teamId);
+  assert.equal(foreignRes.drafts[0].proposal.eventId, context.eventId);
+  assert.equal(foreignRes.drafts[0].proposal.boothMatch, null);
+  assert.deepEqual(foreignRes.drafts[0].proposal.boothCandidates, []);
+  assert.equal(foreignRes.drafts[0].proposal.hallName, null);
+  assert.equal(foreignRes.drafts[0].proposal.eventDay, context.defaultDay);
+
+  // 2. Mixed short instructions + tweet URL preserve non-URL instructions on continuation batches; long text + images adds text chunks; 8-proposal warning surfaces.
+  const mixedInst = harness(4, { text: '只买新刊 https://x.com/example/status/1' });
+  await runTaskBulkAiParse(mixedInst.options);
+  assert.ok(mixedInst.calls[0].message.includes('https://x.com/example/status/1'));
+  assert.ok(mixedInst.calls[1].message.includes('只买新刊') && !mixedInst.calls[1].message.includes('x.com'));
+
+  const mixedLong = harness(2, { text: longChat });
+  const mixedLongRes = await runTaskBulkAiParse(mixedLong.options);
+  assert.ok(mixedLong.calls.length >= 3);
+  assert.equal(mixedLong.calls[0].images.length, 2);
+  assert.equal(mixedLong.calls.at(-1)?.images.length, 0);
+  assert.ok(mixedLong.calls.at(-1)?.message.includes('Z-99b Last poster'));
+  assert.equal(mixedLongRes.drafts.at(-1)?.sourceKind, 'chat');
+
+  const warnHarness = harness(1, {
+    invokeBatch: async () => ({
+      reply: '已达单批 8 摊上限，请拆分剩余内容。', navActions: [],
+      proposal: proposal(), proposals: Array.from({ length: 8 }, (_, i) => proposal({ boothCode: `A-0${i + 1}a` })),
+    }),
+  });
+  const warnRes = await runTaskBulkAiParse(warnHarness.options);
+  assert.deepEqual(warnRes.warnings, ['已达单批 8 摊上限，请拆分剩余内容。']);
+
+  // 3. Cleared boothName ('') is never resurrected from stale circleName.
+  const cleared = writer();
+  await commitTaskBulkAiDraft({ ...cleared.scope, draft: card('A01a', { boothName: '', circleName: 'StaleCircle' }) });
+  assert.equal('boothName' in cleared.writes[0].p_command, false);
+
+  // 4. Truncated ParsedChatImport reconstructs full untruncated entries for bulk chunking.
+  const bigChat = parseImportedChatContent(longChat);
+  assert.equal(bigChat.truncated, true);
+  assert.ok(formatFullImportedChatText(bigChat).includes('Z-99b Last poster'));
+
+  // 5. Concurrent identical lookupCopilotBoothRealtime calls share one RPC, isolate caller aborts, and do not cache unavailable errors.
+  let rpcCount = 0;
+  let releaseRpc!: (v: unknown) => void;
+  const sharedClient = {
+    auth: { async getSession() { return { data: { session: { user: { id: userId }, access_token: 'tok' } } }; } },
+    rpc() {
+      rpcCount += 1;
+      return {
+        setHeader() { return this; },
+        then(resolve: (v: unknown) => unknown) {
+          return new Promise(r => { releaseRpc = r; }).then(resolve);
+        },
+      };
+    },
+  } as unknown as SupabaseClient;
+  const acA = new AbortController();
+  const pA = lookupCopilotBoothRealtime(sharedClient, userId, { teamId: 't', eventId: 'e', boothCode: 'A-01a' }, acA.signal);
+  const pB = lookupCopilotBoothRealtime(sharedClient, userId, { teamId: 't', eventId: 'e', boothCode: 'A-01a' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(rpcCount, 1);
+  acA.abort(new DOMException('aborted', 'AbortError'));
+  await assert.rejects(pA, { name: 'AbortError' });
+  releaseRpc({
+    data: { matched: true, match: { matched: true, boothId: 'b1', joinedBoothId: null, hallId: 'h1', hallName: '東7', eventDay: '2026-12-30', boothCode: 'A-01a', existingBoothName: null }, candidates: [] },
+    error: null,
+  });
+  const resB = await pB;
+  assert.equal(resB.match?.boothId, 'b1');
+
+  // Unavailable errors are never cached so a subsequent retry hits the RPC again.
+  let errAttempts = 0;
+  const flakyClient = {
+    auth: { async getSession() { return { data: { session: { user: { id: userId }, access_token: 'tok' } } }; } },
+    rpc() {
+      errAttempts += 1;
+      const out = errAttempts === 1
+        ? { data: null, error: { code: '57P01', message: 'down' } }
+        : { data: { matched: true, match: { matched: true, boothId: 'b2', joinedBoothId: null, hallId: 'h1', hallName: '東7', eventDay: '2026-12-30', boothCode: 'A-02a', existingBoothName: null }, candidates: [] }, error: null };
+      return { setHeader() { return this; }, then(resolve: (v: unknown) => unknown) { return Promise.resolve(out).then(resolve); } };
+    },
+  } as unknown as SupabaseClient;
+  assert.equal((await lookupCopilotBoothRealtime(flakyClient, userId, { teamId: 't', eventId: 'e', boothCode: 'A-02a' })).unavailable, true);
+  assert.equal((await lookupCopilotBoothRealtime(flakyClient, userId, { teamId: 't', eventId: 'e', boothCode: 'A-02a' })).match?.boothId, 'b2');
+  assert.equal(errAttempts, 2);
 });
 
 test('write metadata once per booth, preserving existing notes, and retry metadata on the next card after failure', async () => {
@@ -672,7 +820,7 @@ test('batch writer stops on abort without starting a subsequent card', async () 
   assert.deepEqual(outcomes.map(o => o.status), ['saved']);
 });
 
-test('drawer cleanup and compact close are gated by synchronous or asynchronous consumption', () => {
+test('drawer cleanup and compact close are gated by synchronous or asynchronous consumption with snapshot guard', () => {
   const source = (path: string) => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8');
   const drawer = source('components/copilot/CopilotDrawer.tsx');
   assert.ok(drawer.split('\n').length <= 400);
@@ -680,12 +828,13 @@ test('drawer cleanup and compact close are gated by synchronous or asynchronous 
   const handler = drawer.slice(drawer.indexOf('function handleBulkHandoff()'), drawer.indexOf('function submitComposer()'));
   const asyncBlock = drawer.slice(drawer.indexOf('useEffect(() => subscribeAiBulkHandoffConsumed'), drawer.indexOf('function handleBulkHandoff()'));
   assert.match(asyncBlock, /lastConsumedHandoffIdRef\.current = consumed\.id/);
-  assert.match(asyncBlock, /pendingHandoffRef\.current\?\.id !== consumed\.id\) return;/);
-  assert.match(asyncBlock, /new Set\(\[\.\.\.pendingHandoffRef\.current\.urls, \.\.\.imagesRef\.current\.map/);
+  assert.match(asyncBlock, /if \(pending\?\.id !== consumed\.id\) return;/);
+  assert.match(asyncBlock, /if \(textRef\.current !== pending\.text \|\| !sameUrls\) return;/);
   const sync = /if \(lastConsumedHandoffIdRef\.current === staged\.id\) \{([\s\S]*?)\} else \{/.exec(handler);
   assert.ok(sync);
   assert.ok(handler.indexOf('const staged = stageAiBulkHandoff(') >= 0 && handler.indexOf('stageAiBulkHandoff(') < sync.index);
-  assert.match(handler, /pendingHandoffRef\.current = \{ id: staged\.id, urls \};[\s\S]*onNavigate\?\.\(/);
+  assert.match(handler, /userId,/);
+  assert.match(handler, /pendingHandoffRef\.current = \{ id: staged\.id, text, urls \};[\s\S]*onNavigate\?\.\(/);
   assert.doesNotMatch(handler.replace(sync[0], ''), /setText|setImages|setImportedChat|releaseUrl|onClose|closeRef/);
   for (const body of [sync[1], asyncBlock]) {
     assert.match(body, /pendingHandoffRef\.current = null/);
@@ -693,4 +842,5 @@ test('drawer cleanup and compact close are gated by synchronous or asynchronous 
     assert.match(body, /setText\(''\); setImages\(\[\]\); setImportedChat\(null\)/);
     assert.match(body, /if \(isCompactViewport\(\)\) closeRef\.current\(\)/);
   }
+  assert.match(drawer, /dropPendingHandoff\(\)/);
 });

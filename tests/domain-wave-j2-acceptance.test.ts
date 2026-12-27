@@ -384,13 +384,14 @@ test('Wave J2.1: version/release-log stay frozen, #field hot tables stay untouch
     .find(line => /^\| v\d+\.\d+\.\d+ \|/.test(line));
   assert.match(firstReleaseRow ?? '', /^\| v0\.7\.0 \|/, 'docs/release-log.md top release entry MUST remain v0.7.0');
 
-  // Guard: no Wave J2 SQL migration may alter #field hot tables or RPCs
+  // Guard: no Wave J2 / bulk AI SQL migration may alter #field hot tables or RPCs
   const migrationsDir = path.join(ROOT, 'supabase/migrations');
-  const newerMigrations = fs.readdirSync(migrationsDir)
-    .filter(name => name.endsWith('.sql') && name > LATEST_WAVE_J1_MIGRATION)
+  const waveJ2Migrations = fs.readdirSync(migrationsDir)
+    .filter(name => name.endsWith('.sql') && /(?:wave[_-]?j2|bulk[_-]?ai)/i.test(name))
     .sort();
+  assert.equal(waveJ2Migrations.length, 0, 'Wave J2 requires zero new SQL migrations');
   const forbiddenHotTablePattern = /\b(?:booth_tasks|purchase_records|field_snapshot|get_event_field_map)\b/i;
-  for (const file of newerMigrations) {
+  for (const file of waveJ2Migrations) {
     const stripped = stripSqlComments(fs.readFileSync(path.join(migrationsDir, file), 'utf8'));
     assert.doesNotMatch(stripped, forbiddenHotTablePattern, `${file} MUST NOT touch #field hot tables/RPCs`);
   }

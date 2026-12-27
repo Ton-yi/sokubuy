@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import type { EventPriorityMode } from '../../domain/priority.ts';
 import {
+  clearAiBulkHandoff,
   consumeAiBulkHandoff,
   matchesBulkHandoffScope,
   peekAiBulkHandoff,
@@ -52,14 +53,15 @@ export function useTaskBulkAiHost({
   useEffect(() => {
     if (!(authorized && canAdd && scope.teamId && scope.eventId)) return undefined;
     const acceptHandoff = (payload: AiBulkHandoffPayload) => {
-      if (!matchesBulkHandoffScope(payload, { teamId: scope.teamId, eventId: scope.eventId })) return;
+      if (payload.userId && payload.userId !== scope.userId) { clearAiBulkHandoff(); return; }
+      if (!matchesBulkHandoffScope(payload, { userId: scope.userId, teamId: scope.teamId, eventId: scope.eventId })) return;
       const consumed = consumeAiBulkHandoff(payload.id);
       if (consumed) setModalState({ open: true, handoff: consumed });
     };
     const pending = peekAiBulkHandoff();
     if (pending) acceptHandoff(pending);
     return subscribeAiBulkHandoff(acceptHandoff);
-  }, [authorized, canAdd, scope.teamId, scope.eventId]);
+  }, [authorized, canAdd, scope.userId, scope.teamId, scope.eventId]);
 
   const openBulkAi = useCallback(() => {
     if (!authorized || !canAdd) return;
