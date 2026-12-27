@@ -32,6 +32,7 @@ import {
 } from '../src/lib/copilot-images.ts';
 import { parseChatForward } from '../src/lib/chat-forward-parser.ts';
 import {
+  extractBoothCodesFromText,
   extractLocalChatBoothProposals,
   isLikelyChatForwardText,
   parseImportedChatContent,
@@ -440,12 +441,12 @@ test('Wave J1.4: lookupCopilotBoothRealtime parses matches, caps 3 candidates, f
   assert.equal(rescued.candidates.length, 3);
   assert.equal(rescued.candidates[0].reason, 'homoglyph');
 
-  // Legacy environment missing RPC -> graceful empty result
+  // Legacy environment missing RPC -> graceful unavailable result (never falsely claims miss)
   const legacy = await lookupCopilotBoothRealtime(makeClient({
     data: null,
     error: { code: 'PGRST202', message: 'Could not find the function public.ai_copilot_lookup_booth' },
   }), USER_ID, { teamId: TEAM_ID, eventId: EVENT_ID, boothCode: 'A-04a' });
-  assert.deepEqual(legacy, { match: null, candidates: [] });
+  assert.deepEqual(legacy, { match: null, candidates: [], unavailable: true });
 
   // Clean abort propagation
   const ac = new AbortController();
@@ -796,4 +797,87 @@ test('Wave J1.8: ai-bulk-handoff thresholds, tabular detection, and stage/peek/c
   assert.equal(peekAiBulkHandoff()?.overrideCustomerName, null);
   clearAiBulkHandoff();
   assert.equal(peekAiBulkHandoff(), null);
+});
+
+// ============================================================================
+// 9. Heterogeneous Review Regressions (Anti-truncation, Hall/Day Guard, Chat Keys)
+// ============================================================================
+test('Wave J1.9: review regressions — preserve numbered circle names, literal prefixes, day/hall boundaries, and case-distinct chat booths', () => {
+  // Valid boothCode must NEVER strip unrelated numbered words from circleName
+  for (const [boothCode, circleName] of [
+    ['A-04a', 'AK47 工房'],
+    ['A-04a', 'Project D51'],
+    ['A-04a', '桜2026'],
+    ['A-04a', '零式3'],
+    ['ABCD-123', 'M2'],
+  ] as const) {
+    const cleaned = sanitizeBoothAndCircleFields({ boothCode, circleName, hallName: null });
+    assert.equal(cleaned.swapped, false, `${boothCode} / ${circleName} must not swap`);
+    assert.equal(cleaned.boothCode, boothCode);
+    assert.equal(cleaned.circleName, circleName, `${circleName} must not be truncated`);
+  }
+
+  // Literal prefix "東A" in 特別館 beats stripping to "A" in 東7
+  const literalResolved = resolveBoothPrefix(
+    { boothCode: '東A-04a', hallName: null, eventDay: '2026-12-30' },
+    [
+      { id: 'h-sp', name: '特別館', day: '2026-12-30', prefixes: ['東A'] },
+      { id: 'h-e7', name: '東7', day: '2026-12-30', prefixes: ['A'] },
+    ],
+  );
+  assert.equal(literalResolved.hallStripped, false);
+  assert.equal(literalResolved.normalizedBoothCode, '東A-04a');
+  assert.equal(literalResolved.resolvedHallName, '特別館');
+
+  // Explicit day ordinal constrains lookup and contradictory hall refuses silent cross-hall match
+  const catalog: TaskEntryCatalog = {
+    canAdd: true,
+    customers: [],
+    halls: [
+      {
+        id: 'h-w1-d2',
+        mapId: 'm-w1-d2',
+        name: '西1',
+        venueName: '東京ビッグサイト',
+        day: '2026-12-31',
+        numbering: { format: 'hyphenated', numberWidth: 2, splitNumbering: 'suffix' },
+        booths: [
+          { id: 'b-w1', cellId: 'c1', code: 'A-04a', prefix: 'A', number: 4, suffix: 'a', boothName: null, note: null, catalogImages: [], items: [] },
+        ],
+        boothsLoaded: true,
+        canAdd: true,
+      },
+      {
+        id: 'h-e7-d1',
+        mapId: 'm-e7-d1',
+        name: '東7',
+        venueName: '東京ビッグサイト',
+        day: '2026-12-30',
+        numbering: { format: 'hyphenated', numberWidth: 2, splitNumbering: 'suffix' },
+        booths: [
+          { id: 'b-e7', cellId: 'c2', code: 'B-09a', prefix: 'B', number: 9, suffix: 'a', boothName: null, note: null, catalogImages: [], items: [] },
+        ],
+        boothsLoaded: true,
+        canAdd: true,
+      },
+    ],
+  };
+  assert.equal(
+    findCatalogBoothForProposal(catalog, { boothCode: '東7 A-04a', hallName: null, eventDay: '2026-12-31', boothMatch: null }),
+    null,
+    '東7 A-04a must not silently match 西1 A-04a',
+  );
+  assert.equal(
+    findCatalogBoothForProposal(catalog, { boothCode: 'Day1 A-04a', hallName: null, eventDay: null, boothMatch: null }),
+    null,
+    'Day1 A-04a must not silently cross-match Day 2',
+  );
+  assert.equal(
+    findCatalogBoothForProposal(catalog, { boothCode: 'Day2 A-04a', hallName: null, eventDay: null, boothMatch: null })?.booth.id,
+    'b-w1',
+  );
+
+  // Chat booth extraction preserves A/B after 東 and keeps A-04a distinct from a-04a
+  const extracted = extractBoothCodesFromText('東A-04a 新刊、東B-04a 既刊、a-04a 套装、A-04A 重复');
+  assert.deepEqual(extracted, ['A-04a', 'B-04a', 'a-04a']);
 });

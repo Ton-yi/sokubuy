@@ -22,6 +22,7 @@ export type CopilotRealtimeBoothLookupInput = {
 export type CopilotRealtimeBoothLookupResult = {
   match: CopilotBoothMatch | null;
   candidates: CopilotBoothCandidate[];
+  unavailable?: boolean;
 };
 
 function readBoothCandidate(value: unknown): CopilotBoothCandidate | null {
@@ -55,7 +56,7 @@ export async function lookupCopilotBoothRealtime(
       p_circle_name: input.boothName?.trim() || null,
     }, signal);
     signal?.throwIfAborted();
-    if (error || !data || typeof data !== 'object') return empty;
+    if (error || !data || typeof data !== 'object') return { match: null, candidates: [], unavailable: true };
     const hit = data.matched === true && data.match?.matched !== false && readBoothCandidate(data.match);
     if (hit) return { match: { ...hit, matched: true }, candidates: [] };
     const candidates: CopilotBoothCandidate[] = [];
@@ -67,7 +68,7 @@ export async function lookupCopilotBoothRealtime(
     return { match: null, candidates };
   } catch {
     signal?.throwIfAborted();
-    return empty;
+    return { match: null, candidates: [], unavailable: true };
   }
 }
 
@@ -123,12 +124,20 @@ export function findCatalogBoothForProposal(
   const rawCode = proposal.boothCode?.trim() ?? '';
   if (!rawCode) return null;
   const lookup = cleanTaskEntryBoothLookup(rawCode);
-  const hallHint = proposal.hallName?.trim() || lookup.hallHint;
-  const eligibleHalls = catalog.halls.filter(h => h.boothsLoaded !== false && h.booths.length && (!requestedDay || h.day === requestedDay));
+  let targetDay = requestedDay;
+  if (!targetDay && lookup.dayOrdinal !== null) {
+    const days = [...new Set(catalog.halls.map(h => h.day).filter((d): d is string => Boolean(d)))].sort();
+    targetDay = days[lookup.dayOrdinal - 1] ?? '__UNRESOLVED_DAY__';
+  }
+  const explicitHall = proposal.hallName?.trim() || null;
+  const hallHint = lookup.hallHint || explicitHall;
+  const eligibleHalls = catalog.halls.filter(h => h.boothsLoaded !== false && h.booths.length && (!targetDay || h.day === targetDay));
   const preferred = hallHint ? eligibleHalls.filter(h => matchesHall(h, hallHint)) : [];
   for (const code of new Set([rawCode, lookup.cleanedCode, lookup.strippedCode])) {
     if (!code) continue;
-    const matches = matchHalls(index, code === lookup.strippedCode && preferred.length ? preferred : eligibleHalls, code);
+    const strictHall = Boolean(explicitHall || code === lookup.strippedCode || (lookup.hallHint && /\d$/.test(lookup.hallHint)));
+    const scope = strictHall ? preferred : eligibleHalls;
+    const matches = matchHalls(index, scope, code);
     if (!matches.size) continue;
     const hits = [...matches.values()];
     if (hits.length === 1) return hits[0];

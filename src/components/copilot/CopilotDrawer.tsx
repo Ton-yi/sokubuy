@@ -221,7 +221,7 @@ function CopilotDrawerBody({
     const detectedBoothCount = importedChat?.detectedBoothCodes.length || (text.trim() ? extractBoothCodesFromText(text).length : 0);
     return detectBulkHandoffNeed({ text, imageCount: images.length, detectedBoothCount });
   }, [text, images.length, importedChat]);
-  /** Stages everything in the composer for the Tasks page, then opens that page. */
+  /** Stages everything in the composer for the Tasks page without discarding the draft before Wave J2 consumes it. */
   function handleBulkHandoff() {
     if (sendingRef.current || locked) return;
     const useActive = Boolean(activeTeamId && activeEventId);
@@ -232,8 +232,6 @@ function CopilotDrawerBody({
       source: 'copilot_drawer', reason: bulkHandoffNeed.reason ?? 'manual', teamId: targetTeamId, eventId: targetEventId,
       text, files: images.map(item => item.file), importedChat, overrideCustomerName: importedChat?.overrideCustomerName ?? null,
     });
-    images.forEach(item => releaseUrl(item.url));
-    setText(''); setImages([]); setImportedChat(null);
     onNavigate?.({
       label: t('copilotBulkHandoffNavLabel'), route: 'tasks',
       ...(targetTeamId ? { teamId: targetTeamId } : {}), ...(targetEventId ? { eventId: targetEventId } : {}),

@@ -366,7 +366,7 @@ test('Wave J1.2b: lookupCopilotBoothRealtime calls ai_copilot_lookup_booth RPC a
     USER_ID,
     { teamId: TEAM_ID, eventId: EVENT_ID, boothCode: 'A-04a' },
   );
-  assert.deepEqual(legacyFallback, { match: null, candidates: [] });
+  assert.deepEqual(legacyFallback, { match: null, candidates: [], unavailable: true });
 });
 
 test('Wave J1.2c: PGlite executes database/verify-wave-j1-booth-match.sql end-to-end inside rollback', async () => {

@@ -913,16 +913,19 @@ const lookupPrefix = '[A-Za-zぁ-ゖァ-ヺー\\p{Script=Han}々〆ㄱ-ㅣ가-�
 const leadingHall = new RegExp('^([東东][1-8]?|[西南][1-4]?)[-·・/]?(' + lookupPrefix + '+-?\\d+.*)$', 'u');
 const codePrefix = new RegExp('^(' + lookupPrefix + '+|[ΛΔ〇⊂×]|[01825](?=-))(?=-?\\d)', 'u');
 const joinedSuffix = /^([^\d-]+|[01825])(-?)(\d+)[aA](?:[+.·・/,、&-](?:(?:\1-?)?\3)?)?[bB]$/u;
-const simpleBooth = new RegExp('^(' + lookupPrefix + '{1,3}|[ΛΔ〇01825⊂×])-?\\d{1,8}(?:ab|[a-z]|[+.·・/-](?:\\1-?)?\\d{1,8}|\\1-?\\d{1,8})?$', 'u');
+const simpleBooth = new RegExp('^(?:(' + lookupPrefix + '{1,16})-\\d{1,8}|(' + lookupPrefix + '{1,3}|[ΛΔ〇01825⊂×])-?\\d{1,8})(?:ab|[a-z]|[+.·・/-](?:(?:\\1|\\2)-?)?\\d{1,8}|(?:\\1|\\2)-?\\d{1,8})?$', 'u');
 
 export function cleanBoothLookupText(raw: string) {
   // Compatibility normalization of Han can merge two distinct catalog prefixes.
-  const cleanedCode = raw.replace(/[^\p{Script=Han}\u3131-\u3163]+/gu, s => s.normalize('NFKC'))
-    .replace(/\s/gu, '').replace(/[‐‑‒–—―−﹣－]/gu, '-')
+  const compact = raw.replace(/[^\p{Script=Han}\u3131-\u3163]+/gu, s => s.normalize('NFKC'))
+    .replace(/\s/gu, '').replace(/[‐‑‒–—―−﹣－]/gu, '-');
+  const dayMatch = /(?:([1-4])日目|day([1-4]))/iu.exec(compact);
+  const dayOrdinal = dayMatch ? Number(dayMatch[1] ?? dayMatch[2]) : null;
+  const cleanedCode = compact
     .replace(/\([月火水木金土日]\)|[月火水木金土日]曜日|[1-4]日目|day[1-4]/giu, '')
     .replace(/[“”"「」『』()【】\[\]〈〉《》]|ブロック|ホール|スペース|地区|館|馆|エリア/gu, '');
   const hall = leadingHall.exec(cleanedCode);
-  return { cleanedCode, hallHint: hall?.[1] ?? null, strippedCode: hall?.[2] ?? null };
+  return { cleanedCode, hallHint: hall?.[1] ?? null, strippedCode: hall?.[2] ?? null, dayOrdinal };
 }
 
 export function normalizeTolerantBoothCode(raw: string): string {
@@ -976,6 +979,16 @@ function extractBooth(raw: string | null, fromCircle = false) {
 
 type BoothFields = { boothCode: string | null; circleName: string | null; hallName: string | null };
 
+function sameBoothIdentity(a: string, b: string): boolean {
+  const norm = (value: string) => {
+    const clean = cleanBoothLookupText(value);
+    const base = normalizeBoothSuffix(clean.strippedCode ?? clean.cleanedCode);
+    return base.replace(/-/g, '');
+  };
+  const na = norm(a), nb = norm(b);
+  return Boolean(na && nb && na === nb);
+}
+
 export function sanitizeBoothAndCircleFields(input: BoothFields) {
   const booth = input.boothCode?.trim() || null;
   const circle = input.circleName?.trim() || null;
@@ -983,10 +996,13 @@ export function sanitizeBoothAndCircleFields(input: BoothFields) {
   const fromCircle = extractBooth(circle, true);
   const swapped = !!booth && !fromBooth && !!fromCircle;
   const source = fromBooth ?? fromCircle;
-  const circleName = swapped ? booth : (fromCircle ? fromCircle.rest : circle) ?? fromBooth?.rest ?? null;
+  // When boothCode is already valid, only strip a booth token from circleName if it duplicates
+  // the same booth (avoiding truncating legitimate numbered names like "AK47 工房", "Project D51", "桜2026").
+  const stripCircleToken = Boolean(fromCircle && (!fromBooth || sameBoothIdentity(fromBooth.code, fromCircle.code)));
+  const circleName = swapped ? booth : (stripCircleToken ? fromCircle!.rest : circle) ?? fromBooth?.rest ?? null;
   return {
     boothCode: source?.code ?? booth, circleName,
-    hallName: input.hallName?.trim() || source?.hallHint || fromCircle?.hallHint || null,
+    hallName: input.hallName?.trim() || source?.hallHint || (stripCircleToken ? fromCircle?.hallHint : null) || null,
     swapped, extractedFromCircle: !!fromCircle && !fromBooth,
   };
 }
@@ -997,7 +1013,7 @@ export function resolveBoothPrefix(
   input: { boothCode: string | null; hallName: string | null; eventDay: string | null },
   halls: readonly BoothLookupHall[],
 ) {
-  const { cleanedCode, strippedCode, hallHint } = cleanBoothLookupText(input.boothCode ?? '');
+  const { cleanedCode, strippedCode, hallHint, dayOrdinal } = cleanBoothLookupText(input.boothCode ?? '');
   const key = (name: string) => name.normalize('NFKC').toLowerCase().replace(/东/g, '東').replace(/ホール|[館馆\s]/gu, '');
   const matchesHint = (name: string, hintKey: string) => {
     const norm = key(name);
@@ -1005,23 +1021,37 @@ export function resolveBoothPrefix(
     if (/^[東西南][1-8]$/u.test(hintKey)) return norm.includes(hintKey[0]) && norm.includes(hintKey[1]);
     return false;
   };
-  const hint = key(input.hallName?.trim() || hallHint || '');
-  const dayScope = halls.filter(h => !input.eventDay || !h.day || h.day === input.eventDay);
+  let targetDay = input.eventDay;
+  if (!targetDay && dayOrdinal !== null) {
+    const days = [...new Set(halls.map(h => h.day).filter((d): d is string => Boolean(d)))].sort();
+    targetDay = days[dayOrdinal - 1] ?? '__UNRESOLVED_DAY__';
+  }
+  const dayScope = halls.filter(h => !targetDay || !h.day || h.day === targetDay);
+  const explicitHint = key(input.hallName?.trim() || '');
+  const inferredHint = key(hallHint || '');
+  const hint = explicitHint || inferredHint;
   const hintScope = hint ? dayScope.filter(h => matchesHint(h.name, hint)) : [];
-  const scope = hintScope.length ? hintScope : dayScope;
+  // Check literal unstripped prefix across the eligible day BEFORE narrowing by a direction
+  // inferred from that very prefix (so literal prefix "東A" in 特別館 beats stripping to "A" in 東7).
+  const rawScope = explicitHint ? (hintScope.length ? hintScope : []) : dayScope;
   const rawPrefix = hallHint && /\d$/.test(hallHint) ? undefined : codePrefix.exec(cleanedCode)?.[1];
-  const rawHits = rawPrefix ? scope.filter(h => h.prefixes?.includes(rawPrefix)) : [];
+  const rawHits = rawPrefix ? rawScope.filter(h => h.prefixes?.includes(rawPrefix)) : [];
+  const narrowedRawHits = rawHits.length > 1 && hintScope.length
+    ? rawHits.filter(h => hintScope.includes(h))
+    : rawHits;
+  const effectiveRawHits = narrowedRawHits.length ? narrowedRawHits : rawHits;
+  const stripScope = hint ? hintScope : dayScope;
   const probeCode = normalizeBoothSuffix(strippedCode ?? cleanedCode);
   const prefix = codePrefix.exec(probeCode)?.[1];
-  const hits = rawHits.length || !prefix ? rawHits : scope.filter(h => h.prefixes?.includes(prefix));
+  const hits = effectiveRawHits.length || !prefix ? effectiveRawHits : stripScope.filter(h => h.prefixes?.includes(prefix));
   const resolved = hits.length === 1 ? hits[0] : null;
-  const hallStripped = !!strippedCode && !rawHits.length && !!resolved;
+  const hallStripped = !!strippedCode && !effectiveRawHits.length && !!resolved;
   return {
     normalizedBoothCode: hallStripped ? probeCode : normalizeTolerantBoothCode(cleanedCode) || null,
     resolvedHallName: resolved?.name ?? input.hallName ?? hallHint,
     resolvedHallId: resolved?.hallId ?? resolved?.id ?? null,
-    resolvedDay: resolved?.day ?? input.eventDay, hallStripped,
-    probeCode, prefix, probeHalls: hits.length ? [] : scope,
+    resolvedDay: resolved?.day ?? (targetDay === '__UNRESOLVED_DAY__' ? null : targetDay), hallStripped,
+    probeCode, prefix, probeHalls: hits.length ? [] : (hintScope.length ? hintScope : dayScope),
   };
 }
 

@@ -39,13 +39,18 @@ create or replace function private.clean_booth_lookup_input(p_raw text) returns 
 language sql immutable security invoker set search_path='' as $$
   with compact as (
     select translate(private.event_map_prefix(coalesce(p_raw,'')),'‐‑‒–—―−﹣－','---------') code
-  ), cleaned as (
-    select regexp_replace(regexp_replace(code collate "C",
-      '\([月火水木金土日]\)|[月火水木金土日]曜日|[1-4]日目|day[1-4]','','gi'),
-      '[“”"「」『』()【】\[\]〈〉《》]|ブロック|ホール|スペース|地区|館|馆|エリア','','g') code
+  ), day_tag as (
+    select code,
+      regexp_match(code collate "C",'(?:([1-4])日目|day([1-4]))','i') day_parts
     from compact
+  ), cleaned as (
+    select coalesce(day_parts[1],day_parts[2])::integer day_ordinal,
+      regexp_replace(regexp_replace(code collate "C",
+        '\([月火水木金土日]\)|[月火水木金土日]曜日|[1-4]日目|day[1-4]','','gi'),
+        '[“”"「」『』()【】\[\]〈〉《》]|ブロック|ホール|スペース|地区|館|馆|エリア','','g') code
+    from day_tag
   )
-  select jsonb_build_object('cleanedCode',code,'hallHint',parts[1],'strippedCode',parts[2])
+  select jsonb_build_object('cleanedCode',code,'hallHint',parts[1],'strippedCode',parts[2],'dayOrdinal',day_ordinal)
   from cleaned cross join lateral (select regexp_match(code collate "C",
     '^([東东][1-8]?|[西南][1-4]?)[-·・/]?('||private.map_prefix_pattern()||'-?[0-9]+.*)$') parts) hall;
 $$;
@@ -94,6 +99,8 @@ declare
   circle text := lower(nullif(btrim(p_circle_name),''));
   lookup jsonb := private.clean_booth_lookup_input(raw_code);
   stripped text := lookup->>'strippedCode';
+  v_day_ordinal integer := (lookup->>'dayOrdinal')::integer;
+  v_target_day date := p_event_day;
   hint text := nullif(regexp_replace(replace(lower(normalize(coalesce(nullif(btrim(p_hall_name),''),
     lookup->>'hallHint'),NFKC)),'东','東'),'ホール|[館馆[:space:]]','','g'),'');
   map_ids uuid[];
@@ -111,6 +118,13 @@ declare
 begin
   if raw_code is null and circle is null then return miss; end if;
 
+  if v_target_day is null and v_day_ordinal is not null then
+    select d.day into v_target_day from public.event_days d
+      where (d.team_id,d.event_id)=(p_team_id,p_event_id)
+      order by d.day asc offset v_day_ordinal - 1 limit 1;
+    if not found then return miss; end if;
+  end if;
+
   select array_agg(m.id), coalesce(array_agg(m.id) filter (where
     hint is not null and (
       strpos(regexp_replace(replace(lower(normalize(h.name,NFKC)),'东','東'),'ホール|[館馆[:space:]]','','g'),hint)>0
@@ -124,7 +138,7 @@ begin
   join public.halls h on (h.team_id,h.id)=(m.team_id,m.hall_id) and h.archived_at is null
   join public.venues v on (v.team_id,v.id)=(h.team_id,h.venue_id) and v.archived_at is null
   where (m.team_id,m.event_id)=(p_team_id,p_event_id) and (p_hall_id is null or m.hall_id=p_hall_id)
-    and (p_event_day is null or m.event_day=p_event_day)
+    and (v_target_day is null or m.event_day=v_target_day)
     and (p_actor_kind is distinct from 'member' or private.can_operate_event_day(p_team_id,p_event_id,p_actor_user_id,m.event_day));
   if map_ids is null then return miss; end if;
 
@@ -162,7 +176,8 @@ begin
     exit when jsonb_array_length(hits)>0;
   end loop;
 
-  if jsonb_array_length(hits)=1 or ((hits->0->>'preferred')::boolean and not (hits->1->>'preferred')::boolean) then
+  if (jsonb_array_length(hits)=1 and (hint is null or (hits->0->>'preferred')::boolean))
+    or ((hits->0->>'preferred')::boolean and not (hits->1->>'preferred')::boolean) then
     hit := hits->0;
     select jsonb_build_object('matched',true,'boothId',b.id,'joinedBoothId',hit->'second_id','boothCode',hit->>'code',
       'hallId',h.id,'hallName',h.name,'eventDay',m.event_day,'existingBoothName',c.booth_name,'candidates','[]'::jsonb,

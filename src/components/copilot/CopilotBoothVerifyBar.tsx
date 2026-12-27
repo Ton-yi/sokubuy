@@ -38,19 +38,23 @@ const joinParts = (...parts: ReadonlyArray<string | null | undefined>) => parts.
 /** `2026-12-30` → `12/30`. */
 const shortDay = (day: string) => day.slice(5).replace('-', '/');
 
-/** Clears everything that was only true for the previous event, day or code, including a circle name copied from that booth. */
+/** Clears everything that was only true for the previous event, day or code, including stale hall and copied circle name. */
 export function dropBoothMatch(proposal: CopilotProposal): CopilotProposal {
   const copiedName = proposal.boothMatch?.existingBoothName;
   return {
     ...proposal,
+    hallName: null,
     boothMatch: null,
     boothCandidates: [],
     boothName: copiedName && proposal.boothName === copiedName ? null : proposal.boothName,
   };
 }
 
-function fillBoothName(current: CopilotProposal, existingBoothName: string | null): string | null {
-  return current.boothName?.trim() ? current.boothName : (existingBoothName ?? current.boothName);
+function fillBoothName(current: CopilotProposal, existingBoothName: string | null, adoptCanonical = false): string | null {
+  const trimmed = current.boothName?.trim() ?? '';
+  if (!trimmed) return existingBoothName ?? current.boothName;
+  if (adoptCanonical && existingBoothName) return existingBoothName;
+  return current.boothName;
 }
 
 /** A live match fills the gaps around the typed booth code. The code itself stays as the user wrote it. */
@@ -67,12 +71,18 @@ export function applyBoothMatch(current: CopilotProposal, match: CopilotBoothMat
 
 /** Picking a candidate replaces the typed code and counts as a verified match straight away. */
 export function applyBoothCandidate(current: CopilotProposal, cand: CopilotBoothCandidate): CopilotProposal {
+  const currentName = current.boothName?.trim().toLowerCase() ?? '';
+  const adoptCanonical = Boolean(
+    cand.existingBoothName
+    && (cand.reason === 'circle_lookup'
+      || (currentName.length > 0 && cand.existingBoothName.toLowerCase().includes(currentName))),
+  );
   return {
     ...current,
     boothCode: cand.boothCode,
     eventDay: cand.eventDay ?? current.eventDay,
     hallName: cand.hallName ?? current.hallName,
-    boothName: fillBoothName(current, cand.existingBoothName),
+    boothName: fillBoothName(current, cand.existingBoothName, adoptCanonical),
     boothMatch: {
       matched: true,
       boothId: cand.boothId,
@@ -114,11 +124,12 @@ export function useCopilotBoothVerify({ client, userId, draft, enabled, onMatch 
   const [result, setResult] = useState<LookupResult | null>(null);
   const onMatchRef = useRef(onMatch);
   onMatchRef.current = onMatch;
-  const { teamId, eventId, eventDay, hallName, boothName } = draft;
+  const { teamId, eventId, eventDay, hallName } = draft;
   const boothCode = draft.boothCode?.trim() ?? '';
+  const boothName = draft.boothName?.trim() ?? '';
   const matched = Boolean(draft.boothMatch?.matched);
-  const key = enabled && !matched && client && userId && teamId && eventId && boothCode
-    ? JSON.stringify([teamId, eventId, eventDay ?? null, boothCode])
+  const key = enabled && !matched && client && userId && teamId && eventId && (boothCode || boothName)
+    ? JSON.stringify([teamId, eventId, eventDay ?? null, hallName ?? null, boothCode, boothName])
     : null;
 
   useEffect(() => {
@@ -126,10 +137,10 @@ export function useCopilotBoothVerify({ client, userId, draft, enabled, onMatch 
     const controller = new AbortController();
     const { signal } = controller;
     const timer = window.setTimeout(() => {
-      lookupCopilotBoothRealtime(client, userId, { teamId, eventId, eventDay, hallName, boothCode, boothName }, signal)
-        .then(({ match, candidates }) => {
+      lookupCopilotBoothRealtime(client, userId, { teamId, eventId, eventDay, hallName, boothCode, boothName: boothName || null }, signal)
+        .then(({ match, candidates, unavailable }) => {
           if (signal.aborted) return;
-          setResult({ key, failed: false, candidates });
+          setResult({ key, failed: Boolean(unavailable), candidates });
           if (match?.matched) onMatchRef.current(match);
         })
         // Advisory only: saving resolves the booth again, so a failed check stays quiet.

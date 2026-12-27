@@ -51,11 +51,14 @@ export function CopilotChatPastePanel({
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
-  // Parsing a long chat must not hold up typing.
+  // Parsing a long chat must not hold up typing; mirror Apply options so truncation counts stay accurate.
   const previewText = useDeferredValue(pasteDraft);
+  const previewCustomer = useDeferredValue(overrideCustomerName);
   const preview = useMemo(
-    () => (previewText.trim() ? parseImportedChatContent(previewText, { locale }) : null),
-    [previewText, locale],
+    () => (previewText.trim()
+      ? parseImportedChatContent(previewText, { locale, overrideCustomerName: previewCustomer.trim() || null })
+      : null),
+    [previewText, previewCustomer, locale],
   );
   const unreadable = preview !== null && !preview.cleanedText;
 
@@ -142,7 +145,7 @@ export function CopilotChatPastePanel({
           <span>{t('copilotChatPasteCustomerLabel')}</span>
           <input
             type="text"
-            maxLength={120}
+            maxLength={80}
             autoComplete="off"
             enterKeyHint="done"
             value={overrideCustomerName}

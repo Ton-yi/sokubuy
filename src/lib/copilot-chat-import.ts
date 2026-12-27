@@ -27,7 +27,7 @@ export type ParsedChatImport = {
 };
 
 const FULLWIDTH_OFFSET = 0xfee0;
-const NOISE_LINE_RE = /^(?:={4,}|-{4,}|—{2,}.*?—{2,}|\[LINE\]\s+.+|(?:保存日時|Saved on|儲存時間|保存时间)\s*[:：].*|消息记录(?:[（(][^）)]*[）)])?|消息分组[:：].*|消息对象[:：].*|\[?(?:聊天记录|聊天記錄|合并转发的聊天记录|合併轉發的聊天記錄|转发的聊天记录|轉發的聊天記錄)\]?|\[(?:图片|圖片|表情|动画表情|動畫表情|语音|語音|视频|視頻|文件|写真|スタンプ|動画|ボイスメッセージ|通話|不在着信|撤回了一条消息|撤回了一條消息|系统消息|系統消息|Image|Photo|Sticker|Emoji|Video|Voice message|File)\])$/iu;
+const NOISE_LINE_RE = /^(?:={4,}|-{4,}|—{2,}[^—\n]{0,120}—{2,}|\[LINE\]\s+.+|(?:保存日時|Saved on|儲存時間|保存时间)\s*[:：].*|消息记录(?:[（(][^）)]*[）)])?|消息分组[:：].*|消息对象[:：].*|\[?(?:聊天记录|聊天記錄|合并转发的聊天记录|合併轉發的聊天記錄|转发的聊天记录|轉發的聊天記錄)\]?|\[(?:图片|圖片|表情|动画表情|動畫表情|语音|語音|视频|視頻|文件|写真|スタンプ|動画|ボイスメッセージ|通話|不在着信|撤回了一条消息|撤回了一條消息|系统消息|系統消息|Image|Photo|Sticker|Emoji|Video|Voice message|File)\])$/iu;
 const QQ_HEADER_RE = /^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?)\s+(.+?)(?:[(<][^)>]{3,48}[)>])?$/u;
 const LINE_TITLE_RE = /^\[LINE\]\s+.+/imu;
 const LINE_DATE_HEADER_RE = /^(?:(?:\d{4}[/.年-]\d{1,2}[/.月-]\d{1,2}日?\s*(?:[(（](?:[日月火水木金土]|Mon|Tue|Wed|Thu|Fri|Sat|Sun)[)）]|(?:星期|周|週)[一二三四五六日天]))|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+\d{1,2}\/\d{1,2}\/\d{2,4})$/iu;
@@ -129,7 +129,7 @@ export function extractPlainTextFromChatHtml(html: string): string {
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(?:p|div|li|tr|h[1-6]|section|article|header|footer|dd|dt|blockquote)>/gi, '\n')
     .replace(/<\/(?:td|th|span)>/gi, ' ');
-  return decodeHtmlEntities(withBreaks.replace(/<[^>]+>/g, ''))
+  return decodeHtmlEntities(withBreaks.replace(/<[^<>]*>/g, ''))
     .replace(/\r\n?/g, '\n')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
@@ -319,6 +319,12 @@ function parsePlainChatEntries(raw: string): ParsedChatEntry[] {
   return entries;
 }
 
+function chatBoothDedupKey(code: string): string {
+  return code
+    .replace(/[\s-]+/g, '')
+    .replace(/(\d)([a-zA-Z]{1,2})$/u, (_, d: string, suffix: string) => d + suffix.toLowerCase());
+}
+
 export function extractBoothCodesFromText(text: string): string[] {
   const normalized = normalizeChatHalfWidth(text);
   const found: string[] = [];
@@ -327,9 +333,9 @@ export function extractBoothCodesFromText(text: string): string[] {
   let match: RegExpExecArray | null;
   while ((match = BOOTH_CODE_RE.exec(normalized)) !== null) {
     const raw = match[1]!.trim().replace(/\s+/g, ' ');
-    const compact = raw.replace(/^[东南西北東西南北][1-9A-Za-z]?\s*/u, '');
+    const compact = raw.replace(/^[东南西北東西南北][1-8]?\s*/u, '');
     if (!compact || /^20\d{2}$/.test(compact) || /^19\d{2}$/.test(compact)) continue;
-    const key = compact.toLowerCase().replace(/[\s-]+/g, '');
+    const key = chatBoothDedupKey(compact);
     if (seen.has(key)) continue;
     seen.add(key);
     found.push(compact);
@@ -539,7 +545,7 @@ export function extractLocalChatBoothProposals(
         .replace(boothCode, '')
         .replace(PRICE_YEN_RE, '')
         .replace(QTY_RE, '')
-        .replace(/^[东南西北東西南北][1-9A-Za-z]?\s*/u, '')
+        .replace(/^[东南西北東西南北][1-8]?\s*/u, '')
         .replace(/^[\s,，、·:：-]+|[\s,，、·:：-]+$/gu, '')
         .trim()
         .slice(0, 120);
@@ -548,7 +554,7 @@ export function extractLocalChatBoothProposals(
         quantity,
         unitPriceMinor: Number.isFinite(unitPriceMinor) ? unitPriceMinor : null,
       };
-      const existing = proposals.find(p => p.boothCode?.toLowerCase() === boothCode.toLowerCase());
+      const existing = proposals.find(p => p.boothCode && chatBoothDedupKey(p.boothCode) === chatBoothDedupKey(boothCode));
       if (existing) {
         existing.items.push(item);
       } else {

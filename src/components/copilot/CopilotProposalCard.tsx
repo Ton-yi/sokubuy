@@ -215,7 +215,14 @@ export function CopilotProposalCard({
           <span className="copilot-proposal__lead">
             {(indexLabel || pending) && <span className="copilot-proposal__eyebrow ui-num">{indexLabel ?? t('copilotProposalTitle')}</span>}
             <span className="copilot-proposal__booth">
-              <CopilotBoothCode code={draft.boothCode} state={pending || booth.state === 'matched' ? booth.state : 'unknown'} />
+              <CopilotBoothCode
+                code={status === 'executed' && executedResult?.boothCode ? executedResult.boothCode : draft.boothCode}
+                state={pending
+                  ? booth.state
+                  : status === 'executed' && executedResult?.boothCode
+                    ? (executedResult.boothCode === draft.boothCode && booth.state === 'matched' ? 'matched' : 'unknown')
+                    : (booth.state === 'matched' ? 'matched' : 'unknown')}
+              />
               {circleName && <span className="copilot-proposal__circle">{circleName}</span>}
             </span>
             <span className="copilot-proposal__facts ui-num">{facts.filter(Boolean).join(' · ')}</span>

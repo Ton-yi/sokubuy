@@ -333,16 +333,25 @@ async function alignBooth(
   }, halls);
   proposal.boothCode = guard.normalizedBoothCode;
   proposal.hallName ??= guard.resolvedHallName;
-  const lookup = (boothCode: unknown, hallId: string | null, day: string | null) => safeRpc(service, 'tweet_ai_match_booth', {
-    p_team_id: proposal.teamId,
-    p_event_id: proposal.eventId,
-    p_hall_id: hallId,
-    p_event_day: day,
-    p_booth_code: boothCode,
-    p_circle_name: proposal.boothName ?? proposal.circleName ?? null,
-    p_actor_kind: 'member',
-    p_actor_user_id: userId,
-  });
+  const lookup = async (boothCode: unknown, hallId: string | null, day: string | null) => {
+    const base = {
+      p_team_id: proposal.teamId,
+      p_event_id: proposal.eventId,
+      p_hall_id: hallId,
+      p_event_day: day,
+      p_booth_code: boothCode,
+      p_actor_kind: 'member',
+      p_actor_user_id: userId,
+    };
+    const res = await safeRpc(service, 'tweet_ai_match_booth', {
+      ...base,
+      p_circle_name: proposal.boothName ?? proposal.circleName ?? null,
+    });
+    if (res.error?.code === 'PGRST202' || res.error?.code === '42883') {
+      return safeRpc(service, 'tweet_ai_match_booth', base);
+    }
+    return res;
+  };
   const matchRes = await lookup(proposal.boothCode, guard.resolvedHallId, guard.resolvedDay);
   if (matchRes.error || !isRecord(matchRes.data)) return;
   if (matchRes.data.matched === true) {

@@ -15,11 +15,14 @@ const incrementPairs = [
 ].map(ending => new RegExp(prefixAndNumber + ending, 'u'));
 
 export function cleanTaskEntryBoothLookup(raw: string) {
-  const cleanedCode = normalizeBoothCodeInput(raw)
+  const normalized = normalizeBoothCodeInput(raw);
+  const dayMatch = /(?:([1-4])日目|day([1-4]))/iu.exec(normalized);
+  const dayOrdinal = dayMatch ? Number(dayMatch[1] ?? dayMatch[2]) : null;
+  const cleanedCode = normalized
     .replace(/\([月火水木金土日]\)|[月火水木金土日]曜日|[1-4]日目|day[1-4]/giu, '')
     .replace(/[“”"「」『』()【】\[\]〈〉《》]|ブロック|ホール|スペース|地区|館|馆|エリア/gu, '');
   const hall = hallAndCode.exec(cleanedCode);
-  return { cleanedCode, hallHint: hall?.[1] ?? null, strippedCode: hall?.[2] ?? null };
+  return { cleanedCode, hallHint: hall?.[1] ?? null, strippedCode: hall?.[2] ?? null, dayOrdinal };
 }
 
 export function splitTaskEntryBoothInput(value: string) {
