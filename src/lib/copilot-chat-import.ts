@@ -43,7 +43,11 @@ const BOOTH_CODE_RE = /(?:^|[\s,，、/（(\[【·|])((?:[东南西北東西南�
 const PRICE_YEN_RE = /(?:[¥￥]\s*(\d{2,6})|(\d{2,6})\s*(?:円|日元|jpy|yen))/iu;
 const QTY_RE = /(?:[×xX*]\s*(\d{1,2})|(\d{1,2})\s*(?:本|套|份|个|冊|点|枚|set))/iu;
 const FIELD_LABEL_RE = /^(?:备注|備註|摊位|攤位|摊位号|攤位號|活动|活動|日期|时间|時間|价格|價格|数量|數量|链接|連結|社团|社團|客户|客戶|商品|商品名|会场|會場|展厅|展廳|品书|品書|note|booth|url|link|time|item|price|qty|customer|name|date)$/iu;
-const CONFIRMATION_CHATTER_RE = /^(?:好的|好滴|好哒|好呀|好嘞|嗯+|嗯嗯|收到|了解|明白|知道了|知道啦|没问题|沒問題|可以|可以的|行|行呀|没啥问题|放心|交给我|交給我|包在我身上|我记下了|我記下了|已记下|已記下|记下了|記下了|ok+|okay|sure|got\s*it|roger|np|no\s*problem|noted|will\s*do|了解です|了解しました|承知しました|承知いたしました|りょうかい|おけ|オッケー|わかりました|分かりました|はい|かしこまりました|お任せください)[!！。.~～?？,，、\s👍👌🙏✨]*$/iu;
+const CONFIRMATION_TOKEN_SRC = '(?:好的|好滴|好哒|好呀|好嘞|好呢|嗯+|收到啦?|了解(?:です|しました)?|明白|知道了?|知道啦|没问题|沒問題|可以(?:的)?|行呀?|没啥问题|放心|交给我|交給我|包在我身上|我记下了|我記下了|已记下|已記下|记下了|記下了|ok+|okay|sure|got\\s*it|roger|np|no\\s*problem|noted|will\\s*do|承知しました|承知いたしました|りょうかい|おけ|オッケー|わかりました|分かりました|はい|かしこまりました|お任せください)';
+const CONFIRMATION_CHATTER_RE = new RegExp(
+  '^(?:' + CONFIRMATION_TOKEN_SRC + '[!！。.~～?？,，、\\s👍👌🙏✨]*){1,3}$',
+  'iu',
+);
 
 /** Normalize full-width Latin letters, digits, hyphens and yen signs to half-width ASCII equivalents. */
 export function normalizeChatHalfWidth(raw: string): string {
@@ -398,7 +402,10 @@ export function parseImportedChatContent(
 
   if (overrideCustomerName) {
     entries = entries
-      .filter(entry => !CONFIRMATION_CHATTER_RE.test(entry.text.trim()))
+      .filter(entry => {
+        const trimmed = entry.text.trim();
+        return !(trimmed.length <= 48 && CONFIRMATION_CHATTER_RE.test(trimmed));
+      })
       .map(entry => ({ ...entry, sender: overrideCustomerName }));
   }
 

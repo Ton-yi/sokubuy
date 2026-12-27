@@ -24,7 +24,15 @@ const DISCORD_STAMP = String.raw`(?:(?:Today|Yesterday)\s+at\s+\d{1,2}:\d{2}(?:\
 const DISCORD_HEADER = new RegExp('^(.{1,80}?)(?:\\s+(?:\\[(?:APP|BOT)\\]|(?:APP|BOT)))?\\s+[—–]\\s+' + DISCORD_STAMP + '$', 'iu');
 const DISCORD_SPLIT_TIME = new RegExp('^[—–]\\s+' + DISCORD_STAMP + '$', 'iu');
 const QQ_NUMBER = /\s*[（(<]\d{5,15}[）)>]$/u;
-const CONFIRMATION_CHATTER = /^(?:好的|好滴|好哒|好呀|好嘞|嗯+|嗯嗯|收到|了解|明白|知道了|知道啦|没问题|沒問題|可以|可以的|行|行呀|没啥问题|放心|交给我|交給我|包在我身上|我记下了|我記下了|已记下|已記下|记下了|記下了|ok+|okay|sure|got\s*it|roger|np|no\s*problem|noted|will\s*do|了解です|了解しました|承知しました|承知いたしました|りょうかい|おけ|オッケー|わかりました|分かりました|はい|かしこまりました|お任せください)[!！。.~～?？,，、\s👍👌🙏✨]*$/iu;
+const CONFIRMATION_TOKEN = '(?:好的|好滴|好哒|好呀|好嘞|好呢|嗯+|收到啦?|了解(?:です|しました)?|明白|知道了?|知道啦|没问题|沒問題|可以(?:的)?|行呀?|没啥问题|放心|交给我|交給我|包在我身上|我记下了|我記下了|已记下|已記下|记下了|記下了|ok+|okay|sure|got\\s*it|roger|np|no\\s*problem|noted|will\\s*do|承知しました|承知いたしました|りょうかい|おけ|オッケー|わかりました|分かりました|はい|かしこまりました|お任せください)';
+const CONFIRMATION_CHATTER = new RegExp(
+  '^(?:' + CONFIRMATION_TOKEN + '[!！。.~～?？,，、\\s👍👌🙏✨]*){1,3}$',
+  'iu',
+);
+function isConfirmationChatter(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.length > 0 && trimmed.length <= 48 && CONFIRMATION_CHATTER.test(trimmed);
+}
 
 function nickname(value: string): string {
   return value
@@ -50,7 +58,7 @@ function stripQuotedLineWrap(text: string): string {
 function applyOverride(messages: ChatForwardMessage[], override: string | null): ChatForwardMessage[] {
   if (!override) return messages;
   return messages
-    .filter(message => !CONFIRMATION_CHATTER.test(message.text.trim()))
+    .filter(message => !isConfirmationChatter(message.text))
     .map(message => ({ sender: override, text: message.text }));
 }
 
