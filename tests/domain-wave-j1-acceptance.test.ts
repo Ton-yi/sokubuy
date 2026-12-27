@@ -1144,19 +1144,24 @@ test('Wave J1.8: KPI strip blocks text selection/drag unconditionally and during
   const stripSrc = readText('src/components/reconciliation/ReconciliationKpiStrip.tsx');
   const combinedTs = `${hookSrc}\n${stripSrc}`;
 
-  // Intercepts selectstart and dragstart during armed hold and active drag
+  // Intercepts selectstart and dragstart across the full armed-hold + active-drag lifecycle
   assert.match(combinedTs, /selectstart/, 'KPI reorder must intercept selectstart events');
   assert.match(combinedTs, /dragstart|onDragStart/, 'KPI reorder must intercept dragstart events');
   assert.match(hookSrc, /getSelection\s*\(\s*\)\s*\?\.\s*removeAllRanges\s*\(\s*\)/, 'KPI reorder must clear accidental selection ranges');
-  assert.match(
-    hookSrc,
-    /(?:holdingIndex\s*!==\s*null|holdingIndex\s*!=\s*null|holdingIndex\s*\|\||\barmed\b)[\s\S]{0,400}selectstart|selectstart[\s\S]{0,400}(?:holdingIndex|drag\s*!==\s*null)/,
-    'selectstart listener must cover both armed hold (holdingIndex !== null) and active drag',
-  );
 
   // Mobile vertical scrolling preserved: NEVER call preventDefault() on initial pointerdown, and touchmove stays gated behind rectsRef.current
   const beginHoldMatch = hookSrc.match(/const\s+beginHold\s*=\s*\([^)]*\)\s*=>\s*\{([\s\S]*?)setHoldingIndex\s*\(\s*from\s*\)/);
   assert.ok(beginHoldMatch, 'beginHold function must exist in useKpiCardReorder.ts');
+  const syncHoldAttach = /addEventListener\s*\(\s*['"]selectstart['"]/.test(beginHoldMatch[1]!)
+    && /addEventListener\s*\(\s*['"]dragstart['"]/.test(beginHoldMatch[1]!)
+    && /removeEventListener\s*\(\s*['"]selectstart['"]/.test(hookSrc)
+    && /removeEventListener\s*\(\s*['"]dragstart['"]/.test(hookSrc);
+  const effectHoldAttach = /(?:holdingIndex\s*!==\s*null|holdingIndex\s*!=\s*null|holdingIndex\s*\|\||\barmed\b)[\s\S]{0,400}selectstart|selectstart[\s\S]{0,400}(?:holdingIndex|drag\s*!==\s*null)/.test(hookSrc);
+  assert.equal(
+    syncHoldAttach || effectHoldAttach,
+    true,
+    'selectstart/dragstart listeners must be armed during hold (either synchronously in beginHold and cleaned up on end, or via holdingIndex/drag effect)',
+  );
   assert.doesNotMatch(
     beginHoldMatch[1]!,
     /\bevent\.preventDefault\s*\(/,
