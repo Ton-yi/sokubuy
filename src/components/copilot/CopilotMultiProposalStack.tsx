@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type Ref } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { Layers } from 'lucide-react';
 import { useWorkspaceMessages } from '../../i18n/workspace.ts';
 import type { CopilotExecutedResult, CopilotProposal, CopilotProposalStatus } from '../../lib/ai-copilot.ts';
@@ -9,11 +10,19 @@ import type {
   CopilotJoinEventRequest,
   CopilotPreviewEventInfo,
 } from './CopilotJoinGuidance.tsx';
-import { CopilotProposalCard, type CopilotEventOption, type DraftReader } from './CopilotProposalCard.tsx';
+import {
+  CopilotProposalCard, type CopilotEventOption, type CopilotProposalCardProps, type DraftReader,
+} from './CopilotProposalCard.tsx';
 import './copilot-enhancements.css';
 
 export type CopilotMultiProposalStackProps = {
   readerRef?: Ref<DraftReader>;
+  /** Passed through for the live booth check; the cards also work without them. */
+  client?: SupabaseClient;
+  userId?: string;
+  /** For a single proposal that belongs to a reply split over several messages. */
+  defaultExpanded?: boolean;
+  indexLabel?: string;
   proposals: readonly CopilotProposal[];
   status: CopilotProposalStatus;
   executedResult: CopilotExecutedResult | null;
@@ -45,6 +54,10 @@ type CardSlotState = {
 
 export function CopilotMultiProposalStack({
   readerRef,
+  client,
+  userId,
+  defaultExpanded,
+  indexLabel,
   proposals,
   status,
   executedResult,
@@ -74,20 +87,23 @@ export function CopilotMultiProposalStack({
     proposals.map(p => ({ proposal: p, attachCatalog: true })),
   );
 
-  // Sync terminal message-level transitions (e.g. cloud sync resolved on another device).
+  // Sync terminal message-level transitions (e.g. cloud sync resolved on another device). The message result covers
+  // every saved booth at once, so it is shown once above the cards and never as the result of a single card.
   useEffect(() => {
     if (status !== 'pending') {
-      setSlots(prev => prev.map(slot => (
-        slot.status === 'pending' ? { ...slot, status, executedResult: status === 'executed' ? executedResult : null } : slot
-      )));
+      setSlots(prev => prev.map(slot => (slot.status === 'pending' ? { ...slot, status, executedResult: null } : slot)));
     }
-  }, [status, executedResult]);
+  }, [status]);
 
   if (proposals.length === 0) return null;
   if (proposals.length === 1) {
     return (
       <CopilotProposalCard
         readerRef={readerRef}
+        client={client}
+        userId={userId}
+        defaultExpanded={defaultExpanded}
+        indexLabel={indexLabel}
         proposal={proposals[0]!}
         status={status}
         executedResult={executedResult}
@@ -180,34 +196,42 @@ export function CopilotMultiProposalStack({
           </Button>
         )}
       </div>
+      {status === 'executed' && executedResult && executedResults.length === 0 && (
+        <p className="copilot-batch-note ui-num">
+          {t('copilotProposalDoneSummary', { customer: executedResult.customerName, count: executedResult.itemCount, booth: executedResult.boothCode })}
+        </p>
+      )}
 
       <div className="copilot-batch-stack">
         {proposals.map((item, idx) => {
           const slot = slots[idx] ?? { status, executedResult: null, error: null };
-          return (
-            <CopilotProposalCard
-              key={idx}
-              indexLabel={t('copilotBatchBoothLabel', { index: idx + 1 })}
-              proposal={item}
-              status={slot.status}
-              executedResult={slot.executedResult ?? (slot.status === 'executed' ? executedResult : null)}
-              events={events}
-              previewEvent={previewEvent}
-              externalJoinedEvent={sharedJoinedEvent}
-              hasSourceImages={hasSourceImages}
-              busy={batchBusy || busy || cardBusyIndex === idx}
-              error={slot.error ?? (idx === 0 ? error : null)}
-              onDraftChange={(edited, attach) => { draftsRef.current[idx] = { proposal: edited, attachCatalog: attach }; }}
-              onJoinedPropagate={joined => setSharedJoinedEvent(joined)}
-              onConfirm={async (edited, attach) => {
-                draftsRef.current[idx] = { proposal: edited, attachCatalog: attach };
-                await runBatchConfirm([idx]);
-              }}
-              onDismiss={() => dismissOne(idx)}
-              onJoinEvent={onJoinEvent}
-              onOpenDemandImport={onOpenDemandImport}
-            />
-          );
+          const card: CopilotProposalCardProps = {
+            client,
+            userId,
+            indexLabel: t('copilotBatchBoothLabel', { index: idx + 1 }),
+            proposal: item,
+            status: slot.status,
+            executedResult: slot.executedResult,
+            events,
+            previewEvent,
+            externalJoinedEvent: sharedJoinedEvent,
+            hasSourceImages,
+            busy: batchBusy || busy || cardBusyIndex === idx,
+            error: slot.error ?? (idx === 0 ? error : null),
+            onDraftChange: (edited, attach) => { draftsRef.current[idx] = { proposal: edited, attachCatalog: attach }; },
+            onJoinedPropagate: setSharedJoinedEvent,
+            onConfirm: async (edited, attach) => {
+              draftsRef.current[idx] = { proposal: edited, attachCatalog: attach };
+              await runBatchConfirm([idx]);
+            },
+            onDismiss: () => dismissOne(idx),
+            onJoinEvent,
+            onOpenDemandImport,
+          };
+          // Only the first draft starts open. Resolved cards keep their own compact default.
+          return slot.status === 'pending'
+            ? <CopilotProposalCard key={idx} {...card} defaultExpanded={idx === 0} />
+            : <CopilotProposalCard key={idx} {...card} />;
         })}
       </div>
     </div>

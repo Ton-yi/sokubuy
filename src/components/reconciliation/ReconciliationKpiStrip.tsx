@@ -45,7 +45,7 @@ function KpiFace({ option, loading, phase, title }: KpiFaceProps) {
   const leaving = phase === 'leave';
   return (
     <div className={`rv2-kpi-layer rv2-kpi-layer--${leaving ? 'prev' : 'next'}`} data-tone={option?.tone ?? 'neutral'} title={title}
-      data-water-enter={phase === 'enter' || undefined} aria-hidden={leaving || undefined}>
+      data-water-enter={phase === 'enter' || undefined} aria-hidden={leaving || undefined} draggable={false}>
       <div className="rv2-kpi-label">{option?.label ?? '—'}</div>
       <div className="rv2-kpi-value" data-mono={option?.mono || undefined}>
         {loading ? <span className="rv2-kpi-skeleton">—</span> : (
@@ -135,7 +135,8 @@ function KpiSlot({
   return (
     <div className="rv2-kpi" role="listitem" data-open={open || undefined} data-holding={holding || undefined}
       data-dragging={drag?.from === slotIndex || undefined} data-drop-target={landsHere || undefined} data-shifted={shift ? true : undefined}
-      style={shift} onPointerDown={onHold ? event => onHold(event, slotIndex) : undefined}>
+      style={shift} onPointerDown={onHold ? event => onHold(event, slotIndex) : undefined}
+      draggable={false} onDragStart={event => event.preventDefault()}>
       {outgoing ? <KpiFace key={`prev:${outgoing.key}`} option={outgoing} loading={loading} phase="leave" /> : null}
       <KpiFace key={`next:${activeKey}`} option={option} loading={loading} phase={outgoing ? 'enter' : 'rest'}
         title={onHold && !drag ? r('kpiLongPressHint') : undefined} />
@@ -212,7 +213,9 @@ export function ReconciliationKpiStrip({
         </button>
       ) : (
         <>
-          <div ref={stripRef} className="rv2-kpi-strip" role="list" data-count={keys.length} data-reordering={drag !== null || undefined}>
+          {/* Native drag-and-drop would cancel the pointer and with it the long press, so the strip and its cards refuse it. */}
+          <div ref={stripRef} className="rv2-kpi-strip" role="list" data-count={keys.length} data-reordering={drag !== null || undefined}
+            onDragStart={event => event.preventDefault()}>
             {/* Keyed by slot: the trigger must survive a metric change to keep keyboard focus. */}
             {keys.map((activeKey, slotIndex) => (
               <KpiSlot key={slotIndex} slotIndex={slotIndex} activeKeys={keys} loading={loading} options={options}
