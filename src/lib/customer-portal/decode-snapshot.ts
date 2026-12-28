@@ -4,7 +4,7 @@ import { normalizeBoothInfoUrl } from '../booth-info-url.ts';
 import type { BoothExistingProductSource } from '../booth-product-catalog.ts';
 import type { DemandPriority } from '../cloud-demand.ts';
 import { decodeProductQuickPresetsList } from '../team-product-quick-presets.ts';
-import { decodeCustomerIdentity, decodeRecoveryPinStatus } from '../customer-portal-intake-model.ts';
+import { decodeCustomerIdentity, decodeRecoveryPinStatus, decodeScopeEventDays, decodeScopeHalls } from '../customer-portal-intake-model.ts';
 import type { CustomerPortalAuthorizedChatRoom, CustomerPortalChatRoomKind, CustomerPortalCatalog, CustomerPortalCatalogBooth, CustomerPortalCatalogJoinedBooth, CustomerPortalEventStatus, CustomerPortalAccessMode, CustomerPortalLockReason, CustomerPortalInfo, CustomerPortalTask, CustomerPortalSourceType, CustomerPortalExternalImage, CustomerPortalPurchase } from './types.ts';
 import type { CustomerPortalActiveBooth, DecodedPortalCatalog, DecodedPortalSnapshot, PortalBoothDictionaryEntry } from './types.ts';
 import { restorePortalBooths } from './portal-booth-dictionary-cache.ts';
@@ -305,6 +305,8 @@ export function decodePortalSnapshot(value: unknown): DecodedPortalSnapshot {
     : decodeProductQuickPresetsList(portalRaw.productQuickPresets, message);
   if (!showProductQuickPresets && productQuickPresets.length > 0) throw new Error(message);
   const portal: CustomerPortalInfo = {
+    ...(portalRaw.allowedEventDays === undefined ? {} : { allowedEventDays: decodeScopeEventDays(portalRaw.allowedEventDays, message) }),
+    ...(portalRaw.allowedHalls === undefined ? {} : { allowedHalls: decodeScopeHalls(portalRaw.allowedHalls, message) }),
     ...(portalRaw.aiBoothNoteEnabled === undefined ? {} : { aiBoothNoteEnabled: portalRaw.aiBoothNoteEnabled }),
     priorityMode, priorityDisplayStyle, allowedPriorities, fieldPolicy,
     supportsBoothPriority: portalRaw.allowedPriorities !== undefined,
