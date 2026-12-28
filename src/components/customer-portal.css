@@ -207,10 +207,10 @@
    -------------------------------------------------------------------------- */
 .customer-portal__main {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 16px clamp(16px, 4vw, 32px) 40px;
+  padding: 14px clamp(16px, 4vw, 32px) 40px;
 }
 
 .customer-portal__banner,
@@ -218,13 +218,14 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 8px 12px;
   border: 1px solid var(--ui-info-border);
   border-radius: var(--ui-r-md);
   background-color: var(--ui-info-bg);
   color: var(--ui-info-fg);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 500;
+  line-height: 1.45;
 }
 
 .customer-portal__banner > span,
@@ -335,7 +336,7 @@
 
 .customer-portal__demands-pane {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -354,19 +355,26 @@
 .customer-portal__kpi {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 
 .customer-portal__kpi-card {
   display: grid;
   align-content: start;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
-  padding: 14px 16px;
+  padding: 11px 14px;
   border: var(--ui-kpi-border);
   border-radius: var(--ui-r-lg);
   background-color: var(--ui-kpi-bg);
   box-shadow: var(--ui-card-shadow);
+}
+
+.customer-portal__kpi-card,
+.customer-portal__kpi-value,
+.customer-portal__kpi-chips,
+.customer-portal__kpi-money {
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .customer-portal__kpi-card h2 {
@@ -390,7 +398,8 @@
 
 .customer-portal__kpi-value strong {
   color: var(--ui-ink);
-  font-size: 1.6rem;
+  font-size: 1.45rem;
+  font-variant-numeric: tabular-nums lining-nums;
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.1;
@@ -478,19 +487,20 @@
 .customer-portal__kpi-money dd {
   margin: 0;
   color: var(--ui-ink);
-  font-size: 1.05rem;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums lining-nums;
   font-weight: 700;
   white-space: nowrap;
 }
 
 /* --------------------------------------------------------------------------
-   Toolbar & filters
+   Toolbar & filters — every desktop control is 36px tall on one centre line
    -------------------------------------------------------------------------- */
 .customer-portal__toolbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
 }
 
 .customer-portal__search {
@@ -553,7 +563,9 @@
   color: var(--ui-ink);
 }
 
+/* Flex drops the inline line box, so the control's own 36px is the row height. */
 .customer-portal__status-scroll {
+  display: flex;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -563,9 +575,23 @@
   display: none;
 }
 
+.customer-portal__status-scroll [role='group'],
+.customer-portal__status-scroll > div {
+  flex: none;
+  align-items: center;
+  height: 36px;
+  min-height: 36px;
+}
+
+/* Fill the track inside its 3px padding, with or without the scene's border. */
+.customer-portal__status-scroll [role='group'] > button {
+  height: 100%;
+}
+
 .customer-portal__filters {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
@@ -590,6 +616,40 @@
   color: var(--ui-ink);
   font-size: 0.8rem;
   font-weight: 500;
+}
+
+/* Desktop toolbar only: the popover and the mobile sheet keep their visible labels.
+   `flex-direction` and `gap` also undo the global column layout on <label>. */
+.customer-portal__filters .customer-portal__filter {
+  position: relative;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0;
+}
+
+.customer-portal__filters .customer-portal__filter-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.customer-portal__filters .customer-portal__filter select {
+  height: 36px;
+  padding: 0 30px 0 11px;
+  border-radius: var(--ui-r-sm);
+  font-size: 0.82rem;
+}
+
+.customer-portal__toolbar-reset {
+  flex: none;
+  height: 36px;
 }
 
 .customer-portal-filter-popover__fields {
@@ -633,6 +693,7 @@
 }
 
 .customer-portal__add {
+  height: 36px;
   margin-left: auto;
 }
 
@@ -1253,6 +1314,12 @@
   gap: 10px;
 }
 
+.customer-portal-detail__head-main {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
 .customer-portal-detail__badges {
   display: flex;
   flex-wrap: wrap;
@@ -1544,13 +1611,36 @@
   min-width: 0;
 }
 
+/* Optional booth metadata: kept quieter than the product cards below it. */
 .customer-portal-detail__booth-fill {
   display: grid;
-  gap: 8px;
-  padding: 10px;
-  border: 1px solid var(--ui-border-hairline);
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px dashed var(--ui-border-subtle);
   border-radius: var(--ui-r-sm);
-  background-color: var(--ui-surface-low);
+  background-color: transparent;
+}
+
+.customer-portal-detail__booth-fill .customer-portal-detail__field > span {
+  color: var(--ui-ink-muted);
+  font-size: 0.69rem;
+  font-weight: 500;
+}
+
+/* `height: auto` lifts the global 44px input height so the compact size applies. */
+.customer-portal-detail__form .customer-portal-detail__fieldset .customer-portal-detail__booth-fill .customer-portal-detail__field > input {
+  height: auto;
+  min-height: 32px;
+  padding: 5px 9px;
+  font-size: 0.81rem;
+}
+
+.customer-portal-detail__fieldset > .customer-portal-detail__hint {
+  margin: 0;
+  color: var(--ui-ink-subtle, var(--ui-ink-muted));
+  font-size: 0.71rem;
+  line-height: 1.4;
+  opacity: 0.88;
 }
 
 .customer-portal-detail__catalog-stage {
@@ -2145,9 +2235,10 @@
   display: grid;
   gap: 8px;
   padding: 10px 12px;
-  border: 1px solid var(--ui-border-hairline);
+  border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-md);
-  background-color: var(--ui-surface-low);
+  background-color: var(--ui-surface-lowest);
+  box-shadow: 0 1px 2px var(--ui-border-hairline);
 }
 
 .customer-portal-detail__product-head {
@@ -2181,6 +2272,11 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* Booth detail: AI and manual entry share the row; a label too long to fit wraps to a full-width row. */
+.customer-portal-detail__booth-actions > button {
+  flex: 1 1 auto;
 }
 
 .customer-portal-detail__withdraw {
@@ -2754,132 +2850,25 @@
 /* --------------------------------------------------------------------------
    Open range (days / halls this link accepts demands for)
    -------------------------------------------------------------------------- */
-.customer-portal__scope-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 8px 16px;
-  min-width: 0;
-  padding: 10px 14px;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-r-md);
-  background-color: var(--ui-surface-lowest);
-  color: var(--ui-ink-secondary);
-  font-size: 0.78rem;
-}
-
-.customer-portal__scope-head {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 7px;
-  max-width: 100%;
-  min-height: 24px;
-  color: var(--ui-ink);
-}
-
-.customer-portal__scope-head svg {
-  flex: none;
-  color: var(--ui-accent);
-}
-
-.customer-portal__scope-head strong {
-  min-width: 0;
-  font-weight: 650;
-}
-
-.customer-portal__scope-pills {
-  display: flex;
-  flex: 1 1 280px;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  min-width: 0;
-}
-
-.customer-portal__scope-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px 6px;
-  min-width: 0;
-}
-
-.customer-portal__scope-label {
-  color: var(--ui-ink-muted);
-  font-size: 0.72rem;
-}
-
-.customer-portal__scope-pill {
-  max-width: 100%;
-  min-width: 0;
-  padding: 2px 9px;
-  border: 1px solid var(--ui-accent-soft-border);
-  border-radius: var(--ui-r-md);
-  background-color: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
-  font-size: 0.74rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.customer-portal__scope-pill--muted {
-  border-color: var(--ui-border-hairline);
-  background-color: var(--ui-surface-low);
-  color: var(--ui-ink-secondary);
-  font-weight: 500;
-}
-
-.customer-portal__scope-note {
-  flex: 1 0 100%;
-  min-width: 0;
-  color: var(--ui-ink-muted);
-  font-size: 0.74rem;
-  line-height: 1.5;
-}
-
 .customer-portal__lock-chip--scope {
   border-color: var(--ui-warn-border);
   background-color: color-mix(in oklch, var(--ui-warn-bg) 50%, var(--ui-surface-lowest));
   color: var(--ui-warn-fg);
 }
 
-.customer-portal-detail__scope-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 7px;
-  min-width: 0;
-  padding: 7px 10px;
-  border: 1px solid var(--ui-border-hairline);
-  border-radius: var(--ui-r-sm);
-  background-color: var(--ui-surface-low);
-  color: var(--ui-ink-secondary);
-  font-size: 0.76rem;
-  line-height: 1.5;
-}
-
-.customer-portal-detail__scope-strip > svg {
-  flex: none;
-  align-self: flex-start;
-  margin-top: 0.15em;
-  color: var(--ui-accent);
-}
-
-.customer-portal-detail__scope-strip > strong {
-  color: var(--ui-ink);
-  font-weight: 650;
-}
-
-.customer-portal-detail__scope-strip > span {
-  min-width: 0;
+/* Stays inline text: flex would drop the trailing space of the English label. */
+.customer-portal-detail__scope-caption {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.74rem;
+  font-weight: 400;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
-.customer-portal-detail__scope-auto {
-  flex: 1 0 100%;
-  min-width: 0;
-  color: var(--ui-ink-muted);
-  font-size: 0.72rem;
+/* First line of the mobile sheet, right under its header. */
+.customer-portal-detail__scope-caption--compact {
+  margin: -2px 0 2px;
 }
 
 .customer-portal-detail__scope-warn {

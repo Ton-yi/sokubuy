@@ -45,7 +45,7 @@ import {
   EMPTY_QUICK_PRESETS, noDay, money, dayLabel, formatPortalExpiryTokyo, taskStatus,
   useMediaQuery, noticeKeyOf, demandPreviewItems, clearAddSessionsWithRevoke, discardPathsFor,
 } from './customer-portal/portal-model.ts';
-import { PortalDesktopKpi, PortalScopeBar, usePortalScopeFilters } from './customer-portal/PortalScopeBar.tsx';
+import { PortalDesktopKpi, usePortalScopeFilters } from './customer-portal/PortalScopeBar.tsx';
 import {
   portalExecutionLabels, portalPriorityLabel, portalStatusFilters, portalStatusLabels,
   stripPortalLangQuery, usePortalMessages,
@@ -276,7 +276,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   }, [panelHasEditor, discardAllDrafts]);
   const statusFilters = portalStatusFilters(locale, summary.pendingAllocation > 0 || status === 'pending_allocation');
   const {
-    day, hall, hasScopeRestriction, dayRestricted, hasUndated, dayOptions, hallOptions,
+    day, hall, dayRestricted, hasUndated, dayOptions, hallOptions,
     secondaryFilterCount, chooseDay, chooseHall, resetSecondaryFilters,
   } = usePortalScopeFilters({
     phase,
@@ -307,6 +307,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const detailRow = panel.kind === 'task' || panel.kind === 'booth' ? managedMap.get(panel.taskId)?.row : undefined;
   const filterDay = day === noDay ? null : day || undefined;
   const dictionaryDay = detailRow ? detailRow.eventDay ?? null : filterDay;
+  // An open task or booth panel loads its own day's booths, whatever day the list is filtered to.
   useEffect(() => {
     if (panel.kind !== 'add' && dictionaryDay !== undefined) ensureDayLoaded(dictionaryDay);
   }, [catalog, dictionaryDay, ensureDayLoaded, panel.kind]);
@@ -431,13 +432,18 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     rememberFocus();
     guardSwitch(t('detailBoothTitle', { code: task.row.boothCode || t('unmatchedBooth') }),
       panel.kind === 'booth' && boothAnchor !== undefined && taskBoothGroup(boothAnchor.row) === taskBoothGroup(task.row),
-      () => setPanel({ kind: 'booth', taskId: task.row.taskId }));
+      () => {
+        // Runs after the unsaved-changes guard, so a cancelled switch leaves the open form's day loading.
+        void ensureDayLoaded(task.row.eventDay ?? null);
+        setPanel({ kind: 'booth', taskId: task.row.taskId });
+      });
   }
 
   function requestAdd(target: AddTarget = {}) {
     if (!canAdd) return;
     rememberFocus();
-    const label = target.boothId ? t('switchTargetAddBooth', { code: target.joinedBoothCode ?? t('addBoothLegend') }) : t('addDemandBtn');
+    const label = (target.boothId || target.boothCode)
+      ? t('switchTargetAddBooth', { code: target.joinedBoothCode ?? target.boothCode ?? t('addBoothLegend') }) : t('addDemandBtn');
     guardSwitch(label, false, () => setPanel({ kind: 'add', key: ++addKey.current, ...target }));
   }
 
@@ -686,9 +692,9 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       onImageError={handleSignedImageError} onOpenPreview={(items, index) => openPreview(info.itemName, items, index)} />;
     const statusBadge = <><span className="customer-portal__status" data-status={rowStatus}>{statusLabels[rowStatus]}</span>
         {rowStatus === 'pending' && info.executionStatus !== 'assigned' && <small className="customer-portal__exec">{executionLabels[info.executionStatus]}</small>}</>;
-    const prices = <><span className="ui-mono">{money(info.referenceUnitPriceMinor)} × {info.quantityRequested}</span>
-        {purchase ? <span className="ui-mono" data-kind="actual">{t('rowActualPrefix')}{money(purchase.unitPriceMinor)} × {purchase.quantity}</span>
-          : info.maxUnitPriceMinor != null && <span className="ui-mono" data-kind="cap">{t('rowCapPrefix')}{money(info.maxUnitPriceMinor)}</span>}</>;
+    const prices = <><span className="ui-mono ui-num">{money(info.referenceUnitPriceMinor)} × {info.quantityRequested}</span>
+        {purchase ? <span className="ui-mono ui-num" data-kind="actual">{t('rowActualPrefix')}{money(purchase.unitPriceMinor)} × {purchase.quantity}</span>
+          : info.maxUnitPriceMinor != null && <span className="ui-mono ui-num" data-kind="cap">{t('rowCapPrefix')}{money(info.maxUnitPriceMinor)}</span>}</>;
     if (!meta) return <div className="portal-mobile-product" data-highlight={highlight.has(id) || undefined}>
       <button type="button" data-task-trigger={id} aria-current={current || undefined} onClick={() => requestOpenTask(id)}>
         <span className="portal-mobile-product__heading">{itemHeading}<span>{statusBadge}</span></span>
@@ -772,14 +778,27 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       const boothTasks = managed.filter(item => taskBoothGroup(item.row) === boothKey)
         .flatMap(item => taskMap.get(item.row.taskId) ?? []);
       const found = catalog?.locate(task.joinedBoothIds?.[0] ?? task.eventBoothId);
-      const location = found && (found.hall.mapId === task.eventMapId || found.hall.day === task.eventDay)
+      const locatedHall = found && (found.hall.mapId === task.eventMapId || found.hall.day === task.eventDay)
         ? catalog?.usableHall(found.hall.id, found.hall.day) : undefined;
+      // `locate` misses while that day's booths are still loading, so match the hall itself instead.
+      const fallbackHall = catalog?.usable.find(h =>
+        (Boolean(task.eventMapId) && h.mapId === task.eventMapId && h.day === task.eventDay)
+        || (h.day === task.eventDay && h.name === task.hallName && (!task.venueName || h.venueName === task.venueName)));
+      const location = locatedHall ?? fallbackHall;
       const booth = found?.booth;
+      const canAddHere = canAdd && Boolean(location && (booth || task.boothCode));
+      const boothAddTarget: AddTarget | undefined = location ? {
+        day: location.day, hallId: location.id,
+        boothId: booth?.id ?? task.joinedBoothIds?.[0] ?? task.eventBoothId,
+        boothCode: task.boothCode || booth?.code,
+        joinedBoothCode: task.joinedBoothIds ? task.boothCode : undefined,
+      } : undefined;
       detailTitle = t('detailBoothTitle', { code: task.boothCode || t('unmatchedBooth') });
       detail = <BoothDetail scene={portalScene} compact={compact} key={boothKey} task={task} boothTasks={boothTasks} portal={portal}
-        canEdit={canEdit} canAdd={canAdd && Boolean(location && booth)} actions={actions}
+        canEdit={canEdit} canAdd={canAddHere} actions={actions}
         onClose={requestClose} onOpenTask={requestOpenTask} onBoothPriorityUpdated={handleBoothPriorityUpdated}
-        onAdd={location && booth ? () => requestQuickAdd(location, booth, task.joinedBoothIds ? task.boothCode : undefined) : undefined} />;
+        onAdd={canAddHere && boothAddTarget ? () => requestAdd(boothAddTarget) : undefined}
+        onAiAdd={canAddHere && canUseAi && boothAddTarget ? () => requestAdd({ ...boothAddTarget, aiExpanded: true }) : undefined} />;
     }
   } else if (panel.kind === 'add' && catalog && ((canEdit && fieldPolicy.allowAdd) || addingSessionKey === panel.key)) {
     detailTitle = t('addTitle');
@@ -791,7 +810,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       priorityMode={priorityMode} allowedPriorities={allowedPriorities}
       frozenDays={portal.frozenDays} days={displayDays}
       allowedEventDays={portal.allowedEventDays} allowedHalls={portal.allowedHalls}
-      target={{ day: panel.day, hallId: panel.hallId, boothId: panel.boothId, joinedBoothCode: panel.joinedBoothCode, aiExpanded: panel.aiExpanded }}
+      target={{ day: panel.day, hallId: panel.hallId, boothId: panel.boothId, boothCode: panel.boothCode, joinedBoothCode: panel.joinedBoothCode, aiExpanded: panel.aiExpanded }}
       actions={actions} onClose={requestClose} onAdded={handleAdded} onDirtyChange={reportDirty} />;
   }
 
@@ -810,16 +829,16 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
 
   const filterFields = <>
     <label className="customer-portal__filter">
-      <span>{t('filterDayLabel')}</span>
-      <select value={day} onChange={event => chooseDay(event.currentTarget.value)}>
+      <span className="customer-portal__filter-label">{t('filterDayLabel')}</span>
+      <select value={day} aria-label={t('filterDayLabel')} onChange={event => chooseDay(event.currentTarget.value)}>
         <option value="">{t('filterAllDays')}</option>
         {dayOptions.map(value => <option key={value} value={value}>{dayLabel(value, displayDays, locale)}</option>)}
         {hasUndated && <option value={noDay}>{t('undatedDay')}</option>}
       </select>
     </label>
     <label className="customer-portal__filter">
-      <span>{t('filterHallLabel')}</span>
-      <select value={hall} onChange={event => chooseHall(event.currentTarget.value)}>
+      <span className="customer-portal__filter-label">{t('filterHallLabel')}</span>
+      <select value={hall} aria-label={t('filterHallLabel')} onChange={event => chooseHall(event.currentTarget.value)}>
         <option value="">{t('filterAllHalls')}</option>
         {hallOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
@@ -827,7 +846,6 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   </>;
 
   const effectiveTab = hasChatRooms ? activeTab : 'demands';
-  const hasOutOfScopeTask = snapshot.tasks.some(task => task.lockReason === 'out_of_portal_scope');
   const modePillLabel = canEdit
     ? t('modeEditable')
     : portal.writeLockReason === 'cutoff_locked'
@@ -946,7 +964,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
           <Lock size={15} aria-hidden="true" /><span>{t('bannerRealtimeDisabled')}</span>
         </section> : null}
         {expiresSoon && formattedExpiry && <section className="customer-portal__banner" data-tone="info" role="status">
-          <Info size={15} aria-hidden="true" /><span>{t('bannerExpiresSoon', { expiry: formattedExpiry })}</span>
+          <Info size={15} aria-hidden="true" /><span className="ui-num">{t('bannerExpiresSoon', { expiry: formattedExpiry })}</span>
         </section>}
         {portal.recoveryPin?.fromPublicIntake && (
           <PortalIntakeWelcomeBanner
@@ -973,14 +991,6 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
               </Button>
             )}
           </section>
-        )}
-        {hasScopeRestriction && (
-          <PortalScopeBar
-            allowedEventDays={portal.allowedEventDays}
-            allowedHalls={portal.allowedHalls}
-            days={days}
-            hasOutOfScopeTask={hasOutOfScopeTask}
-          />
         )}
       </>}
       {refreshError && <section className="customer-portal__banner" data-tone="warn" role="alert">
@@ -1066,7 +1076,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
             </SegmentedControl>
           </div>
           <div className="customer-portal__filters">{filterFields}</div>
-          {hasFilters && <Button variant="ghost" size="sm" scene={portalScene} onClick={clearFilters}>{t('resetFilters')}</Button>}
+          {hasFilters && <Button variant="ghost" size="md" scene={portalScene} className="customer-portal__toolbar-reset" onClick={clearFilters}>{t('resetFilters')}</Button>}
         </>}
         {isMobileTouch && <div className="portal-mobile-status" role="group" aria-label={t('filterStatusLabel')}>
           {statusFilters.map(([value, label]) => <button key={value} type="button" aria-pressed={status === value}

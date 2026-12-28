@@ -1,5 +1,5 @@
 import { useEffect, useState, type MutableRefObject, useMemo, useRef } from 'react';
-import { ExternalLink, Lock, Undo2, ChevronRight, Trash2, X, Plus, RotateCw } from 'lucide-react';
+import { ExternalLink, Lock, Undo2, ChevronRight, Trash2, X, Plus, RotateCw, Sparkles } from 'lucide-react';
 import {
   type CustomerPortalExternalImage, type CustomerPortalLockReason,
   type CustomerPortalTask, type CustomerPortalFieldPolicy, type CustomerPortalInfo,
@@ -339,7 +339,7 @@ function BoothPrioritySection({ scene: portalScene, task, boothTasks, portal, ca
   </section>;
 }
 
-export function BoothDetail({ scene: portalScene, compact, task, boothTasks, portal, canEdit, canAdd, actions, onClose, onOpenTask, onAdd, onBoothPriorityUpdated }: {
+export function BoothDetail({ scene: portalScene, compact, task, boothTasks, portal, canEdit, canAdd, actions, onClose, onOpenTask, onAdd, onAiAdd, onBoothPriorityUpdated }: {
   scene: AppearanceScene;
   compact: boolean;
   task: CustomerPortalTask;
@@ -351,9 +351,12 @@ export function BoothDetail({ scene: portalScene, compact, task, boothTasks, por
   onClose: () => void;
   onOpenTask: (taskId: string) => void;
   onAdd?: () => void;
+  onAiAdd?: () => void;
   onBoothPriorityUpdated: (message: string) => void;
 }) {
   const { t } = usePortalMessages();
+  // Depend on the stable loader: `actions` is rebuilt on every page render, which would abort and restart the load.
+  useEffect(() => { void actions.ensureDayLoaded?.(task.eventDay ?? null); }, [actions.ensureDayLoaded, task.eventDay]);
   const images = [...new Map(boothTasks.flatMap(item => item.externalImages.filter(image => image.source === 'booth'))
     .map(image => [image.url, image] as const)).values()];
   const priorityFieldVisible = portal.supportsBoothPriority && portal.priorityMode !== 'off'
@@ -390,8 +393,17 @@ export function BoothDetail({ scene: portalScene, compact, task, boothTasks, por
     </section>
     <ImageStrip images={images} label={t('sectionCatalogImages')} />
     <p className="customer-portal-detail__hint">{t('boothMaintainedHint')}</p>
-    {canAdd && onAdd && <div className="customer-portal-detail__actions">
-      <Button variant="primary" size="md" scene={portalScene} onClick={onAdd}><Plus size={14} aria-hidden="true" />{t('boothAddDemandBtn')}</Button>
+    {canAdd && (onAdd || onAiAdd) && <div className="customer-portal-detail__actions customer-portal-detail__booth-actions">
+      {onAiAdd && (
+        <Button variant="tonal" size="md" scene={portalScene} onClick={onAiAdd}>
+          <Sparkles size={14} aria-hidden="true" />{t('boothAiAddDemandBtn')}
+        </Button>
+      )}
+      {onAdd && (
+        <Button variant="primary" size="md" scene={portalScene} onClick={onAdd}>
+          <Plus size={14} aria-hidden="true" />{t('boothAddDemandBtn')}
+        </Button>
+      )}
     </div>}
   </div>;
 }

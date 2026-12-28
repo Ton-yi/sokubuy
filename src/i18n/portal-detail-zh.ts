@@ -46,6 +46,7 @@ export const portalDetailZh = {
   boothLockedAria: '已锁定',
   boothMaintainedHint: '社团名、摊位链接与品书图由主办团队维护，此处仅供核对。',
   boothAddDemandBtn: '为此摊位新增需求',
+  boothAiAddDemandBtn: 'AI 识别追加',
   chatRoomKindMain: '主聊天室',
   chatRoomKindDay: '活动日',
   chatRoomKindVenue: '场馆',
