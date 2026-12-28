@@ -1175,7 +1175,11 @@ export function createTweetAiAutofillHandler({
       }
 
       const cachedPayload = canUseParseCache
-        ? { ...draft, _imageSourceUrls: fetchedSourceUrls }
+        ? {
+          ...draft,
+          _imageSourceUrls: fetchedSourceUrls,
+          ...(hasOutOfScopeAiLocation(draft) ? { _outOfScopeLocation: true } : {}),
+        }
         : null;
 
       const finalizeRes = await service.rpc('tweet_ai_finalize_quota', {

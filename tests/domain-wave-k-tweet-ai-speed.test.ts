@@ -498,19 +498,23 @@ test('only a missing portal RPC signature retries with the seven legacy argument
   }
 });
 
-test('excluded explicit AI day never remaps to an open day and missing portalLinkId fails closed', async () => {
+test('excluded explicit AI day is preserved across cache/JSON without remapping and missing portalLinkId fails closed', async () => {
+  const stored: { payload: Record<string, unknown> | null } = { payload: null };
+  const scopedContext = (args: Record<string, unknown>) => ok({
+    ...context,
+    actorKind: args.p_actor_kind,
+    portalLinkId,
+    platformAiGovernanceVersion: 1,
+    days: ['2026-12-31'],
+    halls: [{ id: '00000000-0000-4000-8000-000000000099', name: '東1', day: '2026-12-31', prefixes: ['A'] }],
+  });
   const { response, matches } = request(parseBody, {
     portal: true,
     rpc: (name, args) => {
-      if (name === contextRpc) {
-        return ok({
-          ...context,
-          actorKind: args.p_actor_kind,
-          portalLinkId,
-          platformAiGovernanceVersion: 1,
-          days: ['2026-12-31'],
-          halls: [{ id: '00000000-0000-4000-8000-000000000099', name: '東1', day: '2026-12-31', prefixes: ['A'] }],
-        });
+      if (name === contextRpc) return scopedContext(args);
+      if (name === 'tweet_ai_finalize_quota') {
+        stored.payload = args.p_parse_payload as Record<string, unknown>;
+        return ok({});
       }
       return undefined;
     },
@@ -531,10 +535,28 @@ test('excluded explicit AI day never remaps to an open day and missing portalLin
   const res = await response;
   assert.equal(res.status, 200);
   const body = await res.json();
-  assert.equal(body.draft.eventDay, null, 'out-of-scope date must not remap to 2026-12-31');
+  assert.equal(body.draft.eventDay, '2026-12-30', 'explicit out-of-scope date must be preserved for client warning');
   assert.equal(body.draft.hallId, null);
   assert.equal(body.boothMatch, null, 'out-of-scope explicit date must skip server booth match');
   assert.equal(matches.length, 0);
+  assert.equal(stored.payload?._outOfScopeLocation, true);
+
+  // Cache hit must also preserve the out-of-scope date and skip server booth match.
+  const cached = request(parseBody, {
+    portal: true,
+    rpc: (name, args) => {
+      if (name === contextRpc) return scopedContext(args);
+      if (name === 'tweet_ai_get_parse_cache') return ok({ payload: JSON.parse(JSON.stringify(stored.payload)) });
+      return undefined;
+    },
+  });
+  const cachedRes = await cached.response;
+  assert.equal(cachedRes.status, 200);
+  const cachedBody = await cachedRes.json();
+  assert.equal(cachedBody.cacheHit, true);
+  assert.equal(cachedBody.draft.eventDay, '2026-12-30');
+  assert.equal(cachedBody.boothMatch, null);
+  assert.equal(cached.matches.length, 0);
 
   const missingLink = request(parseBody, {
     portal: true,

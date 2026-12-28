@@ -1131,13 +1131,11 @@ export function normalizeParsedDraft(
   }
 
   const rawEventDay = cleanBoundedString(raw.eventDay, 16);
-  const explicitDayOutOfScope = Boolean(
-    rawEventDay && isValidIsoDate(rawEventDay) && validDaySet && !validDaySet.has(rawEventDay),
-  );
-  let eventDay = explicitDayOutOfScope ? null : rawEventDay;
-  if (eventDay && !isValidIsoDate(eventDay)) {
-    eventDay = null;
-  }
+  const validIsoDay = rawEventDay && isValidIsoDate(rawEventDay) ? rawEventDay : null;
+  const explicitDayOutOfScope = Boolean(validIsoDay && validDaySet && !validDaySet.has(validIsoDay));
+  // Preserve a valid out-of-scope ISO date across JSON serialization and parse-cache hits
+  // so neither the server booth matcher nor the client single-day fallback silently remaps it.
+  let eventDay: string | null = validIsoDay;
 
   const rawHallId = cleanBoundedString(raw.hallId, 64);
   const explicitHallOutOfScope = Boolean(rawHallId && validHallIdSet && !validHallIdSet.has(rawHallId));
@@ -1149,7 +1147,7 @@ export function normalizeParsedDraft(
     circleName: cleanBoundedString(raw.circleName, 200),
   });
   const { circleName } = fields;
-  const locationOutOfScope = explicitDayOutOfScope || explicitHallOutOfScope;
+  const locationOutOfScope = explicitDayOutOfScope || explicitHallOutOfScope || raw._outOfScopeLocation === true;
   const resolved = resolveBoothPrefix(
     { ...fields, eventDay },
     locationOutOfScope ? [] : (options.halls ?? []).filter(h => !hallId || h.id === hallId),

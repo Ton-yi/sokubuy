@@ -186,7 +186,9 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
   const aiScope = useMemo<TweetAiAuthScope | null>(() => (
     effectiveAi.aiAutofillEnabled && client && token ? { kind: 'customer_portal', token } : null
   ), [effectiveAi.aiAutofillEnabled, client, token]);
+  const hasScopeRestriction = hasPortalScopeRestriction({ allowedEventDays, allowedHalls });
   const aiBoothContext = useMemo<TweetAiBoothContext>(() => ({
+    strictScope: hasScopeRestriction,
     days: dayOptions,
     halls: usableHalls.map(item => ({
       id: item.id,
@@ -199,7 +201,7 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
       const portalCatalog = catalog.forAi(query.boothCode);
       return resolveCatalogBoothStateForAi(portalCatalog.halls, query, { portalCatalog });
     },
-  }), [dayOptions, usableHalls, catalog]);
+  }), [hasScopeRestriction, dayOptions, usableHalls, catalog]);
   const detectedQuickSourceUrl = useMemo(() => (
     detectSourceUrl(draftBoothInfoUrl)?.canonicalUrl
     ?? detectSourceUrl(draftBoothName)?.canonicalUrl
