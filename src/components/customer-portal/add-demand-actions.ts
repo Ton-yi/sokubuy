@@ -224,6 +224,15 @@ export function applyPortalDemandAi(
   setFeedback(notices.length ? notices.join(' ') : t('aiAppliedFeedback'));
 }
 
+export async function directSubmitPortalDemandAi(
+  props: AddDemandFormProps,
+  state: AddDemandDraft,
+  payload: TweetAiApplyPayload,
+): Promise<boolean> {
+  await applyPortalDemandAi(props, state, payload);
+  return false;
+}
+
 export async function submitPortalDemand(
   props: AddDemandFormProps,
   state: AddDemandDraft,

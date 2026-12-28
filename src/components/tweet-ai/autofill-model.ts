@@ -101,6 +101,23 @@ export type TweetAiApplyPayload = {
   hasPersonalPurchaseNote: boolean;
 };
 
+export type TweetAiDirectSubmitContext = {
+  matched: boolean;
+  eventDay: string | null;
+  hallId: string | null;
+  boothCode: string | null;
+  boothId: string | null;
+  joinedBoothId: string | null;
+  selectedProducts: readonly {
+    name: string;
+    priceText: string;
+    quantityText: string;
+    purchaseLimitText: string;
+  }[];
+  boothNotice: string;
+  includeBoothNotice: boolean;
+};
+
 export type TweetAiAutofillPanelProps = {
   client: SupabaseClient | null;
   scope: TweetAiAuthScope | null;
@@ -131,6 +148,10 @@ export type TweetAiAutofillPanelProps = {
   handoffSeed?: QuickBarScrapeHandoffSeed | null;
   onDirtyChange?: (dirty: boolean) => void;
   onApply: (payload: TweetAiApplyPayload) => void | boolean | Promise<void | boolean>;
+  onDirectSubmit?: (payload: TweetAiApplyPayload) => void | boolean | Promise<void | boolean>;
+  canDirectSubmit?: (context: TweetAiDirectSubmitContext) => boolean;
+  directSubmitLabel?: string;
+  applyToFormLabel?: string;
   onClose?: () => void;
 };
 
@@ -218,6 +239,10 @@ export function resolvePanelOptions({
   handoffSeed = null,
   onDirtyChange,
   onApply,
+  onDirectSubmit,
+  canDirectSubmit,
+  directSubmitLabel,
+  applyToFormLabel,
   onClose,
   confirmInModal,
 }: TweetAiAutofillPanelProps & { confirmInModal: boolean }) {
@@ -226,7 +251,7 @@ export function resolvePanelOptions({
     allowCatalogImageUpload, catalogUploadDisabledReason, fillIfEmptyHint, hideReferencePrice,
     hideBoothNotice, aiBoothNoteEnabled, requireTaskProducts, confirmLabel, scene, compact, disabled, defaultExpanded, expandedProp,
     onExpandedChange, hideCollapsedBar, onDraftStateChange, confirmInModal, hideHeader, handoffSeed,
-    onDirtyChange, onApply, onClose,
+    onDirtyChange, onApply, onDirectSubmit, canDirectSubmit, directSubmitLabel, applyToFormLabel, onClose,
   };
 }
 

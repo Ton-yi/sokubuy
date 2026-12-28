@@ -6,7 +6,7 @@ import {
   type CustomerPortalAddDraft, type CustomerPortalAddResult, type CustomerPortalEditPatch,
   type CustomerPortalEditResult, type CustomerPortalFieldPolicy, type CustomerPortalTask,
   type EffectivePortalAiPolicy, type CustomerPortalActiveNotice, sameCustomerPortalDemandImages,
-  type CustomerPortalFieldMode, type CustomerPortalScopeHallInfo, discardCustomerPortalDemandImages,
+  type CustomerPortalCatalog, type CustomerPortalFieldMode, type CustomerPortalScopeHallInfo, discardCustomerPortalDemandImages,
 } from '../../lib/customer-portal.ts';
 import type { portalCatalogIndex } from '../../lib/customer-portal/portal-booth-dictionary-cache.ts';
 import type {
@@ -27,7 +27,7 @@ import {
 export type Phase = 'loading' | 'ready' | 'invalid' | 'unavailable';
 export type StatusFilter = 'all' | 'pending' | 'pending_allocation' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';
 export type TaskStatus = Exclude<StatusFilter, 'all'>;
-export type AddTarget = { day?: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string; aiExpanded?: boolean };
+export type AddTarget = { day?: string | null; hallId?: string; boothId?: string; boothCode?: string; joinedBoothCode?: string; aiExpanded?: boolean };
 export type Panel =
   | { kind: 'none' }
   | { kind: 'task'; taskId: string }
@@ -96,7 +96,7 @@ export type PortalActions = {
   onOpenPreview: (title: string, items: readonly PortalImagePreviewItem[], index: number) => void;
   reportError: (cause: unknown) => string;
   reload: () => void;
-  ensureDayLoaded?: (day: string | null) => void;
+  ensureDayLoaded?: (day: string | null) => Promise<CustomerPortalCatalog | null> | void;
 };
 
 export type AddDemandFormProps = {

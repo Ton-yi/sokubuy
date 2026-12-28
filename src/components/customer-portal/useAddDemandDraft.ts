@@ -11,6 +11,7 @@ import {
   computePortalFillIfEmptyState, resolveCatalogBoothStateForAi,
 } from '../../lib/tweet-ai-entry-adapters.ts';
 import type { TweetAiBoothContext } from '../TweetAiAutofillPanel.tsx';
+import type { TweetAiDirectSubmitContext } from '../tweet-ai/autofill-model.ts';
 import { blankProduct, initialPortalPriority } from '../../lib/customer-portal-mobile.ts';
 import { useMobileSheetHost } from '../MobileBottomSheet.tsx';
 import {
@@ -385,6 +386,7 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
     selectDay, selectHall, updateProduct, removeProduct, removeProductCroppedImage, addPendingCatalogFiles,
     removePendingCatalogFile, feedbackTone, setFeedbackTone,
     hasScopeRestriction: hasPortalScopeRestriction({ allowedEventDays, allowedHalls }), autoScope,
+    canDirectSubmitAi: (_context: TweetAiDirectSubmitContext) => false,
   };
 }
 
