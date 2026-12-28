@@ -207,7 +207,7 @@ test('buildQuickBarParseRequest routes tweet URL, single image, prompt-only, non
   assert.equal(tweetWithNoteAndImage.ok, true);
   if (tweetWithNoteAndImage.ok) {
     assert.deepEqual(tweetWithNoteAndImage.input, {
-      modelId: 'agnes',
+      modelId: 'gemini',
       includeVision: true,
       tweetUrl: 'https://x.com/aozora/status/123456789',
       userPurchaseNote: '只要新刊 2 本',
@@ -229,7 +229,7 @@ test('buildQuickBarParseRequest routes tweet URL, single image, prompt-only, non
   assert.equal(imageWithNonTweetLink.ok, true);
   if (imageWithNonTweetLink.ok) {
     assert.deepEqual(imageWithNonTweetLink.input, {
-      modelId: 'agnes',
+      modelId: 'gemini',
       includeVision: true,
       tweetUrl: 'https://booth.pm/ja/items/42',
       userPurchaseNote: '右下角立牌 1 个',
@@ -251,7 +251,7 @@ test('buildQuickBarParseRequest routes tweet URL, single image, prompt-only, non
   assert.equal(genericUrlOnly.ok, true);
   if (genericUrlOnly.ok) {
     assert.deepEqual(genericUrlOnly.input, {
-      modelId: 'agnes',
+      modelId: 'gemini',
       includeVision: true,
       tweetUrl: 'https://www.melonbooks.co.jp/detail/detail.php?product_id=98765',
     });
@@ -281,7 +281,7 @@ test('buildQuickBarParseRequest routes tweet URL, single image, prompt-only, non
   assert.equal(promptOnly.ok, true);
   if (promptOnly.ok) {
     assert.deepEqual(promptOnly.input, {
-      modelId: 'agnes',
+      modelId: 'gemini',
       includeVision: true,
       manualText: '东1 A-01a 青空工房 新刊 1000円',
     });

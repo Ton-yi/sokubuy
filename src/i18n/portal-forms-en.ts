@@ -151,4 +151,10 @@ export const portalFormsEn: Record<keyof PortalFormsMessages, string> = {
   addCatalogSkippedSuffix: ' (This booth already has menu images, so yours were not added.)',
   addContinueSuccess: 'Requests added: {count}. You can keep adding more.{suffix}',
   addSuccess: 'Requests added: {count}.{suffix}',
+  addScopeBannerTitle: 'Open scope: ',
+  addScopeAutoSelectedHint: 'Automatically selected the only open day or hall.',
+  aiScopeDayOutOfRangeNotice: 'AI recognized day ({day}), which is outside this link’s open scope ({scope}). Please verify whether this booth is eligible.',
+  aiScopeHallOutOfRangeNotice: 'AI recognized hall ({hall}), which is outside this link’s open scope ({scope}). Please verify whether this booth is eligible.',
+  aiScopeBoothOutOfRangeNotice: 'AI recognized booth "{code}", which did not match inside this link’s open scope ({scope}); it may belong to a day or hall not open on this link.',
+  aiScopeUnmatchedGeneralNotice: 'The AI-recognized location is outside this link’s open scope ({scope}). Please select an open day, hall, and booth manually.',
 };

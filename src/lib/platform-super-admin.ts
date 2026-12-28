@@ -9,6 +9,7 @@ export type PlatformAiModelId = (typeof PLATFORM_AI_MODELS)[number];
 
 export const PLATFORM_AI_FEATURES = [
   'copilot',
+  'tweet_ai_autofill',
   'catalog_finder_vision',
   'catalog_finder_grounding',
   'map_ai_draft',
@@ -119,6 +120,16 @@ export const PLATFORM_AI_FEATURE_META: Readonly<Record<PlatformAiFeatureId, Plat
     label: 'AI 助手（Copilot）',
     badge: 'sokubuy-copilot',
     description: '侧边工作区问答、品书多图拆单与 QQ/微信聊天记录解析。可任选 4 个模型槽位或指定专用模型。',
+    defaultModelId: 'gemini',
+    allowedModelIds: PLATFORM_AI_MODELS,
+    supportsChannelOrder: true,
+    supportsTokenRouter: true,
+  }),
+  tweet_ai_autofill: Object.freeze({
+    id: 'tweet_ai_autofill',
+    label: 'AI 推文 / 品书识别填单',
+    badge: 'tweet-ai-autofill',
+    description: '解析 X 推文、公开品书页与手动上传品书图，提取摊位、商品、单价与裁切框。支持全部 4 个槽位，Gemini 默认使用 gemini-2.5-flash。',
     defaultModelId: 'gemini',
     allowedModelIds: PLATFORM_AI_MODELS,
     supportsChannelOrder: true,
@@ -459,19 +470,21 @@ export function decodePlatformAiSettings(raw: unknown): PlatformAiSettings {
       }
       entry.modelId = featObj.modelId;
     }
+    const slotSupportsRouter = PLATFORM_AI_MODEL_META[entry.modelId ?? meta.defaultModelId].supportsTokenRouter;
     if (featObj.channelOrder !== undefined && featObj.channelOrder !== null) {
       const order = decodeChannelOrder(featObj.channelOrder, message);
       if (!meta.supportsChannelOrder && order.some(ch => ch !== 'direct')) {
         throw new PlatformSuperAdminError('unknown', message);
       }
-      entry.channelOrder = order;
+      const filtered = slotSupportsRouter ? order : order.filter(channel => channel === 'direct');
+      if (filtered.length) entry.channelOrder = filtered;
     }
     if (featObj.directModel !== undefined && featObj.directModel !== null) {
       if (typeof featObj.directModel !== 'string') throw new PlatformSuperAdminError('unknown', message);
       const valid = validatePlatformModelOverrideInput(featObj.directModel);
       if (valid) entry.directModel = valid;
     }
-    if (featObj.tokenRouterModel !== undefined && featObj.tokenRouterModel !== null) {
+    if (slotSupportsRouter && featObj.tokenRouterModel !== undefined && featObj.tokenRouterModel !== null) {
       if (!meta.supportsTokenRouter || typeof featObj.tokenRouterModel !== 'string') {
         throw new PlatformSuperAdminError('unknown', message);
       }

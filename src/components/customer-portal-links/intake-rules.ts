@@ -1,6 +1,6 @@
 import type { SupportedLocale } from '../../i18n/index.ts';
 import { getTasksTranslator } from '../../i18n/tasks.ts';
-import type { CustomerPortalAccessMode, CustomerPortalFieldPolicy, CustomerPortalNoticeInput, CustomerPortalTypedIntakeLinkSummary, CustomerPortalProfile, CustomerPortalChatRoomOption, CustomerPortalEventSettings } from '../../lib/customer-portal.ts';
+import type { CustomerPortalAccessMode, CustomerPortalFieldPolicy, CustomerPortalNoticeInput, CustomerPortalTypedIntakeLinkSummary, CustomerPortalProfile, CustomerPortalChatRoomOption, CustomerPortalEventHallOption, CustomerPortalEventSettings } from '../../lib/customer-portal.ts';
 import type { CustomerPortalIntakeLinkPayloadInput } from '../../lib/customer-portal-intake.ts';
 import { resolveProfileExactDateTimeForEvent, sanitizeCrossEventNoticeImages } from '../../lib/customer-portal-settings.ts';
 import { type ChildLinkExpiryValue, isValidIsoDateTime, fromChildExpiryDbFields, DEFAULT_CHILD_LINK_EXPIRY, toChildExpiryDbFields } from '../../lib/frosted-datetime-model.ts';
@@ -8,6 +8,18 @@ import { type CustomerPortalIntakeDefaults, normalizeIntakeDefaults, sameCustome
 import { type OverrideChoice, cloneFieldPolicy, toNoticeInput, DAY_MS, normalizeNoticeInput, validateNoticeInput } from './model.ts';
 import { policyForSubmit } from './FieldPolicyEditor.tsx';
 import { type Grant, type RuleContext, activeGrants } from './rule-model.tsx';
+import { type ProfileScopeFilterResult, filterProfileScopeForEvent, normalizeScopeValues } from './intake-scope.ts';
+
+export {
+  normalizeScopeValues,
+  sameScopeValues,
+  computeIntakeScopeSummary,
+  filterProfileScopeForEvent,
+  formatIntakeScopeDayChip,
+  resolveScopeHallsDisplay,
+  hasActiveIntakeScope,
+} from './intake-scope.ts';
+export type { IntakeScopeSummary, ProfileScopeFilterResult } from './intake-scope.ts';
 
 /* --------------------------------------------------------------------------
    Shared Intake Form helpers (pure, for reuse by GenerateDialog & EditIntakeDialog)
@@ -35,6 +47,10 @@ export type IntakeFormRules = {
   notice: CustomerPortalNoticeInput;
   chatMode: OverrideChoice;
   grants: Grant[];
+  /** Whether the link only accepts the days / halls below; an empty list leaves that dimension open. */
+  scopeRestricted: boolean;
+  allowedEventDays: string[];
+  allowedHallIds: string[];
 };
 
 export function parseIntakeChildExpiryDays(raw: string): number | 'invalid' {
@@ -87,6 +103,9 @@ export function initialIntakeFormRules(
         editing.chatPermissionsOverride ? editing.chatPermissions : editing.effectiveChatPermissions,
         chatRooms,
       ),
+      scopeRestricted: editing.allowedEventDays != null || editing.allowedHallIds != null,
+      allowedEventDays: normalizeScopeValues(editing.allowedEventDays),
+      allowedHallIds: normalizeScopeValues(editing.allowedHallIds),
     };
   }
   const eventEndsAt = context.eventEndsAt;
@@ -109,6 +128,9 @@ export function initialIntakeFormRules(
     notice: toNoticeInput(eventSettings.notice),
     chatMode: 'inherit',
     grants: activeGrants(eventSettings.defaultChatPermissions, chatRooms),
+    scopeRestricted: false,
+    allowedEventDays: [],
+    allowedHallIds: [],
   };
 }
 
@@ -122,6 +144,10 @@ export function applyProfileToIntakeFormRules(
     nowMs?: number;
     /** Called with `true` when an expired cross-event exact datetime was snapped to this event's end. */
     onAdapted?: (adapted: boolean) => void;
+    eventDays?: readonly string[];
+    eventHalls?: readonly CustomerPortalEventHallOption[];
+    /** Called when some of the profile's days / halls do not exist in this event and were dropped. */
+    onScopeFiltered?: (info: Pick<ProfileScopeFilterResult, 'droppedDays' | 'droppedHalls' | 'fellBackToAll'>) => void;
   },
 ): IntakeFormRules {
   const currentEventId = options?.currentEventId ?? '';
@@ -165,6 +191,17 @@ export function applyProfileToIntakeFormRules(
       : { mode: 'custom', days: profile.defaultExpiryDays, exactAt: null };
   }
 
+  const { scopeRestricted, allowedEventDays, allowedHallIds, droppedDays, droppedHalls, fellBackToAll } =
+    filterProfileScopeForEvent({
+      profileDays: profile.intakeAllowedEventDays,
+      profileHallIds: profile.intakeAllowedHallIds,
+      eventDays: options?.eventDays,
+      eventHalls: options?.eventHalls,
+    });
+  if (droppedDays > 0 || droppedHalls > 0 || fellBackToAll) {
+    options?.onScopeFiltered?.({ droppedDays, droppedHalls, fellBackToAll });
+  }
+
   const safeImages = sanitizeCrossEventNoticeImages(profile.notice.images, profile.sourceEventId, currentEventId);
   return {
     ...current,
@@ -184,6 +221,9 @@ export function applyProfileToIntakeFormRules(
     notice: { ...toNoticeInput(profile.notice), images: safeImages },
     chatMode: 'custom',
     grants: activeGrants(profile.defaultChatPermissions, chatRooms),
+    scopeRestricted,
+    allowedEventDays,
+    allowedHallIds,
   };
 }
 
@@ -202,6 +242,7 @@ export function isIntakeFormPureInherit(
     && rules.preservedChildExpiryMode === null
     && !rules.showTeamName
     && rules.showEventName
+    && !rules.scopeRestricted
     && rules.accessMode === (defaults.configured ? defaults.defaultAccessMode : 'editable')
     && sameCustomerPortalIntakeDefaults(rules.intakeDefaults, defaults.intakeDefaults)
   );
@@ -212,6 +253,9 @@ export function buildIntakeSubmitPayload(
   context: Pick<RuleContext, 'chatRooms' | 'supportsStage8fControls' | 'supportsPriorityControls'> & {
     supportsProductQuickPresets?: boolean;
     supportsPortalV050Controls?: boolean;
+    supportsIntakeScope?: boolean;
+    eventDays?: readonly string[];
+    eventHalls?: readonly CustomerPortalEventHallOption[];
   },
   nowMs: number = Date.now(),
   locale: SupportedLocale = 'zh-CN',
@@ -285,6 +329,37 @@ export function buildIntakeSubmitPayload(
     childExpiryFields = { childExpiryMode: 'never', childExpiryDays: null };
   }
 
+  let scopeFields: Pick<CustomerPortalIntakeLinkPayloadInput, 'allowedEventDays' | 'allowedHallIds'> = {};
+  if (rules.scopeRestricted) {
+    if (context.supportsIntakeScope === false) return { ok: false, error: t('cpinDbNoScopeError') };
+    const rawDays = normalizeScopeValues(rules.allowedEventDays);
+    const rawHallIds = normalizeScopeValues(rules.allowedHallIds);
+    let days = rawDays;
+    let hallIds = rawHallIds;
+    // An empty event list means "not loaded", so it must not wipe the user's selection.
+    if (context.eventDays && context.eventDays.length > 0) {
+      const knownDays = new Set(context.eventDays);
+      days = rawDays.filter(day => knownDays.has(day));
+    }
+    if (context.eventHalls && context.eventHalls.length > 0) {
+      const knownHallIds = new Set(context.eventHalls.map(hall => hall.id));
+      hallIds = rawHallIds.filter(id => knownHallIds.has(id));
+    }
+    // Never silently broaden a restricted dimension to null ("all") when all of its
+    // selected days or halls disappeared from the event.
+    if ((rawDays.length > 0 && days.length === 0) || (rawHallIds.length > 0 && hallIds.length === 0)) {
+      return { ok: false, error: t('cpinScopeEmptyError') };
+    }
+    if (days.length === 0 && hallIds.length === 0) return { ok: false, error: t('cpinScopeEmptyError') };
+    scopeFields = {
+      allowedEventDays: days.length > 0 ? days : null,
+      allowedHallIds: hallIds.length > 0 ? hallIds : null,
+    };
+  } else if (context.supportsIntakeScope === true) {
+    // Explicit nulls let an edit clear a previously saved restriction.
+    scopeFields = { allowedEventDays: null, allowedHallIds: null };
+  }
+
   const normalizedNotice = rules.noticeMode === 'custom' ? normalizeNoticeInput(rules.notice) : rules.notice;
   if (rules.noticeMode === 'custom') {
     const noticeErr = validateNoticeInput(normalizedNotice, locale);
@@ -317,6 +392,7 @@ export function buildIntakeSubmitPayload(
       context.supportsStage8fControls && rules.chatMode === 'custom'
         ? activeGrants(rules.grants, context.chatRooms)
         : [],
+    ...scopeFields,
   };
   return { ok: true, payload };
 }

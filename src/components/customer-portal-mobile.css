@@ -220,3 +220,15 @@
 @media (max-width: 370px) {
   .portal-mobile-thumb .customer-portal__view-tab svg { display: none; }
 }
+
+@media (max-width: 859px) {
+  .customer-portal__scope-bar { gap: 6px; padding: 9px 12px; }
+  .customer-portal__scope-head { flex: 1 1 100%; min-height: 0; }
+  .customer-portal__scope-pills { flex: 1 1 100%; gap: 6px 12px; }
+}
+
+@media (max-width: 390px) {
+  .customer-portal__scope-bar { padding: 8px 10px; }
+  .customer-portal__scope-pills { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .customer-portal__scope-pill { padding-inline: 7px; }
+}

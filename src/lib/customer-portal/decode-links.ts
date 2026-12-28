@@ -1,6 +1,14 @@
 import { decodeEventPriorityMode, decodeResolvedPriorityDisplayStyle } from '../../domain/priority.ts';
-import { isCustomerPortalIntakeChildExpiryMode, decodeIntakeDefaults, decodeCustomerIdentity, type CustomerPortalIntakeStatus, type CustomerPortalIntakeVerificationMode, type CustomerPortalIntakeChildExpiryMode } from '../customer-portal-intake-model.ts';
-import type { CustomerPortalProfile, CustomerPortalAccessMode, CustomerPortalChatRoomOption, CustomerPortalChatRoomKind, CustomerPortalLinkSummary, CustomerPortalLinkStatus, CustomerPortalTypedIntakeLinkSummary, CustomerPortalLinksResponse, CustomerPortalEventStatus, CustomerPortalCustomerRow, CustomerPortalAuditEvent, CustomerPortalProfileScopeKind } from './types.ts';
+import {
+  isCustomerPortalIntakeChildExpiryMode, decodeIntakeDefaults, decodeCustomerIdentity, decodeScopeEventDays, decodeScopeHallIds,
+  type CustomerPortalIntakeStatus, type CustomerPortalIntakeVerificationMode, type CustomerPortalIntakeChildExpiryMode,
+} from '../customer-portal-intake-model.ts';
+import type {
+  CustomerPortalProfile, CustomerPortalAccessMode, CustomerPortalChatRoomOption, CustomerPortalChatRoomKind,
+  CustomerPortalLinkSummary, CustomerPortalLinkStatus, CustomerPortalTypedIntakeLinkSummary, CustomerPortalLinksResponse,
+  CustomerPortalEventStatus, CustomerPortalCustomerRow, CustomerPortalAuditEvent, CustomerPortalProfileScopeKind,
+  CustomerPortalEventHallOption,
+} from './types.ts';
 import { isCustomerPortalProfileScopeKind, isCustomerPortalProfileExpiryMode, DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, sameCustomerPortalFieldPolicy } from './field-policy.ts';
 import { asRecord, decodeNotice, isUuid, ACCESS_MODES, isPortalCounter, isTimestamp, expiryDays, isOffsetDays, profileName, portalText, decodeChatPermissionGrants, decodeFieldPolicy, CHAT_ROOM_KINDS, isCalendarDay, LINK_STATUSES, TOKEN_HINT_RE, isValidCustomerPortalToken, decodeActiveNotice, sameCustomerPortalNotice, isNonNegativeSafeInt, EVENT_STATUSES, AUDIT_EVENT_KINDS, ACTOR_KINDS, isRecord, defaultEventSettings, decodeEventSettings } from './codec.ts';
 
@@ -66,6 +74,8 @@ export function decodeProfile(value: unknown, message: string): CustomerPortalPr
     ...(row.intakeChildExpiryExactAt === undefined ? {} : { intakeChildExpiryExactAt: row.intakeChildExpiryExactAt as string | null }),
     ...(row.intakeShowTeamName === undefined ? {} : { intakeShowTeamName: row.intakeShowTeamName }),
     ...(row.intakeShowEventName === undefined ? {} : { intakeShowEventName: row.intakeShowEventName }),
+    ...(row.intakeAllowedEventDays === undefined ? {} : { intakeAllowedEventDays: decodeScopeEventDays(row.intakeAllowedEventDays, message) }),
+    ...(row.intakeAllowedHallIds === undefined ? {} : { intakeAllowedHallIds: decodeScopeHallIds(row.intakeAllowedHallIds, message) }),
     allowRealtimeImport, cutoffLocked, showProductQuickPresets,
     ...(row.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: decodeChatPermissionGrants(row.defaultChatPermissions, message, 200) }),
     ...(row.intakeDefaults === undefined ? {} : { intakeDefaults: decodeIntakeDefaults(row.intakeDefaults, message) }),
@@ -277,6 +287,8 @@ export function decodeCustomerPortalIntakeLinkSummary(
   const effectiveChatPermissions = decodeChatPermissionGrants(row.effectiveChatPermissions, message, 200);
   return {
     intakeId: row.intakeId,
+    ...(row.allowedEventDays === undefined ? {} : { allowedEventDays: decodeScopeEventDays(row.allowedEventDays, message) }),
+    ...(row.allowedHallIds === undefined ? {} : { allowedHallIds: decodeScopeHallIds(row.allowedHallIds, message) }),
     label: row.label,
     status: row.status as CustomerPortalIntakeStatus,
     token: rawToken,
@@ -317,6 +329,24 @@ export function decodeCustomerPortalIntakeLinkSummary(
     updatedAt: row.updatedAt,
     revision: row.revision,
   };
+}
+
+function decodeEventHalls(value: unknown, message: string): CustomerPortalEventHallOption[] {
+  if (!Array.isArray(value)) throw new Error(message);
+  const seen = new Set<string>();
+  return Array.from(value, item => {
+    const hall = asRecord(item, message);
+    if (!isUuid(hall.id) || seen.has(hall.id.toLowerCase()) || typeof hall.name !== 'string'
+      || !isUuid(hall.venueId) || typeof hall.venueName !== 'string' || !isNonNegativeSafeInt(hall.sortOrder)
+      || !Array.isArray(hall.mappedDays)) throw new Error(message);
+    const mappedDays = [...hall.mappedDays];
+    if (!mappedDays.every(isCalendarDay) || new Set(mappedDays).size !== mappedDays.length) throw new Error(message);
+    seen.add(hall.id.toLowerCase());
+    return {
+      id: hall.id.toLowerCase(), name: hall.name, venueId: hall.venueId.toLowerCase(), venueName: hall.venueName,
+      sortOrder: hall.sortOrder, mappedDays,
+    };
+  });
 }
 
 export function decodeLinksResponse(value: unknown, expectedEventId: string): CustomerPortalLinksResponse {
@@ -490,6 +520,8 @@ export function decodeLinksResponse(value: unknown, expectedEventId: string): Cu
     supportsProductQuickPresets: typeof eventSettingsRaw?.showProductQuickPresets === 'boolean',
     supportsPublicIntake, intakeLinks,
     supportsIntakeUntilEventEnd,
+    supportsIntakeScope: Array.isArray(row.eventHalls),
+    ...(row.eventHalls === undefined ? {} : { eventHalls: decodeEventHalls(row.eventHalls, message) }),
     supportsPortalV050Controls,
     ...(row.teamName !== undefined ? { teamName: row.teamName as string } : {}),
     ...(row.eventStartsAt !== undefined ? { eventStartsAt: row.eventStartsAt as string | null } : {}),

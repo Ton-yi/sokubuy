@@ -238,7 +238,7 @@ test('fileToManualTweetImageInput validates magic bytes, encodes base64, and rej
   await assert.rejects(() => fileToManualTweetImageInput(pngFile, aborted.signal));
 });
 
-test('fileToManualTweetImageInput downscales oversized images via canvas and cleans up resources', async () => {
+test('manual AI uploads resize to 1600, re-encode small PNGs and fall back to JPEG without WebP', async () => {
   const prevDocument = globalThis.document;
   const prevImage = globalThis.Image;
   const prevCreateObjectURL = URL.createObjectURL;
@@ -246,6 +246,9 @@ test('fileToManualTweetImageInput downscales oversized images via canvas and cle
 
   const revokedUrls: string[] = [];
   const encodedSizes: Array<{ width: number; height: number }> = [];
+  const encodings: Array<[string, number]> = [];
+  let webpAvailable = false;
+  let width = 4096;
   const createdCanvases: Array<{ width: number; height: number }> = [];
 
   try {
@@ -255,8 +258,8 @@ test('fileToManualTweetImageInput downscales oversized images via canvas and cle
     }) as typeof URL.revokeObjectURL;
 
     class MockLargeImage {
-      naturalWidth = 4096;
-      naturalHeight = 2048;
+      naturalWidth = width;
+      naturalHeight = width / 2;
       decoding = 'async';
       src = '';
       async decode() {
@@ -281,7 +284,12 @@ test('fileToManualTweetImageInput downscales oversized images via canvas and cle
               },
             };
           },
-          toBlob(cb: (blob: Blob | null) => void, mimeType?: string) {
+          toBlob(cb: (blob: Blob | null) => void, mimeType: string, quality: number) {
+            encodings.push([mimeType, quality]);
+            if (webpAvailable && mimeType === 'image/webp') {
+              cb(new Blob([WEBP_BYTES], { type: mimeType }));
+              return;
+            }
             if (mimeType === 'image/jpeg') {
               cb(new Blob([JPEG_BYTES], { type: 'image/jpeg' }));
               return;
@@ -299,13 +307,21 @@ test('fileToManualTweetImageInput downscales oversized images via canvas and cle
     assert.equal(out.mimeType, 'image/jpeg');
     assert.equal(out.name, 'huge-catalog.png');
     assert.deepEqual(new Uint8Array(Buffer.from(out.dataBase64, 'base64')), JPEG_BYTES);
-    assert.deepEqual(encodedSizes[0], { width: 2048, height: 1024 });
+    assert.deepEqual(encodedSizes[0], { width: 1600, height: 800 });
+    assert.deepEqual(encodings, [['image/webp', 0.84], ['image/jpeg', 0.84]]);
     assert.equal(createdCanvases.length, 1);
     assert.deepEqual(
       { width: createdCanvases[0].width, height: createdCanvases[0].height },
       { width: 0, height: 0 },
     );
     assert.deepEqual(revokedUrls, ['blob:manual-large-1']);
+    width = 1200;
+    webpAvailable = true;
+    const small = await fileToManualTweetImageInput(new File([PNG_BYTES], 'small.png'));
+    assert.equal(small.mimeType, 'image/webp');
+    assert.deepEqual(encodedSizes[1], { width: 1200, height: 600 });
+    assert.deepEqual(encodings[2], ['image/webp', 0.84]);
+    assert.ok(Buffer.from(small.dataBase64, 'base64').length <= 400 * 1024);
   } finally {
     globalThis.document = prevDocument;
     globalThis.Image = prevImage;

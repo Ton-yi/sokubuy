@@ -1,5 +1,7 @@
 import type { TaskManagementScope } from '../task-management.ts';
-import { isCustomerPortalIntakeChildExpiryMode, validateIntakeDefaultsInput } from '../customer-portal-intake-model.ts';
+import {
+  isCustomerPortalIntakeChildExpiryMode, normalizeScopeEventDays, normalizeScopeHallIds, validateIntakeDefaultsInput,
+} from '../customer-portal-intake-model.ts';
 import type { CustomerPortalSaveProfileInput, CustomerPortalProfile, CustomerPortalDeleteProfileInput } from './types.ts';
 import { isCustomerPortalProfileScopeKind, isCustomerPortalProfileExpiryMode } from './field-policy.ts';
 import { isUuid, isPortalCounter, ACCESS_MODES, isTimestamp, isOffsetDays, expiryDays, profileName, portalText, chatPermissionInput, decodeFieldPolicy, noticeInput } from './codec.ts';
@@ -114,6 +116,8 @@ export async function saveCustomerPortalProfile(scope: TaskManagementScope, inpu
       ...(resolvedIntakeChildExactAt === undefined ? {} : { intakeChildExpiryExactAt: resolvedIntakeChildExactAt }),
       ...(input.intakeShowTeamName === undefined ? {} : { intakeShowTeamName: input.intakeShowTeamName }),
       ...(input.intakeShowEventName === undefined ? {} : { intakeShowEventName: input.intakeShowEventName }),
+      ...(input.intakeAllowedEventDays === undefined ? {} : { intakeAllowedEventDays: normalizeScopeEventDays(input.intakeAllowedEventDays) }),
+      ...(input.intakeAllowedHallIds === undefined ? {} : { intakeAllowedHallIds: normalizeScopeHallIds(input.intakeAllowedHallIds) }),
       ...(input.defaultChatPermissions === undefined ? {} : { defaultChatPermissions: chatPermissionInput(input.defaultChatPermissions) }),
       ...(input.allowRealtimeImport === undefined ? {} : { allowRealtimeImport: input.allowRealtimeImport }),
       ...(input.cutoffLocked === undefined ? {} : { cutoffLocked: input.cutoffLocked }),

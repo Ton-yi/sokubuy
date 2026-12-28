@@ -927,7 +927,7 @@ test('Frontend SDK, quick bar, cropper, and entry adapters support public URLs w
   assert.equal(boothOnly.ok, true);
   if (boothOnly.ok) {
     assert.deepEqual(boothOnly.input, {
-      modelId: 'agnes',
+      modelId: 'gemini',
       includeVision: true,
       tweetUrl: 'https://booth.pm/ja/items/42',
     });
@@ -961,7 +961,7 @@ test('Frontend SDK, quick bar, cropper, and entry adapters support public URLs w
   assert.equal(boothWithImage.ok, true);
   if (boothWithImage.ok) {
     assert.deepEqual(boothWithImage.input, {
-      modelId: 'agnes',
+      modelId: 'gemini',
       includeVision: true,
       tweetUrl: 'https://booth.pm/ja/items/42',
       userPurchaseNote: '右下角立牌 1 个',

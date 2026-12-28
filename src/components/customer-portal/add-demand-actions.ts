@@ -6,27 +6,84 @@ import {
 import { checkDemandImageInput } from '../../lib/field-task-location.ts';
 import {
   buildPortalProductsFromAi, mergeBoothNoticeIntoNote, mergePurchaseLimitsIntoOrderNote,
-  resolveEntryTargetLocationFromAi, finalizePortalSubmissionDraft,
+  resolveCatalogBoothStateForAi, resolveEntryTargetLocationFromAi, finalizePortalSubmissionDraft,
   preparePortalSubmissionWithUploads,
 } from '../../lib/tweet-ai-entry-adapters.ts';
 import type { TweetAiApplyPayload } from '../TweetAiAutofillPanel.tsx';
 import {
   type LocalCatalogDraft, type AddDemandFormProps, MAX_PRODUCTS, revokeLocalImages, parseAmount,
 } from './portal-model.ts';
+import {
+  detectPortalAiScopeMismatch, formatPortalScopeSummaryText, matchesScopeHallName,
+  type PortalAiScopeMismatch, type PortalScopeRestriction,
+} from './portal-scope.ts';
 import type { AddDemandDraft } from './useAddDemandDraft.ts';
 import { defaultPriorityForAllowed, type DemandPriority } from '../../domain/priority.ts';
 import type { FormEvent } from 'react';
 import { operationId } from '../../lib/id.ts';
 import { nextPortalAddDraft } from '../../lib/customer-portal-mobile.ts';
-import { getLocale } from '../../i18n/index.ts';
-import { getPortalTranslator, portalFieldLabels } from '../../i18n/portal.ts';
+import { getLocale, type SupportedLocale } from '../../i18n/index.ts';
+import { getPortalTranslator, portalDayLabel, portalFieldLabels } from '../../i18n/portal.ts';
+
+/**
+ * Scope mismatch for an unmatched AI result, minus the cases where the location is merely incomplete:
+ * booth dictionaries still loading, a code found in several open halls, or an open day/hall without a booth.
+ */
+function findAiScopeMismatch(
+  scope: PortalScopeRestriction,
+  state: AddDemandDraft,
+  payload: TweetAiApplyPayload,
+  resolved: ReturnType<typeof resolveEntryTargetLocationFromAi>,
+  openHalls: Parameters<typeof resolveCatalogBoothStateForAi>[0],
+): PortalAiScopeMismatch | null {
+  const mismatch = detectPortalAiScopeMismatch({
+    scope,
+    payload,
+    matched: resolved.matched,
+    lockedDayBlocked: Boolean(resolved.lockedDayBlocked),
+    usableHallIds: state.usableHalls.map(hall => hall.id),
+  });
+  if (mismatch?.kind === 'booth_out_of_scope') {
+    const boothMayBeOpen = openHalls.some(hall => hall.boothsLoaded === false || resolveCatalogBoothStateForAi(
+      [hall], { eventDay: null, hallId: null, boothCode: mismatch.detectedBoothCode },
+    ) !== null);
+    return boothMayBeOpen ? null : mismatch;
+  }
+  if (mismatch?.kind === 'general_out_of_scope') {
+    const locationIsOpen = resolved.day !== null || resolved.hallId !== null
+      || (!payload.eventDay && state.usableHalls.some(hall => matchesScopeHallName(payload.hallName, hall)));
+    return locationIsOpen ? null : mismatch;
+  }
+  return mismatch;
+}
+
+function aiScopeNotice(
+  mismatch: PortalAiScopeMismatch,
+  scope: PortalScopeRestriction,
+  days: readonly string[],
+  locale: SupportedLocale,
+): string {
+  const t = getPortalTranslator(locale);
+  const scopeText = formatPortalScopeSummaryText(scope, days, locale);
+  switch (mismatch.kind) {
+    case 'day_out_of_scope':
+      return t('aiScopeDayOutOfRangeNotice', { day: portalDayLabel(mismatch.detectedDay, days, locale), scope: scopeText });
+    case 'hall_out_of_scope':
+      return t('aiScopeHallOutOfRangeNotice', { hall: mismatch.detectedHall, scope: scopeText });
+    case 'booth_out_of_scope':
+      return t('aiScopeBoothOutOfRangeNotice', { code: mismatch.detectedBoothCode, scope: scopeText });
+    case 'general_out_of_scope':
+      return t('aiScopeUnmatchedGeneralNotice', { scope: scopeText });
+  }
+}
 
 export function applyPortalDemandAi(
   props: AddDemandFormProps,
   state: AddDemandDraft,
   payload: TweetAiApplyPayload,
 ) {
-  const t = getPortalTranslator(getLocale());
+  const locale = getLocale();
+  const t = getPortalTranslator(locale);
   const {
     catalog, effectiveAi, frozenDays,
   } = props;
@@ -43,6 +100,11 @@ export function applyPortalDemandAi(
     lockedDays: frozenDays,
     portalCatalog,
   });
+  const scope: PortalScopeRestriction = { allowedEventDays: props.allowedEventDays, allowedHalls: props.allowedHalls };
+  const scopeMismatch = !resolved.matched && !resolved.lockedDayBlocked
+    ? findAiScopeMismatch(scope, state, payload, resolved, portalCatalog.halls) : null;
+  if (scopeMismatch) notices.push(aiScopeNotice(scopeMismatch, scope, props.days, locale));
+  state.setFeedbackTone(scopeMismatch ? 'warn' : 'info');
 
   let targetExistingName: string | null = fillState.existingBoothName;
   let targetExistingUrl: string | null = fillState.existingBoothInfoUrl;
@@ -71,8 +133,9 @@ export function applyPortalDemandAi(
       targetChanged = resolved.hallId !== hallId || resolved.day !== day || Boolean(field.booth);
       setDay(resolved.day);
       setHallId(resolved.hallId);
-      field.reset(resolved.boothCode ?? '');
-      if (payload.boothCode) notices.push(t('aiCheckBoothCodeNotice', { code: payload.boothCode }));
+      // Never carry an out-of-scope code into an open hall, where it could match a different booth.
+      field.reset(scopeMismatch ? '' : resolved.boothCode ?? '');
+      if (payload.boothCode && !scopeMismatch) notices.push(t('aiCheckBoothCodeNotice', { code: payload.boothCode }));
     } else if (resolved.day !== null && dayOptions.includes(resolved.day)) {
       const nextHalls = catalog.byDay.get(resolved.day) ?? [];
       const nextHallId = nextHalls.length === 1 ? nextHalls[0].id : '';
@@ -80,8 +143,8 @@ export function applyPortalDemandAi(
       setDay(resolved.day);
       setHallId(nextHallId);
       field.reset();
-      if (payload.boothCode) notices.push(t('aiSelectHallBoothNotice', { code: payload.boothCode }));
-    } else if (payload.boothCode) {
+      if (payload.boothCode && !scopeMismatch) notices.push(t('aiSelectHallBoothNotice', { code: payload.boothCode }));
+    } else if (payload.boothCode && !scopeMismatch) {
       notices.push(t('aiBoothUnmatchedNotice', { code: payload.boothCode }));
     }
   }
@@ -183,6 +246,7 @@ export async function submitPortalDemand(
   if (formLocked || submitting.current) return;
   const keepOpen = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'continue';
   setFeedback('');
+  state.setFeedbackTone('info');
   setError('');
   setCatalogFileError('');
   let validatedItems: {
@@ -324,6 +388,7 @@ export async function submitPortalDemand(
         draftBoothInfoUrl: '',
         pendingCatalogFiles: [],
         feedback: message,
+        feedbackTone: 'info',
       });
       field.reset();
       setDraftBoothName('');

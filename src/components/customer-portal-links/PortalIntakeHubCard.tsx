@@ -1,9 +1,10 @@
 import { Check, Copy, Megaphone, Plus, SlidersHorizontal } from 'lucide-react';
 import { useTasksMessages } from '../../i18n/tasks.ts';
-import type { CustomerPortalTypedIntakeLinkSummary } from '../../lib/customer-portal.ts';
+import type { CustomerPortalEventHallOption, CustomerPortalTypedIntakeLinkSummary } from '../../lib/customer-portal.ts';
 import { buildCustomerPortalIntakeUrl } from '../../lib/customer-portal-intake.ts';
 import { Button } from '../../ui/index.ts';
-import { isIntakeStoppedByEventEnd } from '../CustomerPortalIntakeManager.tsx';
+import { describeIntakeScope, isIntakeStoppedByEventEnd } from '../CustomerPortalIntakeManager.tsx';
+import { hasActiveIntakeScope } from './intake-scope.ts';
 
 type IntakeLink = CustomerPortalTypedIntakeLinkSummary;
 
@@ -15,6 +16,8 @@ export type PortalIntakeHubCardProps = {
   onCopy: (link: IntakeLink, url: string) => void;
   onOpenManage: () => void;
   onCreateIntake: () => void;
+  eventDays?: readonly string[];
+  eventHalls?: readonly CustomerPortalEventHallOption[];
 };
 
 function isCapped(link: IntakeLink): boolean {
@@ -39,14 +42,21 @@ export function PortalIntakeHubCard({
   onCopy,
   onOpenManage,
   onCreateIntake,
+  eventDays,
+  eventHalls,
 }: PortalIntakeHubCardProps) {
-  const { t } = useTasksMessages();
+  const { locale, t } = useTasksMessages();
   const live = intakeLinks.filter(link =>
     (link.status === 'active' || isCapped(link)) && !isIntakeStoppedByEventEnd(link, eventEndsAt));
   const primary = live.find(link => link.status === 'active') ?? live[0];
   const url = resolveIntakeUrl(primary);
   const copied = Boolean(primary && isCopied(primary.intakeId));
   const capped = Boolean(primary && isCapped(primary));
+  const scopeText = primary ? describeIntakeScope(primary, eventDays, eventHalls, locale) : null;
+  const scopeTitle = [
+    scopeText?.days && `${t('cpinScopeCardDaysPrefix')}${scopeText.days}`,
+    scopeText?.halls && `${t('cpinScopeCardHallsPrefix')}${scopeText.halls}`,
+  ].filter(Boolean).join('\n');
 
   return (
     <section className="portal-intake-hub" data-live={primary ? 'true' : undefined} aria-label={t('cplIntakeHubTitle')}>
@@ -61,6 +71,12 @@ export function PortalIntakeHubCard({
             <span className="portal-intake-badge portal-intake-badge--warn">{t('cplIntakeHubCapped')}</span>
           ) : (
             <span className="portal-intake-badge portal-intake-badge--ok">{t('cplIntakeHubActive')}</span>
+          )}
+          {primary && hasActiveIntakeScope(primary) && (
+            /* `chip--scope` supplies the accent colours shared with the parent link cards. */
+            <span className="portal-intake-badge portal-intake-badge--accent portal-intake-chip--scope" title={scopeTitle}>
+              {t('cpinScopeHubBadge')}
+            </span>
           )}
           {live.length > 1 && (
             <span className="portal-intake-badge portal-intake-badge--muted ui-num">

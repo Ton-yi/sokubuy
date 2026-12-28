@@ -22,6 +22,8 @@ import {
   isCustomerPortalIntakeChildExpiryMode,
   isValidCustomerSuffix,
   isValidSixDigitPin,
+  normalizeScopeEventDays,
+  normalizeScopeHallIds,
   validateIntakeDefaultsInput,
   type CustomerPortalCustomerIdentity,
   type CustomerPortalIntakeChildExpiryMode,
@@ -34,6 +36,8 @@ import {
 export * from './customer-portal-intake-model.ts';
 
 export type CustomerPortalIntakeLinkPayloadInput = {
+  allowedEventDays?: string[] | null;
+  allowedHallIds?: string[] | null;
   label?: string;
   expiresAt?: string | null;
   maxClaims: number;
@@ -255,6 +259,8 @@ export function serializeIntakePayload(input: CustomerPortalIntakeLinkPayloadInp
           .map(g => ({ roomId: g.roomId, permission: g.permission }))
       : [],
   };
+  if (input.allowedEventDays !== undefined) payload.allowedEventDays = normalizeScopeEventDays(input.allowedEventDays);
+  if (input.allowedHallIds !== undefined) payload.allowedHallIds = normalizeScopeHallIds(input.allowedHallIds);
   if (checked.value.verificationMode === 'passcode') {
     payload.passcode = checked.value.passcode;
   } else if (checked.value.verificationMode === 'qa') {

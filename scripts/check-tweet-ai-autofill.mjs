@@ -356,9 +356,11 @@ async function verifyEdgeFunctions() {
 
   const variants = scraperMod.buildPbsVariantUrls('https://pbs.twimg.com/media/Abc123.png?format=png&name=small');
   assert.ok(variants.length >= 3);
-  assert.ok(variants[0].includes('name=large'));
-  assert.ok(variants[1].includes('name=orig'));
-  assert.ok(variants[2].includes('name=medium'));
+  assert.ok(variants[0].includes('name=medium'));
+  assert.ok(variants[1].includes('name=large'));
+  assert.ok(variants[2].includes('name=orig'));
+  const hdVariants = scraperMod.buildPbsVariantUrls('https://pbs.twimg.com/media/Abc123.png?format=png&name=small', 'large');
+  assert.ok(hdVariants[0].includes('name=large'));
 
   assert.equal(scraperMod.sniffStrictCatalogImageMime(JPEG_BYTES), 'image/jpeg');
   assert.equal(scraperMod.sniffStrictCatalogImageMime(PNG_BYTES), 'image/png');
@@ -620,7 +622,7 @@ async function verifyEdgeFunctions() {
       }
       assert.equal(stallDraft.circleName, 'Backup After Timeout');
       assert.equal(stallAttempts.length, 2);
-      assert.ok(stallAttempts[1].startsWith('https://api.tokenrouter.com/v1beta/models/google/gemini-3.5-flash:generateContent'));
+      assert.ok(stallAttempts[1].startsWith('https://api.tokenrouter.com/v1beta/models/google/gemini-2.5-flash:generateContent'));
     }
 
     // Gemini slash-separated model path segment encoding & path traversal defense
@@ -650,7 +652,7 @@ async function verifyEdgeFunctions() {
       if (target.includes('generativelanguage.googleapis.com')) {
         return new Response('direct down', { status: 503 });
       }
-      if (target.includes('api.tokenrouter.com/v1beta/models/google/gemini-3.5-flash:generateContent')) {
+      if (target.includes('api.tokenrouter.com/v1beta/models/google/gemini-2.5-flash:generateContent')) {
         assert.equal(headers.get('x-goog-api-key'), 'tr-secret-key');
         assert.equal(headers.get('authorization'), 'Bearer tr-secret-key');
         assert.ok(!target.includes('tr-secret-key'));
@@ -677,10 +679,10 @@ async function verifyEdgeFunctions() {
     });
     assert.equal(fallbackDraft.circleName, 'TokenRouter Circle');
     assert.equal(trCalls.length, 2);
-    assert.ok(trCalls[0].url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent'));
+    assert.ok(trCalls[0].url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'));
     assert.equal(trCalls[0].headers.get('x-goog-api-key'), 'direct-gemini-key');
     assert.equal(trCalls[0].headers.has('authorization'), false, 'Direct Google Gemini must not send Authorization Bearer');
-    assert.equal(trCalls[1].url, 'https://api.tokenrouter.com/v1beta/models/google/gemini-3.5-flash:generateContent');
+    assert.equal(trCalls[1].url, 'https://api.tokenrouter.com/v1beta/models/google/gemini-2.5-flash:generateContent');
 
     // Sanitized upstream diagnostics: allowlists known error codes, strips secret-shaped codes & raw messages, and bounds error body reads
     await assert.rejects(

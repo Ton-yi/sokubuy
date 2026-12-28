@@ -35,6 +35,8 @@ export type TweetAiBoothContext = {
   lockLocation?: boolean;
   lockedLocationLabel?: string;
   lockedHasCatalogImages?: boolean;
+  /** When true (restricted public-intake portal), preserve out-of-scope AI day/hall instead of remapping onto a single open slot. */
+  strictScope?: boolean;
 };
 
 export function resolveInitialAiLocation(
@@ -47,6 +49,13 @@ export function resolveInitialAiLocation(
   const days = context?.days ?? [];
   const halls = context?.halls ?? [];
   const predictedDay = aiDay ?? match?.eventDay ?? null;
+  if (context?.strictScope && predictedDay && days.length && !days.includes(predictedDay)) {
+    return {
+      eventDay: predictedDay,
+      hallId: '',
+      hallName: aiHallName ?? match?.hallName ?? null,
+    };
+  }
   const permittedDay = days.length && !days.includes(predictedDay) ? null : predictedDay;
   const day = days.length === 1 ? days[0] : halls.length === 1 ? halls[0].day : permittedDay;
   const choices = day === null ? halls : halls.filter(hall => hall.day === day);

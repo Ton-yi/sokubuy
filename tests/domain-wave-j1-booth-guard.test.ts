@@ -229,8 +229,8 @@ test('Wave J1.2: PGlite SQL tolerant suffix, joined formats, hall-strip, homogly
     await q("insert into private.activity_booth_circles(team_id, event_id, event_booth_id, booth_name) values ($1,$2,$3,'70年式悠久機関')", [TEAM_ID, EVENT_ID, a04aId]);
 
     // ACL checks
-    assert.equal((await q("select has_function_privilege('service_role', 'public.tweet_ai_match_booth(uuid,uuid,uuid,date,text,text,uuid,text)', 'execute') as ok")).rows[0].ok, true);
-    assert.equal((await q("select has_function_privilege('authenticated', 'public.tweet_ai_match_booth(uuid,uuid,uuid,date,text,text,uuid,text)', 'execute') as ok")).rows[0].ok, false);
+    assert.equal((await q("select has_function_privilege('service_role', 'public.tweet_ai_match_booth(uuid,uuid,uuid,date,text,text,uuid,text,uuid)', 'execute') as ok")).rows[0].ok, true);
+    assert.equal((await q("select has_function_privilege('authenticated', 'public.tweet_ai_match_booth(uuid,uuid,uuid,date,text,text,uuid,text,uuid)', 'execute') as ok")).rows[0].ok, false);
     assert.equal((await q("select has_function_privilege('authenticated', 'public.ai_copilot_lookup_booth(uuid,uuid,date,text,text,text)', 'execute') as ok")).rows[0].ok, true);
     assert.equal((await q("select has_function_privilege('anon', 'public.ai_copilot_lookup_booth(uuid,uuid,date,text,text,text)', 'execute') as ok")).rows[0].ok, false);
 

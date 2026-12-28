@@ -1,4 +1,5 @@
 import { type Dispatch, type SetStateAction, useId, useState } from 'react';
+import { AlertTriangle, Calendar, Check, Compass, MapPin } from 'lucide-react';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import { type CustomerPortalProfile, summarizePortalFieldPolicy, summarizePortalChatPermissions } from '../../lib/customer-portal.ts';
 import { PortalPolicyPresetBar } from '../PortalPolicyPresetBar.tsx';
@@ -12,6 +13,7 @@ import { policyForSubmit, FieldPolicyEditor } from './FieldPolicyEditor.tsx';
 import { useDraftNoticeImages, NoticeEditor } from './NoticeEditor.tsx';
 import { type LinkEditorProps, activeGrants, getGroupTitles, ModeControl, ChatRoomEditor } from './rule-model.tsx';
 import { type IntakeFormRules, isIntakeFormPureInherit, applyProfileToIntakeFormRules, initialIntakeFormRules } from './intake-rules.ts';
+import { computeIntakeScopeSummary, formatIntakeScopeDayChip, normalizeScopeValues } from './intake-scope.ts';
 
 export function IntakeRuleEditor({
   context,
@@ -38,6 +40,7 @@ export function IntakeRuleEditor({
   const patch = (changes: Partial<IntakeFormRules>) => setRules(previous => ({ ...previous, ...changes }));
 
   const [adaptedExpiryNote, setAdaptedExpiryNote] = useState('');
+  const [scopePresetNote, setScopePresetNote] = useState('');
   const policy = rules.policyMode === 'custom' ? rules.policy : defaults.fieldPolicy;
   const notice = rules.noticeMode === 'custom' ? normalizeNoticeInput(rules.notice) : toNoticeInput(defaults.notice);
   const grants = rules.chatMode === 'custom' ? rules.grants : activeGrants(defaults.defaultChatPermissions, chatRooms);
@@ -51,14 +54,42 @@ export function IntakeRuleEditor({
     rules.chatMode === 'custom'].filter(Boolean).length;
   const overrideTone = (custom: boolean) => (custom ? 'custom' : 'inherit');
 
+  const eventHalls = context.eventHalls ?? [];
+  const supportsIntakeScope = Boolean(context.supportsIntakeScope);
+  const scopeSummary = computeIntakeScopeSummary({
+    scopeRestricted: rules.scopeRestricted,
+    allowedEventDays: rules.allowedEventDays,
+    allowedHallIds: rules.allowedHallIds,
+    eventDays: context.eventDays,
+    eventHalls,
+  });
+  const scopeInvalidEmpty = rules.scopeRestricted && scopeSummary.isInvalidEmpty;
+  const scopeTone = scopeInvalidEmpty ? 'info' : scopeSummary.availableMapCount === 0 ? 'warn' : 'ok';
+  const sortedHalls = [...eventHalls].sort((a, b) =>
+    a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ja', { numeric: true }));
+  const clearScope = () => patch({ scopeRestricted: false, allowedEventDays: [], allowedHallIds: [] });
+  const toggleScopeValue = (key: 'allowedEventDays' | 'allowedHallIds', value: string) => setRules(prev => ({
+    ...prev,
+    [key]: prev[key].includes(value)
+      ? prev[key].filter(item => item !== value)
+      : normalizeScopeValues([...prev[key], value]),
+  }));
+
   const applyProfile = (profile: CustomerPortalProfile) => {
     let adapted = false;
+    let scopeNote = '';
     const nowMs = Date.now();
     const next = applyProfileToIntakeFormRules(rules, profile, chatRooms, {
       currentEventId: scope.eventId,
       eventEndsAt: context.eventEndsAt,
       nowMs,
       onAdapted: value => { adapted = adapted || value; },
+      eventDays: context.eventDays,
+      eventHalls,
+      onScopeFiltered: ({ droppedDays, droppedHalls, fellBackToAll }) => {
+        if (fellBackToAll) scopeNote = t('cpinScopeCrossEventFallbackNote');
+        else if (droppedDays > 0 || droppedHalls > 0) scopeNote = t('cpinScopeCrossEventFilteredNote');
+      },
     });
     uploads.retain(next.notice.images);
     setAdaptedExpiryNote(adapted
@@ -66,15 +97,19 @@ export function IntakeRuleEditor({
         ? t('cpinCrossEventAdaptedToEnd')
         : t('cpinCrossEventAdaptedNoEnd'))
       : '');
+    setScopePresetNote(scopeNote);
     setRules(prev => applyProfileToIntakeFormRules(prev, profile, chatRooms, {
       currentEventId: scope.eventId,
       eventEndsAt: context.eventEndsAt,
       nowMs,
+      eventDays: context.eventDays,
+      eventHalls,
     }));
   };
   const resetToInherit = () => {
     uploads.retain();
     setAdaptedExpiryNote('');
+    setScopePresetNote('');
     setRules(prev => ({
       ...initialIntakeFormRules(context),
       label: prev.label,
@@ -144,6 +179,12 @@ export function IntakeRuleEditor({
         supportsStage8mControls={context.supportsStage8mControls}
         intakeDefaults={rules.intakeDefaults}
         supportsPublicIntake={true}
+        supportsIntakeScope={supportsIntakeScope}
+        intakeAllowedEventDays={rules.scopeRestricted && rules.allowedEventDays.length > 0
+          ? normalizeScopeValues(rules.allowedEventDays) : null}
+        intakeAllowedHallIds={rules.scopeRestricted && rules.allowedHallIds.length > 0
+          ? normalizeScopeValues(rules.allowedHallIds) : null}
+        saveDisabledReason={scopeInvalidEmpty ? t('cpinScopePresetInvalidReason') : undefined}
         onSelect={select}
         onTrack={profile => {
           uploads.commit(profile?.notice.images);
@@ -155,6 +196,7 @@ export function IntakeRuleEditor({
         disabled={busy}
       />
       {adaptedExpiryNote && <small className="portal-page__preset-note" role="status">{adaptedExpiryNote}</small>}
+      {scopePresetNote && <small className="portal-page__preset-note" role="status">{scopePresetNote}</small>}
 
       <IntakeVerificationField
         value={rules.intakeDefaults}
@@ -162,6 +204,152 @@ export function IntakeRuleEditor({
         disabled={busy}
         idPrefix={`${id}-intake-verify`}
       />
+
+          {(supportsIntakeScope || rules.scopeRestricted) && (
+            <section
+              className="portal-page__flat-section portal-intake-scope-section"
+              data-override={overrideTone(rules.scopeRestricted)}
+            >
+              <div className="portal-page__flat-section-head">
+                <h3>{t('cpinScopeHeading')}</h3>
+                <SegmentedControl<'all' | 'custom'>
+                  aria-label={t('cpinScopeModeAria')}
+                  size="sm"
+                  scene="crisp"
+                  disabled={busy}
+                  value={rules.scopeRestricted ? 'custom' : 'all'}
+                  onValueChange={next => (next === 'custom' ? patch({ scopeRestricted: true }) : clearScope())}
+                >
+                  <SegmentedControlItem value="all">{t('cpinScopeModeAll')}</SegmentedControlItem>
+                  <SegmentedControlItem value="custom">{t('cpinScopeModeCustom')}</SegmentedControlItem>
+                </SegmentedControl>
+              </div>
+              {!rules.scopeRestricted ? (
+                <p className="portal-page__flat-summary portal-intake-scope-all">{t('cpinScopeAllSummary')}</p>
+              ) : (
+                <div className="portal-intake-scope-body">
+                  <div className="portal-intake-scope-group">
+                    <div className="portal-intake-scope-group-head">
+                      <Calendar size={14} aria-hidden="true" />
+                      <strong id={`${id}-scope-days`}>{t('cpinScopeDaysGroupTitle')}</strong>
+                      <small>{t('cpinScopeDaysAllHint')}</small>
+                      {rules.allowedEventDays.length > 0 && (
+                        <button
+                          type="button"
+                          className="portal-intake-scope-clear"
+                          aria-describedby={`${id}-scope-days`}
+                          disabled={busy}
+                          onClick={() => patch({ allowedEventDays: [] })}
+                        >
+                          {t('cpinScopeClearSelection')}
+                        </button>
+                      )}
+                    </div>
+                    {context.eventDays.length === 0 ? (
+                      <p className="portal-page__hint">{t('cpinScopeNoEventDaysHint')}</p>
+                    ) : (
+                      <div className="portal-intake-scope-chips" role="group" aria-labelledby={`${id}-scope-days`}>
+                        {context.eventDays.map(day => {
+                          const selected = rules.allowedEventDays.includes(day);
+                          return (
+                            <button
+                              key={day}
+                              type="button"
+                              className="portal-intake-scope-chip"
+                              aria-pressed={selected}
+                              data-selected={selected || undefined}
+                              disabled={busy}
+                              onClick={() => toggleScopeValue('allowedEventDays', day)}
+                            >
+                              <span className="portal-intake-scope-chip__check" aria-hidden="true"><Check size={11} /></span>
+                              <span>{formatIntakeScopeDayChip(day, context.eventDays, locale)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="portal-intake-scope-group">
+                    <div className="portal-intake-scope-group-head">
+                      <MapPin size={14} aria-hidden="true" />
+                      <strong id={`${id}-scope-halls`}>{t('cpinScopeHallsGroupTitle')}</strong>
+                      <small>{t('cpinScopeHallsAllHint')}</small>
+                      {rules.allowedHallIds.length > 0 && (
+                        <button
+                          type="button"
+                          className="portal-intake-scope-clear"
+                          aria-describedby={`${id}-scope-halls`}
+                          disabled={busy}
+                          onClick={() => patch({ allowedHallIds: [] })}
+                        >
+                          {t('cpinScopeClearSelection')}
+                        </button>
+                      )}
+                    </div>
+                    {sortedHalls.length === 0 ? (
+                      <p className="portal-page__hint">{t('cpinScopeNoEventHallsHint')}</p>
+                    ) : (
+                      <div className="portal-intake-scope-chips" role="group" aria-labelledby={`${id}-scope-halls`}>
+                        {sortedHalls.map(hall => {
+                          const selected = rules.allowedHallIds.includes(hall.id);
+                          return (
+                            <button
+                              key={hall.id}
+                              type="button"
+                              className="portal-intake-scope-chip portal-intake-scope-chip--hall"
+                              aria-pressed={selected}
+                              data-selected={selected || undefined}
+                              disabled={busy}
+                              onClick={() => toggleScopeValue('allowedHallIds', hall.id)}
+                            >
+                              <span className="portal-intake-scope-chip__check" aria-hidden="true"><Check size={11} /></span>
+                              <span className="portal-intake-scope-chip__text">
+                                <span className="portal-intake-scope-chip__name">{hall.name}</span>
+                                {hall.venueName && hall.venueName !== hall.name && (
+                                  <span className="portal-intake-scope-chip__venue">{hall.venueName}</span>
+                                )}
+                              </span>
+                              <span
+                                className="portal-intake-scope-chip__meta"
+                                data-empty={hall.mappedDays.length === 0 ? 'true' : undefined}
+                              >
+                                {hall.mappedDays.length > 0
+                                  ? t('cpinScopeHallMappedDays', { count: hall.mappedDays.length })
+                                  : t('cpinScopeHallUnmapped')}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="portal-intake-scope-status" role="status" aria-live="polite" data-tone={scopeTone}>
+                    {scopeTone === 'info' && <>
+                      <Compass size={14} aria-hidden="true" />
+                      <span>{t('cpinScopeEmptyGuide')}</span>
+                      <button type="button" className="portal-intake-scope-reset-btn" disabled={busy} onClick={clearScope}>
+                        {t('cpinScopeSwitchBackAllBtn')}
+                      </button>
+                    </>}
+                    {scopeTone === 'warn' && <>
+                      <AlertTriangle size={14} aria-hidden="true" />
+                      <span>{t('cpinScopeZeroMapsWarn')}</span>
+                    </>}
+                    {scopeTone === 'ok' && <>
+                      <Check size={14} aria-hidden="true" />
+                      <span>{t('cpinScopeStatsSummary', {
+                        days: scopeSummary.effectiveDayCount,
+                        halls: scopeSummary.effectiveHallCount,
+                        maps: scopeSummary.availableMapCount,
+                      })}</span>
+                    </>}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
 
           <section className="portal-page__flat-section" data-override={overrideTone(accessCustom)}>
             <div className="portal-page__flat-section-head"><h3>{groupTitles.access}</h3></div>

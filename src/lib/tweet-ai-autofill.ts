@@ -90,7 +90,9 @@ export function subscribeTweetAiModel(listener: () => void) {
 }
 
 export function resolveTweetAiModel(models: readonly TweetAiModelOption[], preferredId: string | null | undefined) {
-  return models.find(model => model.id === preferredId) ?? models[0];
+  return models.find(model => model.id === preferredId)
+    ?? models.find(model => model.id === 'gemini')
+    ?? models[0];
 }
 
 export type TweetAiQuotaSummary = {

@@ -150,6 +150,15 @@ export const portalIntakeZh = {
   intakeErrDuplicateSuffix: '此尾码已被同名客户使用，请更换其他尾码。',
   intakeErrDuplicateRecord: '存在重复记录，请核对后重试。',
   intakeErrPermissionDenied: '暂无权限执行此操作。',
+  /* --------------------------------------------------------- intake scope */
+  intakeScopeAria: '本次招单开放范围',
+  intakeScopeTitle: '本次招单开放范围',
+  intakeScopeDaysLabel: '开放举办日',
+  intakeScopeHallsLabel: '开放展厅',
+  intakeScopeAllDays: '全部举办日',
+  intakeScopeAllHalls: '全部展厅',
+  intakeScopeNoAvailableHalls: '暂无可用展厅',
+  intakeScopeHint: '本招单入口仅受理以上开放范围内的摊位需求。',
 } as const;
 
 export type PortalIntakeMessages = typeof portalIntakeZh;

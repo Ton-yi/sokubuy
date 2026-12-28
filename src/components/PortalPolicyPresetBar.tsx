@@ -15,6 +15,7 @@ import {
 import { filterProfilesByScope } from '../lib/customer-portal-settings.ts';
 import { operationId } from '../lib/id.ts';
 import type { TaskManagementScope } from '../lib/task-management.ts';
+import { normalizeScopeValues, sameScopeValues } from './customer-portal-links/intake-scope.ts';
 
 export type ProfileChange = (id: string, saved: CustomerPortalProfile | null) => void;
 type Action = 'create' | 'rename' | 'delete' | 'update';
@@ -39,6 +40,12 @@ function sameInstant(left: string | null | undefined, right: string | null | und
 /** Legacy `inherit` rows behave like `follow_mother`; treat them as the same mode for diffing. */
 function normalizeChildExpiryMode(mode: CustomerPortalIntakeChildExpiryMode | undefined): CustomerPortalIntakeChildExpiryMode {
   return !mode || mode === 'inherit' ? 'follow_mother' : mode;
+}
+
+/** Scope lists are stored as a non-empty normalized array, or `null` for "no restriction". */
+function scopeValuesOrNull(values: readonly string[] | null | undefined): string[] | null {
+  const normalized = normalizeScopeValues(values);
+  return normalized.length > 0 ? normalized : null;
 }
 
 /** Builds the intake child-expiry payload while enforcing the save invariants for each mode. */
@@ -75,6 +82,7 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   scopeKind, expiryMode, expiryExactAt,
   intakeChildExpiryMode, intakeChildExpiryOffsetDays, intakeChildExpiryDays, intakeChildExpiryExactAt,
   intakeShowTeamName, intakeShowEventName, supportsPortalV050Controls = false,
+  intakeAllowedEventDays, intakeAllowedHallIds, supportsIntakeScope = false,
   disabled, saveDisabledReason,
   onSelect, onTrack, onChange, onRefresh, onBusyChange }: {
   scope: TaskManagementScope;
@@ -105,6 +113,9 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
   intakeShowTeamName?: boolean;
   intakeShowEventName?: boolean;
   supportsPortalV050Controls?: boolean;
+  intakeAllowedEventDays?: readonly string[] | null;
+  intakeAllowedHallIds?: readonly string[] | null;
+  supportsIntakeScope?: boolean;
   disabled: boolean;
   saveDisabledReason?: string;
   onSelect: (profile: CustomerPortalProfile | null, inherit: boolean) => void;
@@ -158,10 +169,16 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
     base && supportsProductQuickPresets && showProductQuickPresets !== undefined
       && showProductQuickPresets !== base.showProductQuickPresets,
   );
+  const intakeScopeChanged = Boolean(
+    base && supportsIntakeScope && scopeKind === 'public_intake' && (
+      !sameScopeValues(intakeAllowedEventDays, base.intakeAllowedEventDays)
+      || !sameScopeValues(intakeAllowedHallIds, base.intakeAllowedHallIds)
+    ),
+  );
   const changed = base && (!sameCustomerPortalFieldPolicy(policy, base.fieldPolicy)
     || !sameCustomerPortalNotice(notice, base.notice) || stage8fChanged || intakeChanged || quickPresetsChanged
     || (accessMode !== undefined && accessMode !== base.accessMode)
-    || expiryChanged || intakeV050Changed
+    || expiryChanged || intakeV050Changed || intakeScopeChanged
     || (supportsStage8mControls && defaultChatPermissions !== undefined
       && !sameCustomerPortalChatPermissions(defaultChatPermissions, base.defaultChatPermissions)));
   const needsReload = selected && selected.revision !== base?.revision;
@@ -272,6 +289,13 @@ export function PortalPolicyPresetBar({ scope, profiles, selectedId, loadedPrese
       ...(supportsPortalV050Controls && resolvedScopeKind !== undefined && { scopeKind: resolvedScopeKind }),
       ...v050Expiry,
       ...v050Intake,
+      ...(supportsIntakeScope && resolvedScopeKind === 'public_intake' && (renaming ? {
+        intakeAllowedEventDays: profile.intakeAllowedEventDays ?? null,
+        intakeAllowedHallIds: profile.intakeAllowedHallIds ?? null,
+      } : {
+        intakeAllowedEventDays: scopeValuesOrNull(intakeAllowedEventDays),
+        intakeAllowedHallIds: scopeValuesOrNull(intakeAllowedHallIds),
+      })),
       ...(supportsStage8fControls && {
         allowRealtimeImport: renaming ? profile.allowRealtimeImport : allowRealtimeImport ?? profile?.allowRealtimeImport,
         cutoffLocked: renaming ? profile.cutoffLocked : cutoffLocked ?? profile?.cutoffLocked,

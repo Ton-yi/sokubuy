@@ -1,6 +1,6 @@
 import { useMemo, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ImagePlus, Plus, X } from 'lucide-react';
+import { AlertTriangle, Compass, ImagePlus, Plus, X } from 'lucide-react';
 import { extractBoothInfoUrlFromPaste } from '../../lib/booth-info-url.ts';
 import {
   CUSTOMER_PORTAL_DEMAND_IMAGE_ACCEPT, CUSTOMER_PORTAL_MAX_CATALOG_IMAGES,
@@ -19,6 +19,7 @@ import { blankProduct } from '../../lib/customer-portal-mobile.ts';
 import {
   type AddDemandFormProps, MAX_PRODUCTS, noDay, dayLabel, softAmount, demandPreviewItems,
 } from './portal-model.ts';
+import { formatPortalScopeSummaryText } from './portal-scope.ts';
 import { PortalPricingBlock } from './PortalDemandEditor.tsx';
 import { BoothInfoLink } from './PortalTaskDetails.tsx';
 import { useAddDemandDraft } from './useAddDemandDraft.ts';
@@ -31,7 +32,7 @@ export function AddDemandForm(props: AddDemandFormProps) {
   const priorityDisplay = usePriorityDisplayStyle();
   const {
     scene: portalScene, compact, client, draft, existingTasks, productQuickPresets, fieldPolicy,
-    effectiveAi, allowedPriorities, days, target, actions, onClose, detectSourceUrl,
+    effectiveAi, allowedPriorities, days, allowedEventDays, allowedHalls, target, actions, onClose, detectSourceUrl,
   } = props;
   const state = useAddDemandDraft(props);
   const {
@@ -43,7 +44,7 @@ export function AddDemandForm(props: AddDemandFormProps) {
     products, setProducts, error, setError, nextId, locked, formLocked, selected, showRef, showMax,
     showPriority, showNote, fillState, aiScope, aiBoothContext, quickTriggerUrl, clearPendingBoothMetadata,
     selectDay, selectHall, updateProduct, removeProduct, removeProductCroppedImage, addPendingCatalogFiles,
-    removePendingCatalogFile,
+    removePendingCatalogFile, feedbackTone, hasScopeRestriction, autoScope,
   } = state;
   const handleAiApply = (payload: TweetAiApplyPayload) => applyPortalDemandAi(props, state, payload);
   const submit = (event: FormEvent<HTMLFormElement>) => submitPortalDemand(props, state, event);
@@ -84,7 +85,9 @@ export function AddDemandForm(props: AddDemandFormProps) {
         </Button>
       </div>
     </header>}
-    {feedback && <p className="customer-portal-detail__hint" role="status">{feedback}</p>}
+    {feedback && (feedbackTone === 'warn'
+      ? <div className="customer-portal-detail__scope-warn" role="status"><AlertTriangle size={14} aria-hidden="true" /><span>{feedback}</span></div>
+      : <p className="customer-portal-detail__hint" role="status">{feedback}</p>)}
     {!usableHalls.length ? <p className="customer-portal-detail__hint" role="status">{t('addNoUsableHalls')}</p> : <>
       {aiScope && (
         <TweetAiAutofillPanel
@@ -114,6 +117,13 @@ export function AddDemandForm(props: AddDemandFormProps) {
         aria-labelledby={compact ? undefined : `${formId}-title`} noValidate>
       <fieldset className="customer-portal-detail__fieldset" disabled={locked}>
         <legend>{t('addBoothLegend')}</legend>
+        {hasScopeRestriction && <div className="customer-portal-detail__scope-strip">
+          <Compass size={14} aria-hidden="true" />
+          <strong>{t('addScopeBannerTitle')}</strong>
+          <span>{formatPortalScopeSummaryText({ allowedEventDays, allowedHalls }, days, locale)}</span>
+          {autoScope.hasSingleAutoSelected && (dayOptions.length === 1 || halls.length === 1)
+            && <small className="customer-portal-detail__scope-auto">{t('addScopeAutoSelectedHint')}</small>}
+        </div>}
         <div className="customer-portal-detail__grid" data-columns="2">
           <label className="customer-portal-detail__field">
             <span>{t('filterDayLabel')}</span>
