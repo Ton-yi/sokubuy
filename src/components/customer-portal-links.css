@@ -3869,3 +3869,299 @@ label.portal-page__radio {
   gap: 12px;
   min-width: 0;
 }
+
+/* --------------------------------------------------------------------------
+   Public intake scope: which event days / halls a parent link accepts
+   -------------------------------------------------------------------------- */
+.portal-intake-scope-section {
+  max-width: 100%;
+}
+
+.portal-intake-scope-all {
+  padding: 0;
+  background: none;
+  color: var(--ui-ink-muted);
+}
+
+.portal-intake-scope-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.portal-intake-scope-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.portal-intake-scope-group > .portal-page__hint {
+  margin: 0;
+}
+
+.portal-intake-scope-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  min-height: 26px;
+}
+
+.portal-intake-scope-group-head > svg {
+  flex: none;
+  color: var(--ui-ink-muted);
+}
+
+.portal-intake-scope-group-head > strong {
+  color: var(--ui-ink-secondary);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.portal-intake-scope-group-head > small {
+  min-width: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.portal-intake-scope-clear,
+.portal-intake-scope-reset-btn {
+  flex: none;
+  min-height: 26px;
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.portal-intake-scope-clear:enabled:hover,
+.portal-intake-scope-reset-btn:enabled:hover {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-high);
+  color: var(--ui-ink);
+}
+
+.portal-intake-scope-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.portal-intake-scope-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 12px 4px 9px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.portal-intake-scope-chip--hall {
+  min-height: 38px;
+  padding-right: 8px;
+  border-radius: var(--ui-r-sm);
+}
+
+.portal-intake-scope-chip:enabled:hover {
+  border-color: var(--ui-border-strong);
+  background: var(--ui-surface-low);
+  color: var(--ui-ink);
+}
+
+.portal-intake-scope-chip[data-selected='true'],
+.portal-intake-scope-chip[data-selected='true']:enabled:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.portal-intake-scope-chip:focus-visible,
+.portal-intake-scope-clear:focus-visible,
+.portal-intake-scope-reset-btn:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.portal-intake-scope-chip:disabled,
+.portal-intake-scope-clear:disabled,
+.portal-intake-scope-reset-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* The check slot is always reserved so toggling never reflows the chip row. */
+.portal-intake-scope-chip__check {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-r-pill);
+}
+
+.portal-intake-scope-chip__check > svg {
+  opacity: 0;
+}
+
+.portal-intake-scope-chip[data-selected='true'] .portal-intake-scope-chip__check {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent);
+  color: var(--ui-accent-fg);
+}
+
+.portal-intake-scope-chip[data-selected='true'] .portal-intake-scope-chip__check > svg {
+  opacity: 1;
+}
+
+.portal-intake-scope-chip__text {
+  display: grid;
+  min-width: 0;
+}
+
+.portal-intake-scope-chip__venue {
+  color: var(--ui-ink-muted);
+  font-size: 0.68rem;
+  font-weight: 500;
+}
+
+.portal-intake-scope-chip__meta {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.portal-intake-scope-chip[data-selected='true'] .portal-intake-scope-chip__venue {
+  color: inherit;
+}
+
+.portal-intake-scope-chip[data-selected='true'] .portal-intake-scope-chip__meta {
+  border-color: var(--ui-accent-soft-border);
+  background: var(--ui-surface-lowest);
+}
+
+.portal-intake-scope-chip .portal-intake-scope-chip__meta[data-empty='true'] {
+  border-style: dashed;
+  border-color: var(--ui-border-subtle);
+  background: none;
+  color: var(--ui-ink-muted);
+  font-weight: 500;
+}
+
+.portal-intake-scope-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  padding: 8px 11px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.portal-intake-scope-status > svg {
+  flex: none;
+}
+
+.portal-intake-scope-status > span {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.portal-intake-scope-status[data-tone='ok'] {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.portal-intake-scope-status[data-tone='ok'] > svg {
+  color: var(--ui-ok-fg);
+}
+
+.portal-intake-scope-status[data-tone='warn'] {
+  border-color: color-mix(in oklch, var(--ui-warn-border) 75%, var(--ui-border-hairline));
+  background: color-mix(in oklch, var(--ui-warn-bg) 60%, var(--ui-surface-lowest));
+  color: var(--ui-warn-fg);
+}
+
+.portal-intake-scope-status[data-tone='info'] {
+  border-color: color-mix(in oklch, var(--ui-info-border) 65%, var(--ui-border-hairline));
+  background: color-mix(in oklch, var(--ui-info-bg) 55%, var(--ui-surface-lowest));
+  color: var(--ui-info-fg);
+}
+
+/* Parent link cards: marks a link that only accepts part of the event */
+.portal-intake-chip--scope {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--ui-accent-soft-border);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.portal-intake-chip--scope > svg {
+  flex: none;
+}
+
+@media (max-width: 859px) {
+  .portal-intake-scope-chip {
+    min-height: 40px;
+  }
+  .portal-intake-scope-chip--hall {
+    min-height: 44px;
+  }
+  .portal-intake-scope-clear,
+  .portal-intake-scope-reset-btn {
+    min-height: 36px;
+    padding-inline: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-intake-scope-chip,
+  .portal-intake-scope-clear,
+  .portal-intake-scope-reset-btn {
+    transition: none;
+  }
+}

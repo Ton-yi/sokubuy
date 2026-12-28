@@ -3,7 +3,7 @@ import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import './live-field-task-card.css';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
-  AlertTriangle, Check, ChevronRight, ClipboardList, Clock, Info, KeyRound, Lock, MessageSquare, Pencil,
+  AlertTriangle, Check, ChevronRight, ClipboardList, Clock, Compass, Info, KeyRound, Lock, MessageSquare, Pencil,
   Plus, ReceiptText, RotateCw, Search, SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
 import {
@@ -45,6 +45,9 @@ import {
   EMPTY_QUICK_PRESETS, noDay, nameOrder, money, dayLabel, formatPortalExpiryTokyo, taskStatus,
   useMediaQuery, noticeKeyOf, demandPreviewItems, clearAddSessionsWithRevoke, discardPathsFor,
 } from './customer-portal/portal-model.ts';
+import {
+  formatScopeHallName, hasPortalScopeRestriction, resolvePortalScopeAutoSelect,
+} from './customer-portal/portal-scope.ts';
 import {
   portalExecutionLabels, portalPriorityLabel, portalStatusFilters, portalStatusLabels,
   stripPortalLangQuery, usePortalMessages,
@@ -276,11 +279,50 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     }
   }, [panelHasEditor, discardAllDrafts]);
   const statusFilters = portalStatusFilters(locale, summary.pendingAllocation > 0 || status === 'pending_allocation');
+  const hasScopeRestriction = hasPortalScopeRestriction(portal);
+  const portalAutoScope = useMemo(() => resolvePortalScopeAutoSelect({
+    catalogDays: snapshot?.catalog?.days,
+    allowedEventDays: portal?.allowedEventDays,
+    usableHalls: catalog?.usable,
+    allowedHalls: portal?.allowedHalls,
+    taskDays: managed.map(item => item.row.eventDay ?? null),
+    taskHallKeys: managed.map(item => JSON.stringify([item.row.venueName, item.row.hallName])),
+  }), [snapshot?.catalog?.days, portal?.allowedEventDays, catalog?.usable, portal?.allowedHalls, managed]);
+  const { filterAutoDay, filterAutoHallKey, uniqueOpenHall } = portalAutoScope;
   const hasUndated = managed.some(({ row }) => !row.eventDay);
-  const dayOptions = [...new Set(managed.flatMap(({ row }) => row.eventDay ? [row.eventDay] : []))].sort();
-  const hallOptions = [...new Map(managed.map(({ row }) => [JSON.stringify([row.venueName, row.hallName]),
-    [row.venueName, row.hallName].filter(Boolean).join(' · ') || t('unnamedHall')] as const)).entries()]
-    .sort((a, b) => nameOrder.compare(a[1], b[1]));
+  const dayOptions = [...new Set([
+    ...managed.flatMap(({ row }) => row.eventDay ? [row.eventDay] : []),
+    ...(filterAutoDay ? [filterAutoDay] : []),
+  ])].sort();
+  const hallLabels = new Map(managed.map(({ row }) => [JSON.stringify([row.venueName, row.hallName]),
+    [row.venueName, row.hallName].filter(Boolean).join(' · ') || t('unnamedHall')] as const));
+  if (filterAutoHallKey && uniqueOpenHall && !hallLabels.has(filterAutoHallKey)) {
+    hallLabels.set(filterAutoHallKey, formatScopeHallName(uniqueOpenHall) || t('unnamedHall'));
+  }
+  const hallOptions = [...hallLabels.entries()].sort((a, b) => nameOrder.compare(a[1], b[1]));
+
+  // Preselect the only open day / hall once per link. A preselected value is released when a refresh brings
+  // tasks it would hide; a value the customer picked is never changed.
+  const autoFilters = useRef<{ linkId: string; day: string; hall: string } | null>(null);
+  const portalLinkId = portal?.linkId;
+  useEffect(() => {
+    if (phase !== 'ready' || !portalLinkId) return;
+    const applied = autoFilters.current;
+    if (!applied || applied.linkId !== portalLinkId) {
+      autoFilters.current = { linkId: portalLinkId, day: filterAutoDay, hall: filterAutoHallKey };
+      if (!day && filterAutoDay) setDay(filterAutoDay);
+      if (!hall && filterAutoHallKey) setHall(filterAutoHallKey);
+      return;
+    }
+    if (applied.day && applied.day !== filterAutoDay) {
+      if (day === applied.day) setDay(filterAutoDay);
+      applied.day = filterAutoDay;
+    }
+    if (applied.hall && applied.hall !== filterAutoHallKey) {
+      if (hall === applied.hall) setHall(filterAutoHallKey);
+      applied.hall = filterAutoHallKey;
+    }
+  }, [phase, portalLinkId, filterAutoDay, filterAutoHallKey, day, hall]);
   const terms = query.normalize('NFKC').toLowerCase().split(/\s+/u).filter(Boolean);
   const filtered = managed.filter(task => {
     const { row } = task;
@@ -294,7 +336,10 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     }
     return true;
   });
-  const secondaryFilterCount = activePortalSecondaryFilters(day, hall);
+  // The preselected day / hall hides nothing, so it is not counted as an active filter.
+  const secondaryFilterCount = activePortalSecondaryFilters(
+    day === filterAutoDay ? '' : day, hall === filterAutoHallKey ? '' : hall,
+  );
   const activeFilterCount = secondaryFilterCount + Number(status !== 'all');
   const hasFilters = Boolean(activeFilterCount || terms.length);
   const progressPercent = summary.total ? Math.round((summary.recorded / summary.total) * 100) : 0;
@@ -575,7 +620,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     }
     setNotice({ tone: 'ok', text: message });
     setAnnouncement(message);
-    if (hasFilters) { setQuery(''); setStatus('all'); setDay(''); setHall(''); }
+    if (hasFilters) clearFilters();
     try {
       await load();
     } finally {
@@ -589,11 +634,26 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     flash(taskIds);
   }
 
+  function chooseDay(value: string) {
+    if (autoFilters.current) autoFilters.current.day = '';
+    setDay(value);
+  }
+
+  function chooseHall(value: string) {
+    if (autoFilters.current) autoFilters.current.hall = '';
+    setHall(value);
+  }
+
+  function resetSecondaryFilters() {
+    if (portalLinkId) autoFilters.current = { linkId: portalLinkId, day: filterAutoDay, hall: filterAutoHallKey };
+    setDay(filterAutoDay);
+    setHall(filterAutoHallKey);
+  }
+
   function clearFilters() {
     setQuery('');
     setStatus('all');
-    setDay('');
-    setHall('');
+    resetSecondaryFilters();
   }
 
   if (phase === 'invalid') {
@@ -674,7 +734,9 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     const itemHeading = <span className="customer-portal__item-line">
       <strong>{info.itemName}</strong>
       {!priorityOff && info.priority !== 'normal' && <span className="customer-portal__priority" data-priority={info.priority} data-tone={priorityTier.tone}>{priorityBadgeLabel}</span>}
-      {info.locked && <span className="customer-portal__lock-chip"><Lock size={10} aria-hidden="true" />{t('rowLockedChip')}</span>}
+      {info.locked && (info.lockReason === 'out_of_portal_scope'
+        ? <span className="customer-portal__lock-chip customer-portal__lock-chip--scope" data-reason="out_of_portal_scope"><Lock size={10} aria-hidden="true" />{t('rowOutOfScopeChip')}</span>
+        : <span className="customer-portal__lock-chip"><Lock size={10} aria-hidden="true" />{t('rowLockedChip')}</span>)}
     </span>;
     const images = <PortalRowImageStrip items={rowImages} signedUrls={signedUrls} failedPaths={failedImagePaths}
       onImageError={handleSignedImageError} onOpenPreview={(items, index) => openPreview(info.itemName, items, index)} />;
@@ -784,6 +846,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       effectiveAi={effectiveAi}
       priorityMode={priorityMode} allowedPriorities={allowedPriorities}
       frozenDays={portal.frozenDays} days={days}
+      allowedEventDays={portal.allowedEventDays} allowedHalls={portal.allowedHalls}
       target={{ day: panel.day, hallId: panel.hallId, boothId: panel.boothId, joinedBoothCode: panel.joinedBoothCode, aiExpanded: panel.aiExpanded }}
       actions={actions} onClose={requestClose} onAdded={handleAdded} onDirtyChange={reportDirty} />;
   }
@@ -804,7 +867,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const filterFields = <>
     <label className="customer-portal__filter">
       <span>{t('filterDayLabel')}</span>
-      <select value={day} onChange={event => setDay(event.currentTarget.value)}>
+      <select value={day} onChange={event => chooseDay(event.currentTarget.value)}>
         <option value="">{t('filterAllDays')}</option>
         {dayOptions.map(value => <option key={value} value={value}>{dayLabel(value, days, locale)}</option>)}
         {hasUndated && <option value={noDay}>{t('undatedDay')}</option>}
@@ -812,7 +875,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     </label>
     <label className="customer-portal__filter">
       <span>{t('filterHallLabel')}</span>
-      <select value={hall} onChange={event => setHall(event.currentTarget.value)}>
+      <select value={hall} onChange={event => chooseHall(event.currentTarget.value)}>
         <option value="">{t('filterAllHalls')}</option>
         {hallOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
@@ -820,6 +883,9 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   </>;
 
   const effectiveTab = hasChatRooms ? activeTab : 'demands';
+  const scopeDays = [...new Set((portal.allowedEventDays ?? []).filter(Boolean))].sort();
+  const scopeHalls = portal.allowedHalls ?? [];
+  const hasOutOfScopeTask = snapshot.tasks.some(task => task.lockReason === 'out_of_portal_scope');
   const modePillLabel = canEdit
     ? t('modeEditable')
     : portal.writeLockReason === 'cutoff_locked'
@@ -966,6 +1032,29 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
             )}
           </section>
         )}
+        {hasScopeRestriction && (
+          <section className="customer-portal__scope-bar" aria-label={t('portalScopeBarAria')}>
+            <div className="customer-portal__scope-head">
+              <Compass size={15} aria-hidden="true" />
+              <strong>{t('portalScopeBarTitle')}</strong>
+            </div>
+            <div className="customer-portal__scope-pills">
+              <div className="customer-portal__scope-group">
+                <span className="customer-portal__scope-label">{t('portalScopeDaysLabel')}</span>
+                {scopeDays.length > 0
+                  ? scopeDays.map(value => <span key={value} className="customer-portal__scope-pill ui-num">{dayLabel(value, days, locale)}</span>)
+                  : <span className="customer-portal__scope-pill customer-portal__scope-pill--muted">{t('portalScopeAllDays')}</span>}
+              </div>
+              <div className="customer-portal__scope-group">
+                <span className="customer-portal__scope-label">{t('portalScopeHallsLabel')}</span>
+                {scopeHalls.length > 0
+                  ? scopeHalls.map(item => <span key={item.id} className="customer-portal__scope-pill">{formatScopeHallName(item) || t('unnamedHall')}</span>)
+                  : <span className="customer-portal__scope-pill customer-portal__scope-pill--muted">{t('portalScopeAllHalls')}</span>}
+              </div>
+            </div>
+            {hasOutOfScopeTask && <small className="customer-portal__scope-note">{t('portalScopeReadonlyHint')}</small>}
+          </section>
+        )}
       </>}
       {refreshError && <section className="customer-portal__banner" data-tone="warn" role="alert">
         <AlertTriangle size={15} aria-hidden="true" /><span>{refreshError}</span>
@@ -1053,7 +1142,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
           </button>}
         </label>
         {isMobileTouch ? <MobilePortalFilters scene={portalScene} count={secondaryFilterCount} fields={filterFields}
-          reset={() => { setDay(''); setHall(''); }} /> : compact ? <Popover>
+          reset={resetSecondaryFilters} /> : compact ? <Popover>
           <PopoverTrigger className="customer-portal__filter-trigger" aria-label={activeFilterCount ? t('filterTriggerAriaCount', { count: activeFilterCount }) : t('filterTriggerAria')}>
             <SlidersHorizontal size={14} aria-hidden="true" />{t('filterTrigger')}{activeFilterCount > 0 && <span className="ui-num">（{activeFilterCount}）</span>}
           </PopoverTrigger>

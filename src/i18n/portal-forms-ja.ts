@@ -150,4 +150,10 @@ export const portalFormsJa: Record<keyof PortalFormsMessages, string> = {
   addCatalogSkippedSuffix: '（このスペースにはお品書き画像が登録済みのため、お品書き画像の補足はスキップしました）',
   addContinueSuccess: '{count} 件の依頼を追加しました。続けて登録できます。{suffix}',
   addSuccess: '{count} 件の依頼を追加しました。{suffix}',
+  addScopeBannerTitle: 'このリンクの受付範囲：',
+  addScopeAutoSelectedHint: '対象が 1 件のみのため開催日・ホールを自動選択しました。',
+  aiScopeDayOutOfRangeNotice: 'AI が認識した開催日（{day}）はこのリンクの受付対象外です（対象：{scope}）。対象範囲内のスペースかご確認ください。',
+  aiScopeHallOutOfRangeNotice: 'AI が認識したホール（{hall}）はこのリンクの受付対象外です（対象：{scope}）。対象範囲内のスペースかご確認ください。',
+  aiScopeBoothOutOfRangeNotice: 'AI が認識したスペース「{code}」はこのリンクの受付対象範囲内に見つかりませんでした（対象：{scope}）。対象外の開催日・ホールの可能性があります。',
+  aiScopeUnmatchedGeneralNotice: 'AI が認識した配置はこのリンクの受付対象外です（対象：{scope}）。対象範囲内の開催日・ホール・スペースを手動で選択してください。',
 };

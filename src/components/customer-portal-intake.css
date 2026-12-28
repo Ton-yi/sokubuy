@@ -929,3 +929,104 @@
     font-size: 14px;
   }
 }
+
+/* Open scope: which event days / halls this link accepts. Rendered only when restricted. */
+.cpi-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px;
+  background: color-mix(in oklch, var(--ui-accent-soft) 40%, var(--ui-surface-base));
+  color: var(--ui-ink);
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-md);
+}
+
+.cpi-scope__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.cpi-scope__title > svg {
+  flex: none;
+  color: var(--ui-accent-soft-fg);
+}
+
+.cpi-scope__rows {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+}
+
+.cpi-scope__row {
+  display: grid;
+  grid-template-columns: minmax(56px, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px 12px;
+}
+
+.cpi-scope__label {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ui-ink-secondary);
+}
+
+.cpi-scope__pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+
+/* Hall names can be long, so these pills wrap instead of staying on one line like `.cpi-pill`. */
+.cpi-scope__pill {
+  max-width: 100%;
+  padding: 3px 10px;
+  background: var(--ui-surface-base);
+  color: var(--ui-accent-soft-fg);
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-md);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.cpi-scope__pill--muted {
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  border-color: var(--ui-border-subtle);
+  font-weight: 500;
+}
+
+.cpi-scope__hint {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border-hairline);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ui-ink-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* Phones: label above its pills, so long hall names get the full width. */
+@media (max-width: 480px) {
+  .cpi-scope {
+    padding: 12px 14px;
+  }
+
+  .cpi-scope__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

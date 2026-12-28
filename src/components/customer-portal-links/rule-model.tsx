@@ -2,7 +2,7 @@ import type { EventPriorityMode } from '../../domain/priority.ts';
 import type { SupportedLocale } from '../../i18n/index.ts';
 import { getTasksTranslator, useTasksMessages } from '../../i18n/tasks.ts';
 import { useRef } from 'react';
-import { type CustomerPortalChatPermissionGrant, type CustomerPortalEventSettings, type CustomerPortalChatRoomOption, type CustomerPortalProfile, type CustomerPortalChatPermission, type CustomerPortalAccessMode, type CustomerPortalLinkSummary, updateCustomerPortalLink, setCustomerPortalLinkControls, setCustomerPortalChatPermissions } from '../../lib/customer-portal.ts';
+import { type CustomerPortalChatPermissionGrant, type CustomerPortalEventSettings, type CustomerPortalChatRoomOption, type CustomerPortalProfile, type CustomerPortalChatPermission, type CustomerPortalAccessMode, type CustomerPortalLinkSummary, type CustomerPortalEventHallOption, updateCustomerPortalLink, setCustomerPortalLinkControls, setCustomerPortalChatPermissions } from '../../lib/customer-portal.ts';
 import { defaultExpiryDaysToLinkExpiryState, type PreservedLinkPresetExpiry } from '../../lib/customer-portal-settings.ts';
 import type { ProfileChange } from '../PortalPolicyPresetBar.tsx';
 import { operationId } from '../../lib/id.ts';
@@ -34,6 +34,8 @@ export type RuleContext = {
   supportsIntakeUntilEventEnd: boolean;
   eventClosed: boolean;
   eventPriorityMode: EventPriorityMode;
+  eventHalls?: readonly CustomerPortalEventHallOption[];
+  supportsIntakeScope?: boolean;
 };
 
 export function getGroupTitles(locale: SupportedLocale = 'zh-CN'): Record<GroupId, string> {

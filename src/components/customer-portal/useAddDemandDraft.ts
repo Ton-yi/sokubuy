@@ -17,6 +17,7 @@ import {
   type ProductDraft, type LocalCatalogDraft, type PortalAddAttempt, type AddDemandFormProps, noDay,
   nameOrder, normalizeDigits, revokeLocalImages,
 } from './portal-model.ts';
+import { hasPortalScopeRestriction, resolvePortalScopeAutoSelect } from './portal-scope.ts';
 import { usePortalMessages } from '../../i18n/portal.ts';
 
 export function usePortalBoothInput(hall: CustomerPortalCatalogHall | undefined, initial: {
@@ -66,7 +67,7 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
   const { t } = usePortalMessages();
   const {
     client, token, sessionKey, sessions, transitioning, catalog, fieldPolicy, effectiveAi, priorityMode,
-    allowedPriorities, target, actions, onDirtyChange, detectSourceUrl,
+    allowedPriorities, allowedEventDays, allowedHalls, target, actions, onDirtyChange, detectSourceUrl,
   } = props;
   const formId = useId();
   const savedSession = sessions.current.get(sessionKey);
@@ -75,15 +76,21 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
   const boothInput = useRef<HTMLDivElement>(null);
   const catalogFileInput = useRef<HTMLInputElement>(null);
   const [feedback, setFeedback] = useState(savedSession?.feedback ?? '');
+  const [feedbackTone, setFeedbackTone] = useState<'info' | 'warn'>(savedSession?.feedbackTone ?? 'info');
   const usableHalls = catalog.usable;
   const dayOptions = useMemo(() => [...catalog.byDay.keys()]
     .sort((a, b) => (a ?? '\uffff').localeCompare(b ?? '\uffff')), [catalog]);
+  const autoScope = useMemo(() => resolvePortalScopeAutoSelect({
+    catalogDays: dayOptions, allowedEventDays, allowedHalls, usableHalls,
+  }), [dayOptions, allowedEventDays, allowedHalls, usableHalls]);
   const targetLocation = target.boothId ? catalog.locate(target.boothId) : undefined;
   const initialHall = catalog.usableHall(target.hallId, target.day)
     ?? (targetLocation && catalog.usableHall(targetLocation.hall.id, targetLocation.hall.day));
   const [day, setDay] = useState<string | null>(() => savedSession ? savedSession.day
     : initialHall ? initialHall.day
-      : target.day !== undefined && dayOptions.includes(target.day) ? target.day : dayOptions[0] ?? null);
+      : target.day !== undefined && dayOptions.includes(target.day) ? target.day
+        : autoScope.uniqueOpenDay && dayOptions.includes(autoScope.uniqueOpenDay) ? autoScope.uniqueOpenDay
+          : dayOptions[0] ?? null);
   const ensureDayLoaded = actions.ensureDayLoaded;
   useEffect(() => {
     ensureDayLoaded?.(day);
@@ -91,7 +98,9 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
   const halls = useMemo(() => [...(catalog.byDay.get(day) ?? [])]
     .sort((a, b) => nameOrder.compare(a.venueName, b.venueName) || nameOrder.compare(a.name, b.name)), [catalog, day]);
   const [hallId, setHallId] = useState(() => savedSession ? savedSession.hallId
-    : initialHall?.id ?? (halls.length === 1 ? halls[0].id : ''));
+    : initialHall?.id ?? (halls.length === 1 ? halls[0].id
+      : autoScope.uniqueOpenHall && halls.some(item => item.id === autoScope.uniqueOpenHall!.id)
+        ? autoScope.uniqueOpenHall.id : ''));
   const hall = catalog.usableHall(hallId, day);
   const firstBooth = initialHall === targetLocation?.hall ? targetLocation?.booth : undefined;
   const field = usePortalBoothInput(hall, savedSession ? {
@@ -214,6 +223,7 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
       hallId,
       boothValue,
       feedback,
+      feedbackTone,
       boothId: selectedBoothId,
       partnerId: selectedPartnerId,
       draftBoothName,
@@ -228,7 +238,18 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
       submitting: submitting.current || transitioning,
       attempt: attempt.current,
     });
-  }, [sessions, sessionKey, day, hallId, boothValue, selectedBoothId, selectedPartnerId, draftBoothName, draftBoothInfoUrl, pendingCatalogFiles, priority, note, products, demandImages, error, feedback, transitioning]);
+  }, [sessions, sessionKey, day, hallId, boothValue, selectedBoothId, selectedPartnerId, draftBoothName, draftBoothInfoUrl, pendingCatalogFiles, priority, note, products, demandImages, error, feedback, feedbackTone, transitioning]);
+
+  // Follow the only remaining hall after a refresh or day change. A booth typed for a different hall is
+  // cleared, because the same code can exist in the new hall and would silently point at the wrong booth.
+  useEffect(() => {
+    if (locked || halls.length !== 1 || hallId === halls[0].id) return;
+    setHallId(halls[0].id);
+    if (hallId) {
+      field.reset();
+      clearPendingBoothMetadata();
+    }
+  }, [halls, hallId, locked]);
 
   useEffect(() => { dirtyReporter.current(dirty); }, [dirty]);
   useEffect(() => () => {
@@ -331,7 +352,8 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
     attempt, dirtyReporter, selected, showRef, showMax, showPriority, showNote, fillState, aiScope,
     aiBoothContext, quickTriggerUrl, setAttempt, setSessionSubmitting, clearPendingBoothMetadata,
     selectDay, selectHall, updateProduct, removeProduct, removeProductCroppedImage, addPendingCatalogFiles,
-    removePendingCatalogFile,
+    removePendingCatalogFile, feedbackTone, setFeedbackTone,
+    hasScopeRestriction: hasPortalScopeRestriction({ allowedEventDays, allowedHalls }), autoScope,
   };
 }
 

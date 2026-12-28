@@ -144,6 +144,12 @@ export const portalFormsZh = {
   addCatalogSkippedSuffix: '（此摊位已有品书图，已跳过品书图补录）',
   addContinueSuccess: '已新增 {count} 项需求，可以继续录入。{suffix}',
   addSuccess: '已新增 {count} 项需求。{suffix}',
+  addScopeBannerTitle: '当前链接开放范围：',
+  addScopeAutoSelectedHint: '已自动预选当前唯一开放的举办日或展厅。',
+  aiScopeDayOutOfRangeNotice: 'AI 识别到的举办日（{day}）不在本链接开放范围内（仅开放：{scope}），未自动切换位置，请确认该摊位是否属于本次招单范围。',
+  aiScopeHallOutOfRangeNotice: 'AI 识别到的展厅（{hall}）不在本链接开放范围内（仅开放：{scope}），未自动切换位置，请确认该摊位是否属于本次招单范围。',
+  aiScopeBoothOutOfRangeNotice: 'AI 识别到摊位「{code}」，未在本链接开放范围内匹配（仅开放：{scope}）；该摊位可能超出本次招单的举办日或展厅范围。',
+  aiScopeUnmatchedGeneralNotice: 'AI 识别到的位置超出本链接开放范围（仅开放：{scope}），请手动选择开放范围内的举办日、展厅与摊位。',
 } as const;
 
 export type PortalFormsMessages = typeof portalFormsZh;
