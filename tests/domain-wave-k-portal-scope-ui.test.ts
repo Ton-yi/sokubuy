@@ -62,7 +62,7 @@ after(async () => { await server.close(); });
 type ScopeFields = { allowedEventDays?: string[] | null; allowedHallIds?: string[] | null };
 type ProfileScopeFields = { intakeAllowedEventDays?: string[] | null; intakeAllowedHallIds?: string[] | null };
 type IntakeLink = CustomerPortalTypedIntakeLinkSummary & ScopeFields;
-type EventHall = { id: string; name: string; venueName: string; sortOrder: number; mappedDays: string[] };
+type EventHall = { id: string; name: string; venueId: string; venueName: string; sortOrder: number; mappedDays: string[] };
 
 const NOW = Date.parse('2026-12-10T00:00:00.000Z');
 const DAY1 = '2026-12-30';
@@ -71,6 +71,7 @@ const DAY3 = '2027-01-01';
 const OLD_DAY1 = '2026-08-15';
 const OLD_DAY2 = '2026-08-16';
 const EVENT_DAYS = [DAY1, DAY2, DAY3];
+const VENUE_ID = '00000000-0000-4000-8000-0000000000d1';
 const VENUE = '東京ビッグサイト';
 
 const EAST_ID = '00000000-0000-4000-8000-0000000000e1';
@@ -79,9 +80,9 @@ const SOUTH_ID = '00000000-0000-4000-8000-0000000000e3';
 const UNKNOWN_HALL_ID = '00000000-0000-4000-8000-0000000000ef';
 
 // EAST lists DAY1 twice on purpose: a repeated day is still one map.
-const EAST: EventHall = { id: EAST_ID, name: '東1ホール', venueName: VENUE, sortOrder: 1, mappedDays: [DAY1, DAY2, DAY1] };
-const WEST: EventHall = { id: WEST_ID, name: '西1ホール', venueName: VENUE, sortOrder: 2, mappedDays: [DAY2] };
-const SOUTH: EventHall = { id: SOUTH_ID, name: '南1ホール', venueName: VENUE, sortOrder: 3, mappedDays: [DAY3] };
+const EAST: EventHall = { id: EAST_ID, name: '東1ホール', venueId: VENUE_ID, venueName: VENUE, sortOrder: 1, mappedDays: [DAY1, DAY2, DAY1] };
+const WEST: EventHall = { id: WEST_ID, name: '西1ホール', venueId: VENUE_ID, venueName: VENUE, sortOrder: 2, mappedDays: [DAY2] };
+const SOUTH: EventHall = { id: SOUTH_ID, name: '南1ホール', venueId: VENUE_ID, venueName: VENUE, sortOrder: 3, mappedDays: [DAY3] };
 const EVENT_HALLS = [EAST, WEST, SOUTH];
 
 const SCOPE: TaskManagementScope = {
