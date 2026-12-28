@@ -1,6 +1,37 @@
 begin;
 set local lock_timeout = '5s';
 
+-- Normalize any pre-Wave-K Agnes feature overrides that listed TokenRouter alongside Direct
+-- before tightening private.tweet_ai_valid_feature_overrides(jsonb) used by the table CHECK.
+update private.platform_ai_settings
+set feature_overrides = coalesce((
+  select jsonb_object_agg(
+    entry.k,
+    case
+      when jsonb_typeof(entry.v) = 'object'
+        and entry.v->>'modelId' = 'agnes'
+        and entry.v ? 'channelOrder'
+        and entry.v->'channelOrder' <> '["direct"]'::jsonb
+        and exists (
+          select 1
+          from jsonb_array_elements_text(entry.v->'channelOrder') as ch
+          where ch = 'direct'
+        )
+      then jsonb_set(entry.v, '{channelOrder}', '["direct"]'::jsonb)
+      else entry.v
+    end
+  )
+  from jsonb_each(feature_overrides) as entry(k, v)
+), '{}'::jsonb)
+where exists (
+  select 1
+  from jsonb_each(feature_overrides) as entry(k, v)
+  where jsonb_typeof(entry.v) = 'object'
+    and entry.v->>'modelId' = 'agnes'
+    and entry.v ? 'channelOrder'
+    and entry.v->'channelOrder' <> '["direct"]'::jsonb
+);
+
 -- Per-feature routing for tweet autofill. Agnes has no TokenRouter route.
 create or replace function private.tweet_ai_valid_feature_overrides(p_map jsonb)
 returns boolean language sql immutable security invoker set search_path = '' as $$

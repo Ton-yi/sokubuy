@@ -17,6 +17,7 @@ import {
 import {
   callTweetAiProvider,
   getConfiguredTweetAiProviders,
+  hasOutOfScopeAiLocation,
   isTweetAiModelId,
   normalizeParsedDraft,
   normalizePlatformAiSettings,
@@ -538,7 +539,9 @@ async function bestEffortMatchBooth(
   draft: TweetAiParsedDraft,
   portalLinkId: string | null = null,
 ): Promise<TweetAiBoothMatch | null> {
-  if (!draft.boothCode) return null;
+  if (!draft.boothCode || hasOutOfScopeAiLocation(draft)) return null;
+  const portal = actor.kind === 'customer_portal';
+  if (portal && !portalLinkId) return null;
   try {
     const args = {
       p_team_id: teamId,
@@ -549,7 +552,6 @@ async function bestEffortMatchBooth(
       p_actor_kind: actor.kind,
       p_actor_user_id: actor.kind === 'member' ? actor.userId : null,
     };
-    const portal = actor.kind === 'customer_portal';
     let result = await service.rpc('tweet_ai_match_booth', portal ? { ...args, p_portal_link_id: portalLinkId } : args);
     if (portal && isMissingRpc(result.error?.code)) {
       result = await service.rpc('tweet_ai_match_booth', args);

@@ -733,8 +733,9 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
 
   const quota = formatClaimQuota(snapshot, locale);
   const allowedDays = (snapshot.allowedEventDays ?? []).filter(Boolean);
+  const hallsRestricted = Array.isArray(snapshot.allowedHalls);
   const allowedHalls = snapshot.allowedHalls ?? [];
-  const hasScopeRestriction = allowedDays.length > 0 || allowedHalls.length > 0;
+  const hasScopeRestriction = allowedDays.length > 0 || hallsRestricted;
   const showTabs = snapshot.canRecoverExisting;
   const activeTab: Tab = showTabs ? tab : 'claim';
 
@@ -847,7 +848,9 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
                           {[h.venueName, h.name].filter(Boolean).join(' · ')}
                         </span>
                       )) : (
-                        <span className="cpi-scope__pill cpi-scope__pill--muted">{t('intakeScopeAllHalls')}</span>
+                        <span className="cpi-scope__pill cpi-scope__pill--muted">
+                          {hallsRestricted ? t('intakeScopeNoAvailableHalls') : t('intakeScopeAllHalls')}
+                        </span>
                       )}
                     </dd>
                   </div>

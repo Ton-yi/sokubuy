@@ -355,9 +355,18 @@ test('buildIntakeSubmitPayload rejects an empty restriction with a localized err
       locale,
     );
   }
-  // Days and halls that no longer exist in the event do not count as a selection.
+  // Days and halls that no longer exist in the event do not count as a selection,
+  // and a previously restricted dimension must never silently broaden to null ("all").
   assert.equal(
     buildIntakeSubmitPayload({ ...rules, allowedEventDays: [OLD_DAY1] }, SCOPED_SUBMIT_CONTEXT, NOW).ok,
+    false,
+  );
+  assert.equal(
+    buildIntakeSubmitPayload({ ...rules, allowedEventDays: [DAY1], allowedHallIds: [UNKNOWN_HALL_ID] }, SCOPED_SUBMIT_CONTEXT, NOW).ok,
+    false,
+  );
+  assert.equal(
+    buildIntakeSubmitPayload({ ...rules, allowedEventDays: [OLD_DAY1], allowedHallIds: [EAST_ID] }, SCOPED_SUBMIT_CONTEXT, NOW).ok,
     false,
   );
 });
@@ -600,10 +609,12 @@ function detect(
 
 test('detectPortalAiScopeMismatch stays silent for unrestricted links, matched results, and locked days', () => {
   const outside = { eventDay: DAY3, hallId: WEST_ID, hallName: WEST.name, boothCode: '西あ12a' };
-  for (const scope of [{}, { allowedEventDays: null, allowedHalls: null }, { allowedEventDays: [], allowedHalls: [] }]) {
+  for (const scope of [{}, { allowedEventDays: null, allowedHalls: null }, { allowedEventDays: [], allowedHalls: null }]) {
     assert.equal(hasPortalScopeRestriction(scope), false);
     assert.equal(detect(outside, { scope }), null);
   }
+  // An explicit empty hall array means all selected halls were archived — still restricted, never unrestricted.
+  assert.equal(hasPortalScopeRestriction({ allowedEventDays: null, allowedHalls: [] }), true);
   assert.equal(hasPortalScopeRestriction(PORTAL_SCOPE), true);
   assert.equal(detect(outside, { matched: true }), null);
   assert.equal(detect(outside, { lockedDayBlocked: true }), null);
@@ -686,9 +697,9 @@ const TASK_SCOPE_KEYS = [
 const PORTAL_SCOPE_KEYS = [
   'lockOutOfPortalScope', 'rowOutOfScopeChip',
   'portalScopeBarAria', 'portalScopeBarTitle', 'portalScopeDaysLabel', 'portalScopeHallsLabel',
-  'portalScopeAllDays', 'portalScopeAllHalls', 'portalScopeReadonlyHint',
+  'portalScopeAllDays', 'portalScopeAllHalls', 'portalScopeNoAvailableHalls', 'portalScopeReadonlyHint',
   'intakeScopeAria', 'intakeScopeTitle', 'intakeScopeDaysLabel', 'intakeScopeHallsLabel',
-  'intakeScopeAllDays', 'intakeScopeAllHalls', 'intakeScopeHint',
+  'intakeScopeAllDays', 'intakeScopeAllHalls', 'intakeScopeNoAvailableHalls', 'intakeScopeHint',
   'addScopeBannerTitle', 'addScopeAutoSelectedHint',
   'aiScopeDayOutOfRangeNotice', 'aiScopeHallOutOfRangeNotice', 'aiScopeBoothOutOfRangeNotice',
   'aiScopeUnmatchedGeneralNotice',

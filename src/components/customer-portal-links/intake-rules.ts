@@ -332,16 +332,23 @@ export function buildIntakeSubmitPayload(
   let scopeFields: Pick<CustomerPortalIntakeLinkPayloadInput, 'allowedEventDays' | 'allowedHallIds'> = {};
   if (rules.scopeRestricted) {
     if (context.supportsIntakeScope === false) return { ok: false, error: t('cpinDbNoScopeError') };
-    let days = normalizeScopeValues(rules.allowedEventDays);
-    let hallIds = normalizeScopeValues(rules.allowedHallIds);
+    const rawDays = normalizeScopeValues(rules.allowedEventDays);
+    const rawHallIds = normalizeScopeValues(rules.allowedHallIds);
+    let days = rawDays;
+    let hallIds = rawHallIds;
     // An empty event list means "not loaded", so it must not wipe the user's selection.
     if (context.eventDays && context.eventDays.length > 0) {
       const knownDays = new Set(context.eventDays);
-      days = days.filter(day => knownDays.has(day));
+      days = rawDays.filter(day => knownDays.has(day));
     }
     if (context.eventHalls && context.eventHalls.length > 0) {
       const knownHallIds = new Set(context.eventHalls.map(hall => hall.id));
-      hallIds = hallIds.filter(id => knownHallIds.has(id));
+      hallIds = rawHallIds.filter(id => knownHallIds.has(id));
+    }
+    // Never silently broaden a restricted dimension to null ("all") when all of its
+    // selected days or halls disappeared from the event.
+    if ((rawDays.length > 0 && days.length === 0) || (rawHallIds.length > 0 && hallIds.length === 0)) {
+      return { ok: false, error: t('cpinScopeEmptyError') };
     }
     if (days.length === 0 && hallIds.length === 0) return { ok: false, error: t('cpinScopeEmptyError') };
     scopeFields = {

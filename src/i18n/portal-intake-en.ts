@@ -160,5 +160,6 @@ export const portalIntakeEn: Record<keyof PortalIntakeMessages, string> = {
   intakeScopeHallsLabel: 'Open halls',
   intakeScopeAllDays: 'All event days',
   intakeScopeAllHalls: 'All halls',
+  intakeScopeNoAvailableHalls: 'No available halls',
   intakeScopeHint: 'This intake link only accepts booth requests within the open scope above.',
 };

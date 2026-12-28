@@ -3,8 +3,8 @@ import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import './live-field-task-card.css';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
-  AlertTriangle, ChevronRight, ClipboardList, Info, KeyRound, Lock, MessageSquare, Pencil,
-  Plus, RotateCw, Search, SlidersHorizontal, Undo2, X,
+  AlertTriangle, Check, ChevronRight, ClipboardList, Clock, Info, KeyRound, Lock, MessageSquare, Pencil,
+  Plus, ReceiptText, RotateCw, Search, SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
 import {
   addCustomerPortalDemand, buildCustomerPortalUrl, CustomerPortalAccessError, CustomerPortalConflictError,
@@ -13,7 +13,7 @@ import {
   updateCustomerPortalBoothPriority, uploadCustomerPortalDemandImage, DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
   editCustomerPortalTask, getCustomerPortalAnonClient, parseCustomerPortalHash, portalTaskToManagedTask,
   removeCustomerPortalTask, shouldShowPortalNotice, summarizePortalTasks, writePortalNoticeAck,
-  type CustomerPortalFieldPolicy, type CustomerPortalTask,
+  type CustomerPortalActiveNotice, type CustomerPortalFieldPolicy, type CustomerPortalTask,
 } from '../lib/customer-portal.ts';
 import { operationId } from '../lib/id.ts';
 import type { TaskEntryBooth, TaskEntryHall } from '../lib/task-entry.ts';
@@ -22,16 +22,18 @@ import { sortManagedTasks, taskBoothGroup, type ManagedTask } from '../lib/task-
 import { isInteractiveRowTarget, shouldGuardEditorSwitch } from '../lib/task-management-ux.ts';
 import { detectPublicAutofillUrlFromInput } from '../lib/tweet-ai-entry-adapters.ts';
 import {
-  Button, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle,
+  Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Popover, PopoverContent, PopoverTitle, PopoverTrigger, SegmentedControl, SegmentedControlItem,
 } from '../ui/index.ts';
 import { PortalImageLightbox, PortalRowImageStrip, type PortalImagePreviewItem } from './PortalDemandImages.tsx';
+import { PortalNoticeImages } from './PortalNoticeImages.tsx';
+import { SafeMarkdown } from './SafeMarkdown.tsx';
 import { mergeBoothExistingProducts, resolveBoothCatalogProducts } from '../lib/booth-product-catalog.ts';
 import CustomerPortalChatPanel, { PortalChatRoomTabs } from './CustomerPortalChatPanel.tsx';
 import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroups.tsx';
 import type { AppearanceScene } from '../lib/appearance.ts';
 import {
-  activePortalSecondaryFilters, isPortalSheetOpen, MOBILE_PORTAL_MEDIA_QUERY, resolvePortalScene,
+  isPortalSheetOpen, MOBILE_PORTAL_MEDIA_QUERY, resolvePortalScene,
 } from '../lib/customer-portal-mobile.ts';
 import {
   MobilePortalFilters, MobilePortalStream, MobilePortalSummary, MobilePortalThumbBar,
@@ -40,12 +42,10 @@ import { MobileBottomSheet } from './MobileBottomSheet.tsx';
 import { PortalIdentityPinDialog, PortalIntakeWelcomeBanner } from './PortalIdentityPinSheet.tsx';
 import {
   type StatusFilter, type AddTarget, type Panel, type PendingSwitch, type Notice, type PortalActions,
-  EMPTY_QUICK_PRESETS, noDay, nameOrder, money, dayLabel, formatPortalExpiryTokyo, taskStatus,
+  EMPTY_QUICK_PRESETS, noDay, money, dayLabel, formatPortalExpiryTokyo, taskStatus,
   useMediaQuery, noticeKeyOf, demandPreviewItems, clearAddSessionsWithRevoke, discardPathsFor,
 } from './customer-portal/portal-model.ts';
-import {
-  formatScopeHallName, hasPortalScopeRestriction, resolvePortalScopeAutoSelect,
-} from './customer-portal/portal-scope.ts';
+import { PortalDesktopKpi, PortalScopeBar, usePortalScopeFilters } from './customer-portal/PortalScopeBar.tsx';
 import {
   portalExecutionLabels, portalPriorityLabel, portalStatusFilters, portalStatusLabels,
   stripPortalLangQuery, usePortalMessages,
@@ -58,13 +58,101 @@ import {
   PortalTopbar, PortalSkeleton, PortalStateCard, usePortalSessionData,
 } from './customer-portal/PortalSession.tsx';
 import { AddDemandForm } from './customer-portal/AddDemandForm.tsx';
-import {
-  PortalNoticeDialog, PortalNoticeExpiryBar, PortalScopeBar, PortalTopbarNoticeSlot,
-} from './customer-portal/PortalNoticeAndScope.tsx';
 import './customer-portal.css';
 import './customer-portal-mobile.css';
 
-export { PortalNoticeDialog, PortalNoticeExpiryBar, PortalTopbarNoticeSlot };
+export function PortalNoticeExpiryBar({ expiresAt }: { expiresAt: string | null | undefined }) {
+  const { t } = usePortalMessages();
+  const formattedExpiry = formatPortalExpiryTokyo(expiresAt);
+  if (!formattedExpiry || !expiresAt) return null;
+  return <p className="customer-portal-notice-dialog__expiry">
+    <Clock size={13} aria-hidden="true" />
+    <span className="customer-portal-notice-dialog__expiry-label">{t('expiryLabel')}</span>
+    <time className="ui-num" dateTime={expiresAt}>{formattedExpiry}</time>
+    <span className="customer-portal-notice-dialog__expiry-zone">{t('expiryZone')}</span>
+  </p>;
+}
+
+export function PortalTopbarNoticeSlot({ scene: portalScene, isMobileTouch, hasNotice, expiresAt, onOpenNotice }: {
+  scene: AppearanceScene;
+  isMobileTouch: boolean;
+  hasNotice: boolean;
+  expiresAt: string | null | undefined;
+  onOpenNotice: () => void;
+}) {
+  const { t } = usePortalMessages();
+  if (hasNotice) {
+    return <Button variant="ghost" size="sm" scene={portalScene} className="customer-portal__notice-trigger"
+      aria-label={t('noticeButtonAria')} title={t('noticeButtonAria')} onClick={onOpenNotice}>
+      <ReceiptText size={14} aria-hidden="true" />{!isMobileTouch && t('noticeButton')}
+    </Button>;
+  }
+  const formattedExpiry = formatPortalExpiryTokyo(expiresAt);
+  if (!formattedExpiry || !expiresAt) return null;
+  return <span
+    className="customer-portal__expiry-pill ui-num"
+    title={t('expiryPillTitle', { expiry: formattedExpiry })}
+    aria-label={t('expiryPillAria', { expiry: formattedExpiry })}
+  >
+    <Clock size={13} aria-hidden="true" />
+    <time dateTime={expiresAt}>{formattedExpiry}</time>
+  </span>;
+}
+
+export function PortalNoticeDialog({ scene: portalScene, client, token, notice, expiresAt, open, mustRead, updated, onConfirm, onClose }: {
+  scene: AppearanceScene;
+  client: ReturnType<typeof getCustomerPortalAnonClient>;
+  notice: CustomerPortalActiveNotice;
+  token: string | null;
+  expiresAt?: string | null;
+  open: boolean;
+  mustRead: boolean;
+  updated: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const { t } = usePortalMessages();
+  return <Dialog open={open} onOpenChange={next => {
+    if (next) return;
+    if (mustRead) return;
+    onClose();
+  }}>
+    <DialogContent size="md" scene={portalScene} showClose={!mustRead} closeLabel={t('noticeCloseAria')}
+      className="customer-portal-notice-dialog">
+      <DialogHeader className="customer-portal-notice-dialog__head" data-must-read={mustRead || undefined}>
+        <span className="customer-portal-notice-dialog__icon" data-tone={updated ? 'warn' : 'accent'} aria-hidden="true">
+          {updated ? <AlertTriangle size={18} /> : <ReceiptText size={18} />}
+        </span>
+        <div className="customer-portal-notice-dialog__title-wrap">
+          <DialogTitle className="customer-portal-notice-dialog__title">{notice.title || t('noticeDefaultTitle')}</DialogTitle>
+          <div className="customer-portal-notice-dialog__meta">
+            <span className="customer-portal-notice-dialog__subtitle">{t('noticeSubtitle')}</span>
+            <span className={updated ? 'customer-portal-notice-dialog__badge' : 'customer-portal-notice-dialog__version'}
+              data-tone={updated ? 'warn' : undefined}>
+              {updated && t('noticeUpdatedPrefix')}{t('noticeVersionPrefix')}<span className="ui-num">v{notice.version}</span>{t('noticeVersionSuffix')}
+            </span>
+          </div>
+          <DialogDescription className="customer-portal-notice-dialog__desc">
+            {mustRead ? t('noticeDescMustRead') : t('noticeDescOptional')}
+          </DialogDescription>
+        </div>
+      </DialogHeader>
+      <PortalNoticeExpiryBar expiresAt={expiresAt} />
+      <DialogBody className="customer-portal-notice-dialog__body">
+        {notice.body && <SafeMarkdown content={notice.body} compact headingOffset={2}
+          className="customer-portal-notice-dialog__content" />}
+        <PortalNoticeImages client={client} kind="portal" token={token} images={notice.images} />
+      </DialogBody>
+      <DialogFooter>
+        {mustRead
+          ? <Button variant="primary" size="md" scene={portalScene} onClick={onConfirm}>
+            <Check size={14} aria-hidden="true" />{t('noticeConfirmMustRead')}
+          </Button>
+          : <Button variant="primary" size="md" scene={portalScene} onClick={onClose}>{t('noticeConfirmOk')}</Button>}
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
+}
 export default function CustomerPortalPage({ hash }: { hash: string }) {
   const token = useMemo(() => parseCustomerPortalHash(stripPortalLangQuery(hash)), [hash]);
   // Each link owns its snapshot, drafts and signed URLs, including during the first render after a switch.
@@ -78,8 +166,6 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const [notice, setNotice] = useState<Notice>();
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<StatusFilter>('all');
-  const [day, setDay] = useState('');
-  const [hall, setHall] = useState('');
   const [panel, setPanel] = useState<Panel>({ kind: 'none' });
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch>();
   const [dirty, setDirty] = useState(false);
@@ -189,50 +275,18 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     }
   }, [panelHasEditor, discardAllDrafts]);
   const statusFilters = portalStatusFilters(locale, summary.pendingAllocation > 0 || status === 'pending_allocation');
-  const hasScopeRestriction = hasPortalScopeRestriction(portal);
-  const portalAutoScope = useMemo(() => resolvePortalScopeAutoSelect({
+  const {
+    day, hall, hasScopeRestriction, dayRestricted, hasUndated, dayOptions, hallOptions,
+    secondaryFilterCount, chooseDay, chooseHall, resetSecondaryFilters,
+  } = usePortalScopeFilters({
+    phase,
+    portal,
     catalogDays: snapshot?.catalog?.days,
-    allowedEventDays: portal?.allowedEventDays,
     usableHalls: catalog?.usable,
-    allowedHalls: portal?.allowedHalls,
-    taskDays: managed.map(item => item.row.eventDay ?? null),
-    taskHallKeys: managed.map(item => JSON.stringify([item.row.venueName, item.row.hallName])),
-  }), [snapshot?.catalog?.days, portal?.allowedEventDays, catalog?.usable, portal?.allowedHalls, managed]);
-  const { filterAutoDay, filterAutoHallKey, uniqueOpenHall } = portalAutoScope;
-  const hasUndated = managed.some(({ row }) => !row.eventDay);
-  const dayOptions = [...new Set([
-    ...managed.flatMap(({ row }) => row.eventDay ? [row.eventDay] : []),
-    ...(filterAutoDay ? [filterAutoDay] : []),
-  ])].sort();
-  const hallLabels = new Map(managed.map(({ row }) => [JSON.stringify([row.venueName, row.hallName]),
-    [row.venueName, row.hallName].filter(Boolean).join(' · ') || t('unnamedHall')] as const));
-  if (filterAutoHallKey && uniqueOpenHall && !hallLabels.has(filterAutoHallKey)) {
-    hallLabels.set(filterAutoHallKey, formatScopeHallName(uniqueOpenHall) || t('unnamedHall'));
-  }
-  const hallOptions = [...hallLabels.entries()].sort((a, b) => nameOrder.compare(a[1], b[1]));
-
-  // Preselect the only open day / hall once per link. A preselected value is released when a refresh brings
-  // tasks it would hide; a value the customer picked is never changed.
-  const autoFilters = useRef<{ linkId: string; day: string; hall: string } | null>(null);
-  const portalLinkId = portal?.linkId;
-  useEffect(() => {
-    if (phase !== 'ready' || !portalLinkId) return;
-    const applied = autoFilters.current;
-    if (!applied || applied.linkId !== portalLinkId) {
-      autoFilters.current = { linkId: portalLinkId, day: filterAutoDay, hall: filterAutoHallKey };
-      if (!day && filterAutoDay) setDay(filterAutoDay);
-      if (!hall && filterAutoHallKey) setHall(filterAutoHallKey);
-      return;
-    }
-    if (applied.day && applied.day !== filterAutoDay) {
-      if (day === applied.day) setDay(filterAutoDay);
-      applied.day = filterAutoDay;
-    }
-    if (applied.hall && applied.hall !== filterAutoHallKey) {
-      if (hall === applied.hall) setHall(filterAutoHallKey);
-      applied.hall = filterAutoHallKey;
-    }
-  }, [phase, portalLinkId, filterAutoDay, filterAutoHallKey, day, hall]);
+    managed,
+    unnamedHallLabel: t('unnamedHall'),
+  });
+  const displayDays = dayRestricted ? [] : days;
   const terms = query.normalize('NFKC').toLowerCase().split(/\s+/u).filter(Boolean);
   const filtered = managed.filter(task => {
     const { row } = task;
@@ -246,10 +300,6 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     }
     return true;
   });
-  // The preselected day / hall hides nothing, so it is not counted as an active filter.
-  const secondaryFilterCount = activePortalSecondaryFilters(
-    day === filterAutoDay ? '' : day, hall === filterAutoHallKey ? '' : hall,
-  );
   const activeFilterCount = secondaryFilterCount + Number(status !== 'all');
   const hasFilters = Boolean(activeFilterCount || terms.length);
   const progressPercent = summary.total ? Math.round((summary.recorded / summary.total) * 100) : 0;
@@ -544,22 +594,6 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     flash(taskIds);
   }
 
-  function chooseDay(value: string) {
-    if (autoFilters.current) autoFilters.current.day = '';
-    setDay(value);
-  }
-
-  function chooseHall(value: string) {
-    if (autoFilters.current) autoFilters.current.hall = '';
-    setHall(value);
-  }
-
-  function resetSecondaryFilters() {
-    if (portalLinkId) autoFilters.current = { linkId: portalLinkId, day: filterAutoDay, hall: filterAutoHallKey };
-    setDay(filterAutoDay);
-    setHall(filterAutoHallKey);
-  }
-
   function clearFilters() {
     setQuery('');
     setStatus('all');
@@ -755,7 +789,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       fieldPolicy={fieldPolicy}
       effectiveAi={effectiveAi}
       priorityMode={priorityMode} allowedPriorities={allowedPriorities}
-      frozenDays={portal.frozenDays} days={days}
+      frozenDays={portal.frozenDays} days={displayDays}
       allowedEventDays={portal.allowedEventDays} allowedHalls={portal.allowedHalls}
       target={{ day: panel.day, hallId: panel.hallId, boothId: panel.boothId, joinedBoothCode: panel.joinedBoothCode, aiExpanded: panel.aiExpanded }}
       actions={actions} onClose={requestClose} onAdded={handleAdded} onDirtyChange={reportDirty} />;
@@ -779,7 +813,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       <span>{t('filterDayLabel')}</span>
       <select value={day} onChange={event => chooseDay(event.currentTarget.value)}>
         <option value="">{t('filterAllDays')}</option>
-        {dayOptions.map(value => <option key={value} value={value}>{dayLabel(value, days, locale)}</option>)}
+        {dayOptions.map(value => <option key={value} value={value}>{dayLabel(value, displayDays, locale)}</option>)}
         {hasUndated && <option value={noDay}>{t('undatedDay')}</option>}
       </select>
     </label>
@@ -793,8 +827,6 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   </>;
 
   const effectiveTab = hasChatRooms ? activeTab : 'demands';
-  const scopeDays = [...new Set((portal.allowedEventDays ?? []).filter(Boolean))].sort();
-  const scopeHalls = portal.allowedHalls ?? [];
   const hasOutOfScopeTask = snapshot.tasks.some(task => task.lockReason === 'out_of_portal_scope');
   const modePillLabel = canEdit
     ? t('modeEditable')
@@ -944,8 +976,8 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         )}
         {hasScopeRestriction && (
           <PortalScopeBar
-            scopeDays={scopeDays}
-            scopeHalls={scopeHalls}
+            allowedEventDays={portal.allowedEventDays}
+            allowedHalls={portal.allowedHalls}
             days={days}
             hasOutOfScopeTask={hasOutOfScopeTask}
           />
@@ -996,36 +1028,9 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       )}
 
       <div className="customer-portal__demands-pane" hidden={effectiveTab !== 'demands'}>
-      {isMobileTouch ? <MobilePortalSummary customer={displayCustomerName} badges={modeBadges} summary={summary} /> : <section className="customer-portal__kpi" aria-label={t('summaryAria')}>
-        <article className="customer-portal__kpi-card">
-          <h2>{t('kpiTotalHeading')}</h2>
-          <p className="customer-portal__kpi-value ui-num"><strong>{summary.total}</strong><span>{t('kpiItemUnit')}</span></p>
-          <small className="ui-num">{t('kpiBoothHallMeta', { booths: summary.boothCount, halls: summary.hallCount })}</small>
-        </article>
-        <article className="customer-portal__kpi-card">
-          <h2>{t('kpiProgressHeading')} <span className="ui-num">{progressPercent}%</span></h2>
-          <p className="customer-portal__kpi-value ui-num"><strong>{summary.recorded}</strong><span>{t('kpiRecordedMeta', { total: summary.total })}</span></p>
-          <div className="customer-portal__kpi-bar" aria-hidden="true"><span style={{ width: `${progressPercent}%` }} /></div>
-          <div className="customer-portal__kpi-chips ui-num">
-            <span data-tone="ok">{t('kpiChipPurchased', { count: summary.purchased })}</span>
-            {summary.pendingAllocation > 0 && <span data-tone="info">{t('kpiChipPendingAllocation', { count: summary.pendingAllocation })}</span>}
-            {summary.partial > 0 && <span data-tone="warn">{t('kpiChipPartial', { count: summary.partial })}</span>}
-            {summary.unavailable > 0 && <span data-tone="danger">{t('kpiChipUnavailable', { count: summary.unavailable })}</span>}
-            <span>{t('kpiChipPending', { count: summary.pending })}</span>
-          </div>
-        </article>
-        <article className="customer-portal__kpi-card">
-          <h2>{t('kpiMoneyHeading')}</h2>
-          <dl className="customer-portal__kpi-money">
-            <div><dt>{t('kpiPlannedLabel')}</dt><dd className="ui-mono">{money(summary.plannedMinor)}</dd></div>
-            <div><dt>{t('kpiActualLabel')}</dt><dd className="ui-mono">{money(summary.actualMinor)}</dd></div>
-          </dl>
-          <small className="ui-num">
-            {summary.plannedUnknown > 0 ? t('kpiPlannedUnknown', { count: summary.plannedUnknown }) : t('kpiPlannedFormula')}
-            {summary.actualUnknown > 0 ? ` · ${t('kpiActualUnknown', { count: summary.actualUnknown })}` : ''}
-          </small>
-        </article>
-      </section>}
+      {isMobileTouch
+        ? <MobilePortalSummary customer={displayCustomerName} badges={modeBadges} summary={summary} />
+        : <PortalDesktopKpi summary={summary} progressPercent={progressPercent} />}
 
       <section className="customer-portal__toolbar" aria-label={t('toolbarAria')}>
         <label className="customer-portal__search">
@@ -1080,7 +1085,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
           </div>
           <div className="customer-portal__table-wrap">
             {filtered.length && isMobileTouch ? <MobilePortalStream tasks={filtered} halls={groupCatalog?.halls} frozenDays={portal.frozenDays}
-              dayLabel={value => dayLabel(value, days, locale)} priorityMode={priorityMode} activeTaskId={activeTaskId} onOpenBooth={requestOpenBooth}
+              dayLabel={value => dayLabel(value, displayDays, locale)} priorityMode={priorityMode} activeTaskId={activeTaskId} onOpenBooth={requestOpenBooth}
               onQuickAdd={canAdd ? requestQuickAdd : undefined} renderProduct={task => renderRow(task)} /> : filtered.length ? <table className="task-management-table customer-portal__table" aria-label={t('listAria')}>
               <thead><tr>
                 <th scope="col">{t('colItem')}</th>
@@ -1088,7 +1093,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
                 <th scope="col">{t('colBudgetActual')}</th>
                 <th scope="col"><span className="customer-portal__sr">{t('colActionsSr')}</span></th>
               </tr></thead>
-              <TaskManagementGroups tasks={filtered} catalog={groupCatalog} colSpan={4} dayLabel={value => dayLabel(value, days, locale)}
+              <TaskManagementGroups tasks={filtered} catalog={groupCatalog} colSpan={4} dayLabel={value => dayLabel(value, displayDays, locale)}
                 selectedDay={day} hideCustomerRows showEmptyHalls={false} lockedDays={portal.frozenDays}
                 priorityMode={priorityMode}
                 activeTaskId={activeTaskId} activeBoothId={activeBoothId}

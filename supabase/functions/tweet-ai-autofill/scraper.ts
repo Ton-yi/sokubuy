@@ -91,6 +91,7 @@ const ALLOWED_PBS_PREFIXES = [
 const ALLOWED_PBS_FORMATS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 const PBS_LEGACY_SIZE_SUFFIX = /:(?:orig|large|4096x4096|medium|small|thumb)$/i;
 const PBS_VARIANT_NAMES = ['medium', 'large', 'orig'] as const;
+const PBS_HD_VARIANT_NAMES = ['large', 'orig', 'medium'] as const;
 
 const STATUS_ID_RE = /^[0-9]{1,30}$/;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
@@ -269,11 +270,12 @@ export function buildPbsHdSourceUrl(rawUrl: string): string | null {
   return pbsVariant(parsed, original ? 'orig' : 'large');
 }
 
-export function buildPbsVariantUrls(rawUrl: string): string[] {
+export function buildPbsVariantUrls(rawUrl: string, preferSize: 'medium' | 'large' = 'medium'): string[] {
   const parsed = validatePbsImageUrl(rawUrl);
   if (!parsed) return [];
   const seen = new Set<string>();
-  for (const name of PBS_VARIANT_NAMES) {
+  const order = preferSize === 'large' ? PBS_HD_VARIANT_NAMES : PBS_VARIANT_NAMES;
+  for (const name of order) {
     const variant = pbsVariant(parsed, name);
     if (variant) seen.add(variant);
   }
@@ -737,6 +739,7 @@ export async function fetchTweetImagesSafe(
     timeoutMs?: number;
     deadlineAt?: number;
     signal?: AbortSignal;
+    preferSize?: 'medium' | 'large';
   },
 ): Promise<FetchedTweetImage[]> {
   const fetchImpl = options?.fetchImpl ?? fetch;
@@ -745,6 +748,7 @@ export async function fetchTweetImagesSafe(
   const timeoutMs = options?.timeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS;
   const deadlineAt = options?.deadlineAt;
   const signal = options?.signal;
+  const preferSize = options?.preferSize ?? 'medium';
 
   const results: FetchedTweetImage[] = [];
   if (maxImages === 0 || !Array.isArray(mediaUrls)) return results;
@@ -752,7 +756,7 @@ export async function fetchTweetImagesSafe(
   for (const rawUrl of mediaUrls) {
     if (results.length >= maxImages) break;
     if (computeAttemptTimeoutMs(timeoutMs, deadlineAt, signal) === null) break;
-    const variants = buildPbsVariantUrls(rawUrl);
+    const variants = buildPbsVariantUrls(rawUrl, preferSize);
     if (variants.length === 0) continue;
 
     for (const candidateUrl of variants) {

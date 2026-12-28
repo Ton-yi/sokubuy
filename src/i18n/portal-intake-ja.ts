@@ -160,5 +160,6 @@ export const portalIntakeJa: Record<keyof PortalIntakeMessages, string> = {
   intakeScopeHallsLabel: '対象ホール',
   intakeScopeAllDays: '全開催日',
   intakeScopeAllHalls: '全ホール',
+  intakeScopeNoAvailableHalls: '利用可能なホールなし',
   intakeScopeHint: 'この募集リンクでは上記の対象範囲内のスペースのみ登録できます。',
 };

@@ -12,7 +12,7 @@ type ScopeHallNames = Pick<CustomerPortalScopeHallInfo, 'name' | 'venueName'>;
 type UsableScopeHall = Pick<CustomerPortalCatalogHall, 'id' | 'day' | 'name' | 'venueName'>;
 
 export function hasPortalScopeRestriction(scope: PortalScopeRestriction | null | undefined): boolean {
-  return (scope?.allowedEventDays?.filter(Boolean).length ?? 0) > 0 || (scope?.allowedHalls?.length ?? 0) > 0;
+  return (scope?.allowedEventDays?.filter(Boolean).length ?? 0) > 0 || Array.isArray(scope?.allowedHalls);
 }
 
 export function formatScopeHallName(hall: ScopeHallNames): string {
@@ -25,11 +25,14 @@ export function formatPortalScopeSummaryText(
   days: readonly string[],
   locale: SupportedLocale,
 ): string {
+  const t = getPortalTranslator(locale);
   const separator = locale === 'en' ? ', ' : '、';
   const dayText = uniqueSortedDays(scope.allowedEventDays).map(day => portalDayLabel(day, days, locale)).join(separator);
-  const hallText = (scope.allowedHalls ?? []).map(formatScopeHallName).filter(Boolean).join(separator);
+  const hallsRestricted = Array.isArray(scope.allowedHalls);
+  const hallText = hallsRestricted
+    ? (scope.allowedHalls!.map(formatScopeHallName).filter(Boolean).join(separator) || t('portalScopeNoAvailableHalls'))
+    : '';
   if (dayText || hallText) return [dayText, hallText].filter(Boolean).join(' · ');
-  const t = getPortalTranslator(locale);
   return `${t('portalScopeAllDays')} · ${t('portalScopeAllHalls')}`;
 }
 

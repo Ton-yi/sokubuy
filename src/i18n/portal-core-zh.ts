@@ -114,6 +114,7 @@ export const portalCoreZh = {
   portalScopeHallsLabel: '展厅',
   portalScopeAllDays: '全部举办日',
   portalScopeAllHalls: '全部展厅',
+  portalScopeNoAvailableHalls: '暂无可用展厅',
   portalScopeReadonlyHint: '范围外的已有需求保留只读查看，不可编辑或新增。',
   /* ------------------------------------------------------ day / hall / booth */
   undatedDay: '未指定日期',

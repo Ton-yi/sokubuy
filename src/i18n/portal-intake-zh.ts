@@ -157,6 +157,7 @@ export const portalIntakeZh = {
   intakeScopeHallsLabel: '开放展厅',
   intakeScopeAllDays: '全部举办日',
   intakeScopeAllHalls: '全部展厅',
+  intakeScopeNoAvailableHalls: '暂无可用展厅',
   intakeScopeHint: '本招单入口仅受理以上开放范围内的摊位需求。',
 } as const;
 

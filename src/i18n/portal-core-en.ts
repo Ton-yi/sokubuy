@@ -118,6 +118,7 @@ export const portalCoreEn: Record<keyof PortalCoreMessages, string> = {
   portalScopeHallsLabel: 'Halls',
   portalScopeAllDays: 'All days',
   portalScopeAllHalls: 'All halls',
+  portalScopeNoAvailableHalls: 'No available halls',
   portalScopeReadonlyHint: 'Existing items outside this scope remain read-only.',
   /* ------------------------------------------------------ day / hall / booth */
   undatedDay: 'No date set',

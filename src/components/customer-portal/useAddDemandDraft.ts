@@ -112,6 +112,35 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
     boothId: firstBooth?.id,
     partnerId: target.joinedBoothCode ? firstBooth?.joinedBooth?.boothIds[1] : undefined,
   });
+  // Reconcile day/hall if a periodic snapshot refresh narrows the mother link's open scope while the draft is open.
+  const fieldResetRef = useRef(field.reset);
+  fieldResetRef.current = field.reset;
+  useEffect(() => {
+    if (!dayOptions.length || dayOptions.includes(day)) return;
+    const nextDay = autoScope.uniqueOpenDay && dayOptions.includes(autoScope.uniqueOpenDay)
+      ? autoScope.uniqueOpenDay
+      : dayOptions[0] ?? null;
+    const nextHalls = [...(catalog.byDay.get(nextDay) ?? [])];
+    const nextHallId = nextHalls.length === 1
+      ? nextHalls[0].id
+      : autoScope.uniqueOpenHall && nextHalls.some(item => item.id === autoScope.uniqueOpenHall!.id)
+        ? autoScope.uniqueOpenHall.id
+        : '';
+    setDay(nextDay);
+    setHallId(nextHallId);
+    fieldResetRef.current('');
+  }, [catalog, day, dayOptions, autoScope.uniqueOpenDay, autoScope.uniqueOpenHall]);
+  useEffect(() => {
+    if (!hallId || !dayOptions.includes(day)) return;
+    if (halls.some(item => item.id === hallId)) return;
+    const nextHallId = halls.length === 1
+      ? halls[0].id
+      : autoScope.uniqueOpenHall && halls.some(item => item.id === autoScope.uniqueOpenHall!.id)
+        ? autoScope.uniqueOpenHall.id
+        : '';
+    setHallId(nextHallId);
+    fieldResetRef.current('');
+  }, [day, dayOptions, hallId, halls, autoScope.uniqueOpenHall]);
   const priorityInitial = initialPortalPriority(fieldPolicy.priority, allowedPriorities);
   const [priority, setPriority] = useState<DemandPriority | ''>(() => savedSession?.priority ?? priorityInitial);
   const [note, setNote] = useState(() => savedSession?.note ?? '');

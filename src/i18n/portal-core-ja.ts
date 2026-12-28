@@ -119,6 +119,7 @@ export const portalCoreJa: Record<keyof PortalCoreMessages, string> = {
   portalScopeHallsLabel: 'ホール',
   portalScopeAllDays: '全開催日',
   portalScopeAllHalls: '全ホール',
+  portalScopeNoAvailableHalls: '利用可能なホールなし',
   portalScopeReadonlyHint: '対象外の既存依頼は閲覧のみとなり、編集や新規追加はできません。',
   /* ------------------------------------------------------ day / hall / booth */
   undatedDay: '開催日未指定',

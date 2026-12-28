@@ -338,6 +338,7 @@ export async function searchXApiV2Recent(
       maxBytesPerImage: MAX_IMAGE_BYTES,
       timeoutMs: 7_000,
       signal: deps.signal,
+      preferSize: 'large',
     });
     for (const img of fetched) {
       if (results.length >= MAX_CANDIDATE_IMAGES) break;
@@ -376,6 +377,7 @@ export async function fetchCandidatesFromTweetUrl(
     maxBytesPerImage: MAX_IMAGE_BYTES,
     timeoutMs: 7_000,
     signal: deps.signal,
+    preferSize: 'large',
   });
   return images.map((img, idx) => ({
     ...img,

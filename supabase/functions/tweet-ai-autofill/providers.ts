@@ -1097,6 +1097,12 @@ export function resolveBoothPrefix(
   };
 }
 
+const outOfScopeDraftLocations = new WeakSet<TweetAiParsedDraft>();
+
+export function hasOutOfScopeAiLocation(draft: TweetAiParsedDraft): boolean {
+  return outOfScopeDraftLocations.has(draft);
+}
+
 export function normalizeParsedDraft(
   raw: unknown,
   options: {
@@ -1124,15 +1130,18 @@ export function normalizeParsedDraft(
     };
   }
 
-  let eventDay = cleanBoundedString(raw.eventDay, 16);
-  if (eventDay && (!isValidIsoDate(eventDay) || (validDaySet && !validDaySet.has(eventDay)))) {
+  const rawEventDay = cleanBoundedString(raw.eventDay, 16);
+  const explicitDayOutOfScope = Boolean(
+    rawEventDay && isValidIsoDate(rawEventDay) && validDaySet && !validDaySet.has(rawEventDay),
+  );
+  let eventDay = explicitDayOutOfScope ? null : rawEventDay;
+  if (eventDay && !isValidIsoDate(eventDay)) {
     eventDay = null;
   }
 
-  let hallId = cleanBoundedString(raw.hallId, 64);
-  if (hallId && validHallIdSet && !validHallIdSet.has(hallId)) {
-    hallId = null;
-  }
+  const rawHallId = cleanBoundedString(raw.hallId, 64);
+  const explicitHallOutOfScope = Boolean(rawHallId && validHallIdSet && !validHallIdSet.has(rawHallId));
+  let hallId = explicitHallOutOfScope ? null : rawHallId;
 
   const fields = sanitizeBoothAndCircleFields({
     hallName: cleanBoundedString(raw.hallName, 120),
@@ -1140,17 +1149,20 @@ export function normalizeParsedDraft(
     circleName: cleanBoundedString(raw.circleName, 200),
   });
   const { circleName } = fields;
+  const locationOutOfScope = explicitDayOutOfScope || explicitHallOutOfScope;
   const resolved = resolveBoothPrefix(
     { ...fields, eventDay },
-    (options.halls ?? []).filter(h => !hallId || h.id === hallId),
-    options.validDays,
+    locationOutOfScope ? [] : (options.halls ?? []).filter(h => !hallId || h.id === hallId),
+    locationOutOfScope ? [] : options.validDays,
   );
   const boothCode = cleanBoundedString(resolved.normalizedBoothCode, 64);
   const hallName = fields.hallName ?? resolved.resolvedHallName;
-  if (!eventDay && resolved.resolvedDay && (!validDaySet || validDaySet.has(resolved.resolvedDay))) {
+  if (!locationOutOfScope && !eventDay && resolved.resolvedDay && (!validDaySet || validDaySet.has(resolved.resolvedDay))) {
     eventDay = resolved.resolvedDay;
   }
-  if (!hallId && resolved.resolvedHallId && validHallIdSet?.has(resolved.resolvedHallId)) hallId = resolved.resolvedHallId;
+  if (!locationOutOfScope && !hallId && resolved.resolvedHallId && validHallIdSet?.has(resolved.resolvedHallId)) {
+    hallId = resolved.resolvedHallId;
+  }
   const boothNotice = cleanBoundedString(raw.boothNotice, 500, true);
 
   const products: TweetAiParsedProduct[] = [];
@@ -1193,7 +1205,7 @@ export function normalizeParsedDraft(
     }
   }
 
-  return {
+  const normalized: TweetAiParsedDraft = {
     eventDay,
     hallId,
     hallName,
@@ -1202,6 +1214,10 @@ export function normalizeParsedDraft(
     boothNotice,
     products,
   };
+  if (locationOutOfScope || resolved.unresolvedDay) {
+    outOfScopeDraftLocations.add(normalized);
+  }
+  return normalized;
 }
 
 export const normalizeTweetAiDraft = normalizeParsedDraft;

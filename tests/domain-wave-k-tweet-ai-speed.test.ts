@@ -498,6 +498,58 @@ test('only a missing portal RPC signature retries with the seven legacy argument
   }
 });
 
+test('excluded explicit AI day never remaps to an open day and missing portalLinkId fails closed', async () => {
+  const { response, matches } = request(parseBody, {
+    portal: true,
+    rpc: (name, args) => {
+      if (name === contextRpc) {
+        return ok({
+          ...context,
+          actorKind: args.p_actor_kind,
+          portalLinkId,
+          platformAiGovernanceVersion: 1,
+          days: ['2026-12-31'],
+          halls: [{ id: '00000000-0000-4000-8000-000000000099', name: '東1', day: '2026-12-31', prefixes: ['A'] }],
+        });
+      }
+      return undefined;
+    },
+    fetchImpl: async () => Response.json({
+      candidates: [{
+        content: {
+          parts: [{
+            text: JSON.stringify({
+              ...parsed,
+              eventDay: '2026-12-30',
+              boothCode: 'A-01a',
+            }),
+          }],
+        },
+      }],
+    }),
+  });
+  const res = await response;
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.draft.eventDay, null, 'out-of-scope date must not remap to 2026-12-31');
+  assert.equal(body.draft.hallId, null);
+  assert.equal(body.boothMatch, null, 'out-of-scope explicit date must skip server booth match');
+  assert.equal(matches.length, 0);
+
+  const missingLink = request(parseBody, {
+    portal: true,
+    rpc: (name, args) => (
+      name === contextRpc
+        ? ok({ ...context, actorKind: args.p_actor_kind, portalLinkId: null, platformAiGovernanceVersion: 1 })
+        : undefined
+    ),
+  });
+  const missingRes = await missingLink.response;
+  assert.equal(missingRes.status, 200);
+  assert.equal((await missingRes.json()).boothMatch, null);
+  assert.equal(missingLink.matches.length, 0, 'customer_portal without portalLinkId must fail closed');
+});
+
 test('admin settings decode, sign and save per-feature routes without hidden Agnes overrides', async () => {
   const dirtyAgnes = { modelId: 'agnes', directModel: 'agnes-v2', channelOrder: ['tokenrouter', 'direct'], tokenRouterModel: 'discard' } as const;
   const expected = { modelId: 'agnes', directModel: 'agnes-v2', channelOrder: ['direct'] };
