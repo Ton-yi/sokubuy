@@ -3,8 +3,8 @@ import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import './live-field-task-card.css';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
-  AlertTriangle, Check, ChevronRight, ClipboardList, Clock, Compass, Info, KeyRound, Lock, MessageSquare, Pencil,
-  Plus, ReceiptText, RotateCw, Search, SlidersHorizontal, Undo2, X,
+  AlertTriangle, ChevronRight, ClipboardList, Info, KeyRound, Lock, MessageSquare, Pencil,
+  Plus, RotateCw, Search, SlidersHorizontal, Undo2, X,
 } from 'lucide-react';
 import {
   addCustomerPortalDemand, buildCustomerPortalUrl, CustomerPortalAccessError, CustomerPortalConflictError,
@@ -13,7 +13,7 @@ import {
   updateCustomerPortalBoothPriority, uploadCustomerPortalDemandImage, DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
   editCustomerPortalTask, getCustomerPortalAnonClient, parseCustomerPortalHash, portalTaskToManagedTask,
   removeCustomerPortalTask, shouldShowPortalNotice, summarizePortalTasks, writePortalNoticeAck,
-  type CustomerPortalActiveNotice, type CustomerPortalFieldPolicy, type CustomerPortalTask,
+  type CustomerPortalFieldPolicy, type CustomerPortalTask,
 } from '../lib/customer-portal.ts';
 import { operationId } from '../lib/id.ts';
 import type { TaskEntryBooth, TaskEntryHall } from '../lib/task-entry.ts';
@@ -22,12 +22,10 @@ import { sortManagedTasks, taskBoothGroup, type ManagedTask } from '../lib/task-
 import { isInteractiveRowTarget, shouldGuardEditorSwitch } from '../lib/task-management-ux.ts';
 import { detectPublicAutofillUrlFromInput } from '../lib/tweet-ai-entry-adapters.ts';
 import {
-  Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+  Button, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle,
   Popover, PopoverContent, PopoverTitle, PopoverTrigger, SegmentedControl, SegmentedControlItem,
 } from '../ui/index.ts';
 import { PortalImageLightbox, PortalRowImageStrip, type PortalImagePreviewItem } from './PortalDemandImages.tsx';
-import { PortalNoticeImages } from './PortalNoticeImages.tsx';
-import { SafeMarkdown } from './SafeMarkdown.tsx';
 import { mergeBoothExistingProducts, resolveBoothCatalogProducts } from '../lib/booth-product-catalog.ts';
 import CustomerPortalChatPanel, { PortalChatRoomTabs } from './CustomerPortalChatPanel.tsx';
 import TaskManagementGroups, { type TaskRenderMeta } from './TaskManagementGroups.tsx';
@@ -60,101 +58,13 @@ import {
   PortalTopbar, PortalSkeleton, PortalStateCard, usePortalSessionData,
 } from './customer-portal/PortalSession.tsx';
 import { AddDemandForm } from './customer-portal/AddDemandForm.tsx';
+import {
+  PortalNoticeDialog, PortalNoticeExpiryBar, PortalScopeBar, PortalTopbarNoticeSlot,
+} from './customer-portal/PortalNoticeAndScope.tsx';
 import './customer-portal.css';
 import './customer-portal-mobile.css';
 
-export function PortalNoticeExpiryBar({ expiresAt }: { expiresAt: string | null | undefined }) {
-  const { t } = usePortalMessages();
-  const formattedExpiry = formatPortalExpiryTokyo(expiresAt);
-  if (!formattedExpiry || !expiresAt) return null;
-  return <p className="customer-portal-notice-dialog__expiry">
-    <Clock size={13} aria-hidden="true" />
-    <span className="customer-portal-notice-dialog__expiry-label">{t('expiryLabel')}</span>
-    <time className="ui-num" dateTime={expiresAt}>{formattedExpiry}</time>
-    <span className="customer-portal-notice-dialog__expiry-zone">{t('expiryZone')}</span>
-  </p>;
-}
-
-export function PortalTopbarNoticeSlot({ scene: portalScene, isMobileTouch, hasNotice, expiresAt, onOpenNotice }: {
-  scene: AppearanceScene;
-  isMobileTouch: boolean;
-  hasNotice: boolean;
-  expiresAt: string | null | undefined;
-  onOpenNotice: () => void;
-}) {
-  const { t } = usePortalMessages();
-  if (hasNotice) {
-    return <Button variant="ghost" size="sm" scene={portalScene} className="customer-portal__notice-trigger"
-      aria-label={t('noticeButtonAria')} title={t('noticeButtonAria')} onClick={onOpenNotice}>
-      <ReceiptText size={14} aria-hidden="true" />{!isMobileTouch && t('noticeButton')}
-    </Button>;
-  }
-  const formattedExpiry = formatPortalExpiryTokyo(expiresAt);
-  if (!formattedExpiry || !expiresAt) return null;
-  return <span
-    className="customer-portal__expiry-pill ui-num"
-    title={t('expiryPillTitle', { expiry: formattedExpiry })}
-    aria-label={t('expiryPillAria', { expiry: formattedExpiry })}
-  >
-    <Clock size={13} aria-hidden="true" />
-    <time dateTime={expiresAt}>{formattedExpiry}</time>
-  </span>;
-}
-
-export function PortalNoticeDialog({ scene: portalScene, client, token, notice, expiresAt, open, mustRead, updated, onConfirm, onClose }: {
-  scene: AppearanceScene;
-  client: ReturnType<typeof getCustomerPortalAnonClient>;
-  notice: CustomerPortalActiveNotice;
-  token: string | null;
-  expiresAt?: string | null;
-  open: boolean;
-  mustRead: boolean;
-  updated: boolean;
-  onConfirm: () => void;
-  onClose: () => void;
-}) {
-  const { t } = usePortalMessages();
-  return <Dialog open={open} onOpenChange={next => {
-    if (next) return;
-    if (mustRead) return;
-    onClose();
-  }}>
-    <DialogContent size="md" scene={portalScene} showClose={!mustRead} closeLabel={t('noticeCloseAria')}
-      className="customer-portal-notice-dialog">
-      <DialogHeader className="customer-portal-notice-dialog__head" data-must-read={mustRead || undefined}>
-        <span className="customer-portal-notice-dialog__icon" data-tone={updated ? 'warn' : 'accent'} aria-hidden="true">
-          {updated ? <AlertTriangle size={18} /> : <ReceiptText size={18} />}
-        </span>
-        <div className="customer-portal-notice-dialog__title-wrap">
-          <DialogTitle className="customer-portal-notice-dialog__title">{notice.title || t('noticeDefaultTitle')}</DialogTitle>
-          <div className="customer-portal-notice-dialog__meta">
-            <span className="customer-portal-notice-dialog__subtitle">{t('noticeSubtitle')}</span>
-            <span className={updated ? 'customer-portal-notice-dialog__badge' : 'customer-portal-notice-dialog__version'}
-              data-tone={updated ? 'warn' : undefined}>
-              {updated && t('noticeUpdatedPrefix')}{t('noticeVersionPrefix')}<span className="ui-num">v{notice.version}</span>{t('noticeVersionSuffix')}
-            </span>
-          </div>
-          <DialogDescription className="customer-portal-notice-dialog__desc">
-            {mustRead ? t('noticeDescMustRead') : t('noticeDescOptional')}
-          </DialogDescription>
-        </div>
-      </DialogHeader>
-      <PortalNoticeExpiryBar expiresAt={expiresAt} />
-      <DialogBody className="customer-portal-notice-dialog__body">
-        {notice.body && <SafeMarkdown content={notice.body} compact headingOffset={2}
-          className="customer-portal-notice-dialog__content" />}
-        <PortalNoticeImages client={client} kind="portal" token={token} images={notice.images} />
-      </DialogBody>
-      <DialogFooter>
-        {mustRead
-          ? <Button variant="primary" size="md" scene={portalScene} onClick={onConfirm}>
-            <Check size={14} aria-hidden="true" />{t('noticeConfirmMustRead')}
-          </Button>
-          : <Button variant="primary" size="md" scene={portalScene} onClick={onClose}>{t('noticeConfirmOk')}</Button>}
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>;
-}
+export { PortalNoticeDialog, PortalNoticeExpiryBar, PortalTopbarNoticeSlot };
 export default function CustomerPortalPage({ hash }: { hash: string }) {
   const token = useMemo(() => parseCustomerPortalHash(stripPortalLangQuery(hash)), [hash]);
   // Each link owns its snapshot, drafts and signed URLs, including during the first render after a switch.
@@ -1033,27 +943,12 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
           </section>
         )}
         {hasScopeRestriction && (
-          <section className="customer-portal__scope-bar" aria-label={t('portalScopeBarAria')}>
-            <div className="customer-portal__scope-head">
-              <Compass size={15} aria-hidden="true" />
-              <strong>{t('portalScopeBarTitle')}</strong>
-            </div>
-            <div className="customer-portal__scope-pills">
-              <div className="customer-portal__scope-group">
-                <span className="customer-portal__scope-label">{t('portalScopeDaysLabel')}</span>
-                {scopeDays.length > 0
-                  ? scopeDays.map(value => <span key={value} className="customer-portal__scope-pill ui-num">{dayLabel(value, days, locale)}</span>)
-                  : <span className="customer-portal__scope-pill customer-portal__scope-pill--muted">{t('portalScopeAllDays')}</span>}
-              </div>
-              <div className="customer-portal__scope-group">
-                <span className="customer-portal__scope-label">{t('portalScopeHallsLabel')}</span>
-                {scopeHalls.length > 0
-                  ? scopeHalls.map(item => <span key={item.id} className="customer-portal__scope-pill">{formatScopeHallName(item) || t('unnamedHall')}</span>)
-                  : <span className="customer-portal__scope-pill customer-portal__scope-pill--muted">{t('portalScopeAllHalls')}</span>}
-              </div>
-            </div>
-            {hasOutOfScopeTask && <small className="customer-portal__scope-note">{t('portalScopeReadonlyHint')}</small>}
-          </section>
+          <PortalScopeBar
+            scopeDays={scopeDays}
+            scopeHalls={scopeHalls}
+            days={days}
+            hasOutOfScopeTask={hasOutOfScopeTask}
+          />
         )}
       </>}
       {refreshError && <section className="customer-portal__banner" data-tone="warn" role="alert">
