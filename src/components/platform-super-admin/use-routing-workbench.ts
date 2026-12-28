@@ -232,7 +232,6 @@ export function useRoutingWorkbench(client: SupabaseClient, userId: string) {
       const prev = current.featureOverrides[fid];
       const currentPrevSlot = prev.modelId === 'inherit' ? meta.defaultModelId : prev.modelId;
       const currentSlotChanged = currentPrevSlot !== nextSlot;
-      const incompatibleOrder = !supportsTr && Boolean(prev.channelOrder && !prev.channelOrder.includes('direct'));
       return {
         ...current,
         featureOverrides: {
@@ -240,7 +239,7 @@ export function useRoutingWorkbench(client: SupabaseClient, userId: string) {
           [fid]: {
             ...prev,
             modelId,
-            ...(incompatibleOrder ? { channelOrder: null } : {}),
+            ...(!supportsTr ? { channelOrder: prev.channelOrder?.includes('direct') ? ['direct'] : null } : {}),
             ...(currentSlotChanged ? { direct: '', tokenRouter: '' } : supportsTr ? {} : { tokenRouter: '' }),
           },
         },
@@ -265,7 +264,7 @@ export function useRoutingWorkbench(client: SupabaseClient, userId: string) {
       if (key !== 'inherit' && !preset) return current;
       const slot = prev.modelId === 'inherit' ? meta.defaultModelId : prev.modelId;
       const supportsTr = meta.supportsTokenRouter && PLATFORM_AI_MODEL_META[slot].supportsTokenRouter;
-      if (preset && !supportsTr && !preset.order.includes('direct')) return current;
+      if (preset && !supportsTr && preset.order.includes('tokenrouter')) return current;
       return {
         ...current,
         featureOverrides: {

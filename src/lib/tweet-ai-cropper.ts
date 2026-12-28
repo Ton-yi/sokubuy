@@ -18,9 +18,8 @@ export type CropDragHandle = 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e
 
 const MAX_CROP_NORM = 1000;
 const DEFAULT_CROP_MAX_EDGE = 1440;
-const MAX_MANUAL_IMAGE_LONG_EDGE = 2048;
-const MAX_MANUAL_PASSTHROUGH_BYTES = Math.round(2.5 * 1024 * 1024);
-const MAX_MANUAL_TARGET_BYTES = Math.round(3.5 * 1024 * 1024);
+const MAX_MANUAL_IMAGE_LONG_EDGE = 1600;
+const MAX_MANUAL_TARGET_BYTES = 400 * 1024;
 const MAX_MANUAL_HARD_BYTES = 15 * 1024 * 1024;
 const FLOAT_EPSILON = 1e-7;
 
@@ -346,7 +345,6 @@ export async function fileToManualTweetImageInput(
   const byteLimit = Math.min(MAX_MANUAL_HARD_BYTES, maxOutputBytes);
   const maxLongEdge = options?.maxEdge ?? MAX_MANUAL_IMAGE_LONG_EDGE;
   const targetBytes = Math.min(byteLimit, options?.targetBytes ?? MAX_MANUAL_TARGET_BYTES);
-  const passthroughLimit = options ? targetBytes : Math.min(MAX_MANUAL_PASSTHROUGH_BYTES, byteLimit);
   const canUseCanvas = typeof document !== 'undefined'
     && typeof Image !== 'undefined'
     && typeof URL !== 'undefined'
@@ -355,7 +353,7 @@ export async function fileToManualTweetImageInput(
     throw new Error('品书图片体积过大，请缩小后重试。');
   }
   // Large originals are decoded via object URL. Do not keep a second copy during encoding.
-  const canPassThrough = !canUseCanvas || file.size <= passthroughLimit;
+  const canPassThrough = !canUseCanvas || file.size <= targetBytes;
   const rawBytes = canPassThrough ? new Uint8Array(await file.arrayBuffer()) : null;
   signal?.throwIfAborted();
   const sniffedRaw = rawBytes && sniffStrictImageMime(rawBytes);
@@ -378,7 +376,8 @@ export async function fileToManualTweetImageInput(
   const canvas = document.createElement('canvas');
   try {
     const longEdge = Math.max(image.naturalWidth, image.naturalHeight);
-    if (rawBytes && sniffedRaw && longEdge <= maxLongEdge && rawBytes.byteLength <= passthroughLimit) {
+    if (rawBytes && sniffedRaw && (options || sniffedRaw === 'image/webp')
+      && longEdge <= maxLongEdge && rawBytes.byteLength <= targetBytes) {
       return {
         mimeType: sniffedRaw,
         dataBase64: bytesToBase64(rawBytes),
@@ -391,11 +390,12 @@ export async function fileToManualTweetImageInput(
     let height = Math.max(1, Math.round(image.naturalHeight * initialScale));
     let quality = typeof options?.quality === 'number' && Number.isFinite(options.quality)
       ? clamp(options.quality, 0.5, 1)
-      : 0.88;
+      : options ? 0.88 : 0.84;
 
-    const preferred = options?.preferWebp ? 'image/webp' : 'image/jpeg';
-    const fallback = options?.preferWebp ? 'image/jpeg' : 'image/webp';
-    for (let attempt = 0; attempt < (options ? 16 : 8); attempt += 1) {
+    const preferWebp = options?.preferWebp ?? true;
+    const preferred = preferWebp ? 'image/webp' : 'image/jpeg';
+    const fallback = preferWebp ? 'image/jpeg' : 'image/webp';
+    for (let attempt = 0; attempt < 16; attempt += 1) {
       signal?.throwIfAborted();
       canvas.width = width;
       canvas.height = height;
@@ -413,22 +413,21 @@ export async function fileToManualTweetImageInput(
       if (encoded?.type !== preferred) {
         encoded = await canvasToBlobAsync(canvas, fallback, quality, signal);
       }
-      if (!encoded || (options && encoded.type !== fallback && encoded.type !== preferred)) {
+      if (!encoded || (encoded.type !== fallback && encoded.type !== preferred)) {
         encoded = await canvasToBlobAsync(canvas, 'image/png', undefined, signal);
       }
       if (!encoded) {
         throw new Error('无法编码品书图片，请更换图片后重试。');
       }
 
-      const encodedBytes = new Uint8Array(await encoded.arrayBuffer());
-      signal?.throwIfAborted();
-      const sniffed = sniffStrictImageMime(encodedBytes);
-      if (!sniffed) {
-        throw new Error('仅支持 JPEG、PNG 或 WebP 格式的品书图片。');
-      }
-
-      if (encodedBytes.byteLength <= byteLimit
-        && (encodedBytes.byteLength <= targetBytes || (width <= 640 && height <= 640))) {
+      // Avoid copying discarded attempts into a second buffer.
+      if (encoded.size <= targetBytes) {
+        const encodedBytes = new Uint8Array(await encoded.arrayBuffer());
+        signal?.throwIfAborted();
+        const sniffed = sniffStrictImageMime(encodedBytes);
+        if (!sniffed) {
+          throw new Error('仅支持 JPEG、PNG 或 WebP 格式的品书图片。');
+        }
         return {
           mimeType: sniffed,
           dataBase64: bytesToBase64(encodedBytes),
@@ -436,7 +435,7 @@ export async function fileToManualTweetImageInput(
         };
       }
 
-      if (quality > 0.64 && sniffed !== 'image/png') {
+      if (quality > 0.64 && encoded.type !== 'image/png') {
         quality = Math.max(0.64, quality - 0.1);
       } else {
         width = Math.max(1, Math.round(width * 0.8));

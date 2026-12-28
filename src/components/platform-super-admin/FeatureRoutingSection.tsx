@@ -1,6 +1,6 @@
 import './feature-routing.css';
 import { type ReactNode, useId } from 'react';
-import { Bot, Globe, Lock, type LucideIcon, Map as MapIcon, RotateCcw, ScanSearch } from 'lucide-react';
+import { Bot, Globe, Lock, type LucideIcon, Map as MapIcon, RotateCcw, ScanSearch, Sparkles } from 'lucide-react';
 import { PLATFORM_AI_FEATURES, PLATFORM_AI_FEATURE_META, PLATFORM_AI_MODEL_META } from '../../lib/platform-super-admin.ts';
 import { Button } from '../../ui/index.ts';
 import { type FeatureId, PRESETS, channelLabel, describeOrder, effectiveDraftOrder, effectiveFeatureDraft, featureFieldKey, findPreset, isPresetKey } from './model.ts';
@@ -9,6 +9,7 @@ import type { RoutingWorkbenchModel } from './use-routing-workbench.ts';
 
 const FEATURE_ICONS: Record<FeatureId, LucideIcon> = {
   copilot: Bot,
+  tweet_ai_autofill: Sparkles,
   catalog_finder_vision: ScanSearch,
   catalog_finder_grounding: Globe,
   map_ai_draft: MapIcon,
@@ -83,9 +84,11 @@ function FeatureCard({ fid, routing }: { fid: FeatureId; routing: RoutingWorkben
   const canPickModel = meta.allowedModelIds.length > 1;
   const disabledSuffix = (enabled: boolean) => (enabled ? '' : '（全局已停用）');
   const orderValue = findPreset(feat.channelOrder ?? undefined)?.key ?? 'inherit';
-  const directPlaceholder = meta.defaultDirectPlaceholder ?? (slotOverride.direct.trim() || slotMeta.defaultDirectModel);
-  const tokenRouterPlaceholder = eff.supportsTokenRouter
-    ? slotOverride.tokenRouter.trim() || slotMeta.defaultTokenRouterModel || NOT_APPLICABLE
+  const tweetGemini = fid === 'tweet_ai_autofill' && eff.modelId === 'gemini';
+  const directPlaceholder = tweetGemini ? 'gemini-2.5-flash'
+    : meta.defaultDirectPlaceholder ?? (slotOverride.direct.trim() || slotMeta.defaultDirectModel);
+  const tokenRouterPlaceholder = tweetGemini ? 'google/gemini-2.5-flash'
+    : eff.supportsTokenRouter ? slotOverride.tokenRouter.trim() || slotMeta.defaultTokenRouterModel || NOT_APPLICABLE
     : NOT_APPLICABLE;
 
   let status: ReactNode;
@@ -195,20 +198,14 @@ function FeatureCard({ fid, routing }: { fid: FeatureId; routing: RoutingWorkben
               <option value="inherit">跟随槽位默认（{describeOrder(effectiveDraftOrder(draft, eff.modelId))}）</option>
               {PRESETS.map(preset => {
                 const unsupported = !eff.supportsTokenRouter && preset.order.includes('tokenrouter');
-                const trOnly = preset.key === 'tokenrouter_only';
-                const suffix = unsupported ? (trOnly ? '（不支持 TokenRouter）' : '（TokenRouter 段将跳过）') : '';
                 return (
-                  <option key={preset.key} value={preset.key} disabled={unsupported && trOnly && orderValue !== preset.key}>
-                    {preset.shortLabel}{suffix}
+                  <option key={preset.key} value={preset.key} disabled={unsupported}>
+                    {preset.shortLabel}{unsupported ? '（不支持 TokenRouter）' : ''}
                   </option>
                 );
               })}
             </select>
-            {eff.supportsTokenRouter ? null : orderValue === 'tokenrouter_only' ? (
-              <span id={`${uid}-order-help`} className="psa-field__hint psa-field__hint--warn">
-                当前已选“仅 TokenRouter”，但该槽位不支持 TokenRouter，保存时将自动回退为直连。
-              </span>
-            ) : (
+            {!eff.supportsTokenRouter && (
               <span id={`${uid}-order-help`} className="psa-field__hint">该槽位不支持 TokenRouter，仅走直连。</span>
             )}
           </div>
@@ -219,7 +216,7 @@ function FeatureCard({ fid, routing }: { fid: FeatureId; routing: RoutingWorkben
           label="直连专用模型覆盖"
           value={feat.direct}
           placeholder={directPlaceholder}
-          hint={meta.defaultDirectPlaceholder ? '留空使用环境变量或该功能默认模型，不继承槽位模型' : '留空继承槽位的直连模型'}
+          hint={tweetGemini || meta.defaultDirectPlaceholder ? '留空使用环境变量或该功能默认模型，不继承槽位模型' : '留空继承槽位的直连模型'}
           error={fieldErrors[featureFieldKey(fid, 'direct')]}
           disabled={saving}
           onChange={value => routing.setFeatureOverride(fid, 'direct', value)}
@@ -230,7 +227,7 @@ function FeatureCard({ fid, routing }: { fid: FeatureId; routing: RoutingWorkben
           label="TokenRouter 专用模型覆盖"
           value={eff.supportsTokenRouter ? feat.tokenRouter : ''}
           placeholder={tokenRouterPlaceholder}
-          hint={eff.supportsTokenRouter ? '留空继承槽位的 TokenRouter 模型' : '当前仅走直连，TokenRouter 覆盖不可用。'}
+          hint={tweetGemini ? '留空使用环境变量或该功能默认模型' : eff.supportsTokenRouter ? '留空继承槽位的 TokenRouter 模型' : '当前仅走直连，TokenRouter 覆盖不可用。'}
           error={fieldErrors[featureFieldKey(fid, 'tokenRouter')]}
           disabled={saving || !eff.supportsTokenRouter}
           onChange={value => routing.setFeatureOverride(fid, 'tokenRouter', value)}
@@ -252,7 +249,7 @@ export function FeatureRoutingSection({ routing }: { routing: RoutingWorkbenchMo
         <div className="psa-feature-intro">
           <h2 id="psa-features-title" className="psa-section__title">按功能指定模型与通道</h2>
           <p className="psa-section__hint">
-            为 AI 助手（Copilot）、AI 批量找图（视觉核验 / Google 搜索）与 AI 地图识别单独指定槽位或模型；留空时自动继承上方对应槽位配置。
+            为 AI 助手（Copilot）、AI 推文 / 品书识别填单、AI 批量找图（视觉核验 / Google 搜索）与 AI 地图识别单独指定槽位、通道或模型。留空时使用功能默认值或对应槽位配置。
           </p>
         </div>
         <span className="psa-section__meta">

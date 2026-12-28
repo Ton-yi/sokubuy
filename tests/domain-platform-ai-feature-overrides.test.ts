@@ -140,7 +140,8 @@ test('resolvePlatformFeatureConfig & probeTweetAiChannelStatus apply per-feature
   assert.ok(!serialized.includes('secret-gem-canary'));
   assert.ok(!serialized.includes('secret-oai-canary'));
   assert.ok(!serialized.includes('secret-tr-canary'));
-  assert.equal(status.features.length, 4);
+  assert.equal(status.features.length, 5);
+  assert.equal(status.features.find(f => f.id === 'tweet_ai_autofill')?.effectiveDirectModel, 'gemini-2.5-flash');
   assert.equal(status.features.find(f => f.id === 'copilot')?.activeChannel, 'tokenrouter');
   assert.equal(status.features.find(f => f.id === 'catalog_finder_grounding')?.effectiveDirectModel, 'gemini-2.5-flash-lite');
 });

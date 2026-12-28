@@ -141,8 +141,8 @@ test('Copilot resizes to 1536, targets 450 KiB, prefers WebP and falls back to J
     assert.equal(formats.length, 5);
     edge = 4096;
     await fileToManualTweetImageInput(jpeg(4));
-    assert.equal(widths.at(-1), 2048);
-    assert.equal(formats.at(-1), 'image/jpeg');
+    assert.equal(widths.at(-1), 1600);
+    assert.equal(formats.at(-1), 'image/webp');
   } finally {
     globalThis.Image = originalImage;
     globalThis.document = originalDocument;

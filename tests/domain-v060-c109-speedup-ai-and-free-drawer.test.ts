@@ -238,28 +238,29 @@ test('1C: CustomerPortal precompressCustomerPortalDemandImage hits 100% cache in
 // 2. tweet-ai-autofill corporate long menu & cropBox hotfix
 // ============================================================================
 
-test('2A: scraper prefers PBS name=large first and falls back to orig and medium', async () => {
+test('2A: scraper prefers PBS name=medium for AI vision, preserves HD sourceUrl, and falls back to large and orig', async () => {
   const variants = buildPbsVariantUrls('https://pbs.twimg.com/media/C109CorpMenu.png?format=png&name=orig');
   assert.equal(variants.length, 3);
-  assert.ok(variants[0].includes('name=large'), `Expected variants[0] to request name=large, got ${variants[0]}`);
-  assert.ok(variants[1].includes('name=orig'), `Expected variants[1] fallback to name=orig, got ${variants[1]}`);
-  assert.ok(variants[2].includes('name=medium'), `Expected variants[2] fallback to name=medium, got ${variants[2]}`);
+  assert.ok(variants[0].includes('name=medium'), `Expected variants[0] to request name=medium, got ${variants[0]}`);
+  assert.ok(variants[1].includes('name=large'), `Expected variants[1] fallback to name=large, got ${variants[1]}`);
+  assert.ok(variants[2].includes('name=orig'), `Expected variants[2] fallback to name=orig, got ${variants[2]}`);
 
   const requested: string[] = [];
   const fetched = await fetchTweetImagesSafe(['https://pbs.twimg.com/media/C109CorpMenu.png'], {
     fetchImpl: async url => {
       const target = String(url);
       requested.push(target);
-      if (target.includes('name=large')) return new Response(pngHeader, { status: 200 });
-      throw new Error(`Should not have fallen back when name=large succeeded: ${target}`);
+      if (target.includes('name=medium')) return new Response(pngHeader, { status: 200 });
+      throw new Error(`Should not have fallen back when name=medium succeeded: ${target}`);
     },
   });
   assert.equal(fetched.length, 1);
   assert.equal(requested.length, 1);
-  assert.ok(requested[0].includes('name=large'));
+  assert.ok(requested[0].includes('name=medium'));
+  assert.ok(fetched[0].sourceUrl.includes('name=large'), `Expected HD sourceUrl to preserve name=large, got ${fetched[0].sourceUrl}`);
 });
 
-test('2B: openai_compat sends max_tokens=8192 & image detail=high, and parses 23-item Japanese corporate menu without truncation', async () => {
+test('2B: openai_compat sends max_tokens=2048 & image detail=high, and parses 23-item Japanese corporate menu without truncation', async () => {
   let capturedBody: Record<string, unknown> | undefined;
   const products23 = Array.from({ length: 23 }, (_, i) => ({
     name: `C109企業限定グッズ 第${i + 1}弾 アクリルスタンド（キャラ${String.fromCharCode(65 + (i % 8))}）`,
@@ -304,7 +305,7 @@ test('2B: openai_compat sends max_tokens=8192 & image detail=high, and parses 23
   });
 
   assert.ok(capturedBody);
-  assert.equal(capturedBody.max_tokens, 8192, 'openai_compat payload must set max_tokens: 8192');
+  assert.equal(capturedBody.max_tokens, 2048, 'openai_compat payload must set max_tokens: 2048');
   const messages = capturedBody.messages as Array<{ role: string; content: unknown }>;
   const userContent = messages[1].content as Array<{ type: string; image_url?: { url: string; detail?: string } }>;
   const imagePart = userContent.find(part => part.type === 'image_url');
@@ -314,7 +315,7 @@ test('2B: openai_compat sends max_tokens=8192 & image detail=high, and parses 23
   assert.deepEqual(draft.products[22].cropBox, products23[22].cropBox);
 });
 
-test('2C: gemini-3.5-flash uses thinkingLevel="LOW", gemini-2.5-flash uses thinkingBudget=1024, GPT-5 uses max_completion_tokens, and primary timeout is generous', async t => {
+test('2C: tweet-ai-autofill defaults to gemini-2.5-flash with 0/128 thinkingBudget, 14s primary timeout, Gemini 3 thinkingLevel, and GPT-5 max_completion_tokens + low reasoning_effort', async t => {
   const capturedBodies: Array<Record<string, unknown>> = [];
   const requestedTimeouts: number[] = [];
   const origTimeout = AbortSignal.timeout.bind(AbortSignal);
@@ -362,30 +363,32 @@ test('2C: gemini-3.5-flash uses thinkingLevel="LOW", gemini-2.5-flash uses think
   });
 
   assert.equal(capturedBodies.length, 1);
-  const genCfg35 = capturedBodies[0].generationConfig as Record<string, unknown>;
-  assert.deepEqual(genCfg35.thinkingConfig, { thinkingLevel: 'LOW' }, 'gemini-3.5-flash must use Gemini 3 thinkingLevel="LOW" (avoiding 400 INVALID_ARGUMENT from legacy thinkingBudget)');
-  assert.equal(genCfg35.maxOutputTokens, 8192);
-  assert.ok(
-    requestedTimeouts[0] >= 25_000 && requestedTimeouts[0] <= 28_000,
-    `Primary route timeout on 36s budget must be generous (~26s, not halved to 18s), got ${requestedTimeouts[0]}ms`,
+  const genCfg25 = capturedBodies[0].generationConfig as Record<string, unknown>;
+  assert.deepEqual(genCfg25.thinkingConfig, { thinkingBudget: 0 }, 'default gemini-2.5-flash without userPurchaseNote must set thinkingBudget=0');
+  assert.equal(genCfg25.maxOutputTokens, 2048);
+  assert.equal(
+    requestedTimeouts[0],
+    14_000,
+    `Primary route timeout on 36s budget must be capped at 14s for fast backup failover, got ${requestedTimeouts[0]}ms`,
   );
 
-  // Gemini 2.5 override uses numeric thinkingBudget: 1024
+  // Explicit Gemini 3.5 override with userPurchaseNote uses thinkingLevel="LOW"
   await callTweetAiProvider({
     modelId: 'gemini',
-    env: { get: (name: string) => ({ GEMINI_API_KEY: 'direct-key', GEMINI_MODEL: 'gemini-2.5-flash' })[name] },
+    env: { get: (name: string) => ({ GEMINI_API_KEY: 'direct-key', GEMINI_TWEET_AUTOFILL_MODEL: 'gemini-3.5-flash' })[name] },
     days: ['2026-12-30'],
     halls: [{ id: 'hall-1', name: '南1' }],
-    manualText: 'お品書き 2.5',
+    manualText: 'お品書き 3.5',
+    userPurchaseNote: 'アクスタ 1個',
     fetchImpl: async (_url, init) => {
       capturedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
       return okGeminiResponse();
     },
   });
-  const genCfg25 = capturedBodies[1].generationConfig as Record<string, unknown>;
-  assert.deepEqual(genCfg25.thinkingConfig, { thinkingBudget: 1024 }, 'gemini-2.5-flash must set thinkingConfig.thinkingBudget=1024');
+  const genCfg35 = capturedBodies[1].generationConfig as Record<string, unknown>;
+  assert.deepEqual(genCfg35.thinkingConfig, { thinkingLevel: 'LOW' }, 'gemini-3.5-flash with userPurchaseNote must use Gemini 3 thinkingLevel="LOW"');
 
-  // TokenRouter GPT-5 (openai/gpt-5.4-mini) uses max_completion_tokens instead of max_tokens
+  // TokenRouter GPT-5 (openai/gpt-5.4-mini) uses max_completion_tokens=2048 and reasoning_effort="low"
   let gpt5Body: Record<string, unknown> | undefined;
   await callTweetAiProvider({
     modelId: 'openai',
@@ -413,7 +416,8 @@ test('2C: gemini-3.5-flash uses thinkingLevel="LOW", gemini-2.5-flash uses think
     },
   });
   assert.ok(gpt5Body);
-  assert.equal(gpt5Body.max_completion_tokens, 8192);
+  assert.equal(gpt5Body.max_completion_tokens, 2048);
+  assert.equal(gpt5Body.reasoning_effort, 'low');
   assert.equal('max_tokens' in gpt5Body, false, 'openai/gpt-5.4-mini on TokenRouter must not send legacy max_tokens');
 });
 

@@ -4,6 +4,7 @@ export type TweetAiModelId = (typeof TWEET_AI_MODELS)[number];
 
 export const PLATFORM_AI_FEATURES = [
   'copilot',
+  'tweet_ai_autofill',
   'catalog_finder_vision',
   'catalog_finder_grounding',
   'map_ai_draft',
@@ -305,10 +306,11 @@ const ISO_DATE_RE = /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const MAX_PRODUCTS = 50;
 const MIN_CROP_SPAN = 10;
 const DEFAULT_PROVIDER_TIMEOUT_MS = 45_000;
-const PRIMARY_ROUTE_MAX_TIMEOUT_MS = 28_000;
+const PRIMARY_ROUTE_MAX_TIMEOUT_MS = 14_000;
 const BACKUP_ROUTE_RESERVE_MS = 10_000;
-const DEFAULT_OPENAI_COMPAT_MAX_TOKENS = 8192;
-const DEFAULT_GEMINI_MAX_OUTPUT_TOKENS = 8192;
+const TWEET_AUTOFILL_MAX_OUTPUT_TOKENS = 2048;
+export const DEFAULT_TWEET_AUTOFILL_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_TWEET_AUTOFILL_TOKENROUTER_GEMINI_MODEL = 'google/gemini-2.5-flash';
 export const DEFAULT_COPILOT_GEMINI_MODEL = 'gemini-2.5-flash';
 export const DEFAULT_COPILOT_TOKENROUTER_GEMINI_MODEL = 'google/gemini-2.5-flash';
 const GEMINI_25_THINKING_BUDGET_TOKENS = 1024;
@@ -517,7 +519,14 @@ export function normalizePlatformAiSettings(raw: unknown): PlatformAiSettings {
 }
 
 function featureModelDefaults(feature: PlatformAiFeatureId, modelId: TweetAiModelId, env: TweetAiProviderEnv) {
-  if (feature !== 'copilot' || modelId !== 'gemini') return {};
+  if (modelId !== 'gemini') return {};
+  if (feature === 'tweet_ai_autofill') {
+    return {
+      directModel: sanitizePlatformModelOverrideName(env.get('GEMINI_TWEET_AUTOFILL_MODEL')) || DEFAULT_TWEET_AUTOFILL_GEMINI_MODEL,
+      tokenRouterModel: sanitizePlatformModelOverrideName(env.get('TOKENROUTER_GEMINI_TWEET_AUTOFILL_MODEL')) || DEFAULT_TWEET_AUTOFILL_TOKENROUTER_GEMINI_MODEL,
+    };
+  }
+  if (feature !== 'copilot') return {};
   return {
     directModel: sanitizePlatformModelOverrideName(env.get('GEMINI_COPILOT_MODEL')) || DEFAULT_COPILOT_GEMINI_MODEL,
     tokenRouterModel: sanitizePlatformModelOverrideName(env.get('TOKENROUTER_GEMINI_COPILOT_MODEL')) || DEFAULT_COPILOT_TOKENROUTER_GEMINI_MODEL,
@@ -568,6 +577,20 @@ export function resolvePlatformFeatureConfig(
     return { featureId, modelId, enabled, effectiveChannelOrder, routes };
   }
 
+  const routing = resolveFeatureSlotRoutes(featureId, modelId, env, normalized);
+  return { featureId, modelId, enabled, ...routing };
+}
+
+function resolveFeatureSlotRoutes(
+  featureId: PlatformAiFeatureId,
+  modelId: TweetAiModelId,
+  env: TweetAiProviderEnv,
+  normalized: PlatformAiSettings,
+  channelOrder?: readonly TweetAiUpstreamChannel[],
+) {
+  // A caller may explicitly select a different slot from the feature's configured default.
+  const feature = normalized.featureOverrides[featureId];
+  const override = (feature?.modelId ?? 'gemini') === modelId ? feature : undefined;
   const mergedOverrides: PlatformAiSettings['modelOverrides'] = {
     ...normalized.modelOverrides,
     [modelId]: {
@@ -582,13 +605,25 @@ export function resolvePlatformFeatureConfig(
     modelOverrides: mergedOverrides,
   };
   const spec = TWEET_AI_PROVIDER_REGISTRY[modelId];
-  const rawOrder = resolveEffectivePlatformChannelOrder(modelId, env, mergedSettings, override?.channelOrder);
-  const effectiveChannelOrder: TweetAiUpstreamChannel[] = spec.tokenRouter ? rawOrder : ['direct'];
+  const effectiveChannelOrder: TweetAiUpstreamChannel[] = spec.tokenRouter
+    ? resolveEffectivePlatformChannelOrder(modelId, env, mergedSettings, channelOrder ?? override?.channelOrder)
+    : ['direct'];
   const routes = resolveTweetAiProviderRoutes(modelId, env, {
-    channelOrder: spec.tokenRouter ? override?.channelOrder : ['direct'],
+    channelOrder: effectiveChannelOrder,
     platformSettings: mergedSettings,
   });
-  return { featureId, modelId, enabled, effectiveChannelOrder, routes };
+  return { effectiveChannelOrder, routes };
+}
+
+export function resolveTweetAiAutofillRoutes(
+  modelId: TweetAiModelId,
+  env: TweetAiProviderEnv,
+  options: Pick<CallTweetAiProviderOptions, 'platformSettings' | 'channelOrder'> = {},
+): ResolvedTweetAiProviderRoute[] {
+  const settings = options.platformSettings
+    ? normalizePlatformAiSettings(options.platformSettings)
+    : DEFAULT_PLATFORM_AI_SETTINGS;
+  return resolveFeatureSlotRoutes('tweet_ai_autofill', modelId, env, settings, options.channelOrder).routes;
 }
 
 export function resolveEffectivePlatformChannelOrder(
@@ -833,7 +868,7 @@ export function getConfiguredTweetAiProviders(
     const spec = TWEET_AI_PROVIDER_REGISTRY[id];
     let hasRoute = false;
     try {
-      hasRoute = resolveTweetAiProviderRoutes(id, env, {
+      hasRoute = resolveTweetAiAutofillRoutes(id, env, {
         channelOrder: options.channelOrderByModel?.[id],
         platformSettings: normalizedSettings,
       }).length > 0;
@@ -1578,6 +1613,7 @@ async function invokeTweetAiRoute(
   params: {
     systemPrompt: string;
     userPrompt: string;
+    thinkingBudget: number;
     activeImages: readonly TweetAiPromptImage[];
     fetchImpl: typeof fetch;
     timeoutMs: number;
@@ -1609,9 +1645,9 @@ async function invokeTweetAiRoute(
     const generationConfig: Record<string, unknown> = {
       temperature: 0.1,
       responseMimeType: 'application/json',
-      maxOutputTokens: DEFAULT_GEMINI_MAX_OUTPUT_TOKENS,
+      maxOutputTokens: TWEET_AUTOFILL_MAX_OUTPUT_TOKENS,
     };
-    const thinkingConfig = buildGeminiThinkingConfig(route.model);
+    const thinkingConfig = buildGeminiThinkingConfig(route.model, { thinkingBudget: params.thinkingBudget });
     if (thinkingConfig) {
       generationConfig.thinkingConfig = thinkingConfig;
     }
@@ -1669,9 +1705,10 @@ async function invokeTweetAiRoute(
     ],
   };
   if (spec.id === 'openai' && isOpenAiReasoningModel(route.model)) {
-    requestBody.max_completion_tokens = DEFAULT_OPENAI_COMPAT_MAX_TOKENS;
+    requestBody.max_completion_tokens = TWEET_AUTOFILL_MAX_OUTPUT_TOKENS;
+    requestBody.reasoning_effort = 'low';
   } else {
-    requestBody.max_tokens = DEFAULT_OPENAI_COMPAT_MAX_TOKENS;
+    requestBody.max_tokens = TWEET_AUTOFILL_MAX_OUTPUT_TOKENS;
   }
   if (shouldSendTemperature(spec.id, route.model)) {
     requestBody.temperature = 0.1;
@@ -1719,10 +1756,7 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
     }
   }
 
-  const routes = resolveTweetAiProviderRoutes(options.modelId, options.env, {
-    channelOrder: options.channelOrder,
-    platformSettings: options.platformSettings,
-  });
+  const routes = resolveTweetAiAutofillRoutes(options.modelId, options.env, options);
   if (routes.length === 0) {
     throw new Error('AI provider is not configured.');
   }
@@ -1758,6 +1792,7 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
       const rawContentText = await invokeTweetAiRoute(spec, route, {
         systemPrompt,
         userPrompt,
+        thinkingBudget: options.userPurchaseNote?.trim() ? 128 : 0,
         activeImages,
         fetchImpl,
         timeoutMs: attemptTimeoutMs,

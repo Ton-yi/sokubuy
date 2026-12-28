@@ -21,6 +21,7 @@ import {
   normalizeParsedDraft,
   normalizePlatformAiSettings,
   probeTweetAiChannelStatus,
+  resolveTweetAiAutofillRoutes,
   TweetAiProviderError,
   type PlatformAiSettings,
   type TweetAiHallContext,
@@ -525,16 +526,21 @@ function normalizeBoothMatch(raw: unknown): TweetAiBoothMatch | null {
   };
 }
 
+function isMissingRpc(code?: string): boolean {
+  return code === 'PGRST202' || code === '42883';
+}
+
 async function bestEffortMatchBooth(
   service: SupabaseClient,
   actor: Actor,
   teamId: string,
   eventId: string,
   draft: TweetAiParsedDraft,
+  portalLinkId: string | null = null,
 ): Promise<TweetAiBoothMatch | null> {
   if (!draft.boothCode) return null;
   try {
-    const { data, error } = await service.rpc('tweet_ai_match_booth', {
+    const args = {
       p_team_id: teamId,
       p_event_id: eventId,
       p_hall_id: draft.hallId,
@@ -542,9 +548,13 @@ async function bestEffortMatchBooth(
       p_booth_code: draft.boothCode,
       p_actor_kind: actor.kind,
       p_actor_user_id: actor.kind === 'member' ? actor.userId : null,
-    });
-    if (error || !data) return null;
-    return normalizeBoothMatch(data);
+    };
+    const portal = actor.kind === 'customer_portal';
+    let result = await service.rpc('tweet_ai_match_booth', portal ? { ...args, p_portal_link_id: portalLinkId } : args);
+    if (portal && isMissingRpc(result.error?.code)) {
+      result = await service.rpc('tweet_ai_match_booth', args);
+    }
+    return result.error || !result.data ? null : normalizeBoothMatch(result.data);
   } catch {
     return null;
   }
@@ -592,27 +602,35 @@ function mergeUpdatedQuota(
   };
 }
 
-async function loadPlatformAiSettings(service: SupabaseClient, hasPlatformGovernance: boolean): Promise<PlatformAiSettings | null> {
-  let data: unknown;
-  let error: { code?: string; message?: string } | null;
+type RawPlatformAiSettings = { ok: true; data: unknown } | { ok: false; code?: string };
+
+async function fetchRawPlatformAiSettings(service: SupabaseClient): Promise<RawPlatformAiSettings> {
   try {
-    const res = await service.rpc('tweet_ai_get_platform_settings');
-    data = res.data;
-    error = res.error;
+    const { data, error } = await service.rpc('tweet_ai_get_platform_settings');
+    return error ? { ok: false, code: error.code } : { ok: true, data };
   } catch {
+    return { ok: false };
+  }
+}
+
+function resolvePlatformAiSettingsResult(raw: RawPlatformAiSettings, hasPlatformGovernance: boolean): PlatformAiSettings | null {
+  if (!raw.ok && !hasPlatformGovernance && isMissingRpc(raw.code)) return null;
+  if (!raw.ok || !isRecord(raw.data)) {
     throw new HttpError(503, 'unavailable', MSG_UNAVAILABLE);
   }
-  if (error) {
-    // Only an older database lacks the marker returned by the existing context RPC.
-    if (!hasPlatformGovernance && (error.code === 'PGRST202' || error.code === '42883')) {
-      return null;
-    }
-    throw new HttpError(503, 'unavailable', MSG_UNAVAILABLE);
+  return normalizePlatformAiSettings(raw.data);
+}
+
+async function fetchRawScrapeCache(service: SupabaseClient, parsedTweetUrl: ParsedTweetUrl | null): Promise<ScrapedTweet | null> {
+  if (!parsedTweetUrl) return null;
+  try {
+    const { data, error } = await service.rpc('tweet_ai_get_scrape_cache', {
+      p_tweet_status_id: parsedTweetUrl.statusId,
+    });
+    return error || !data ? null : decodeScrapeCache(data, parsedTweetUrl);
+  } catch {
+    return null;
   }
-  if (!data || !isRecord(data)) {
-    throw new HttpError(503, 'unavailable', MSG_UNAVAILABLE);
-  }
-  return normalizePlatformAiSettings(data);
 }
 
 export function createTweetAiAutofillHandler({
@@ -702,7 +720,7 @@ export function createTweetAiAutofillHandler({
         if (!isSuperAdmin) {
           throw new HttpError(403, 'access_denied', 'Platform super admin access required.');
         }
-        const platformSettings = await loadPlatformAiSettings(service, true);
+        const platformSettings = resolvePlatformAiSettingsResult(await fetchRawPlatformAiSettings(service), true);
         const channelStatus = probeTweetAiChannelStatus(env, platformSettings);
         return reply({
           status: 'ok',
@@ -725,12 +743,21 @@ export function createTweetAiAutofillHandler({
         requestedEventId = body.eventId;
       }
 
-      const getContext = async (): Promise<ResolvedContext> =>
-        preResolvedPortalContext ?? await resolveContext(requestedTeamId, requestedEventId);
+      // Capture failures so parallel reads cannot change the precedence of access errors.
+      const getContext = async () => {
+        try {
+          const context = preResolvedPortalContext ?? await resolveContext(requestedTeamId, requestedEventId);
+          return { ok: true, context } as const;
+        } catch (error) {
+          return { ok: false, error } as const;
+        }
+      };
 
       if (body.action === 'capabilities') {
-        const context = await getContext();
-        const platformSettings = await loadPlatformAiSettings(service, context.hasPlatformGovernance);
+        const [contextResult, rawSettings] = await Promise.all([getContext(), fetchRawPlatformAiSettings(service)]);
+        if (!contextResult.ok) throw contextResult.error;
+        const { context } = contextResult;
+        const platformSettings = resolvePlatformAiSettingsResult(rawSettings, context.hasPlatformGovernance);
         const configuredProviders = getConfiguredTweetAiProviders(env, { platformSettings });
         const allowedSet = new Set(context.allowedModels);
         const models = configuredProviders.filter((provider) => allowedSet.has(provider.id));
@@ -828,15 +855,21 @@ export function createTweetAiAutofillHandler({
         throw new HttpError(400, 'invalid_request', 'Provide a public URL, manual text, or catalog image.');
       }
 
-      const context = await getContext();
+      const [contextResult, rawSettings, cachedScrape] = await Promise.all([
+        getContext(),
+        fetchRawPlatformAiSettings(service),
+        fetchRawScrapeCache(service, parsedTweetUrl),
+      ]);
+      if (!contextResult.ok) throw contextResult.error;
+      const { context } = contextResult;
       if (!context.canUseAi) {
         throw safeDenyError(context.denyReason);
       }
 
-      const platformSettings = await loadPlatformAiSettings(service, context.hasPlatformGovernance);
-      const configuredProviders = getConfiguredTweetAiProviders(env, { platformSettings });
-      const configuredIds = new Set(configuredProviders.map((provider) => provider.id));
-      if (!context.allowedModels.includes(modelId) || !configuredIds.has(modelId)) {
+      const platformSettings = resolvePlatformAiSettingsResult(rawSettings, context.hasPlatformGovernance);
+      if (!context.allowedModels.includes(modelId)
+        || (platformSettings && !platformSettings.enabledModels.includes(modelId))
+        || !resolveTweetAiAutofillRoutes(modelId, env, { platformSettings }).length) {
         throw new HttpError(400, 'model_unavailable', 'Selected AI model is not available.');
       }
 
@@ -863,22 +896,10 @@ export function createTweetAiAutofillHandler({
       let fetchedImages: FetchedTweetImage[] = [];
 
       if (parsedTweetUrl) {
-        try {
-          const cachedRes = await service.rpc('tweet_ai_get_scrape_cache', {
-            p_tweet_status_id: parsedTweetUrl.statusId,
-          });
-          if (!cachedRes.error && cachedRes.data) {
-            const decoded = decodeScrapeCache(cachedRes.data, parsedTweetUrl);
-            if (decoded) {
-              scraped = decoded;
-              scrapeSourceTier = 'cache';
-            }
-          }
-        } catch {
-          // Treat Layer 1 cache read failure as cache miss.
-        }
-
-        if (!scraped) {
+        if (cachedScrape) {
+          scraped = cachedScrape;
+          scrapeSourceTier = 'cache';
+        } else {
           const scrapeBudget = remainingBudgetMs(SCRAPE_STAGE_MAX_MS);
           const fresh = await scrapeTweetWithFallback(parsedTweetUrl.statusId, {
             fetchImpl,
@@ -1074,7 +1095,7 @@ export function createTweetAiAutofillHandler({
               validHallIds,
               validDays,
             });
-            const boothMatch = await bestEffortMatchBooth(service, actor, context.teamId, context.eventId, draft);
+            const boothMatch = await bestEffortMatchBooth(service, actor, context.teamId, context.eventId, draft, context.portalLinkId);
             return reply({
               status: 'ok',
               cacheHit: true,
@@ -1170,7 +1191,7 @@ export function createTweetAiAutofillHandler({
       }
 
       const updatedQuota = mergeUpdatedQuota(context.quota, reserveRes.data, finalizeRes.data);
-      const boothMatch = await bestEffortMatchBooth(service, actor, context.teamId, context.eventId, draft);
+      const boothMatch = await bestEffortMatchBooth(service, actor, context.teamId, context.eventId, draft, context.portalLinkId);
 
       return reply({
         status: 'ok',
