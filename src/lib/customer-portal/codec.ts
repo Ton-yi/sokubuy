@@ -91,6 +91,7 @@ export const LOCK_REASONS = new Set<CustomerPortalLockReason>([
   'provisional_marked',
   'pending_allocation',
   'settlement_transfer_locked',
+  'out_of_portal_scope',
 ]);
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

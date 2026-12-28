@@ -71,8 +71,16 @@ export type CustomerPortalIntakeNotice = {
   contentHash: string;
 };
 
+export type CustomerPortalScopeHallInfo = {
+  id: string;
+  name: string;
+  venueName: string;
+};
+
 export type CustomerPortalIntakeSnapshot = {
   intakeId: string;
+  allowedEventDays?: string[] | null;
+  allowedHalls?: CustomerPortalScopeHallInfo[] | null;
   label: string;
   teamName: string | null;
   showTeamName: boolean;
@@ -133,6 +141,8 @@ export type CustomerPortalIntakeLinkSummary<
   TChatGrant = { roomId: string; permission: 'read' | 'write' },
 > = {
   intakeId: string;
+  allowedEventDays?: string[] | null;
+  allowedHallIds?: string[] | null;
   label: string;
   status: CustomerPortalIntakeStatus;
   token: string | null;
@@ -433,6 +443,60 @@ export function decodeRecoveryPinStatus(value: unknown, message: string): Custom
   };
 }
 
+function scopeDay(value: unknown, message: string): string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) throw new Error(message);
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) throw new Error(message);
+  return value;
+}
+
+function scopeHallId(value: unknown, message: string): string {
+  if (typeof value !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) throw new Error(message);
+  return value.toLowerCase();
+}
+
+// Drafts may repeat selections. RPC responses must already contain unique entries.
+function scopeValues(
+  value: unknown, parse: (item: unknown, message: string) => string, message: string, limit: number, normalize: boolean,
+): string[] {
+  if (!Array.isArray(value) || value.length === 0) throw new Error(message);
+  const unique = new Set<string>();
+  for (const item of value) unique.add(parse(item, message));
+  if (unique.size > limit || (!normalize && unique.size !== value.length)) throw new Error(message);
+  return normalize ? [...unique].sort() : [...unique];
+}
+
+export function normalizeScopeEventDays(value: readonly string[] | null): string[] | null {
+  return value === null ? null : scopeValues(value, scopeDay, '请选择 1 至 366 个有效的活动日期。', 366, true);
+}
+
+export function normalizeScopeHallIds(value: readonly string[] | null): string[] | null {
+  return value === null ? null : scopeValues(value, scopeHallId, '请选择 1 至 200 个有效的展厅。', 200, true);
+}
+
+export function decodeScopeEventDays(value: unknown, message: string): string[] | null | undefined {
+  return value == null ? value : scopeValues(value, scopeDay, message, 366, false);
+}
+
+export function decodeScopeHallIds(value: unknown, message: string): string[] | null | undefined {
+  return value == null ? value : scopeValues(value, scopeHallId, message, 200, false);
+}
+
+export function decodeScopeHalls(value: unknown, message: string): CustomerPortalScopeHallInfo[] | null | undefined {
+  if (value == null) return value;
+  if (!Array.isArray(value)) throw new Error(message);
+  const seen = new Set<string>();
+  return Array.from(value, item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(message);
+    const id = scopeHallId(item.id, message);
+    if (seen.has(id) || typeof item.name !== 'string' || !item.name.trim() || typeof item.venueName !== 'string') {
+      throw new Error(message);
+    }
+    seen.add(id);
+    return { id, name: item.name, venueName: item.venueName };
+  });
+}
+
 export function decodeIntakeSnapshot(value: unknown): CustomerPortalIntakeSnapshot {
   const message = '公开招单链接资料无法识别，请刷新页面重试。';
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(message);
@@ -481,6 +545,8 @@ export function decodeIntakeSnapshot(value: unknown): CustomerPortalIntakeSnapsh
   }
   return {
     intakeId: row.intakeId,
+    ...(row.allowedEventDays === undefined ? {} : { allowedEventDays: decodeScopeEventDays(row.allowedEventDays, message) }),
+    ...(row.allowedHalls === undefined ? {} : { allowedHalls: decodeScopeHalls(row.allowedHalls, message) }),
     label: row.label,
     teamName,
     showTeamName,

@@ -463,6 +463,7 @@ test('portalLockReasonLabel and portalEventKindLabel cover every enum value', ()
     'provisional_marked',
     'pending_allocation',
     'settlement_transfer_locked',
+    'out_of_portal_scope',
   ];
   const reasonLabels = reasons.map(reason => portalLockReasonLabel(reason));
   assert.ok(reasonLabels.every(label => label.length > 0));

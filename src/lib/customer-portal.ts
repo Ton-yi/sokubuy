@@ -5,6 +5,7 @@ export { getCustomerPortalAnonClient } from './customer-portal/anon-client.ts';
 export { loadCustomerPortalLinks, createCustomerPortalLink, updateCustomerPortalLink, revokeCustomerPortalLink, setCustomerPortalLinkControls, setCustomerPortalChatPermissions, previewEventCustomerRenameMerge, executeEventCustomerRenameMerge } from './customer-portal/manager-links.ts';
 export { saveCustomerPortalProfile, deleteCustomerPortalProfile } from './customer-portal/profiles.ts';
 export { decodeCustomerPortalIntakeLinkSummary } from './customer-portal/decode-links.ts';
+export type { CustomerPortalScopeHallInfo, CustomerPortalEventHallOption } from './customer-portal/types.ts';
 export { updateCustomerPortalEventSettings } from './customer-portal-event-settings.ts';
 export { isCustomerPortalDemandImagePath, isValidCustomerPortalToken, sameCustomerPortalNotice, isCustomerPortalChatImagePath } from './customer-portal/codec.ts';
 export { CustomerPortalAccessError, CustomerPortalReadOnlyError, CustomerPortalConflictError, CustomerPortalLockedError, CustomerPortalPolicyError, CustomerPortalQuotaError, CustomerPortalOverlapError } from './customer-portal/errors.ts';

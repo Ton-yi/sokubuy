@@ -17,6 +17,7 @@ export const LOCK_REASON_LABELS: Record<CustomerPortalLockReason, string> = {
   provisional_marked: '现场已标记少货或无货，暂不可修改',
   pending_allocation: '摊位整单购买待分配，暂不可修改',
   settlement_transfer_locked: '该需求存在待确认的跨日移账，暂不可修改',
+  out_of_portal_scope: '不在当前公开招单开放范围内，暂不可修改',
 };
 
 export const EVENT_KIND_LABELS: Record<CustomerPortalAuditEvent['eventKind'], string> = {

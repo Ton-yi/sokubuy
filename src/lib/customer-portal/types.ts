@@ -4,7 +4,12 @@ import type { BoothExistingProductSource } from '../booth-product-catalog.ts';
 import type { DemandPriority } from '../cloud-demand.ts';
 import type { TweetAiModelId } from '../tweet-ai-autofill.ts';
 import type { ProductQuickPreset } from '../team-product-quick-presets.ts';
-import type { CustomerPortalIntakeDefaults, CustomerPortalIntakeChildExpiryMode, CustomerPortalIntakeLinkSummary, CustomerPortalCustomerIdentity, CustomerPortalRecoveryPinStatus } from '../customer-portal-intake-model.ts';
+import type {
+  CustomerPortalIntakeDefaults, CustomerPortalIntakeChildExpiryMode, CustomerPortalIntakeLinkSummary,
+  CustomerPortalCustomerIdentity, CustomerPortalRecoveryPinStatus, CustomerPortalScopeHallInfo,
+} from '../customer-portal-intake-model.ts';
+
+export type { CustomerPortalScopeHallInfo };
 
 export type CustomerPortalEventStatus = 'draft' | 'prepared' | 'active' | 'settling' | 'closed' | 'archived';
 export type CustomerPortalAccessMode = 'read_only' | 'editable';
@@ -63,7 +68,8 @@ export type CustomerPortalLockReason =
   | 'purchase_recorded'
   | 'provisional_marked'
   | 'pending_allocation'
-  | 'settlement_transfer_locked';
+  | 'settlement_transfer_locked'
+  | 'out_of_portal_scope';
 
 export type CustomerPortalFieldMode = 'hidden' | 'optional' | 'required';
 export type CustomerPortalConfigurableFieldKey = 'referenceUnitPriceMinor' | 'maxUnitPriceMinor' | 'priority' | 'note';
@@ -109,6 +115,8 @@ export type CustomerPortalProfileScopeKind = 'existing_customer' | 'new_customer
 export type CustomerPortalProfileExpiryMode = 'days' | 'never' | 'exact_datetime' | 'until_event_end';
 
 export type CustomerPortalProfile = {
+  intakeAllowedEventDays?: string[] | null;
+  intakeAllowedHallIds?: string[] | null;
   profileId: string;
   sourceEventId?: string;
   sourceEventName?: string;
@@ -151,6 +159,8 @@ export type CustomerPortalUpdateEventSettingsInput = {
   sourceProfileId?: string | null;
 };
 export type CustomerPortalSaveProfileInput = {
+  intakeAllowedEventDays?: string[] | null;
+  intakeAllowedHallIds?: string[] | null;
   profileId?: string | null;
   expectedRevision?: number | null;
   scopeKind?: CustomerPortalProfileScopeKind;
@@ -270,7 +280,18 @@ export type CustomerPortalAuditEvent = {
   occurredAt: string;
 };
 
+export type CustomerPortalEventHallOption = {
+  id: string;
+  name: string;
+  venueId: string;
+  venueName: string;
+  sortOrder: number;
+  mappedDays: string[];
+};
+
 export type CustomerPortalLinksResponse = {
+  eventHalls?: CustomerPortalEventHallOption[];
+  supportsIntakeScope?: boolean;
   eventPriorityMode: EventPriorityMode;
   priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   supportsPriorityControls: boolean;
@@ -299,6 +320,8 @@ export type CustomerPortalLinksResponse = {
 };
 
 export type CustomerPortalInfo = {
+  allowedEventDays?: string[] | null;
+  allowedHalls?: CustomerPortalScopeHallInfo[] | null;
   aiBoothNoteEnabled?: boolean;
   priorityMode: EventPriorityMode;
   priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
