@@ -1,8 +1,9 @@
 import {
   CUSTOMER_PORTAL_MAX_CATALOG_IMAGES, CustomerPortalAccessError, CustomerPortalConflictError,
   CustomerPortalLockedError, CustomerPortalOverlapError, CustomerPortalPolicyError,
-  CustomerPortalReadOnlyError, precompressCustomerPortalDemandImage,
+  CustomerPortalReadOnlyError, CustomerPortalQuotaError, precompressCustomerPortalDemandImage,
 } from '../../lib/customer-portal.ts';
+import { portalCatalogIndex } from '../../lib/customer-portal/portal-booth-dictionary-cache.ts';
 import { checkDemandImageInput } from '../../lib/field-task-location.ts';
 import {
   buildPortalProductsFromAi, mergeBoothNoticeIntoNote, mergePurchaseLimitsIntoOrderNote,
@@ -10,8 +11,9 @@ import {
   preparePortalSubmissionWithUploads,
 } from '../../lib/tweet-ai-entry-adapters.ts';
 import type { TweetAiApplyPayload } from '../TweetAiAutofillPanel.tsx';
+import { isAbortError } from '../tweet-ai/autofill-model.ts';
 import {
-  type LocalCatalogDraft, type AddDemandFormProps, MAX_PRODUCTS, revokeLocalImages, parseAmount,
+  type LocalCatalogDraft, type AddDemandFormProps, MAX_PRODUCTS, revokeLocalImages, validatePortalOrder,
 } from './portal-model.ts';
 import {
   detectPortalAiScopeMismatch, formatPortalScopeSummaryText, matchesScopeHallName,
@@ -23,7 +25,7 @@ import type { FormEvent } from 'react';
 import { operationId } from '../../lib/id.ts';
 import { nextPortalAddDraft } from '../../lib/customer-portal-mobile.ts';
 import { getLocale, type SupportedLocale } from '../../i18n/index.ts';
-import { getPortalTranslator, portalDayLabel, portalFieldLabels } from '../../i18n/portal.ts';
+import { getPortalTranslator, portalDayLabel } from '../../i18n/portal.ts';
 
 /**
  * Scope mismatch for an unmatched AI result, minus the cases where the location is merely incomplete:
@@ -77,16 +79,31 @@ function aiScopeNotice(
   }
 }
 
-export function applyPortalDemandAi(
+async function resolvePortalAiTarget(props: AddDemandFormProps, state: AddDemandDraft, payload: TweetAiApplyPayload) {
+  const { field, hall, day } = state;
+  const preserve = !payload.boothCode?.trim() && !payload.boothMatch?.matched
+    && Boolean(field.booth && !field.locationError && hall);
+  const target = preserve && hall
+    ? { ...payload, eventDay: day, hallId: hall.id, hallName: hall.name, boothCode: field.code, boothMatch: null }
+    : payload;
+  const targetDay = target.eventDay ?? target.boothMatch?.eventDay ?? day;
+  const fresh = await props.actions.ensureDayLoaded?.(targetDay);
+  const catalog = fresh ? portalCatalogIndex(fresh, props.frozenDays) : props.catalog;
+  const portalCatalog = catalog.forAi(target.boothCode, target.boothMatch?.boothId, target.boothMatch?.joinedBoothId);
+  const resolved = resolveEntryTargetLocationFromAi(portalCatalog.halls, target, {
+    lockedDays: props.frozenDays, portalCatalog,
+  });
+  return { target, preserve, catalog, portalCatalog, resolved };
+}
+
+export async function applyPortalDemandAi(
   props: AddDemandFormProps,
   state: AddDemandDraft,
   payload: TweetAiApplyPayload,
-) {
+): Promise<void> {
   const locale = getLocale();
   const t = getPortalTranslator(locale);
-  const {
-    catalog, effectiveAi, frozenDays,
-  } = props;
+  const { effectiveAi } = props;
   const {
     setFeedback, dayOptions, day, setDay, hallId, setHallId, field, setNote, setDraftBoothName,
     setDraftBoothInfoUrl, pendingCatalogFiles, setPendingCatalogFiles, setCatalogFileError, products,
@@ -95,13 +112,9 @@ export function applyPortalDemandAi(
   setError('');
   setCatalogFileError('');
   const notices: string[] = [];
-  const portalCatalog = catalog.forAi(payload.boothCode, payload.boothMatch?.boothId, payload.boothMatch?.joinedBoothId);
-  const resolved = resolveEntryTargetLocationFromAi(portalCatalog.halls, payload, {
-    lockedDays: frozenDays,
-    portalCatalog,
-  });
+  const { catalog, portalCatalog, resolved, preserve } = await resolvePortalAiTarget(props, state, payload);
   const scope: PortalScopeRestriction = { allowedEventDays: props.allowedEventDays, allowedHalls: props.allowedHalls };
-  const scopeMismatch = !resolved.matched && !resolved.lockedDayBlocked
+  const scopeMismatch = !preserve && !resolved.matched && !resolved.lockedDayBlocked
     ? findAiScopeMismatch(scope, state, payload, resolved, portalCatalog.halls) : null;
   if (scopeMismatch) notices.push(aiScopeNotice(scopeMismatch, scope, props.days, locale));
   state.setFeedbackTone(scopeMismatch ? 'warn' : 'info');
@@ -112,7 +125,7 @@ export function applyPortalDemandAi(
   let targetChanged = false;
 
   if (resolved.matched && resolved.hallId && resolved.boothCode) {
-    targetChanged = (
+    targetChanged = !preserve && (
       resolved.boothId !== (field.booth?.id ?? null)
       || (resolved.partnerBoothId ?? null) !== (field.joined?.right.id ?? null)
       || resolved.hallId !== hallId
@@ -126,7 +139,7 @@ export function applyPortalDemandAi(
     targetExistingName = resolved.existingBoothName;
     targetExistingUrl = resolved.existingBoothInfoUrl;
     targetHasCatalogImages = resolved.hasCatalogImages;
-  } else {
+  } else if (!preserve) {
     if (resolved.lockedDayBlocked) {
       notices.push(t('aiLockedDayNotice'));
     } else if (resolved.hallId) {
@@ -152,7 +165,7 @@ export function applyPortalDemandAi(
   // Strictly fill-if-empty for booth metadata; preserve manually staged fields on the same booth when AI omits them.
   const nextAiCircleName = payload.circleName?.trim() ?? '';
   const nextAiBoothUrl = payload.boothInfoUrl?.trim() ?? '';
-  if (targetExistingName) {
+  if (targetExistingName?.trim()) {
     setDraftBoothName('');
   } else if (nextAiCircleName) {
     setDraftBoothName(nextAiCircleName);
@@ -160,7 +173,7 @@ export function applyPortalDemandAi(
     setDraftBoothName('');
   }
 
-  if (targetExistingUrl) {
+  if (targetExistingUrl?.trim()) {
     setDraftBoothInfoUrl('');
   } else if (nextAiBoothUrl) {
     setDraftBoothInfoUrl(nextAiBoothUrl);
@@ -224,13 +237,119 @@ export function applyPortalDemandAi(
   setFeedback(notices.length ? notices.join(' ') : t('aiAppliedFeedback'));
 }
 
+type PortalOrder = Omit<Parameters<typeof preparePortalSubmissionWithUploads>[0],
+  'uploadDemandImage' | 'draft' | 'signal' | 'sharedDemandImages'>;
+
+/** Keep the same operation and prepared uploads on an uncertain network result, for either submit path. */
+async function sendPortalOrder(
+  props: AddDemandFormProps, state: AddDemandDraft, signal: AbortSignal, order: PortalOrder,
+  draftKey: string, aiFiles?: readonly File[],
+) {
+  const { draft, actions } = props;
+  const { attempt, setAttempt, demandImages } = state;
+  const previous = attempt.current;
+  const reuse = previous?.draftKey === draftKey && previous.aiFiles?.length === aiFiles?.length
+    && (!aiFiles || aiFiles.every((file, i) => previous.aiFiles?.[i] === file)) ? previous : undefined;
+  if (previous && !reuse) {
+    draft.retain(demandImages);
+    setAttempt(undefined);
+  }
+  let dispatched = false;
+  try {
+    const prepared = reuse?.prepared ?? await preparePortalSubmissionWithUploads({
+      ...order, sharedDemandImages: demandImages, uploadDemandImage: actions.uploadDemandImage, draft, signal,
+    });
+    signal.throwIfAborted();
+    const payload = JSON.stringify(prepared.submission);
+    const id = reuse?.payload === payload ? reuse.id : operationId();
+    setAttempt({ draftKey, payload, id, prepared, aiFiles });
+    dispatched = true;
+    const result = await actions.add(prepared.submission, id, signal);
+    const { catalogSkippedAlreadyExists } = finalizePortalSubmissionDraft({
+      draft, sharedDemandImages: demandImages, prepared, result,
+    });
+    return { result, catalogSkippedAlreadyExists };
+  } catch (cause) {
+    if (!dispatched || cause instanceof CustomerPortalConflictError || cause instanceof CustomerPortalLockedError
+      || cause instanceof CustomerPortalPolicyError || cause instanceof CustomerPortalAccessError
+      || cause instanceof CustomerPortalReadOnlyError || cause instanceof CustomerPortalOverlapError
+      || cause instanceof CustomerPortalQuotaError) {
+      draft.retain(demandImages);
+      setAttempt(undefined);
+    }
+    throw cause;
+  }
+}
+
 export async function directSubmitPortalDemandAi(
   props: AddDemandFormProps,
   state: AddDemandDraft,
   payload: TweetAiApplyPayload,
 ): Promise<boolean> {
-  await applyPortalDemandAi(props, state, payload);
-  return false;
+  const locale = getLocale();
+  const t = getPortalTranslator(locale);
+  const { fieldPolicy, allowedPriorities, frozenDays } = props;
+  const { showNote, showPriority, priority, request, setSessionSubmitting, setBusy } = state;
+  const controller = new AbortController();
+  let succeeded = false;
+  try {
+    if (!fieldPolicy.allowAdd) throw new CustomerPortalPolicyError();
+    if (state.formLocked || state.submitting.current) throw new Error(t('errCheckInput'));
+    request.current = controller;
+    setSessionSubmitting(true);
+    setBusy(true);
+    const { target, catalog, portalCatalog, resolved } = await resolvePortalAiTarget(props, state, payload);
+    controller.signal.throwIfAborted();
+    if (resolved.lockedDayBlocked || frozenDays.includes(resolved.day)) throw new Error(t('aiLockedDayNotice'));
+    if (!resolved.matched || !resolved.boothId || !resolved.hallId || !portalCatalog.canAdd
+      || !catalog.usableHall(resolved.hallId, resolved.day) || (target.hallId && target.hallId !== resolved.hallId)) {
+      throw new Error(t('errSelectBoothFromMap'));
+    }
+    const note = showNote
+      ? mergePurchaseLimitsIntoOrderNote(mergeBoothNoticeIntoNote(state.note, payload.boothNotice), payload.products).trim()
+      : '';
+    const items = validatePortalOrder(props, state, note, payload.products.map(product => ({
+      name: product.name, quantity: String(product.quantity), price: String(product.referenceUnitPriceMinor ?? ''), cap: '',
+      croppedFiles: product.croppedImageFile ? [product.croppedImageFile] : [],
+    })));
+    const effectivePriority = priority && allowedPriorities.includes(priority) ? priority : defaultPriorityForAllowed(allowedPriorities);
+    const order = {
+      boothId: resolved.boothId, joinedBoothId: resolved.partnerBoothId ?? undefined,
+      priority: showPriority ? effectivePriority : undefined,
+      note: note || undefined, items,
+      draftBoothName: payload.circleName?.trim() ?? '', draftBoothInfoUrl: payload.boothInfoUrl?.trim() ?? '',
+    };
+    // A poll after a lost response can hide catalog uploads that the server already committed.
+    // Only the order and product crops identify a retry. Replay the original prepared submission.
+    const draftKey = JSON.stringify({ direct: order, demandImages: state.demandImages });
+    const files = items.flatMap(item => item.croppedFiles);
+    const { result, catalogSkippedAlreadyExists } = await sendPortalOrder(props, state, controller.signal, {
+      ...order,
+      pendingCatalogFiles: payload.uploadCatalogImages ? payload.catalogImageFiles : [],
+      canFillBoothName: !resolved.existingBoothName?.trim(),
+      canFillBoothInfoUrl: !resolved.existingBoothInfoUrl?.trim(),
+      canFillCatalogImages: props.effectiveAi.allowCatalogImageUpload && !resolved.hasCatalogImages,
+    }, draftKey, files);
+    succeeded = true;
+    if (!controller.signal.aborted) {
+      state.dirtyReporter.current(false);
+      const suffix = catalogSkippedAlreadyExists ? t('addCatalogSkippedSuffix') : '';
+      await props.onAdded(result.taskIds, t('addSuccess', { count: result.taskIds.length, suffix }));
+      state.setAttempt(undefined);
+    }
+    return true;
+  } catch (cause) {
+    if (controller.signal.aborted || isAbortError(cause)) throw cause;
+    throw new Error(props.actions.reportError(cause) || t('errCheckInput'), { cause });
+  } finally {
+    if (request.current === controller) {
+      request.current = undefined;
+      if (!succeeded) {
+        setSessionSubmitting(false);
+        if (!controller.signal.aborted) setBusy(false);
+      }
+    }
+  }
 }
 
 export async function submitPortalDemand(
@@ -240,15 +359,14 @@ export async function submitPortalDemand(
 ) {
   const locale = getLocale();
   const t = getPortalTranslator(locale);
-  const fieldLabels = portalFieldLabels(locale);
   const {
-    sessionKey, sessions, draft, fieldPolicy, allowedPriorities, actions, onAdded,
+    sessionKey, sessions, fieldPolicy, allowedPriorities, actions, onAdded,
   } = props;
   const {
     boothInput, setFeedback, day, hallId, hall, field, priority, setPriority, note, setNote, demandImages,
     setDemandImages, draftBoothName, setDraftBoothName, draftBoothInfoUrl, setDraftBoothInfoUrl,
     pendingCatalogFiles, setPendingCatalogFiles, setCatalogFileError, products, setProducts, setBusy,
-    setError, nextId, submitting, formLocked, request, attempt, dirtyReporter, showRef, showMax,
+    setError, nextId, submitting, formLocked, request, dirtyReporter,
     showPriority, showNote, fillState, setAttempt, setSessionSubmitting,
   } = state;
   event.preventDefault();
@@ -258,62 +376,18 @@ export async function submitPortalDemand(
   state.setFeedbackTone('info');
   setError('');
   setCatalogFileError('');
-  let validatedItems: {
-    name: string;
-    quantity: number;
-    referenceUnitPriceMinor?: number | null;
-    maxUnitPriceMinor?: number | null;
-    croppedFiles: File[];
-  }[];
+  let validatedItems: ReturnType<typeof validatePortalOrder>;
   let targetBoothId: string;
   let targetJoinedBoothId: string | undefined;
   try {
     if (!hall) throw new Error(t('errSelectDayHall'));
     if (!field.booth) throw new Error(t('errSelectBoothFromMap'));
     if (field.locationError) throw new Error(field.locationError);
-    if (showPriority && fieldPolicy.priority === 'required' && (!priority || !allowedPriorities.includes(priority))) {
-      throw new Error(t('errRequiredSelectField', { field: fieldLabels.priority }));
-    }
-    if (showNote && fieldPolicy.note === 'required' && !note.trim()) {
-      throw new Error(t('errRequiredField', { field: fieldLabels.note }));
-    }
     targetBoothId = field.booth.id;
-    targetJoinedBoothId = field.joined ? field.joined.right.id : undefined;
-    validatedItems = products.map((product, index) => {
-      const multi = products.length > 1;
-      const itemIndex = index + 1;
-      const fieldLabel = (field: string) => multi ? t('indexedFieldLabel', { index: itemIndex, field }) : field;
-      const name = product.name.trim();
-      if (!name) throw new Error(multi ? t('errIndexedItemNameRequired', { index: itemIndex }) : t('errItemNameRequired'));
-      const quantity = parseAmount(product.quantity, fieldLabel(fieldLabels.quantity), 1, 1_000_000, locale);
-      if (quantity == null) throw new Error(multi ? t('errIndexedItemQtyRequired', { index: itemIndex }) : t('errItemQtyRequired'));
-      const item: {
-        name: string;
-        quantity: number;
-        referenceUnitPriceMinor?: number | null;
-        maxUnitPriceMinor?: number | null;
-        croppedFiles: File[];
-      } = {
-        name,
-        quantity,
-        croppedFiles: (product.croppedImages ?? []).map(img => img.file),
-      };
-      if (showRef) {
-        const ref = parseAmount(product.price, fieldLabel(fieldLabels.reference), 0, Number.MAX_SAFE_INTEGER, locale);
-        if (fieldPolicy.referenceUnitPriceMinor === 'required' && ref == null) {
-          throw new Error(multi ? t('errIndexedItemRefRequired', { index: itemIndex }) : t('errItemRefRequired'));
-        }
-        item.referenceUnitPriceMinor = ref;
-      }
-      if (showMax) {
-        const cap = parseAmount(product.cap, fieldLabel(fieldLabels.max), 0, Number.MAX_SAFE_INTEGER, locale);
-        if (fieldPolicy.maxUnitPriceMinor === 'required' && cap == null) {
-          throw new Error(multi ? t('errIndexedItemCapRequired', { index: itemIndex }) : t('errItemCapRequired'));
-        }
-        item.maxUnitPriceMinor = cap;
-      }
-      return item;
-    });
+    targetJoinedBoothId = field.joined?.right.id;
+    validatedItems = validatePortalOrder(props, state, note, products.map(product => ({
+      ...product, croppedFiles: (product.croppedImages ?? []).map(img => img.file),
+    })));
   } catch (cause) {
     setError(cause instanceof Error ? cause.message : t('errCheckInput'));
     return;
@@ -324,7 +398,6 @@ export async function submitPortalDemand(
   submitting.current = true;
   setBusy(true);
   let rpcSucceeded = false;
-  let rpcDispatched = false;
   const effectivePriority = showPriority
     ? ((priority || defaultPriorityForAllowed(allowedPriorities)) as DemandPriority)
     : undefined;
@@ -348,19 +421,12 @@ export async function submitPortalDemand(
       croppedIds: (products[idx]?.croppedImages ?? []).map(img => img.id),
     })),
   });
-  const reusableAttempt = attempt.current?.draftKey === draftKey ? attempt.current : undefined;
-  if (attempt.current && !reusableAttempt) {
-    // Draft changed since a previous uncertain attempt: discard any unreferenced staged uploads before rebuilding.
-    draft.retain(demandImages);
-    setAttempt(undefined);
-  }
   try {
-    const prepared = reusableAttempt?.prepared ?? await preparePortalSubmissionWithUploads({
+    const { result, catalogSkippedAlreadyExists } = await sendPortalOrder(props, state, controller.signal, {
       boothId: targetBoothId,
       joinedBoothId: targetJoinedBoothId,
       priority: effectivePriority,
       note: effectiveNote,
-      sharedDemandImages: demandImages,
       items: validatedItems,
       pendingCatalogFiles: fillState.canFillCatalogImages ? pendingCatalogFiles.map(img => img.file) : [],
       canFillBoothName: fillState.canFillBoothName,
@@ -368,21 +434,7 @@ export async function submitPortalDemand(
       canFillBoothInfoUrl: fillState.canFillBoothInfoUrl,
       draftBoothInfoUrl,
       canFillCatalogImages: fillState.canFillCatalogImages,
-      uploadDemandImage: actions.uploadDemandImage,
-      draft,
-      signal: controller.signal,
-    });
-    const payload = JSON.stringify(prepared.submission);
-    const id = reusableAttempt && reusableAttempt.payload === payload ? reusableAttempt.id : operationId();
-    setAttempt({ draftKey, payload, id, prepared });
-    rpcDispatched = true;
-    const result = await actions.add(prepared.submission, id, controller.signal);
-    const { catalogSkippedAlreadyExists } = finalizePortalSubmissionDraft({
-      draft,
-      sharedDemandImages: demandImages,
-      prepared,
-      result,
-    });
+    }, draftKey);
     if (controller.signal.aborted) return;
     rpcSucceeded = true;
     const catalogSkipSuffix = catalogSkippedAlreadyExists ? t('addCatalogSkippedSuffix') : '';
@@ -423,19 +475,6 @@ export async function submitPortalDemand(
     if (controller.signal.aborted) return;
     setAttempt(undefined);
   } catch (cause) {
-    const confirmedRejection =
-      cause instanceof CustomerPortalConflictError ||
-      cause instanceof CustomerPortalLockedError ||
-      cause instanceof CustomerPortalPolicyError ||
-      cause instanceof CustomerPortalAccessError ||
-      cause instanceof CustomerPortalReadOnlyError ||
-      cause instanceof CustomerPortalOverlapError;
-    if (!rpcDispatched || confirmedRejection) {
-      // Reclaim newly uploaded files only when the RPC never ran or returned a definitive rejection;
-      // preserve prepared paths & operationId across ambiguous timeouts/network drops so retry replays idempotently.
-      draft.retain(demandImages);
-      setAttempt(undefined);
-    }
     if (controller.signal.aborted) return;
     setError(actions.reportError(cause));
   } finally {

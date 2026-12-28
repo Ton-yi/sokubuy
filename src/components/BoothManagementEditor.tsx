@@ -597,6 +597,11 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
 
   function handleAiApply(payload: TweetAiApplyPayload) {
     setAiNotice('');
+    if (onAiAddDemands && !dirty && payload.products.length > 0) {
+      onAiApplied?.();
+      forwardAiDemands(payload, true);
+      return;
+    }
     const result = computeBoothEditorMetadataUpdate({
       current: {
         boothName: values.boothName,

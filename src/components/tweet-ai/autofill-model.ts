@@ -9,9 +9,22 @@ import type { QuickBarScrapeHandoffSeed } from '../../lib/task-ai-quick-bar.ts';
 import type { SupportedLocale } from '../../i18n/index.ts';
 import { getTasksTranslator } from '../../i18n/tasks.ts';
 import type { TweetAiSourceImage } from '../TweetAiCropModal.tsx';
+import type { TaskEntryCatalog } from '../../lib/task-entry.ts';
+import type { CustomerPortalCatalog } from '../../lib/customer-portal.ts';
+
+type AiCatalog = TaskEntryCatalog | CustomerPortalCatalog;
+
+function isAiCatalog(value: unknown): value is AiCatalog {
+  return !!value && typeof value === 'object' && 'halls' in value && Array.isArray(value.halls)
+    && 'days' in value && Array.isArray(value.days) && 'canAdd' in value;
+}
 
 export type TweetAiBoothContext = {
   crossDay?: import('../CrossDayBoothSyncControls.tsx').CrossDayContext;
+  ensureDayLoaded?: (day: string | null) => Promise<unknown> | void;
+  defaultLocation?: {
+    eventDay: string | null; hallId: string | null; hallName?: string | null; boothCode: string | null;
+  };
   days?: readonly (string | null)[];
   halls?: readonly {
     id: string;
@@ -24,7 +37,7 @@ export type TweetAiBoothContext = {
     eventDay: string | null;
     hallId: string | null;
     boothCode: string | null;
-  }) => {
+  }, hydrated?: AiCatalog) => {
     matched: boolean;
     boothId?: string | null;
     joinedBoothId?: string | null;
@@ -49,6 +62,10 @@ export function resolveInitialAiLocation(
   const days = context?.days ?? [];
   const halls = context?.halls ?? [];
   const predictedDay = aiDay ?? match?.eventDay ?? null;
+  const fallback = context?.defaultLocation;
+  if (fallback && !predictedDay && !aiHallId && !aiHallName && !match?.hallId && !match?.hallName) {
+    return { eventDay: fallback.eventDay, hallId: fallback.hallId ?? '', hallName: fallback.hallName ?? null };
+  }
   if (context?.strictScope && predictedDay && days.length && !days.includes(predictedDay)) {
     return {
       eventDay: predictedDay,
@@ -69,6 +86,36 @@ export function resolveInitialAiLocation(
     hallId: hall?.id ?? (halls.length ? '' : hallId),
     hallName: hall?.name ?? (halls.length ? null : hallName),
   };
+}
+
+export function initialAiDraftLocation(
+  context: TweetAiBoothContext | undefined,
+  { draft, boothMatch }: Extract<TweetAiParseResult, { status: 'ok' }>,
+) {
+  const code = draft.boothCode?.trim() || boothMatch?.boothCode?.trim();
+  const selected = !code && context?.defaultLocation;
+  if (selected) {
+    return { eventDay: selected.eventDay, hallId: selected.hallId ?? '', hallName: selected.hallName ?? null,
+      nextBoothCode: selected.boothCode ?? '', serverBoothMatch: null };
+  }
+  return {
+    ...resolveInitialAiLocation(context, draft.eventDay, draft.hallId, draft.hallName, boothMatch),
+    nextBoothCode: code ?? '', serverBoothMatch: boothMatch,
+  };
+}
+
+/** Use the returned dictionary immediately, even if React has not rendered the refreshed props yet. */
+export function refreshAiBoothMatch(context: TweetAiBoothContext | undefined, payload: TweetAiApplyPayload, hydrated: unknown) {
+  if (context?.lockLocation || !context?.resolveBoothState) return payload;
+  const { eventDay, hallId, hallName, boothCode } = payload;
+  const live = context.resolveBoothState({ eventDay, hallId, boothCode }, isAiCatalog(hydrated) ? hydrated : undefined);
+  if (!live) return payload;
+  const boothMatch: TweetAiBoothMatch = {
+    eventDay, hallId, hallName, boothCode, matched: live.matched, boothId: live.boothId ?? null,
+    joinedBoothId: live.joinedBoothId ?? null, existingBoothName: live.existingBoothName ?? null,
+    existingBoothInfoUrl: live.existingBoothInfoUrl ?? null, hasCatalogImages: live.hasCatalogImages,
+  };
+  return { ...payload, boothMatch, ...(live.hasCatalogImages ? { catalogImageFiles: [], uploadCatalogImages: false } : {}) };
 }
 
 export function resolveConfirmedBoothNotice(text: string, included: boolean): string | null {

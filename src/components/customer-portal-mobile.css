@@ -247,7 +247,10 @@
     box-shadow: 0 -4px 16px oklch(0 0 0 / 0.06);
     backdrop-filter: blur(14px);
   }
-  .portal-mobile-thumb .customer-portal__view-tabs { flex: 1; min-width: 0; padding: 0; gap: 2px; }
+  /* With tabs, the actions move to a second row as soon as the labels no longer fit beside them.
+     The 999:1 grow ratio gives spare width to the tabs on one row, and still lets wrapped actions fill theirs. */
+  .portal-mobile-thumb:has(> .customer-portal__view-tabs) { flex-wrap: wrap; row-gap: 6px; }
+  .portal-mobile-thumb .customer-portal__view-tabs { flex: 999 1 auto; min-width: 0; padding: 0; gap: 2px; }
   /* Tabs grow from their label width, so the tab with the room count gets the extra space. */
   .portal-mobile-thumb .customer-portal__view-tab {
     flex: 1 1 auto;
@@ -268,6 +271,8 @@
     white-space: nowrap;
   }
   .portal-mobile-thumb__actions > .portal-mobile-thumb__ai { padding-inline: 12px; }
+  .portal-mobile-thumb > .customer-portal__view-tabs + .portal-mobile-thumb__actions { flex: 1 0 auto; max-width: 100%; }
+  .portal-mobile-thumb > .customer-portal__view-tabs + .portal-mobile-thumb__actions > button { flex: 1 1 auto; justify-content: center; }
   .portal-mobile-thumb__summary {
     flex: 1 1 auto;
     min-width: 0;
@@ -275,6 +280,14 @@
     font-size: .82rem;
     font-variant-numeric: tabular-nums lining-nums;
     line-height: 1.3;
+  }
+}
+
+/* Room for the two-row bar (about 115px). Keyed to the chat pane, which stays mounted while a sheet
+   hides the bar, so opening a sheet does not change the page height. */
+@media (max-width: 520px) {
+  .customer-portal[data-active-tab='demands']:has(.customer-portal__chat-pane) .customer-portal__main {
+    padding-bottom: calc(134px + env(safe-area-inset-bottom));
   }
 }
 

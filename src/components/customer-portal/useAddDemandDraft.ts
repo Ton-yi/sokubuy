@@ -3,7 +3,7 @@ import {
   type CustomerPortalCatalogHall, CUSTOMER_PORTAL_MAX_CATALOG_IMAGES, precompressCustomerPortalDemandImage,
 } from '../../lib/customer-portal.ts';
 import { splitTaskEntryBoothInput } from '../../lib/task-entry-booth.ts';
-import { portalBoothIndex } from '../../lib/customer-portal/portal-booth-dictionary-cache.ts';
+import { portalBoothIndex, portalCatalogIndex } from '../../lib/customer-portal/portal-booth-dictionary-cache.ts';
 import { defaultPriorityForAllowed, type DemandPriority } from '../../domain/priority.ts';
 import { checkDemandImageInput } from '../../lib/field-task-location.ts';
 import type { TweetAiAuthScope } from '../../lib/tweet-ai-autofill.ts';
@@ -11,7 +11,7 @@ import {
   computePortalFillIfEmptyState, resolveCatalogBoothStateForAi,
 } from '../../lib/tweet-ai-entry-adapters.ts';
 import type { TweetAiBoothContext } from '../TweetAiAutofillPanel.tsx';
-import type { TweetAiDirectSubmitContext } from '../tweet-ai/autofill-model.ts';
+import { parsePriceMinorInputStrict, type TweetAiDirectSubmitContext } from '../tweet-ai/autofill-model.ts';
 import { blankProduct, initialPortalPriority } from '../../lib/customer-portal-mobile.ts';
 import { useMobileSheetHost } from '../MobileBottomSheet.tsx';
 import {
@@ -52,8 +52,14 @@ export function usePortalBoothInput(hall: CustomerPortalCatalogHall | undefined,
       if (splitTaskEntryBoothInput(next).code !== input.code) setChosen(undefined);
     },
     choose(option: { key: string; label: string }) {
-      setChosen({ id: option.key, partnerId: undefined });
-      setValue(option.label + input.suffix);
+      const active = index?.byId(option.key)?.joinedBooth;
+      if (active?.hasTasks && active.boothIds.length === 2) {
+        setChosen({ id: active.boothIds[0], partnerId: active.boothIds[1] });
+        setValue(active.code);
+      } else {
+        setChosen({ id: option.key, partnerId: undefined });
+        setValue(option.label + input.suffix);
+      }
     },
     confirm() {
       if (!booth) return;
@@ -109,8 +115,8 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
     boothId: savedSession.boothId,
     partnerId: savedSession.partnerId,
   } : {
-    code: target.joinedBoothCode ?? firstBooth?.code,
-    boothId: firstBooth?.id,
+    code: target.joinedBoothCode ?? firstBooth?.code ?? target.boothCode,
+    boothId: firstBooth?.id ?? target.boothId,
     partnerId: target.joinedBoothCode ? firstBooth?.joinedBooth?.boothIds[1] : undefined,
   });
   // Reconcile day/hall if a periodic snapshot refresh narrows the mother link's open scope while the draft is open.
@@ -188,8 +194,13 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
     effectiveAi.aiAutofillEnabled && client && token ? { kind: 'customer_portal', token } : null
   ), [effectiveAi.aiAutofillEnabled, client, token]);
   const hasScopeRestriction = hasPortalScopeRestriction({ allowedEventDays, allowedHalls });
+  const defaultBoothCode = field.booth && !field.locationError
+    ? field.code : hall?.boothsLoaded === false ? field.value.trim() : '';
   const aiBoothContext = useMemo<TweetAiBoothContext>(() => ({
     strictScope: hasScopeRestriction,
+    ensureDayLoaded,
+    defaultLocation: hall && defaultBoothCode
+      ? { eventDay: day, hallId: hall.id, hallName: hall.name, boothCode: defaultBoothCode } : undefined,
     days: dayOptions,
     halls: usableHalls.map(item => ({
       id: item.id,
@@ -198,11 +209,36 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
       venueName: item.venueName,
       canAdd: item.canAdd,
     })),
-    resolveBoothState: (query: { eventDay: string | null; hallId: string | null; boothCode: string | null }) => {
-      const portalCatalog = catalog.forAi(query.boothCode);
+    resolveBoothState: (query, hydrated) => {
+      const active = hydrated && !('customers' in hydrated) ? portalCatalogIndex(hydrated, props.frozenDays) : catalog;
+      const portalCatalog = active.forAi(query.boothCode);
       return resolveCatalogBoothStateForAi(portalCatalog.halls, query, { portalCatalog });
     },
-  }), [hasScopeRestriction, dayOptions, usableHalls, catalog]);
+  }), [hasScopeRestriction, ensureDayLoaded, defaultBoothCode, day, hall,
+    dayOptions, usableHalls, catalog, props.frozenDays]);
+
+  function canDirectSubmitAi(context: TweetAiDirectSubmitContext): boolean {
+    const { selectedProducts, eventDay, hallId: targetHall } = context;
+    if (productsDirty || boothMetaDirty) return false;
+    if (!context.matched || !fieldPolicy.allowAdd || formLocked || submitting.current || !selectedProducts.length
+      || props.frozenDays.includes(eventDay) || fieldPolicy.maxUnitPriceMinor === 'required') return false;
+    if (targetHall) {
+      if (!catalog.usableHall(targetHall, eventDay)) return false;
+    } else {
+      const id = context.boothId ?? aiBoothContext.resolveBoothState?.(context)?.boothId;
+      const location = id && catalog.locate(id);
+      if (!location || location.hall.day !== eventDay || !catalog.usableHall(location.hall.id, eventDay)) return false;
+    }
+    if (fieldPolicy.referenceUnitPriceMinor === 'required' && !selectedProducts.every(product => {
+      const price = parsePriceMinorInputStrict(product.priceText);
+      return price.ok && price.value !== null;
+    })) return false;
+    if (showPriority && fieldPolicy.priority === 'required' && (!priority || !allowedPriorities.includes(priority))) return false;
+    if (showNote && fieldPolicy.note === 'required' && !note.trim()
+      && !(context.includeBoothNotice && context.boothNotice.trim())
+      && !selectedProducts.some(product => product.purchaseLimitText.trim())) return false;
+    return true;
+  }
   const detectedQuickSourceUrl = useMemo(() => (
     detectSourceUrl(draftBoothInfoUrl)?.canonicalUrl
     ?? detectSourceUrl(draftBoothName)?.canonicalUrl
@@ -224,15 +260,14 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
     || (fillState.canFillBoothInfoUrl && draftBoothInfoUrl.trim())
     || (fillState.canFillCatalogImages && pendingCatalogFiles.length > 0),
   );
-  const dirty = products.length > 1 || priorityDirty || noteDirty || demandImages.length > 0 || boothMetaDirty
-    || products.some(product => {
-      if (product.name.trim()) return true;
-      if (normalizeDigits(product.quantity) !== '1') return true;
-      if (showRef && normalizeDigits(product.price)) return true;
-      if (showMax && normalizeDigits(product.cap)) return true;
-      if ((product.croppedImages?.length ?? 0) > 0) return true;
-      return false;
-    });
+  const productsDirty = products.length > 1 || products.some(product => {
+    if (product.name.trim()) return true;
+    if (normalizeDigits(product.quantity) !== '1') return true;
+    if (showRef && normalizeDigits(product.price)) return true;
+    if (showMax && normalizeDigits(product.cap)) return true;
+    return (product.croppedImages?.length ?? 0) > 0;
+  });
+  const dirty = productsDirty || priorityDirty || noteDirty || demandImages.length > 0 || boothMetaDirty;
 
   function setAttempt(next: PortalAddAttempt | undefined) {
     attempt.current = next;
@@ -249,6 +284,22 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
   const boothValue = field.value;
   const selectedBoothId = field.booth?.id;
   const selectedPartnerId = field.joined?.right.id;
+  const storedSession = useRef(false);
+  useEffect(() => {
+    // The owner can discard a session while the form stays mounted. Do not carry
+    // the previous order's note, images or retry identity into a new demand.
+    if (storedSession.current && !sessions.current.has(sessionKey) && !submitting.current) {
+      setNote('');
+      setPriority(priorityInitial);
+      setDemandImages([]);
+      setProducts([blankProduct(nextId.current++)]);
+      clearPendingBoothMetadata();
+      setAttempt(undefined);
+      setError('');
+      setFeedback('');
+    }
+    storedSession.current = true;
+  });
   useEffect(() => {
     sessions.current.set(sessionKey, {
       day,
@@ -386,7 +437,7 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
     selectDay, selectHall, updateProduct, removeProduct, removeProductCroppedImage, addPendingCatalogFiles,
     removePendingCatalogFile, feedbackTone, setFeedbackTone,
     hasScopeRestriction: hasPortalScopeRestriction({ allowedEventDays, allowedHalls }), autoScope,
-    canDirectSubmitAi: (_context: TweetAiDirectSubmitContext) => false,
+    canDirectSubmitAi,
   };
 }
 

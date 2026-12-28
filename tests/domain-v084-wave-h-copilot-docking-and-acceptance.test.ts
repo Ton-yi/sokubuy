@@ -342,7 +342,7 @@ test('Wave H: Multi-booth proposals[], 8-image cap, deterministic operationId, a
                 id: 'h1', day: '2026-12-30', name: '东1', venueName: 'BigSight', mapId: 'm1', boothCount: 1, canAdd: true, boothsLoaded: true,
                 booths: [{
                   id: 'b-same', code: 'A-12a', prefix: 'A', number: 12, suffix: 'a',
-                  boothName: 'Old Circle', boothInfoUrl: null, note: { text: 'old note', version: 3 },
+                  boothName: null, boothInfoUrl: null, note: { text: 'old note', version: 3 },
                   catalogImages: [], existingProducts: [],
                 }],
               }],
@@ -391,7 +391,7 @@ test('Wave H: Multi-booth proposals[], 8-image cap, deterministic operationId, a
   assert.equal(batchOut.length, 2);
   assert.equal(commitCommands.length, 2);
   assert.equal(commitCommands[0]?.boothName, 'New Circle');
-  assert.equal(commitCommands[0]?.expectedBoothName, 'Old Circle');
+  assert.equal(commitCommands[0]?.expectedBoothName, null);
   assert.equal(commitCommands[0]?.boothInfoUrl, 'https://x.com/circle/status/1');
   assert.equal(commitCommands[1]?.boothName, undefined, 'second same-booth card must not resend expectedBoothName and trigger PT409');
   assert.equal(commitCommands[1]?.boothInfoUrl, undefined, 'second same-booth card must not overwrite boothInfoUrl');

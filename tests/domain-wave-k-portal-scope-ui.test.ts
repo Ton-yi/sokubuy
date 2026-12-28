@@ -976,6 +976,30 @@ test('CustomerPortalPage no longer renders the portal scope bar', () => {
   assert.equal(source.includes('customer-portal__scope-bar'), false);
 });
 
+test('CustomerPortalPage trusts a bare booth code only for mapped tasks in halls that are still loading', () => {
+  const source = readFileSync(new URL('../src/components/CustomerPortalPage.tsx', import.meta.url), 'utf8');
+  assert.match(
+    source,
+    /const canUseUnloadedFallback = Boolean\(task\.boothIsMapped && location && location\.boothsLoaded === false && task\.boothCode\);/,
+  );
+  assert.match(source, /const canAddHere = canAdd && Boolean\(location && \(booth \|\| canUseUnloadedFallback\)\);/);
+  // Both entries share the gate, and opening a booth still loads its day.
+  assert.match(source, /onAdd=\{canAddHere && boothAddTarget \?/);
+  assert.match(source, /onAiAdd=\{canAddHere && canUseAi && boothAddTarget \?/);
+  assert.match(source, /void ensureDayLoaded\(task\.row\.eventDay \?\? null\);/);
+});
+
+test('the mobile portal bar wraps its actions under the chat tabs and reserves room for both rows', () => {
+  const css = readFileSync(new URL('../src/components/customer-portal-mobile.css', import.meta.url), 'utf8');
+  assert.match(css, /\.portal-mobile-thumb:has\(> \.customer-portal__view-tabs\) \{ flex-wrap: wrap;/);
+  // An `auto` basis makes the bar wrap at label width; a zero basis would squeeze the tabs instead.
+  assert.match(css, /\.portal-mobile-thumb \.customer-portal__view-tabs \{ flex: 999 1 auto;/);
+  assert.match(
+    css,
+    /\.customer-portal\[data-active-tab='demands'\]:has\(\.customer-portal__chat-pane\) \.customer-portal__main \{\s*padding-bottom: calc\(134px \+ env\(safe-area-inset-bottom\)\);/,
+  );
+});
+
 const PORTAL_INFO: CustomerPortalInfo = {
   linkId: '00000000-0000-4000-8000-000000000401',
   eventName: 'C109',

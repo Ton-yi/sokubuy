@@ -204,8 +204,14 @@ export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {},
     suggestions: candidates.suggestions.slice(0, 80).map(option => ({ key: option.id, label: option.code })),
     change, reset, confirm, setCircleName, clearCircleName,
     choose(option: Suggestion) {
-      setChosen({ id: option.key, partnerId: undefined });
-      setValue(option.label + input.suffix);
+      const active = hallBoothIndex(booths).byId.get(option.key)?.joinedBooth;
+      if (active?.hasTasks && active.id !== exceptions.ignoreJoinedBoothId && active.boothIds.length === 2) {
+        setChosen({ id: active.boothIds[0], partnerId: active.boothIds[1] });
+        setValue(active.code);
+      } else {
+        setChosen({ id: option.key, partnerId: undefined });
+        setValue(option.label + input.suffix);
+      }
       setCustomCircleName(undefined);
       setConfirmedName(undefined);
     },

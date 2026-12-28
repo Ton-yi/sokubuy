@@ -9,6 +9,7 @@ import {
   type CustomerPortalCatalog, type CustomerPortalFieldMode, type CustomerPortalScopeHallInfo, discardCustomerPortalDemandImages,
 } from '../../lib/customer-portal.ts';
 import type { portalCatalogIndex } from '../../lib/customer-portal/portal-booth-dictionary-cache.ts';
+import { validateItemName, validateNote } from '../../lib/customer-portal/codec.ts';
 import type {
   detectPublicAutofillUrlFromInput, PortalCroppedImageDraft, PortalProductRow,
   PortalSubmissionPreparedResult,
@@ -21,7 +22,7 @@ import type { AppearanceScene } from '../../lib/appearance.ts';
 import { managedTaskStatus, type ManagedTask } from '../../lib/task-management.ts';
 import { getLocale, type SupportedLocale } from '../../i18n/index.ts';
 import {
-  getPortalTranslator, portalDayLabel, portalFormatTime, portalPriorityLabel,
+  getPortalTranslator, portalDayLabel, portalFieldLabels, portalFormatTime, portalPriorityLabel,
 } from '../../i18n/portal.ts';
 
 export type Phase = 'loading' | 'ready' | 'invalid' | 'unavailable';
@@ -54,6 +55,7 @@ export type EditSession = {
 };
 export type PortalAddAttempt = {
   draftKey: string;
+  aiFiles?: readonly File[];
   payload: string;
   id: string;
   prepared?: PortalSubmissionPreparedResult;
@@ -199,6 +201,64 @@ export function parseAmount(
     throw new Error(t('errAmountRange', { label, min: min.toLocaleString('ja-JP'), max: max.toLocaleString('ja-JP') }));
   }
   return parsed;
+}
+
+/** Validate both the editable form and the confirmed AI rows before starting image uploads. */
+export function validatePortalOrder(
+  props: Pick<AddDemandFormProps, 'fieldPolicy' | 'allowedPriorities'>,
+  fields: { showPriority: boolean; showNote: boolean; priority: DemandPriority | '' },
+  note: string,
+  products: readonly { name: string; quantity: string; price: string; cap: string; croppedFiles: File[] }[],
+) {
+  const locale = getLocale();
+  const t = getPortalTranslator(locale);
+  const fieldLabels = portalFieldLabels(locale);
+  const { fieldPolicy, allowedPriorities } = props;
+  const { showPriority, priority, showNote } = fields;
+  if (showPriority && fieldPolicy.priority === 'required' && (!priority || !allowedPriorities.includes(priority))) {
+    throw new Error(t('errRequiredSelectField', { field: fieldLabels.priority }));
+  }
+  if (showNote && fieldPolicy.note === 'required' && !note.trim()) {
+    throw new Error(t('errRequiredField', { field: fieldLabels.note }));
+  }
+  if (showNote && note) validateNote(note);
+  if (!products.length || products.length > MAX_PRODUCTS) throw new Error(t('errCheckInput'));
+  return products.map((product, index) => {
+    const multi = products.length > 1;
+    const itemIndex = index + 1;
+    const fieldLabel = (field: string) => multi ? t('indexedFieldLabel', { index: itemIndex, field }) : field;
+    const name = product.name.trim();
+    if (!name) throw new Error(multi ? t('errIndexedItemNameRequired', { index: itemIndex }) : t('errItemNameRequired'));
+    validateItemName(name);
+    const quantity = parseAmount(product.quantity, fieldLabel(fieldLabels.quantity), 1, 1_000_000, locale);
+    if (quantity == null) throw new Error(multi ? t('errIndexedItemQtyRequired', { index: itemIndex }) : t('errItemQtyRequired'));
+    const item: {
+      name: string;
+      quantity: number;
+      referenceUnitPriceMinor?: number | null;
+      maxUnitPriceMinor?: number | null;
+      croppedFiles: File[];
+    } = {
+      name,
+      quantity,
+      croppedFiles: product.croppedFiles,
+    };
+    if (fieldPolicy.referenceUnitPriceMinor !== 'hidden') {
+      const ref = parseAmount(product.price, fieldLabel(fieldLabels.reference), 0, Number.MAX_SAFE_INTEGER, locale);
+      if (fieldPolicy.referenceUnitPriceMinor === 'required' && ref == null) {
+        throw new Error(multi ? t('errIndexedItemRefRequired', { index: itemIndex }) : t('errItemRefRequired'));
+      }
+      item.referenceUnitPriceMinor = ref;
+    }
+    if (fieldPolicy.maxUnitPriceMinor !== 'hidden') {
+      const cap = parseAmount(product.cap, fieldLabel(fieldLabels.max), 0, Number.MAX_SAFE_INTEGER, locale);
+      if (fieldPolicy.maxUnitPriceMinor === 'required' && cap == null) {
+        throw new Error(multi ? t('errIndexedItemCapRequired', { index: itemIndex }) : t('errItemCapRequired'));
+      }
+      item.maxUnitPriceMinor = cap;
+    }
+    return item;
+  });
 }
 
 export function softAmount(value: string): number | null {

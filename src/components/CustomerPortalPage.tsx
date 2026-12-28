@@ -786,7 +786,9 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         || (h.day === task.eventDay && h.name === task.hallName && (!task.venueName || h.venueName === task.venueName)));
       const location = locatedHall ?? fallbackHall;
       const booth = found?.booth;
-      const canAddHere = canAdd && Boolean(location && (booth || task.boothCode));
+      // The booth code alone is only trusted for a mapped task whose hall dictionary has not arrived yet.
+      const canUseUnloadedFallback = Boolean(task.boothIsMapped && location && location.boothsLoaded === false && task.boothCode);
+      const canAddHere = canAdd && Boolean(location && (booth || canUseUnloadedFallback));
       const boothAddTarget: AddTarget | undefined = location ? {
         day: location.day, hallId: location.id,
         boothId: booth?.id ?? task.joinedBoothIds?.[0] ?? task.eventBoothId,

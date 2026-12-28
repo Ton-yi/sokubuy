@@ -282,12 +282,12 @@ test('catalog booth matching resolves single, joined, locked days, and portal ha
   const portalCatalog = samplePortalCatalog();
 
   const singleState = resolveCatalogBoothStateForAi(halls, {
-    eventDay: '2026-12-30',
-    hallId: HALL_EAST,
-    boothCode: 'A-01a',
+    eventDay: '2026-12-31',
+    hallId: HALL_WEST,
+    boothCode: 'B-08',
   }, { portalCatalog });
   assert.equal(singleState?.matched, true);
-  assert.equal(singleState?.boothId, BOOTH_A1);
+  assert.equal(singleState?.boothId, BOOTH_B1);
   assert.equal(singleState?.joinedBoothId, null);
   assert.equal(singleState?.hasCatalogImages, false);
 
@@ -301,6 +301,9 @@ test('catalog booth matching resolves single, joined, locked days, and portal ha
   assert.equal(joinedState?.joinedBoothId, BOOTH_A2);
   assert.equal(joinedState?.existingBoothName, '合摊社团');
   assert.equal(joinedState?.hasCatalogImages, true);
+  assert.deepEqual(resolveCatalogBoothStateForAi(halls, {
+    eventDay: '2026-12-30', hallId: HALL_EAST, boothCode: 'A-01a',
+  }, { portalCatalog }), joinedState);
 
   // Locked day blocks auto-switch
   const locked = resolveEntryTargetLocationFromAi(
