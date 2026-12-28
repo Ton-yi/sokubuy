@@ -10,6 +10,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  MapPin,
   RotateCcw,
   ShieldCheck,
   Sparkles,
@@ -92,6 +93,25 @@ function describeVerificationMode(mode: CustomerPortalIntakeSnapshot['verificati
   if (mode === 'passcode') return t('intakeVerifyPasscode');
   if (mode === 'qa') return t('intakeVerifyQa');
   return t('intakeVerifyNone');
+}
+
+/**
+ * Calendar date + weekday in Asia/Tokyo. The snapshot carries only the open days, not the full event
+ * schedule, so a "Day N" label here could be wrong and must not be shown.
+ */
+function formatScopeCalendarDay(day: string, locale: SupportedLocale): string {
+  const match = /^\d{4}-(\d{2})-(\d{2})$/u.exec(day);
+  if (!match) return day;
+  const date = new Date(`${day}T00:00:00+09:00`);
+  if (Number.isNaN(date.getTime())) return day;
+  const intlLocale = locale === 'ja' ? 'ja-JP' : locale === 'en' ? 'en-US' : 'zh-CN';
+  const weekday = new Intl.DateTimeFormat(intlLocale, { weekday: 'short', timeZone: 'Asia/Tokyo' }).format(date);
+  if (locale === 'en') {
+    const monthDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'Asia/Tokyo' }).format(date);
+    return `${monthDay} (${weekday})`;
+  }
+  const monthDay = `${match[1]}/${match[2]}`;
+  return locale === 'ja' ? `${monthDay}(${weekday})` : `${monthDay}（${weekday}）`;
 }
 
 async function copyTextWithFallback(text: string): Promise<boolean> {
@@ -712,6 +732,9 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
   }
 
   const quota = formatClaimQuota(snapshot, locale);
+  const allowedDays = (snapshot.allowedEventDays ?? []).filter(Boolean);
+  const allowedHalls = snapshot.allowedHalls ?? [];
+  const hasScopeRestriction = allowedDays.length > 0 || allowedHalls.length > 0;
   const showTabs = snapshot.canRecoverExisting;
   const activeTab: Tab = showTabs ? tab : 'claim';
 
@@ -798,6 +821,40 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
                 ) : null}
               </div>
             </div>
+
+            {hasScopeRestriction ? (
+              <div className="cpi-scope" role="region" aria-label={t('intakeScopeAria')}>
+                <h2 className="cpi-scope__title">
+                  <MapPin size={15} aria-hidden="true" />
+                  {t('intakeScopeTitle')}
+                </h2>
+                <dl className="cpi-scope__rows">
+                  <div className="cpi-scope__row">
+                    <dt className="cpi-scope__label">{t('intakeScopeDaysLabel')}</dt>
+                    <dd className="cpi-scope__pills">
+                      {allowedDays.length > 0 ? allowedDays.map(day => (
+                        <span key={day} className="cpi-scope__pill">{formatScopeCalendarDay(day, locale)}</span>
+                      )) : (
+                        <span className="cpi-scope__pill cpi-scope__pill--muted">{t('intakeScopeAllDays')}</span>
+                      )}
+                    </dd>
+                  </div>
+                  <div className="cpi-scope__row">
+                    <dt className="cpi-scope__label">{t('intakeScopeHallsLabel')}</dt>
+                    <dd className="cpi-scope__pills">
+                      {allowedHalls.length > 0 ? allowedHalls.map(h => (
+                        <span key={h.id} className="cpi-scope__pill">
+                          {[h.venueName, h.name].filter(Boolean).join(' · ')}
+                        </span>
+                      )) : (
+                        <span className="cpi-scope__pill cpi-scope__pill--muted">{t('intakeScopeAllHalls')}</span>
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+                <p className="cpi-scope__hint">{t('intakeScopeHint')}</p>
+              </div>
+            ) : null}
 
             {snapshot.notice ? (
               <div className="cpi-notice" role="note">

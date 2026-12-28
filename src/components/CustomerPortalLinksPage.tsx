@@ -494,6 +494,8 @@ export default function CustomerPortalLinksPage({
   const eventStartsAt: string | null = data?.eventStartsAt ?? null;
   const eventEndsAt: string | null = data?.eventEndsAt ?? null;
   const eventDays: readonly string[] = data?.eventDays ?? [];
+  const eventHalls = data?.eventHalls ?? [];
+  const supportsIntakeScope = Boolean(data?.supportsIntakeScope);
   const eventStartDate: string | null = eventDays.length > 0 ? eventDays[0] : eventStartsAt;
   const eventEndDate: string | null = eventDays.length > 0 ? eventDays[eventDays.length - 1] : eventEndsAt;
   const supportsPortalV050Controls = Boolean(data?.supportsPortalV050Controls);
@@ -506,7 +508,7 @@ export default function CustomerPortalLinksPage({
   const editorContext: LinkEditorProps = { scope: stableScope, eventSettings, profiles, teamProfiles, chatRooms: data?.chatRooms ?? [],
     supportsStage8fControls, supportsStage8mControls, supportsPriorityControls, supportsProductQuickPresets, eventPriorityMode: effectiveEventPriorityMode,
     supportsPublicIntake, eventStartsAt, eventEndsAt, eventDays, eventStartDate, eventEndDate, supportsPortalV050Controls,
-    supportsIntakeUntilEventEnd, eventClosed: eventClosedForIntake,
+    supportsIntakeUntilEventEnd, eventClosed: eventClosedForIntake, eventHalls, supportsIntakeScope,
     onProfileChange, onRefresh: () => void refresh() };
 
   function openSettings(link: CustomerPortalLinkSummary) {
@@ -1012,6 +1014,8 @@ export default function CustomerPortalLinksPage({
               intakeLinks={data.intakeLinks ?? []}
               eventEndsAt={eventEndsAt}
               eventClosed={eventClosedForIntake}
+              eventDays={eventDays}
+              eventHalls={eventHalls}
               isCopied={intakeId => copiedKey === intakeCopyKey(intakeId)}
               onCopy={copyIntakeUrl}
               onOpenManage={() => setDrawer('intake')}
@@ -1181,6 +1185,8 @@ export default function CustomerPortalLinksPage({
             eventPriorityMode={effectiveEventPriorityMode}
             eventStatus={data.eventStatus}
             eventEndsAt={eventEndsAt}
+            eventDays={eventDays}
+            eventHalls={eventHalls}
             chatRooms={data.chatRooms}
             intakeLinks={data.intakeLinks ?? []}
             onCreateIntake={() => openGenerateDialog(undefined, 'intake')}

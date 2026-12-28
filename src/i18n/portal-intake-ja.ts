@@ -153,4 +153,12 @@ export const portalIntakeJa: Record<keyof PortalIntakeMessages, string> = {
   intakeErrDuplicateSuffix: 'この識別コードは同じお名前の依頼者様が使用中です。別の識別コードをご指定ください。',
   intakeErrDuplicateRecord: '重複する記録があります。内容をご確認のうえ再度お試しください。',
   intakeErrPermissionDenied: 'この操作を実行する権限がありません。',
+  /* --------------------------------------------------------- intake scope */
+  intakeScopeAria: '今回の募集対象範囲',
+  intakeScopeTitle: '募集対象範囲',
+  intakeScopeDaysLabel: '対象開催日',
+  intakeScopeHallsLabel: '対象ホール',
+  intakeScopeAllDays: '全開催日',
+  intakeScopeAllHalls: '全ホール',
+  intakeScopeHint: 'この募集リンクでは上記の対象範囲内のスペースのみ登録できます。',
 };

@@ -114,6 +114,7 @@ const LOCK_REASON_KEYS: Record<CustomerPortalLockReason, PortalMessageKey> = {
   provisional_marked: 'lockProvisionalMarked',
   pending_allocation: 'lockPendingAllocation',
   settlement_transfer_locked: 'lockSettlementTransfer',
+  out_of_portal_scope: 'lockOutOfPortalScope',
 };
 
 export type PortalStatusFilter = 'all' | 'pending' | 'pending_allocation' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';

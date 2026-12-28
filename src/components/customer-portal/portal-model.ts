@@ -6,7 +6,7 @@ import {
   type CustomerPortalAddDraft, type CustomerPortalAddResult, type CustomerPortalEditPatch,
   type CustomerPortalEditResult, type CustomerPortalFieldPolicy, type CustomerPortalTask,
   type EffectivePortalAiPolicy, type CustomerPortalActiveNotice, sameCustomerPortalDemandImages,
-  type CustomerPortalFieldMode, discardCustomerPortalDemandImages,
+  type CustomerPortalFieldMode, type CustomerPortalScopeHallInfo, discardCustomerPortalDemandImages,
 } from '../../lib/customer-portal.ts';
 import type { portalCatalogIndex } from '../../lib/customer-portal/portal-booth-dictionary-cache.ts';
 import type {
@@ -75,6 +75,8 @@ export type AddSession = {
   error: string;
   submitting: boolean;
   feedback?: string;
+  /** `warn` shows the feedback in the soft amber style, e.g. when AI found something outside the open scope. */
+  feedbackTone?: 'info' | 'warn';
   attempt?: PortalAddAttempt;
 };
 
@@ -116,6 +118,8 @@ export type AddDemandFormProps = {
   allowedPriorities: readonly DemandPriority[];
   frozenDays: readonly (string | null)[];
   days: readonly string[];
+  allowedEventDays?: readonly string[] | null;
+  allowedHalls?: readonly CustomerPortalScopeHallInfo[] | null;
   target: AddTarget;
   actions: PortalActions;
   onClose: () => void;

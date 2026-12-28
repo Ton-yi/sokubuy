@@ -153,4 +153,12 @@ export const portalIntakeEn: Record<keyof PortalIntakeMessages, string> = {
   intakeErrDuplicateSuffix: 'Another client with the same name already uses this suffix. Choose a different one.',
   intakeErrDuplicateRecord: 'A duplicate record exists. Check what you entered and try again.',
   intakeErrPermissionDenied: 'You don\'t have permission to do this.',
+  /* --------------------------------------------------------- intake scope */
+  intakeScopeAria: 'Open intake scope',
+  intakeScopeTitle: 'Open intake scope',
+  intakeScopeDaysLabel: 'Open days',
+  intakeScopeHallsLabel: 'Open halls',
+  intakeScopeAllDays: 'All event days',
+  intakeScopeAllHalls: 'All halls',
+  intakeScopeHint: 'This intake link only accepts booth requests within the open scope above.',
 };

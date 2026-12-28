@@ -3,6 +3,7 @@ import type { SupportedLocale } from '../i18n/index.ts';
 import { getTasksTranslator, useTasksMessages } from '../i18n/tasks.ts';
 import {
   AlertTriangle,
+  Calendar,
   Check,
   ChevronDown,
   ChevronUp,
@@ -14,6 +15,7 @@ import {
   KeyRound,
   Link2,
   Lock,
+  MapPin,
   Pencil,
   Plus,
   ShieldAlert,
@@ -24,6 +26,7 @@ import {
 } from 'lucide-react';
 import {
   type CustomerPortalChatRoomOption,
+  type CustomerPortalEventHallOption,
   type CustomerPortalTypedIntakeLinkSummary,
   summarizePortalChatPermissions,
   summarizePortalFieldPolicy,
@@ -55,6 +58,12 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '../ui/index.ts';
+import {
+  formatIntakeScopeDayChip,
+  hasActiveIntakeScope,
+  normalizeScopeValues,
+  resolveScopeHallsDisplay,
+} from './customer-portal-links/intake-scope.ts';
 
 const dateTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Tokyo',
@@ -466,7 +475,35 @@ export type CustomerPortalIntakeManagerProps = {
   onCreateIntake: () => void;
   onEditIntake: (link: CustomerPortalTypedIntakeLinkSummary) => void;
   onChanged: (banner?: { tone: 'ok' | 'warn'; text: string }) => void;
+  eventDays?: readonly string[];
+  eventHalls?: readonly CustomerPortalEventHallOption[];
 };
+
+/** Display text for a restricted link; an empty string means that dimension is open. `null` means no restriction. */
+export function describeIntakeScope(
+  link: { allowedEventDays?: readonly string[] | null; allowedHallIds?: readonly string[] | null },
+  eventDays: readonly string[] = [],
+  eventHalls: readonly CustomerPortalEventHallOption[] = [],
+  locale: SupportedLocale = 'zh-CN',
+): { days: string; halls: string } | null {
+  if (!hasActiveIntakeScope(link)) return null;
+  const separator = locale === 'en' ? ', ' : '、';
+  const { matched, unmatchedCount } = resolveScopeHallsDisplay(link.allowedHallIds, eventHalls);
+  const hallLabels = matched.map(hall => {
+    // Same hall name at two venues: the venue is the only way to tell them apart.
+    const ambiguous = eventHalls.some(other => other.id !== hall.id && other.name === hall.name);
+    return ambiguous && hall.venueName ? `${hall.venueName} · ${hall.name}` : hall.name;
+  });
+  if (unmatchedCount > 0) {
+    hallLabels.push(getTasksTranslator(locale)('cpinScopeCardHallFallback', { count: unmatchedCount }));
+  }
+  return {
+    days: normalizeScopeValues(link.allowedEventDays)
+      .map(day => formatIntakeScopeDayChip(day, eventDays, locale))
+      .join(separator),
+    halls: hallLabels.join(separator),
+  };
+}
 
 export function isIntakeStoppedByEventEnd(
   link: Pick<CustomerPortalTypedIntakeLinkSummary, 'status' | 'childExpiryMode'>,
@@ -507,6 +544,8 @@ export function CustomerPortalIntakeManager({
   onCreateIntake,
   onEditIntake,
   onChanged,
+  eventDays,
+  eventHalls,
 }: CustomerPortalIntakeManagerProps) {
   const { locale, t } = useTasksMessages();
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -645,6 +684,7 @@ export function CustomerPortalIntakeManager({
             const aiPolicyTags = summarizePortalAiPolicyTags(link.effectiveFieldPolicy, {
               accessMode: link.accessMode,
             });
+            const scopeText = describeIntakeScope(link, eventDays, eventHalls, locale);
             return (
               <article key={link.intakeId} className={`portal-intake-card portal-intake-card--${meta.tone}`}>
                 <header className="portal-intake-card__head">
@@ -728,6 +768,18 @@ export function CustomerPortalIntakeManager({
 
                 {/* Rule & Verification Summary Pills */}
                 <div className="portal-intake-meta-row">
+                  {scopeText?.days && (
+                    <span className="portal-intake-chip portal-intake-chip--scope">
+                      <Calendar size={12} aria-hidden="true" />
+                      {t('cpinScopeCardDaysPrefix')}{scopeText.days}
+                    </span>
+                  )}
+                  {scopeText?.halls && (
+                    <span className="portal-intake-chip portal-intake-chip--scope">
+                      <MapPin size={12} aria-hidden="true" />
+                      {t('cpinScopeCardHallsPrefix')}{scopeText.halls}
+                    </span>
+                  )}
                   <span className="portal-intake-chip">
                     <KeyRound size={12} aria-hidden="true" />
                     {summarizeIntakeVerification({ verificationMode: link.verificationMode, answers: link.answers })}
