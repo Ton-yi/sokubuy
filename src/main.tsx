@@ -64,10 +64,10 @@ function startStaffSessionSync() {
 
 function isAnonymousPortalHash(hash: string): boolean {
   const base = hash.split('?')[0];
-  return hash.startsWith('#portal=') || hash.startsWith('#intake=') || base === '#ux-lab';
+  return hash.startsWith('#p/') || hash.startsWith('#i/') || hash.startsWith('#portal=') || hash.startsWith('#intake=') || base === '#ux-lab';
 }
 
-// 客户免登录 #portal= 与 #intake= 页面只使用无持久会话的匿名客户端；直接打开时不唤醒员工登录态、缓存或推送同步。
+// 客户免登录 #p/ / #i/（及旧版 #portal= / #intake=）页面只使用无持久会话的匿名客户端；直接打开时不唤醒员工登录态、缓存或推送同步。
 if (!isAnonymousPortalHash(window.location.hash)) {
   startStaffSessionSync();
 } else {
