@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
-import { AlertTriangle, Check, ChevronDown, Crop, Info, Lock, MapPin, Minus, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, Check, ChevronDown, Crop, Info, Lock, MapPin, Minus, Plus, Trash2, X } from 'lucide-react';
 import type { SupportedLocale } from '../../i18n/index.ts';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import type { AppearanceScene } from '../../lib/appearance.ts';
@@ -11,7 +11,10 @@ import {
 } from '../../lib/tweet-ai-confirm-summary.ts';
 import { Button, DialogBody, DialogFooter } from '../../ui/index.ts';
 import FieldImageViewer from '../FieldImageViewer.tsx';
-import { formatShortDay, type EditableProductRow, type SourceCatalogImage, type TweetAiBoothContext } from './autofill-model.ts';
+import {
+  encodeCrossDayHallValue, formatShortDay,
+  type EditableProductRow, type SourceCatalogImage, type TweetAiBoothCandidate, type TweetAiBoothContext,
+} from './autofill-model.ts';
 import { TweetAiBoothNoteField } from './TweetAiBoothNoteField.tsx';
 
 const ZH_COPY = {
@@ -64,6 +67,9 @@ export type TweetAiDualConfirmViewProps = {
     code: string; circleName: string; infoUrl: string;
     notice: string; includeNotice: boolean; hideNotice?: boolean;
     matched: boolean; existingName?: string | null; existingInfoUrl?: string | null;
+    autoSwitchedHallName?: string | null;
+    candidates?: readonly TweetAiBoothCandidate[];
+    onSelectCandidate?: (candidate: TweetAiBoothCandidate) => void;
     onDayChange: SetText; onHallChange: SetText; onCodeChange: SetText; onCircleNameChange: SetText;
     onInfoUrlChange: SetText; onNoticeChange: SetText; onIncludeNoticeChange: (included: boolean) => void;
   };
@@ -154,15 +160,61 @@ function ProductCard({ row, index, copy, locked, canCrop, listId, hidePrice, hig
   );
 }
 
+/** Day label numbered by its position in `days`; a day outside the list keeps its date without a wrong number. */
+function dayLabel(day: string | null, days: readonly (string | null)[], locale: SupportedLocale): string | null {
+  if (!day) return null;
+  const index = days.indexOf(day);
+  return index >= 0 ? formatShortDay(day, index, locale) : day.replace(/^\d{4}-(\d{2})-(\d{2})$/, '$1/$2');
+}
+
+const joinFacts = (...facts: readonly (string | null | undefined)[]) => facts.map(fact => fact?.trim()).filter(Boolean).join(' · ');
+
+function BoothCandidates({ booth, locked }: { booth: TweetAiDualConfirmViewProps['booth']; locked: boolean }) {
+  const { locale, t } = useTasksMessages();
+  if (booth.context?.lockLocation || booth.matched || !booth.candidates?.length) return null;
+  const placeOf = (candidate: TweetAiBoothCandidate, venue?: string | null) =>
+    joinFacts(dayLabel(candidate.eventDay, booth.days, locale), venue, candidate.hallName);
+  const textOf = (candidate: TweetAiBoothCandidate) => joinFacts(placeOf(candidate), candidate.boothCode, candidate.existingBoothName);
+  // Two venues can use the same hall name on one day: only then does the chip spell out its venue.
+  const needsVenue = (candidate: TweetAiBoothCandidate) => booth.candidates?.some(other => other !== candidate && (
+    textOf(other) === textOf(candidate)
+    || (placeOf(other) === placeOf(candidate) && other.venueName?.trim() !== candidate.venueName?.trim())));
+  return (
+    <div className="tweet-ai-candidates" role="group" aria-label={t('aiBoothCandidatesHint')}>
+      <span className="tweet-ai-candidates-hint" aria-hidden="true">{t('aiBoothCandidatesHint')}</span>
+      {booth.candidates.map(candidate => {
+        const venue = needsVenue(candidate) ? candidate.venueName?.trim() : null;
+        const place = placeOf(candidate, venue);
+        const name = candidate.existingBoothName?.trim();
+        return (
+          <button type="button" className="tweet-ai-candidate-chip" data-with-venue={venue ? '' : undefined} disabled={locked}
+            key={[candidate.eventDay, candidate.venueName ?? '', candidate.hallId, candidate.joinedBoothId ?? candidate.boothId, candidate.boothCode].join('|')}
+            aria-label={joinFacts(place, candidate.boothCode, name)}
+            title={joinFacts(placeOf(candidate, candidate.venueName), candidate.boothCode, name)}
+            onClick={() => booth.onSelectCandidate?.(candidate)}>
+            {place && <span className="tweet-ai-candidate-place">{place}</span>}
+            <strong className="ui-num">{candidate.boothCode}</strong>
+            {name && <span className="tweet-ai-candidate-name">{name}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function BoothFields({ booth, locked, fillHint }: { booth: TweetAiDualConfirmViewProps['booth']; locked: boolean; fillHint: boolean }) {
   const { locale, t } = useTasksMessages();
+  // With no day chosen the list spans every day, where hall names repeat: tag each option with its day.
+  const crossDay = booth.day === null && booth.days.filter(Boolean).length > 1;
+  const hallValue = (hall: { id: string; day: string | null }) => (crossDay ? encodeCrossDayHallValue(hall.day, hall.id) : hall.id);
+  const selectedHall = booth.halls.find(hall => hallValue(hall) === booth.hallId) ?? booth.halls.find(hall => hall.id === booth.hallId);
   return (
     <div className="tweet-ai-confirm-section">
       <div className="tweet-ai-section-head"><h4>{t('aiBoothCircleSection')}</h4></div>
       {!booth.context?.lockLocation && (
         <div className="tweet-ai-location-grid">
           {booth.days.length > 1 && (
-            <label className="tweet-ai-confirm-field">
+            <label className="tweet-ai-confirm-field tweet-ai-location-day">
               <span>{t('aiEventDayLabel')}</span>
               <select value={booth.day ?? '__none__'} disabled={locked} onChange={event => booth.onDayChange(event.currentTarget.value)}>
                 {!booth.days.includes(null) && booth.day === null && <option value="__none__">{t('aiChooseDayOption')}</option>}
@@ -173,24 +225,27 @@ function BoothFields({ booth, locked, fillHint }: { booth: TweetAiDualConfirmVie
             </label>
           )}
           {booth.halls.length > 1 && (
-            <label className="tweet-ai-confirm-field">
+            <label className="tweet-ai-confirm-field tweet-ai-location-hall">
               <span>{t('aiHallLabel')}</span>
-              <select value={booth.halls.some(hall => hall.id === booth.hallId) ? booth.hallId : ''} disabled={locked}
+              <select value={selectedHall ? hallValue(selectedHall) : ''} disabled={locked}
                 onChange={event => booth.onHallChange(event.currentTarget.value)}>
                 <option value="">{t('aiChooseHallOption')}</option>
                 {booth.halls.map(hall => (
-                  <option key={`${hall.day ?? '__none__'}:${hall.id}`} value={hall.id}>{hall.venueName ? `${hall.venueName} · ${hall.name}` : hall.name}</option>
+                  <option key={`${hall.day ?? '__none__'}:${hall.id}`} value={hallValue(hall)}>
+                    {joinFacts(crossDay ? dayLabel(hall.day, booth.days, locale) : null, hall.venueName, hall.name)}
+                  </option>
                 ))}
               </select>
             </label>
           )}
-          <label className="tweet-ai-confirm-field">
+          <label className="tweet-ai-confirm-field tweet-ai-location-code">
             <span>{t('aiBoothCodeLabel')}</span>
             <input type="text" value={booth.code} maxLength={40} disabled={locked} placeholder={t('aiBoothCodePlaceholder')}
               onChange={event => booth.onCodeChange(event.currentTarget.value)} />
           </label>
         </div>
       )}
+      <BoothCandidates booth={booth} locked={locked} />
       <div className="tweet-ai-meta-grid">
         <label className="tweet-ai-confirm-field">
           <span>{t('aiCircleNameLabel')}</span>
@@ -245,10 +300,9 @@ export function TweetAiDualConfirmView(props: TweetAiDualConfirmViewProps) {
   const revealCard = (id: number) => listRef.current?.querySelector(`[data-product-id="${id}"]`)?.scrollIntoView({ block: 'nearest' });
 
   const hallText = booth.halls.find(hall => hall.id === booth.hallId)?.name ?? booth.hallName;
-  const factText = (lockLocation
-    ? [`${t('aiTargetBoothPrefix')}${booth.context?.lockedLocationLabel || booth.code || t('aiCurrentEditingBooth')}`, booth.circleName]
-    : [booth.day && formatShortDay(booth.day, Math.max(0, booth.days.indexOf(booth.day)), locale), hallText, booth.code, booth.circleName]
-  ).map(fact => fact?.trim()).filter(Boolean).join(' · ');
+  const factText = lockLocation
+    ? joinFacts(`${t('aiTargetBoothPrefix')}${booth.context?.lockedLocationLabel || booth.code || t('aiCurrentEditingBooth')}`, booth.circleName)
+    : joinFacts(dayLabel(booth.day, booth.days, locale), hallText, booth.code, booth.circleName);
   const direct = showProducts && summary.selectedItemCount > 0 ? props.onDirectSubmit : undefined;
   const baseLabel = props.confirmLabel ?? t(!showProducts ? 'aiApplyBoothOnlyBtn' : modal ? 'aiConfirmAndFillBtn' : 'aiApplyInlineBtn');
   const confirmText = croppingCount > 0 ? t('aiCroppingProgress', { count: croppingCount })
@@ -301,6 +355,11 @@ export function TweetAiDualConfirmView(props: TweetAiDualConfirmViewProps) {
         <div className="tweet-ai-fact-capsule" role="group" aria-label={copy.facts}>
           {lockLocation ? <Lock size={15} aria-hidden="true" /> : <MapPin size={15} aria-hidden="true" />}
           <strong>{factText || copy.factsPending}</strong>
+          {!lockLocation && booth.autoSwitchedHallName && (
+            <span key={booth.autoSwitchedHallName} className="tweet-ai-hall-switched" role="status">
+              <ArrowRightLeft size={12} aria-hidden="true" /><span>{t('aiAutoSwitchedHall', { hall: booth.autoSwitchedHallName })}</span>
+            </span>
+          )}
           {!lockLocation && booth.code.trim() && <span className={`tweet-ai-match-badge${booth.matched ? ' tweet-ai-match-badge--ok' : ''}`}>
             {t(booth.matched ? 'aiMatchedExistingBooth' : 'aiUseCurrentLocation')}</span>}
         </div>
@@ -340,7 +399,7 @@ export function TweetAiDualConfirmView(props: TweetAiDualConfirmViewProps) {
             {rows.length > 0 && <button type="button" className="tweet-ai-inline-link" disabled={locked}
               onClick={actions.onToggleAll}>{t(rows.every(row => row.selected) ? 'aiDeselectAll' : 'aiSelectAll')}</button>}
           </div>
-          <p className="tweet-ai-limit-notice"><Info size={13} aria-hidden="true" /><span>{t('aiProductsNoteHint')}</span></p>
+          {rows.length > 0 && <p className="tweet-ai-limit-notice"><Info size={12} aria-hidden="true" /><span>{t('aiProductsNoteHint')}</span></p>}
           {rows.length === 0 ? <div className="tweet-ai-products-empty">{t('aiNoProductsRecognized')}</div> : (
             <ul ref={listRef} className="tweet-ai-product-list">
               {rows.map((row, index) => (

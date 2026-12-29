@@ -25,6 +25,7 @@ import {
   parseTweetAutofillUrl,
   type ClassifiedAutofillSourceUrl,
   type ParsedTweetAutofillUrl,
+  type TweetAiBoothCandidate,
   type TweetAiBoothMatch,
   type TweetAiCropBox,
 } from './tweet-ai-autofill.ts';
@@ -39,6 +40,8 @@ export type TweetAiAdapterConfirmedProduct = {
 };
 
 export type TweetAiAdapterApplyPayload = {
+  /** Keep the user's explicit selection when applying a draft with a suggested alternative. */
+  manualLocation?: boolean;
   eventDay: string | null;
   hallId: string | null;
   hallName: string | null;
@@ -55,6 +58,12 @@ export type TweetAiAdapterApplyPayload = {
 
 export type TweetAiResolvedBoothState = {
   matched: boolean;
+  hallId?: string | null;
+  hallName?: string | null;
+  eventDay?: string | null;
+  boothCode?: string | null;
+  candidates?: readonly TweetAiBoothCandidate[];
+  autoSwitched?: boolean;
   boothId?: string | null;
   joinedBoothId?: string | null;
   existingBoothName?: string | null;
@@ -85,6 +94,9 @@ export type ResolvedEntryLocation = {
   lockedDayBlocked: boolean;
   day: string | null;
   hallId: string | null;
+  hallName?: string | null;
+  autoSwitchedHall?: boolean;
+  autoSwitchedDay?: boolean;
   boothCode: string | null;
   boothId: string | null;
   partnerBoothId: string | null;
@@ -120,8 +132,81 @@ function clampQuantity(value: number): number {
   return Math.max(1, Math.min(MAX_QUANTITY, Math.trunc(value)));
 }
 
-function normalizeHallNameKey(name: string | null | undefined): string {
-  return (name ?? '').normalize('NFKC').replace(/[\s·・\-_/]+/gu, '').toLowerCase();
+const HALL_CHARS: Record<string, string> = {
+  东: '東', 馆: '館', 栋: '棟', 厅: '廳', 场: '場', 区: '區', 号: '號',
+  楼: '樓', 层: '層', 国: '國', 际: '際', 别: '別', 会: '會', 旧: '舊',
+};
+const HALL_SUFFIX = /(?:展示場|展示館|展示棟|展廳|ホール|hall|號館|館|棟)$/u;
+
+function normalizeHallText(name: string) {
+  return name.normalize('NFKC').toLowerCase().trim().replace(/[东馆栋厅场区号楼层国际别会旧]/gu, ch => HALL_CHARS[ch]);
+}
+
+function hallKey(text: string) {
+  return text.replace(/\s+/gu, '').replace(HALL_SUFFIX, '');
+}
+
+const COMPASS_ZONE = /^(?:東|西|南|北)$/u;
+
+function hallDesignation(key: string, expandConcatenatedDigits: boolean) {
+  const parts = /^(\D*?)(\d+(?:[-~−〜—–・·/,、+&]\d+)*)$/u.exec(key);
+  if (!parts) return null;
+  const zone = parts[1].replace(/[-_·・/]+$/u, '').replace(HALL_SUFFIX, '').replace(/地?區$/u, '');
+  const numbers = new Set<number>();
+  for (const group of parts[2].split(/[・·/,、+&]/u)) {
+    const bounds = group.split(/[-~−〜—–]/u).map(Number);
+    if (!bounds.every(Number.isSafeInteger)) return null;
+    if (bounds.length > 1) {
+      const [from, to] = bounds;
+      if (bounds.length !== 2 || from >= to || to - from > 20) return null;
+      for (let i = from; i <= to; i++) numbers.add(i);
+    } else if (expandConcatenatedDigits && COMPASS_ZONE.test(zone) && group === parts[2] && /^[1-9]{2,9}$/u.test(group)
+      && [...group].every((digit, i) => !i || Number(digit) === Number(group[i - 1]) + 1)) {
+      for (const digit of group) numbers.add(Number(digit));
+    } else {
+      numbers.add(bounds[0]);
+    }
+  }
+  return { zone, numbers };
+}
+
+/** Evaluate a whole tier before falling back, so 東1 wins over a combined 東123. */
+export function matchActivityHallByName<T extends { name: string; venueName?: string | null }>(
+  halls: readonly T[], rawHallName: string | null | undefined,
+): T[] {
+  const raw = normalizeHallText(rawHallName ?? '');
+  if (!raw) return [];
+  const compact = raw.replace(/\s+/gu, '');
+  const trailing = raw.split(/\s+/u).at(-1) ?? '';
+  const rows = halls.map(hall => {
+    const venue = normalizeHallText(hall.venueName ?? '').replace(/\s+/gu, '');
+    const name = normalizeHallText(hall.name).replace(/\s+/gu, '');
+    const prefixed = Boolean(venue && compact.length > venue.length && compact.startsWith(venue));
+    const query = prefixed ? compact.slice(venue.length).replace(/^[-_·・/]+/u, '') : compact;
+    return { hall, name, query, prefixed, key: hallKey(name), queryKey: hallKey(query) };
+  });
+  const rawKey = hallKey(compact);
+  const exact = rows.filter(({ name, key, query, queryKey }) =>
+    name === compact || name === query || (key && (key === rawKey || key === queryKey)));
+  if (exact.length) return exact.map(row => row.hall);
+  const hasVenue = rows.some(row => row.prefixed);
+  const pool = hasVenue ? rows.filter(row => row.prefixed) : rows;
+  // A written number or range is more specific than the regional 東123 shorthand.
+  for (const expand of [false, true]) {
+    const combined = pool.filter(({ key, queryKey }) => {
+      const q = hallDesignation(queryKey, expand);
+      const h = hallDesignation(key, expand);
+      return q && h && q.zone === h.zone && [...q.numbers].every(n => h.numbers.has(n));
+    });
+    if (combined.length) return combined.map(row => row.hall);
+  }
+  // A venue label may be present even when the catalog does not carry venue metadata.
+  if (trailing !== raw && /^\D+\d/u.test(trailing) && !hasVenue) {
+    return matchActivityHallByName(halls, trailing);
+  }
+  return pool.filter(({ key, queryKey }) => key.length >= 2 && queryKey.length >= 2
+    && !/\d/u.test(key + queryKey) && (key.includes(queryKey) || queryKey.includes(key)))
+    .map(row => row.hall);
 }
 
 /**
@@ -407,54 +492,126 @@ function candidateHallsForQuery(
     const byId = dayFiltered.filter(hall => hall.id === query.hallId);
     if (byId.length) return byId;
   }
-  if (query.hallName?.trim()) {
-    const targetName = normalizeHallNameKey(query.hallName);
-    const byName = dayFiltered.filter(hall => {
-      const hallKey = normalizeHallNameKey(hall.name);
-      const combinedKey = normalizeHallNameKey(`${hall.venueName}${hall.name}`);
-      return hallKey === targetName || combinedKey === targetName || (targetName.length >= 2 && combinedKey.includes(targetName));
-    });
-    if (byName.length) return byName;
-  }
-  return dayFiltered;
+  if (query.hallName?.trim()) return matchActivityHallByName(dayFiltered, query.hallName);
+  return query.hallId ? [] : dayFiltered;
 }
 
-/**
- * Resolves live booth state (existing name, info URL, hasCatalogImages) for TweetAiAutofillPanel's `boothContext.resolveBoothState`.
- */
-export function resolveCatalogBoothStateForAi(
-  halls: readonly TaskEntryHall[],
-  query: { eventDay: string | null; hallId: string | null; boothCode: string | null },
-  options?: { portalCatalog?: CustomerPortalCatalog | null },
-): TweetAiResolvedBoothState | null {
-  const code = query.boothCode?.trim();
-  if (!code) return null;
-  const scopedHalls = candidateHallsForQuery(halls, query);
+function boothMatches(halls: readonly TaskEntryHall[], code: string) {
   const matches: MatchedHallBooth[] = [];
-  for (const hall of scopedHalls) {
-    const matched = matchBoothInHall(hall, code);
-    if (matched) matches.push(matched);
+  for (const hall of halls) {
+    const match = matchBoothInHall(hall, code);
+    if (match) matches.push(match);
   }
-  if (matches.length !== 1) return null;
-  const target = matches[0]!;
-  const meta = extractBoothMetaFromMatch(target, options?.portalCatalog);
+  return matches;
+}
+
+function boothCandidate(target: MatchedHallBooth, portalCatalog?: CustomerPortalCatalog | null) {
+  const meta = extractBoothMetaFromMatch(target, portalCatalog);
   return {
-    matched: true,
     boothId: target.booth.id,
     joinedBoothId: target.partnerBooth?.id ?? null,
+    hallId: target.hall.id,
+    hallName: target.hall.name,
+    eventDay: target.hall.day,
+    boothCode: target.code,
     existingBoothName: meta.existingBoothName,
     existingBoothInfoUrl: meta.existingBoothInfoUrl,
     hasCatalogImages: meta.hasCatalogImages,
   };
 }
 
-/**
- * Resolves target day/hall/booth location when applying an AI payload into TaskEntryPanel or CustomerPortalPage.
- */
+export function resolveCatalogBoothStateForAi(
+  halls: readonly TaskEntryHall[],
+  query: { eventDay: string | null; hallId: string | null; hallName?: string | null; boothCode: string | null },
+  options?: { portalCatalog?: CustomerPortalCatalog | null },
+): TweetAiResolvedBoothState | null {
+  const code = query.boothCode?.trim();
+  if (!code) return null;
+  const scopedHalls = candidateHallsForQuery(halls, query);
+  let matches = boothMatches(scopedHalls, code);
+  if (!matches.length && query.hallId && !scopedHalls.some(h => h.boothsLoaded === false)) {
+    const dayHalls = query.eventDay === null ? halls : halls.filter(h => h.day === query.eventDay);
+    matches = boothMatches(dayHalls, code);
+  }
+  if (!matches.length) return null;
+  if (matches.length > 1 || (query.eventDay === null && halls.some(h => h.boothsLoaded === false))) {
+    const candidates = matches.map(target => ({
+      ...boothCandidate(target, options?.portalCatalog), venueName: target.hall.venueName,
+    }));
+    return { matched: false, hasCatalogImages: false, candidates };
+  }
+  const target = matches[0];
+  const didSwitch = query.hallId && query.hallId !== target.hall.id;
+  return {
+    matched: true, ...boothCandidate(target, options?.portalCatalog),
+    ...(didSwitch ? { autoSwitched: true } : {}),
+  };
+}
+
+type AiLocationScope = {
+  allowedEventDays?: readonly string[] | null;
+  allowedHalls?: readonly { id: string; name: string; venueName?: string | null }[] | null;
+};
+
+export function isAiLocationAllowed(
+  location: Pick<TweetAiAdapterApplyPayload, 'eventDay' | 'hallId' | 'hallName'>,
+  scope?: AiLocationScope,
+) {
+  if (location.eventDay && scope?.allowedEventDays?.length && !scope.allowedEventDays.includes(location.eventDay)) return false;
+  const halls = scope?.allowedHalls;
+  if (!halls) return true;
+  if (location.hallId) return halls.some(h => h.id === location.hallId);
+  return !location.hallName?.trim() || matchActivityHallByName(halls, location.hallName).length > 0;
+}
+
+function uniqueBoothMatch(matches: MatchedHallBooth[], verified: TweetAiBoothMatch | null) {
+  if (matches.length === 1) return matches[0];
+  if (!verified?.matched || !verified.boothId) return null;
+  return matches.find(item => item.booth.id === verified.boothId || item.partnerBooth?.id === verified.boothId
+    || (verified.joinedBoothId && item.booth.joinedBooth?.id === verified.joinedBoothId)) ?? null;
+}
+
+/** Use each returned snapshot immediately. React props can still be one render behind the loader. */
+export async function resolveAiEntryWithDayLoading<Catalog, Result extends {
+  halls: readonly Pick<TaskEntryHall, 'id' | 'name' | 'day' | 'canAdd' | 'boothsLoaded'>[];
+  resolved: ResolvedEntryLocation;
+}>(
+  target: TweetAiAdapterApplyPayload,
+  options: AiLocationScope & {
+    targetDay: string | null;
+    lockedDays?: readonly (string | null)[];
+    ensureDayLoaded?: (day: string | null) => Promise<Catalog | null> | void;
+    preserve?: boolean;
+  },
+  lookup: (fresh: Catalog | null) => Result,
+): Promise<Result> {
+  const { targetDay, lockedDays, ensureDayLoaded, preserve } = options;
+  if (!ensureDayLoaded || !isAiLocationAllowed(target, options)) return lookup(null);
+  const fresh = lockedDays?.includes(targetDay) ? null : await ensureDayLoaded(targetDay);
+  const result = lookup(fresh ?? null);
+  if (preserve || target.manualLocation || !target.boothCode?.trim() || result.resolved.lockedDayBlocked) return result;
+  if (result.resolved.matched && target.eventDay !== null && !result.resolved.autoSwitchedDay) return result;
+
+  const pending = new Set(result.halls.filter(h => h.day !== targetDay && h.canAdd !== false
+    && h.boothsLoaded === false && !lockedDays?.includes(h.day)
+    && isAiLocationAllowed({ eventDay: h.day, hallId: h.id, hallName: h.name }, options)).map(h => h.day));
+  // A hit on the first newly loaded day may still have a duplicate on the last day.
+  let latest: Catalog | null = null;
+  for (const candidateDay of pending) latest = await ensureDayLoaded(candidateDay) ?? latest;
+  return latest === null ? result : lookup(latest);
+}
+
+export function aiSwitchLabel(location: ResolvedEntryLocation, currentDay: string | null) {
+  const name = location.hallName ?? location.hallId ?? '';
+  return location.day && (location.autoSwitchedDay || (currentDay !== null && location.day !== currentDay))
+    ? [location.day, name].join(' · ') : name;
+}
+
+/** Resolve the confirmed location first, then try the same day before expanding to other open days. */
 export function resolveEntryTargetLocationFromAi(
   halls: readonly TaskEntryHall[],
   payload: TweetAiAdapterApplyPayload,
-  options?: {
+  options?: AiLocationScope & {
     lockedDays?: readonly (string | null)[];
     requireCanAdd?: boolean;
     portalCatalog?: CustomerPortalCatalog | null;
@@ -480,33 +637,18 @@ export function resolveEntryTargetLocationFromAi(
     existingCatalogUploadCount: 0,
   };
 
-  const eligibleHalls = options?.requireCanAdd
-    ? halls.filter(hall => hall.canAdd !== false && (hall.boothsLoaded === false || hall.booths.length > 0))
-    : [...halls];
-
-  let found: MatchedHallBooth | null = null;
-  const code = payload.boothCode?.trim() ?? '';
-
-  // Prefer matching user-edited / confirmed day + hall + boothCode first.
-  if (code) {
-    const scopedHalls = candidateHallsForQuery(eligibleHalls, {
-      eventDay: payload.eventDay,
-      hallId: payload.hallId,
-      hallName: payload.hallName,
-    });
-    const codeMatches: MatchedHallBooth[] = [];
-    for (const hall of scopedHalls) {
-      const matched = matchBoothInHall(hall, code);
-      if (matched) codeMatches.push(matched);
-    }
-    if (codeMatches.length === 1) {
-      found = codeMatches[0]!;
-    } else if (codeMatches.length > 1 && payload.boothMatch?.matched && payload.boothMatch.boothId) {
-      found = codeMatches.find(item => item.booth.id === payload.boothMatch!.boothId
-        || item.partnerBooth?.id === payload.boothMatch!.boothId
-        || item.booth.joinedBooth?.id === payload.boothMatch!.joinedBoothId) ?? null;
-    }
+  const explicitDayLocked = payload.eventDay !== null && lockedDays.includes(payload.eventDay);
+  if (!isAiLocationAllowed(payload, options)) {
+    return explicitDayLocked ? { ...emptyResult, day: payload.eventDay, lockedDayBlocked: true } : emptyResult;
   }
+  const eligibleHalls = halls.filter(hall =>
+    (!options?.requireCanAdd || (hall.canAdd !== false && (hall.boothsLoaded === false || hall.booths.length > 0)))
+    && (!options?.allowedEventDays?.length || (hall.day && options.allowedEventDays.includes(hall.day)))
+    && (!options?.allowedHalls || options.allowedHalls.some(item => item.id === hall.id)));
+  const scopedHalls = candidateHallsForQuery(eligibleHalls, payload);
+  const code = payload.boothCode?.trim() ?? '';
+  let found = code ? uniqueBoothMatch(boothMatches(scopedHalls, code), payload.boothMatch) : null;
+  let autoSwitchedHall = false;
 
   // Fallback to backend boothMatch IDs only when user didn't change the booth code away from boothMatch.
   if (!found && payload.boothMatch?.matched && payload.boothMatch.boothId) {
@@ -520,6 +662,19 @@ export function resolveEntryTargetLocationFromAi(
     }
   }
 
+  // A deferred dictionary is not evidence of a miss. Wait for the caller to hydrate it.
+  if (!found && code && !payload.manualLocation && !explicitDayLocked && !scopedHalls.some(h => h.boothsLoaded === false)) {
+    const open = eligibleHalls.filter(h => !lockedDays.includes(h.day));
+    const sameDay = payload.eventDay === null ? open : open.filter(h => h.day === payload.eventDay);
+    const sameDayMatches = boothMatches(sameDay, code);
+    found = uniqueBoothMatch(sameDayMatches, payload.boothMatch);
+    if (!found && sameDayMatches.length === 0 && payload.eventDay !== null && !sameDay.some(h => h.boothsLoaded === false)) {
+      const otherDays = open.filter(h => h.day !== payload.eventDay);
+      found = uniqueBoothMatch(boothMatches(otherDays, code), payload.boothMatch);
+    }
+    autoSwitchedHall = Boolean(found);
+  }
+
   if (found) {
     if (lockedDays.includes(found.hall.day)) {
       return { ...emptyResult, lockedDayBlocked: true, day: found.hall.day, hallId: found.hall.id, boothCode: found.code };
@@ -530,6 +685,9 @@ export function resolveEntryTargetLocationFromAi(
       lockedDayBlocked: false,
       day: found.hall.day,
       hallId: found.hall.id,
+      hallName: found.hall.name,
+      autoSwitchedHall,
+      autoSwitchedDay: payload.eventDay !== null && found.hall.day !== payload.eventDay,
       boothCode: found.code,
       boothId: found.booth.id,
       partnerBoothId: found.partnerBooth?.id ?? null,
@@ -538,15 +696,8 @@ export function resolveEntryTargetLocationFromAi(
   }
 
   // Even if no booth matched, check whether day/hall itself can be selected (when unlocked).
-  const candidateHalls = candidateHallsForQuery(eligibleHalls, {
-    eventDay: payload.eventDay,
-    hallId: payload.hallId,
-    hallName: payload.hallName,
-  });
-  if (payload.eventDay !== null && lockedDays.includes(payload.eventDay)) {
-    return { ...emptyResult, lockedDayBlocked: true, day: payload.eventDay };
-  }
-  const openHalls = candidateHalls.filter(hall => !lockedDays.includes(hall.day));
+  if (explicitDayLocked) return { ...emptyResult, lockedDayBlocked: true, day: payload.eventDay };
+  const openHalls = scopedHalls.filter(hall => !lockedDays.includes(hall.day));
   if (openHalls.length === 1 && (payload.hallId || payload.eventDay)) {
     const hall = openHalls[0]!;
     return { ...emptyResult, day: hall.day, hallId: hall.id, boothCode: hall.boothsLoaded === false ? code || null : null };
@@ -796,6 +947,16 @@ export type PortalProductRow = {
   croppedImages?: PortalCroppedImageDraft[];
 };
 
+function portalProductBase(rows: readonly PortalProductRow[]) {
+  return rows.every(row => isBlankProductFields({ ...row, imageCount: row.croppedImages?.length ?? 0 })) ? [] : rows;
+}
+
+/** Pure updater: previews and IDs are allocated once, outside React's replayable state updates. */
+export function mergePortalAiProducts(previous: PortalProductRow[], incoming: PortalProductRow[], max: number) {
+  const base = incoming.length ? portalProductBase(previous) : previous;
+  return [...base, ...incoming.slice(0, Math.max(0, max - base.length))];
+}
+
 /**
  * Converts AI confirmed products into CustomerPortalPage AddDemandForm product drafts.
  * - Respects `showRef` (hidden reference price stays empty).
@@ -817,14 +978,7 @@ export function buildPortalProductsFromAi(
   if (!validIncoming.length) {
     return { products: [...existingProducts], truncatedCount: 0 };
   }
-  const allBlank = existingProducts.length > 0 && existingProducts.every(item => isBlankProductFields({
-    name: item.name,
-    price: item.price,
-    quantity: item.quantity,
-    cap: item.cap,
-    imageCount: item.croppedImages?.length ?? 0,
-  }));
-  const base = allBlank ? [] : [...existingProducts];
+  const base = portalProductBase(existingProducts);
   const remainingSlots = Math.max(0, maxProducts - base.length);
   const toAdd = validIncoming.slice(0, remainingSlots);
   const mapped: PortalProductRow[] = toAdd.map(item => ({
@@ -1183,6 +1337,62 @@ function sameLooseBoothCode(a: string, b: string): boolean {
 
 export type FieldLocationMismatchReason = 'day' | 'hall';
 
+export type FieldTargetMapEntry = {
+  id: string;
+  eventDay: string | null;
+  hallId: string | null;
+  hallName: string;
+  venueName?: string | null;
+};
+
+export type FieldTargetMapResolution =
+  | { kind: 'current' }
+  | { kind: 'switch'; targetMap: FieldTargetMapEntry }
+  | { kind: 'none' };
+
+function fieldTargetLocation(payload: Pick<TweetAiAdapterApplyPayload, 'eventDay' | 'hallId' | 'hallName' | 'boothMatch'>) {
+  const verified = payload.boothMatch?.matched ? payload.boothMatch : null;
+  return {
+    eventDay: payload.eventDay ?? verified?.eventDay ?? null,
+    hallId: payload.hallId || (payload.hallName ? null : verified?.hallId ?? null),
+    hallName: payload.hallName ?? verified?.hallName ?? null,
+  };
+}
+
+export function resolveFieldTargetMapFromAi(options: {
+  maps: readonly FieldTargetMapEntry[];
+  activeMapId: string;
+  activeEventDay?: string | null;
+  activeHallId?: string | null;
+  activeHallName?: string | null;
+  payload: Pick<TweetAiAdapterApplyPayload, 'eventDay' | 'hallId' | 'hallName' | 'boothMatch'>;
+}): FieldTargetMapResolution {
+  const { maps, activeMapId, payload } = options;
+  const { eventDay: day, hallId, hallName } = fieldTargetLocation(payload);
+  if (!day && !hallId && !hallName) return { kind: 'current' };
+
+  const onDay = day ? maps.filter(map => map.eventDay === day) : maps;
+  let targets = hallId ? onDay.filter(map => map.hallId === hallId) : [];
+  if (!targets.length && hallName) {
+    const named = onDay.map(map => ({ name: map.hallName, venueName: map.venueName, map }));
+    targets = matchActivityHallByName(named, hallName).map(row => row.map);
+  } else if (!hallId && !hallName) {
+    targets = [...onDay];
+  }
+  const activeDay = options.activeEventDay ?? maps.find(map => map.id === activeMapId)?.eventDay;
+  if (targets.length > 1 && !day && activeDay) {
+    const sameDay = targets.filter(map => map.eventDay === activeDay);
+    if (sameDay.length) targets = sameDay;
+  }
+  if (targets.length > 1 && day && !hallId && !hallName && options.activeHallId) {
+    const sameHall = targets.filter(map => map.hallId === options.activeHallId);
+    if (sameHall.length) targets = sameHall;
+  }
+  if (targets.some(map => map.id === activeMapId)) return { kind: 'current' };
+  if (targets.length === 1) return { kind: 'switch', targetMap: targets[0] };
+  return { kind: 'none' };
+}
+
 function checkFieldLocationMismatch(options: {
   activeEventDay?: string | null;
   activeHallId?: string | null;
@@ -1201,18 +1411,9 @@ function checkFieldLocationMismatch(options: {
   if (activeHallId && incomingHallId && activeHallId !== incomingHallId) {
     return 'hall';
   }
-  if (!incomingHallId) {
-    const activeNameKey = normalizeHallNameKey(options.activeHallName);
-    const incomingNameKey = normalizeHallNameKey(options.incomingHallName);
-    if (
-      activeNameKey
-      && incomingNameKey
-      && activeNameKey !== incomingNameKey
-      && !activeNameKey.includes(incomingNameKey)
-      && !incomingNameKey.includes(activeNameKey)
-    ) {
-      return 'hall';
-    }
+  if (!incomingHallId && options.activeHallName?.trim() && options.incomingHallName?.trim()
+    && !matchActivityHallByName([{ name: options.activeHallName }], options.incomingHallName).length) {
+    return 'hall';
   }
   return null;
 }
@@ -1280,13 +1481,14 @@ export function matchFieldTempTargetBooth(options: {
   activeHallId?: string | null;
   activeHallName?: string | null;
 }): FieldTempTargetBoothResolution {
+  const location = fieldTargetLocation(options.payload);
   const mismatch = checkFieldLocationMismatch({
     activeEventDay: options.activeEventDay,
     activeHallId: options.activeHallId,
     activeHallName: options.activeHallName,
-    incomingEventDay: options.payload.eventDay ?? options.payload.boothMatch?.eventDay ?? null,
-    incomingHallId: options.payload.hallId ?? options.payload.boothMatch?.hallId ?? null,
-    incomingHallName: options.payload.hallName ?? options.payload.boothMatch?.hallName ?? null,
+    incomingEventDay: location.eventDay,
+    incomingHallId: location.hallId,
+    incomingHallName: location.hallName,
   });
   if (mismatch) {
     return { status: 'mismatch', reason: mismatch };

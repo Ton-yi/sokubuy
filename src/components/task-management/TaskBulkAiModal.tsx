@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent, type RefObject } from 'react';
+import { useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject } from 'react';
 import { ImagePlus, MessageSquareText, Sparkles, Table2, X } from 'lucide-react';
 import type { EventPriorityMode } from '../../domain/priority.ts';
 import { useTasksMessages } from '../../i18n/tasks.ts';
@@ -38,7 +38,7 @@ type Intake = { text: string; images: readonly SourceImage[]; customer: string; 
 
 const STAGES: readonly TaskBulkAiRunStage[] = ['encoding', 'analyzing', 'verifying', 'done'];
 const IMAGE_NAME = /\.(avif|bmp|gif|heic|heif|jpe?g|png|webp)$/i;
-const NO_FILES: readonly File[] = [];
+const NO_FILES: readonly File[] = [], PARSE_SHORTCUT = 'Control+Enter Meta+Enter';
 let imageSequence = 0;
 const onlyImages = (files: ArrayLike<File>) => Array.from(files).filter(file => file.type.startsWith('image/') || IMAGE_NAME.test(file.name));
 const toSourceImages = (files: readonly File[]): SourceImage[] => files.map(file => ({ id: `tba-image-${++imageSequence}`, file }));
@@ -119,19 +119,22 @@ export function TaskBulkAiWorkbench({
 
   const { text, images, customer, chat, handoffBanner } = intake;
   const urls = useThumbnailUrls(images);
-  const parsing = progress !== null;
-  const committing = saving !== null;
-  const locked = parsing || committing;
+  const parsing = progress !== null, committing = saving !== null, locked = parsing || committing;
+  if (locked && dragOver) setDragOver(false);
   const hasInput = Boolean(text.trim()) || images.length > 0;
   const isTabular = images.length === 0 && isTabularPasteText(text);
   const actionableDrafts = drafts.filter(draft => draft.status === 'pending' || draft.status === 'error');
   const actionableItemCount = actionableDrafts.reduce((sum, draft) => sum + draft.proposal.items.filter(item => item.itemName.trim()).length, 0);
-  const savedCount = drafts.filter(draft => draft.status === 'saved').length;
-  const failedCount = drafts.filter(draft => draft.status === 'error').length;
+  const savedCount = drafts.filter(draft => draft.status === 'saved').length, failedCount = drafts.filter(draft => draft.status === 'error').length;
   const confirming = confirmClose && (parsing || actionableDrafts.length > 0);
   const target = { client: scope.client, userId: scope.userId, teamId: scope.teamId, eventId: scope.eventId };
   const overrideCustomerName = customer.trim() || null;
-  useEffect(() => () => { parseAbort.current?.abort(); commitAbort.current?.abort(); }, []);
+  useEffect(() => {
+    // An image that misses the frame would open in this tab and take every draft with it.
+    const block = (event: globalThis.DragEvent) => { if (!event.defaultPrevented && event.dataTransfer?.types.includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = 'none'; } };
+    window.addEventListener('dragover', block); window.addEventListener('drop', block);
+    return () => { window.removeEventListener('dragover', block); window.removeEventListener('drop', block); parseAbort.current?.abort(); commitAbort.current?.abort(); };
+  }, []);
   const guard = canClose ?? ownGuard;
   guard.current = () => {
     if (committing || confirmClose || !(parsing || actionableDrafts.length > 0)) return !committing;
@@ -179,6 +182,11 @@ export function TaskBulkAiWorkbench({
     if (!plain) event.preventDefault();
     addImages(pasted);
   }
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat && !locked && hasInput) { if (isTabular) parseTable(); else void runAi(); }
+  }
   function onDrag(event: DragEvent<HTMLDivElement>) {
     if (!Array.from(event.dataTransfer.types).includes('Files')) return;
     event.preventDefault();
@@ -190,15 +198,11 @@ export function TaskBulkAiWorkbench({
   }
   function applyChat(parsed: ParsedChatImport) {
     editIntake({ text: formatFullImportedChatText(parsed), chat: parsed, customer: parsed.overrideCustomerName ?? '' });
-    pasteDraft.current = { text: '', customerName: '' };
-    setFeedback(null); setPasteOpen(false);
+    pasteDraft.current = { text: '', customerName: '' }; setFeedback(null); setPasteOpen(false);
     areaRef.current?.focus({ preventScroll: true });
   }
-  function runErrorText(code?: string): string {
-    if (code === 'QUOTA_EXCEEDED') return t('tbaErrQuota');
-    if (code === 'RATE_LIMITED') return t('tbaErrRateLimited');
-    return code === 'FORBIDDEN' || code === 'NO_PERMISSION' ? t('tbaErrNoPermission') : t('tbaErrParse');
-  }
+  const runErrorText = (code?: string): string => t(code === 'QUOTA_EXCEEDED' ? 'tbaErrQuota' : code === 'RATE_LIMITED' ? 'tbaErrRateLimited'
+    : code === 'FORBIDDEN' || code === 'NO_PERMISSION' ? 'tbaErrNoPermission' : 'tbaErrParse');
   function report(tone: Notice['tone'], lines: ReadonlyArray<string | false>) {
     const shown = lines.filter(Boolean).join(' ');
     setFeedback(shown ? { tone, text: shown } : null);
@@ -290,33 +294,35 @@ export function TaskBulkAiWorkbench({
           onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOver(false); }}>
           {images.length > 0 && <ul className="tba-thumbs">
             {images.map((image, i) => <li key={image.id}>
-              {urls.has(image.id) && <img src={urls.get(image.id)} alt={image.file.name || `#${i + 1}`} />}
+              {urls.has(image.id) && <img src={urls.get(image.id)} alt={image.file.name || `#${i + 1}`} draggable={false} decoding="async" />}
               <button type="button" disabled={locked} aria-label={t('tbaRemoveImage', { index: i + 1 })}
                 onClick={() => editIntake({ images: images.filter(other => other.id !== image.id) })}><X size={12} aria-hidden="true" /></button>
             </li>)}
             {images.length > 1 && <li className="tba-thumbs__clear"><button type="button" className="tba-text-btn" disabled={locked} onClick={() => editIntake({ images: [] })}>{t('tbaClearImages')}</button></li>}
           </ul>}
-          <textarea ref={areaRef} rows={6} spellCheck={false} value={text} readOnly={locked} aria-label={t('tbaIntakeLabel')} placeholder={t('tbaIntakePlaceholder')} onPaste={onPaste}
+          <textarea ref={areaRef} rows={6} spellCheck={false} value={text} readOnly={locked} aria-label={t('tbaIntakeLabel')} placeholder={t('tbaIntakePlaceholder')} onPaste={onPaste} onKeyDown={onKeyDown}
             onChange={event => { const { value } = event.currentTarget; editIntake({ text: value, ...(value.trim() ? {} : { chat: null }) }); }} />
           <div className="tba-intake-tools">
+            {hasInput && !locked && <span className="tba-shortcut" aria-hidden="true">{t('aiBulkShortcutHint')}</span>}
             {images.length > 0 && <span className="tba-count ui-num">{`${images.length}/${TASK_BULK_AI_MAX_IMAGES}`}</span>}
             <button type="button" className="tba-attach" aria-label={attachLabel} title={attachLabel} disabled={locked || images.length >= TASK_BULK_AI_MAX_IMAGES}
               onClick={() => fileRef.current?.click()}><ImagePlus size={16} aria-hidden="true" /></button>
           </div>
           <input ref={fileRef} type="file" accept="image/*" multiple hidden
             onChange={event => { addImages(onlyImages(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />
+          {dragOver && <div className="tba-drop-veil" aria-hidden="true"><span><ImagePlus size={15} />{t(images.length < TASK_BULK_AI_MAX_IMAGES ? 'aiCardDropHint' : 'aiMaxManualImagesReached', { count: images.length, max: TASK_BULK_AI_MAX_IMAGES })}</span></div>}
         </div>
         <div className="tba-controls">
-          <button ref={pasteToggleRef} type="button" className="tba-text-btn" aria-expanded={pasteOpen} aria-controls={pasteOpen ? pasteId : undefined} disabled={locked}
-            onClick={() => setPasteOpen(!pasteOpen)}><MessageSquareText size={14} aria-hidden="true" />{t('tbaChatPasteBtn')}</button>
-          {chat && <span className="tba-chip ui-num">{t('tbaChatChip', { source: chatSource, messages: chat.messageCount, booths: chat.detectedBoothCodes.length })}</span>}
           <label className="tba-customer"><span>{t('tbaOverrideCustomerLabel')}</span>
             <input type="text" maxLength={80} autoComplete="off" value={customer} disabled={locked} placeholder={t('tbaOverrideCustomerPh')}
               onChange={event => editIntake({ customer: event.currentTarget.value })} /></label>
+          <button ref={pasteToggleRef} type="button" className="tba-text-btn" aria-expanded={pasteOpen} aria-controls={pasteOpen ? pasteId : undefined} disabled={locked}
+            onClick={() => setPasteOpen(!pasteOpen)}><MessageSquareText size={14} aria-hidden="true" />{t('tbaChatPasteBtn')}</button>
+          {chat && <span className="tba-chip ui-num">{t('tbaChatChip', { source: chatSource, messages: chat.messageCount, booths: chat.detectedBoothCodes.length })}</span>}
           <div className="tba-cta">
-            <Button variant={isTabular ? 'secondary' : 'primary'} size="sm" loading={parsing} disabled={locked || !hasInput} onClick={() => void runAi()}>
+            <Button variant={isTabular ? 'secondary' : 'primary'} size="sm" loading={parsing} disabled={locked || !hasInput} aria-keyshortcuts={isTabular ? undefined : PARSE_SHORTCUT} onClick={() => void runAi()}>
               <Sparkles size={14} aria-hidden="true" />{t('tbaParseAiBtn')}</Button>
-            {isTabular && <Button variant="primary" size="sm" disabled={locked} onClick={parseTable}><Table2 size={14} aria-hidden="true" />{t('tbaParseTableBtn')}</Button>}
+            {isTabular && <Button variant="primary" size="sm" disabled={locked} aria-keyshortcuts={PARSE_SHORTCUT} onClick={parseTable}><Table2 size={14} aria-hidden="true" />{t('tbaParseTableBtn')}</Button>}
           </div>
         </div>
         {pasteOpen && <CopilotChatPastePanel id={pasteId} className="tba-paste" disabled={locked} applyLabel={t('tbaChatPasteApply')} onApply={applyChat}
@@ -328,9 +334,9 @@ export function TaskBulkAiWorkbench({
       {drafts.length > 0 && <section className="tba-drafts" aria-label={t('tbaDraftsTitle', { count: drafts.length })}>
         <div className="tba-drafts__head ui-num">
           <h3>{t('tbaDraftsTitle', { count: drafts.length })}</h3>
-          <span>{t('tbaDraftsPending', { count: actionableDrafts.length - failedCount })}</span>
-          {savedCount > 0 && <span data-tone="ok">{t('tbaDraftsSaved', { count: savedCount })}</span>}
-          {failedCount > 0 && <span data-tone="danger">{t('tbaDraftsFailed', { count: failedCount })}</span>}
+          <p className="tba-drafts__stats"><span>{t('tbaDraftsPending', { count: actionableDrafts.length - failedCount })}</span>
+            {savedCount > 0 && <span data-tone="ok">{t('tbaDraftsSaved', { count: savedCount })}</span>}
+            {failedCount > 0 && <span data-tone="danger">{t('tbaDraftsFailed', { count: failedCount })}</span>}</p>
           <button type="button" className="tba-text-btn" onClick={() => setFold({ epoch: fold.epoch + 1, expanded: fold.expanded === false })}>{fold.expanded === false ? t('tbaExpandAll') : t('tbaCollapseAll')}</button>
         </div>
         {drafts.map((draft, i) => <TaskBulkAiDraftCard key={`${draft.id}:${fold.epoch}`} draft={draft} index={i} client={scope.client} userId={scope.userId}
@@ -338,7 +344,7 @@ export function TaskBulkAiWorkbench({
           onCommitSingle={id => commit(draftsRef.current.filter(item => item.id === id), 'single')} onDismiss={id => patchDraft(id, { status: 'dismissed', error: null })} />)}
       </section>}
     </DialogScrollBody>
-    <DialogStickyFooter className="tba-footer">
+    <DialogStickyFooter className="tba-footer" data-confirming={confirming ? '' : undefined}>
       <div className="tba-footer__copy">
         <p className="tba-footer__notice" role="status" data-tone={confirming ? 'warn' : notice?.tone}>
           {!confirming ? notice?.text : parsing ? t('tbaCloseConfirmParsing') : t('tbaCloseConfirmDrafts', { count: actionableDrafts.length })}</p>
@@ -348,9 +354,9 @@ export function TaskBulkAiWorkbench({
         <Button variant="secondary" onClick={() => setConfirmClose(false)}>{t('tbaCloseStay')}</Button>
         <Button variant="danger" onClick={() => onOpenChange(false)}>{t('tbaCloseLeave')}</Button>
       </> : <>
-        {drafts.length > 0 && <Button variant="ghost" disabled={locked} onClick={clearDrafts}>{t('tbaClearDrafts')}</Button>}
+        {drafts.length > 0 && <Button variant="ghost" className="tba-footer__clear" disabled={locked} onClick={clearDrafts}>{t('tbaClearDrafts')}</Button>}
         <Button variant="secondary" disabled={committing} onClick={() => { if (guard.current()) onOpenChange(false); }}>{t('tbaClose')}</Button>
-        <Button variant="primary" loading={saving === 'all'} disabled={locked || actionableDrafts.length === 0} onClick={() => void commit(actionableDrafts, 'all')}>{t('tbaCommitAll', { count: actionableDrafts.length })}</Button>
+        <Button variant="primary" className="tba-footer__commit" loading={saving === 'all'} disabled={locked || actionableDrafts.length === 0} onClick={() => void commit(actionableDrafts, 'all')}>{t('tbaCommitAll', { count: actionableDrafts.length })}</Button>
       </>}
     </DialogStickyFooter>
   </>;

@@ -72,9 +72,10 @@ export const taskBulkAiOrderKey = ({ eventDay, hallName, boothCode, boothName, c
   JSON.stringify([eventDay, hallName, boothCode, boothName, customerName, priority, orderNote,
     items.map(item => [item.itemName, item.quantity, item.unitPriceMinor ?? null, item.maxUnitPriceMinor ?? null])]);
 
-function Field({ label, wide = false, children }: { label: string; wide?: boolean; children: ReactNode }) {
+/** `wide` takes the whole row at every width, or only in narrow containers. */
+function Field({ label, wide, children }: { label: string; wide?: 'always' | 'narrow'; children: ReactNode }) {
   return (
-    <label className="tba-field" data-wide={wide ? '' : undefined}>
+    <label className="tba-field" data-wide={wide}>
       <span className="tba-field__label">{label}</span>
       {children}
     </label>
@@ -231,8 +232,8 @@ export function TaskBulkAiDraftCard({
             </Field>
             <CopilotBoothVerifyBar id={`${cardId}-booth`} draft={proposal} verification={verification} disabled={locked}
               onPick={candidate => updateProposal(current => applyBoothCandidate(current, candidate))} />
-            <Field label={t('tbaFieldCircle')} wide={priorityMode !== 'off'}><input {...textField('boothName', 200)} /></Field>
-            <Field label={t('tbaFieldCustomer')}>
+            <Field label={t('tbaFieldCircle')} wide={priorityMode === 'off' ? 'narrow' : 'always'}><input {...textField('boothName', 200)} /></Field>
+            <Field label={t('tbaFieldCustomer')} wide={priorityMode === 'off' ? 'narrow' : undefined}>
               <input {...textField('customerName', 120)} aria-invalid={draft.error === 'MISSING_CUSTOMER' || undefined} />
             </Field>
             {priorityMode !== 'off' && (
@@ -246,7 +247,7 @@ export function TaskBulkAiDraftCard({
                 </select>
               </Field>
             )}
-            <Field label={t('tbaFieldNote')} wide><input {...textField('orderNote', 500)} /></Field>
+            <Field label={t('tbaFieldNote')} wide="always"><input {...textField('orderNote', 500)} /></Field>
           </div>
 
           <div className="tba-card__items" role="group" aria-labelledby={`${cardId}-items`}>

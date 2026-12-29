@@ -495,13 +495,17 @@
    4. Input Section & Manual Fallback Drawer
    -------------------------------------------------------------------------- */
 .tweet-ai-input-card {
+  position: relative;
   display: grid;
-  gap: 10px;
-  padding: 11px;
+  gap: 9px;
+  padding: 10px;
   border-radius: var(--ui-r-sm);
   border: 1px solid var(--ui-border-hairline);
   background-color: var(--ui-surface-low);
   min-width: 0;
+  transition:
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .tweet-ai-panel[data-ui-scene='expressive'] .tweet-ai-input-card {
@@ -511,10 +515,153 @@
   padding: 12px;
 }
 
+/* The whole card takes dropped images. The veil only shows it: it never receives the drop. */
+.tweet-ai-panel .tweet-ai-input-card[data-drag-over] {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.tweet-ai-drop-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  padding: 10px;
+  border-radius: inherit;
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 66%, transparent);
+  box-shadow: inset 0 0 26px color-mix(in oklch, var(--ui-accent) 14%, transparent);
+  pointer-events: none;
+  animation: tweet-ai-veil-in var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tweet-ai-drop-veil > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 7px 13px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  box-shadow: 0 6px 18px -8px var(--ui-shadow-color-deep);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.77rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.tweet-ai-drop-veil svg {
+  flex: 0 0 auto;
+  color: var(--ui-accent);
+}
+
+@keyframes tweet-ai-veil-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .tweet-ai-field {
   display: grid;
   gap: 5px;
   min-width: 0;
+}
+
+/* Optional input: one step behind the link field until it is focused */
+.tweet-ai-field--quiet {
+  gap: 4px;
+}
+
+.tweet-ai-field--quiet .tweet-ai-field-head,
+.tweet-ai-manual-label {
+  font-size: 0.71rem;
+  font-weight: 500;
+  color: var(--ui-ink-muted);
+}
+
+.tweet-ai-panel .tweet-ai-field--quiet input:not(:focus-visible) {
+  border-color: var(--ui-border-hairline);
+  background-color: transparent;
+}
+
+/* Post text attached behind the closed drawer */
+.tweet-ai-text-note {
+  display: inline-flex;
+  align-items: stretch;
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 26px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-size: 0.71rem;
+  font-weight: 600;
+  animation: tweet-ai-fade-in var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+.tweet-ai-text-note[data-fresh] {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.tweet-ai-text-note > button {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--ui-r-pill);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tweet-ai-text-note > button:hover:not(:disabled) {
+  background-color: color-mix(in oklch, var(--ui-accent) 10%, transparent);
+}
+
+.tweet-ai-text-note-open {
+  gap: 5px;
+  min-width: 0;
+  padding: 2px 5px 2px 9px;
+}
+
+.tweet-ai-text-note-open > svg {
+  flex: 0 0 auto;
+}
+
+.tweet-ai-text-note-open > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tweet-ai-text-note-clear {
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 26px;
+  padding: 0;
+  opacity: 0.72;
+}
+
+.tweet-ai-text-note-clear:is(:hover, :focus-visible):not(:disabled) {
+  opacity: 1;
+}
+
+@media (pointer: coarse) {
+  .tweet-ai-text-note {
+    min-height: 36px;
+  }
+
+  .tweet-ai-text-note-clear {
+    width: 40px;
+  }
 }
 
 .tweet-ai-field-head {
@@ -1055,8 +1202,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding-top: 2px;
+  gap: 8px 10px;
   min-width: 0;
   max-width: 100%;
 }
@@ -1067,6 +1213,18 @@
   gap: 6px;
   margin-left: auto;
   flex: 0 0 auto;
+}
+
+/* Phones: the start button fills whatever is left of its row, or a row of its own */
+@container (max-width: 440px) {
+  .tweet-ai-action-buttons {
+    flex: 1 0 auto;
+    margin-left: 0;
+  }
+
+  .tweet-ai-action-buttons > :last-child {
+    flex: 1 1 auto;
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -1127,9 +1285,10 @@
    6. Editable Confirmation Card
    -------------------------------------------------------------------------- */
 .tweet-ai-confirm-card {
+  --tweet-ai-card-pad: 12px;
   display: grid;
   gap: 12px;
-  padding: 12px;
+  padding: var(--tweet-ai-card-pad);
   border-radius: var(--ui-r-md);
   border: 1px solid var(--ui-accent-soft-border);
   background-color: var(--ui-surface-lowest);
@@ -1143,7 +1302,7 @@
   background-color: var(--ui-surface-lowest);
   box-shadow: none;
   border-radius: var(--ui-r-lg);
-  padding: 14px;
+  --tweet-ai-card-pad: 14px;
 }
 
 .tweet-ai-confirm-header {
@@ -1261,15 +1420,22 @@
 
 .tweet-ai-fill-hint {
   margin: 0;
-  font-size: 0.71rem;
-  line-height: 1.4;
-  color: var(--ui-info-fg);
+  font-size: 0.69rem;
+  line-height: 1.35;
+  color: var(--ui-ink-muted);
+  overflow-wrap: anywhere;
 }
 
-.tweet-ai-checkbox-line {
+/* The global `label` rule stacks its content in a column, and form hosts such as `.task-entry label`
+   repeat it with more weight. The panel-scoped selector wins over both, whatever the load order. */
+label.tweet-ai-checkbox-line,
+.tweet-ai-panel label.tweet-ai-checkbox-line {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
+  justify-self: start;
   gap: 6px;
+  min-width: 0;
   margin: 0;
   padding: 0;
   font-size: 0.74rem;
@@ -1284,18 +1450,25 @@
   color: var(--ui-ink);
 }
 
-.tweet-ai-checkbox-line[data-disabled] {
+label.tweet-ai-checkbox-line[data-disabled] {
   color: var(--ui-ink-muted);
   cursor: not-allowed;
 }
 
+.tweet-ai-checkbox-line > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Centred on the first line of text, so the box stays with it when the label wraps */
 .tweet-ai-checkbox-line input[type='checkbox'] {
   flex: 0 0 auto;
+  align-self: flex-start;
   width: 14px;
   height: 14px;
   min-width: 14px;
   min-height: 14px;
-  margin: 0;
+  margin: 1px 0 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1307,10 +1480,10 @@
 .tweet-ai-catalog-reason {
   display: inline-flex;
   align-items: flex-start;
-  gap: 6px;
+  gap: 5px;
   margin: 0;
-  font-size: 0.73rem;
-  line-height: 1.45;
+  font-size: 0.7rem;
+  line-height: 1.4;
   color: var(--ui-warn-fg);
 }
 
@@ -1322,27 +1495,23 @@
 .tweet-ai-limit-notice {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
+  gap: 5px;
   margin: 0;
-  padding: 6px 9px;
-  border-radius: var(--ui-r-xs);
-  background-color: var(--ui-surface-low);
   color: var(--ui-ink-muted);
-  font-size: 0.72rem;
-  line-height: 1.45;
+  font-size: 0.7rem;
+  line-height: 1.4;
 }
 
 .tweet-ai-limit-notice svg {
-  margin-top: 2px;
-  color: var(--ui-accent);
+  margin-top: 1.5px;
   flex: 0 0 auto;
 }
 
 .tweet-ai-products-empty {
-  padding: 14px 12px;
+  padding: 12px;
   border-radius: var(--ui-r-sm);
   border: 1px dashed var(--ui-border-subtle);
-  background-color: var(--ui-surface-low);
+  background-color: transparent;
   color: var(--ui-ink-muted);
   font-size: 0.76rem;
   text-align: center;
@@ -1395,8 +1564,9 @@
   gap: 8px;
 }
 
-.tweet-ai-product-check {
+label.tweet-ai-product-check {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
   padding: 4px 2px;
@@ -1537,6 +1707,7 @@
 }
 
 .tweet-ai-row-delete {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2197,11 +2368,13 @@
 }
 
 .tweet-ai-confirm-dialog-footer {
+  position: relative;
+  z-index: 1;
   flex: 0 0 auto;
   margin-top: 0;
   padding: 12px 22px;
   border-top: 1px solid var(--ui-border-hairline);
-  background-color: var(--ui-surface-low);
+  background-image: linear-gradient(180deg, var(--ui-surface-lowest), var(--ui-surface-low));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2282,6 +2455,8 @@
       skeleton when only a link or text was given
    -------------------------------------------------------------------------- */
 .tweet-ai-scan-status {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2342,17 +2517,60 @@
   top: 0;
   height: 40%;
   border-bottom: 1.5px solid var(--ui-accent);
-  background-image: linear-gradient(180deg, transparent, color-mix(in oklch, var(--ui-accent) 38%, transparent));
+  background-image: linear-gradient(
+    180deg,
+    transparent,
+    color-mix(in oklch, var(--ui-accent) 10%, transparent) 55%,
+    color-mix(in oklch, var(--ui-accent) 34%, transparent)
+  );
+  box-shadow: 0 1px 9px color-mix(in oklch, var(--ui-accent) 52%, transparent);
   pointer-events: none;
-  animation: tweet-ai-scan-sweep 1.9s ease-in-out infinite;
+  animation: tweet-ai-scan-sweep 1.9s cubic-bezier(0.45, 0, 0.35, 1) infinite backwards;
 }
 
+/* Neighbouring images scan slightly out of step, so the strip reads as a pass rather than a blink */
+.tweet-ai-image-strip[data-scanning] > .tweet-ai-image-tile:nth-child(even)::after {
+  animation-delay: 0.24s;
+}
+
+.tweet-ai-image-strip[data-scanning] > .tweet-ai-image-tile {
+  border-color: var(--ui-accent-soft-border);
+}
+
+.tweet-ai-scan-status::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 40%;
+  height: 2px;
+  background-image: linear-gradient(90deg, transparent, var(--ui-accent), transparent);
+  pointer-events: none;
+  animation: tweet-ai-scan-line 1.9s cubic-bezier(0.45, 0, 0.35, 1) infinite;
+}
+
+/* Fades at both ends so the band never pops in or out at the edge */
 @keyframes tweet-ai-scan-sweep {
   from {
     transform: translateY(-100%);
+    opacity: 0;
+  }
+  16%,
+  80% {
+    opacity: 1;
   }
   to {
     transform: translateY(250%);
+    opacity: 0;
+  }
+}
+
+@keyframes tweet-ai-scan-line {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
   }
 }
 
@@ -2374,26 +2592,143 @@
 }
 
 .tweet-ai-dual-main {
+  container: tweet-ai-items / inline-size;
   display: grid;
   align-content: start;
   gap: 9px;
   min-width: 0;
 }
 
+/* Three across when there is room. On a phone, day and hall share a row and the booth number
+   takes the next one in full. */
 .tweet-ai-dual .tweet-ai-location-grid {
-  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.tweet-ai-location-day {
+  flex: 1 1 118px;
+}
+
+.tweet-ai-location-hall {
+  flex: 1.15 1 118px;
+}
+
+.tweet-ai-location-code {
+  flex: 1 1 112px;
 }
 
 .tweet-ai-dual .tweet-ai-meta-grid {
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
 }
 
+/* One-tap corrections for a booth number that matched nothing */
+.tweet-ai-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  animation: tweet-ai-fade-in var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+.tweet-ai-candidates-hint {
+  flex: 1 0 100%;
+  color: var(--ui-ink-muted);
+  font-size: 0.7rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.tweet-ai-candidate-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 11px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-size: 0.75rem;
+  line-height: 1.3;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+:is(.tweet-ai-panel, .tweet-ai-confirm-dialog)[data-ui-scene='expressive'] .tweet-ai-candidate-chip {
+  min-height: 36px;
+  border-color: transparent;
+  background-color: var(--ui-surface-base);
+}
+
+.tweet-ai-candidate-chip:hover:not(:disabled) {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+}
+
+:is(.tweet-ai-panel, .tweet-ai-confirm-dialog)[data-ui-scene='expressive'] .tweet-ai-candidate-chip:hover:not(:disabled) {
+  background-color: var(--ui-accent-soft);
+}
+
+.tweet-ai-candidate-chip:active:not(:disabled) {
+  transform: scale(var(--ui-press-scale));
+}
+
+.tweet-ai-candidate-chip > :not(:first-child)::before {
+  content: '·';
+  margin-right: 5px;
+  color: var(--ui-ink-subtle);
+  font-weight: 400;
+}
+
+.tweet-ai-candidate-chip > strong {
+  flex: 0 0 auto;
+  color: var(--ui-ink);
+  font-weight: 700;
+}
+
+.tweet-ai-candidate-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The circle name gives way first; the location stays readable */
+.tweet-ai-candidate-place {
+  flex: 0 1 auto;
+}
+
+.tweet-ai-candidate-name {
+  flex: 0 6 auto;
+  max-width: 16em;
+  color: var(--ui-ink-muted);
+}
+
+/* The venue is what tells these chips apart, so the location wraps instead of being cut off */
+.tweet-ai-candidate-chip[data-with-venue] {
+  border-radius: var(--ui-r-md);
+}
+
+.tweet-ai-candidate-chip[data-with-venue] > .tweet-ai-candidate-place {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .tweet-ai-fact-capsule {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 9px;
+  gap: 5px 9px;
   min-width: 0;
-  padding: 9px 12px;
+  padding: 8px 12px;
   border-radius: var(--ui-r-md);
   border: 1px solid var(--ui-accent-soft-border);
   background-color: var(--ui-accent-soft);
@@ -2405,7 +2740,7 @@
 }
 
 .tweet-ai-fact-capsule > strong {
-  flex: 1 1 auto;
+  flex: 1 1 160px;
   min-width: 0;
   font-size: 0.86rem;
   font-weight: 650;
@@ -2415,6 +2750,35 @@
 
 .tweet-ai-fact-capsule > .tweet-ai-match-badge {
   flex: 0 0 auto;
+}
+
+.tweet-ai-hall-switched {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 8px;
+  border: 1px solid var(--ui-info-border);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-info-bg);
+  color: var(--ui-info-fg);
+  font-size: 0.69rem;
+  font-weight: 600;
+  line-height: 1.5;
+  animation: tweet-ai-fade-in var(--ui-dur-slow) var(--ui-ease-spring);
+}
+
+.tweet-ai-hall-switched > svg {
+  flex: 0 0 auto;
+}
+
+.tweet-ai-hall-switched > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Source poster */
@@ -2626,11 +2990,12 @@
 
 /* Product cards */
 .tweet-ai-item-card {
+  --tweet-ai-item-pad: 10px;
   display: grid;
   grid-template-columns: auto 80px minmax(0, 1fr);
   gap: 10px;
   align-items: start;
-  padding: 10px;
+  padding: var(--tweet-ai-item-pad);
   border-radius: var(--ui-r-sm);
   border: 1px solid var(--ui-border-hairline);
   background-color: var(--ui-surface-low);
@@ -2656,6 +3021,20 @@
 
 .tweet-ai-confirm-dialog[data-ui-scene='expressive'] .tweet-ai-item-card {
   border-radius: var(--ui-r-md);
+}
+
+/* The checkbox lines up with the name field, while its hit area fills the card's whole left edge */
+.tweet-ai-item-card > .tweet-ai-product-check {
+  align-self: stretch;
+  align-items: flex-start;
+  justify-content: flex-start;
+  max-width: none; /* mobile sheets cap every label at 100%, which here is only the checkbox column */
+  margin: calc(var(--tweet-ai-item-pad) * -1) -4px calc(var(--tweet-ai-item-pad) * -1) calc(var(--tweet-ai-item-pad) * -1);
+  padding: calc(var(--tweet-ai-item-pad) + var(--tweet-ai-check-top, 9px)) 4px var(--tweet-ai-item-pad) var(--tweet-ai-item-pad);
+}
+
+:is(.tweet-ai-panel, .tweet-ai-confirm-dialog)[data-ui-scene='expressive'] .tweet-ai-item-card {
+  --tweet-ai-check-top: 12px;
 }
 
 .tweet-ai-item-thumb-slot {
@@ -2771,16 +3150,22 @@ button.tweet-ai-item-thumb:active:not(:disabled) {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 8px;
+  gap: 7px 8px;
   min-width: 0;
 }
 
 .tweet-ai-item-price {
-  flex: 1 1 92px;
+  flex: 1 1 84px;
 }
 
 .tweet-ai-item-limit {
-  flex: 2 1 116px;
+  flex: 1.6 1 112px;
+}
+
+.tweet-ai-item-metrics .tweet-ai-mini-field > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tweet-ai-item-price em {
@@ -2932,12 +3317,70 @@ button.tweet-ai-item-thumb:active:not(:disabled) {
   color: var(--ui-ok-fg);
 }
 
+/* Runs edge to edge across the card, so rows pass cleanly underneath while it is stuck */
 .tweet-ai-dual-inline-footer {
   position: sticky;
   bottom: 0;
   z-index: 6;
-  padding-bottom: 6px;
+  margin: 0 calc(var(--tweet-ai-card-pad, 0px) * -1) -6px;
+  padding: 10px var(--tweet-ai-card-pad, 0px) 6px;
   background-color: var(--ui-surface-lowest);
+}
+
+/* Mobile sheets cap every div at 100%, which would cut the edge-to-edge bleed short */
+.tweet-ai-dual-shell > .tweet-ai-dual-inline-footer {
+  max-width: none;
+}
+
+/* Crisp: hairline plus a short soft shadow. Expressive: no line, rows fade into the surface. */
+.tweet-ai-dual-inline-footer::before,
+.tweet-ai-confirm-dialog-footer::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: 12px;
+  margin-bottom: 1px;
+  background-image: linear-gradient(to top, var(--ui-shadow-color), transparent);
+  pointer-events: none;
+}
+
+.tweet-ai-panel[data-ui-scene='expressive'] .tweet-ai-dual-inline-footer {
+  margin: 0;
+  padding: 10px 0 6px;
+  border-top-color: transparent;
+}
+
+.tweet-ai-confirm-dialog[data-ui-scene='expressive'] .tweet-ai-confirm-dialog-footer {
+  border-top-color: transparent;
+  background-image: none;
+  background-color: var(--ui-surface-lowest);
+}
+
+.tweet-ai-panel[data-ui-scene='expressive'] .tweet-ai-dual-inline-footer::before,
+.tweet-ai-confirm-dialog[data-ui-scene='expressive'] .tweet-ai-confirm-dialog-footer::before {
+  height: 20px;
+  margin-bottom: 0;
+  background-image: linear-gradient(to top, var(--ui-surface-lowest), transparent);
+}
+
+/* Narrow footers fill their rows: discard stays compact, the confirm actions take the rest */
+@container (max-width: 440px) {
+  .tweet-ai-dual-inline-footer .tweet-ai-confirm-dialog-footer-actions {
+    display: flex;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .tweet-ai-dual-inline-footer .tweet-ai-confirm-dialog-footer-actions > :not(.tweet-ai-confirm-discard-btn) {
+    flex: 1 1 auto;
+  }
+}
+
+@media (max-width: 520px) {
+  .tweet-ai-confirm-dialog-footer .tweet-ai-confirm-dialog-footer-actions > :last-child {
+    flex: 1 1 auto;
+  }
 }
 
 @media (pointer: coarse) {
@@ -2946,11 +3389,59 @@ button.tweet-ai-item-thumb:active:not(:disabled) {
     height: 44px;
   }
 
-  .tweet-ai-item-thumb-remove::after {
+  .tweet-ai-candidate-chip {
+    min-height: 44px;
+  }
+
+  .tweet-ai-item-thumb-remove::after,
+  .tweet-ai-item-card .tweet-ai-row-delete::after {
     content: '';
     position: absolute;
     inset: -9px;
   }
+}
+
+/* Phone-width product column: smaller thumbnail, price beside limit, full-width stepper below */
+@container tweet-ai-items (max-width: 420px) {
+  .tweet-ai-item-card {
+    --tweet-ai-item-pad: 9px;
+    grid-template-columns: auto 64px minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .tweet-ai-item-thumb-slot,
+  .tweet-ai-item-thumb {
+    width: 64px;
+    height: 64px;
+  }
+
+  .tweet-ai-item-price {
+    flex: 1 1 68px;
+  }
+
+  .tweet-ai-item-limit {
+    flex: 1.3 1 80px;
+  }
+
+  .tweet-ai-stepper {
+    flex: 1 0 100%;
+    grid-template-columns: 44px minmax(40px, 1fr) 44px;
+  }
+}
+
+/* One keyboard focus ring for every button in the panel and the dialog. Buttons that sit inside a
+   scroller or a pill draw it inward so it is never clipped. */
+:is(.tweet-ai-panel, .tweet-ai-confirm-dialog) button:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.tweet-ai-panel .tweet-ai-chip:focus-visible,
+.tweet-ai-panel .tweet-ai-text-note > button:focus-visible,
+.tweet-ai-dual .tweet-ai-stepper > button:focus-visible,
+.tweet-ai-dual .tweet-ai-poster-bar:focus-visible,
+.tweet-ai-dual .tweet-ai-poster-switcher > button:focus-visible {
+  outline-offset: -2px;
 }
 
 /* Wide modal: 840px is the viewport where the dialog leaves about 760px for its content.
@@ -3049,8 +3540,23 @@ button.tweet-ai-item-thumb:active:not(:disabled) {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .tweet-ai-panel-body,
+  .tweet-ai-manual-drawer,
+  .tweet-ai-url-image-preview,
+  .tweet-ai-draft-reopen-bar,
+  .tweet-ai-confirm-card,
+  .tweet-ai-drop-veil,
+  .tweet-ai-text-note,
+  .tweet-ai-candidates,
+  .tweet-ai-hall-switched,
   .tweet-ai-scan-status,
   .tweet-ai-poster-hotbox[data-highlighted] {
+    animation: none;
+  }
+
+  .tweet-ai-scan-status::after {
+    width: 100%;
+    opacity: 0.4;
     animation: none;
   }
 
@@ -3065,9 +3571,11 @@ button.tweet-ai-item-thumb:active:not(:disabled) {
     border-bottom: 0;
     background-image: none;
     background-color: color-mix(in oklch, var(--ui-accent) 16%, transparent);
+    box-shadow: none;
     animation: none;
   }
 
+  .tweet-ai-candidate-chip,
   .tweet-ai-stepper > button,
   .tweet-ai-dual .tweet-ai-stepper input[type='number'],
   .tweet-ai-poster-bar > svg {

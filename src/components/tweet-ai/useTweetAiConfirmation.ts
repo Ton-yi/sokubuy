@@ -1,16 +1,166 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import { useAiCrossDayBooth } from './useAiCrossDayBooth.ts';
+import { matchActivityHallByName } from '../../lib/tweet-ai-entry-adapters.ts';
 import { normalizeBoothInfoUrl } from '../../lib/booth-info-url.ts';
-import type { TweetAiBoothMatch, TweetAiCropBox } from '../../lib/tweet-ai-autofill.ts';
+import type { TweetAiBoothCandidate, TweetAiBoothMatch, TweetAiCropBox } from '../../lib/tweet-ai-autofill.ts';
 import { resolveCatalogUploadCheckboxState } from '../../lib/tweet-ai-cropper.ts';
 import type { TweetAiSourceImage } from '../TweetAiCropModal.tsx';
 import {
-  type TweetAiConfirmedProduct, type TweetAiApplyPayload, type EditableProductRow,
+  type TweetAiConfirmedProduct, type TweetAiApplyPayload, type EditableProductRow, type TweetAiBoothContext,
+  collectAiBoothCandidates, decodeCrossDayHallValue, inAiScope, reconcileAiLocation, resolveAiDraftBooth, suggestAiBooth,
   resolveConfirmedBoothNotice, refreshAiBoothMatch, parsePriceMinorInputStrict, parseQuantityInputStrict, formatErrorMessage, type PanelOptions,
 } from './autofill-model.ts';
 import type { TweetAiSession } from './useTweetAiSession.ts';
 import type { TweetAiRecognition } from './useTweetAiRecognition.ts';
+
+type LocationDraft = Pick<TweetAiSession['draft'],
+  'parseMeta' | 'draftEventDay' | 'draftHallId' | 'draftHallName' | 'draftBoothCode' |
+  'setDraftEventDay' | 'setDraftHallId' | 'setDraftHallName' | 'setDraftBoothCode' | 'setApplyError'>;
+
+export function useAiLocationConfirmation(boothContext: TweetAiBoothContext | undefined, draft: LocationDraft) {
+  const {
+    parseMeta, draftEventDay, draftHallId, draftHallName, draftBoothCode,
+    setDraftEventDay, setDraftHallId, setDraftHallName, setDraftBoothCode, setApplyError,
+  } = draft;
+  const [autoSwitchedHallName, setAutoSwitchedHallName] = useState<string | null>(null);
+  const manualLocation = useRef(false);
+  const baselineLocation = useRef({ eventDay: draftEventDay, hallId: draftHallId, hallName: draftHallName });
+  const autoSynced = useRef(false);
+  const lastCode = useRef(draftBoothCode);
+
+  const availableDays = useMemo(() => {
+    const days = [...(boothContext?.days ?? [])];
+    if (draftEventDay && !days.includes(draftEventDay)) days.push(draftEventDay);
+    return days;
+  }, [boothContext?.days, draftEventDay]);
+  const availableHalls = useMemo(() => {
+    const all = boothContext?.halls ?? [];
+    return draftEventDay === null ? all : all.filter(h => h.day === draftEventDay);
+  }, [boothContext?.halls, draftEventDay]);
+
+  const location = { eventDay: draftEventDay, hallId: draftHallId || null, hallName: draftHallName };
+  const trimmedCode = draftBoothCode.trim();
+  const live = useMemo(() => resolveAiDraftBooth(boothContext, {
+    eventDay: draftEventDay, hallId: draftHallId || null, hallName: draftHallName, boothCode: trimmedCode || null,
+  }), [boothContext, draftEventDay, draftHallId, draftHallName, trimmedCode]);
+  const locked = Boolean(boothContext?.lockLocation);
+  const server = parseMeta?.serverBoothMatch;
+  const sameAsServer = parseMeta && parseMeta.initialEventDay === draftEventDay
+    && (parseMeta.initialHallId ?? '') === draftHallId
+    && (parseMeta.initialBoothCode ?? '').toLowerCase() === trimmedCode.toLowerCase();
+  const hit = live?.boothMatch ?? (server && (locked || (sameAsServer && inAiScope(boothContext, server))) ? server : null);
+  const boothMatch = !locked && manualLocation.current && hit?.matched
+    && (hit.hallId !== location.hallId || hit.eventDay !== draftEventDay)
+    ? suggestAiBooth(hit, { ...location, boothCode: trimmedCode }, boothContext?.halls) : hit;
+  const resolvedBoothState = {
+    boothMatch,
+    matched: locked || Boolean(boothMatch?.matched),
+    targetHasCatalogImages: Boolean(locked ? boothContext?.lockedHasCatalogImages : boothMatch?.hasCatalogImages),
+    existingBoothName: boothMatch?.existingBoothName ?? null,
+    existingBoothInfoUrl: boothMatch?.existingBoothInfoUrl ?? null,
+  };
+  const boothCandidates = collectAiBoothCandidates(boothContext, boothMatch, parseMeta, trimmedCode);
+
+  function selectDay(day: string | null) {
+    setDraftEventDay(day);
+    void boothContext?.ensureDayLoaded?.(day);
+  }
+
+  function showLocation(target: typeof baselineLocation.current) {
+    setDraftHallId(target.hallId);
+    setDraftHallName(target.hallName);
+    selectDay(target.eventDay);
+  }
+
+  function markManualLocation(target: typeof baselineLocation.current) {
+    manualLocation.current = true;
+    baselineLocation.current = target;
+    setApplyError(null);
+    setAutoSwitchedHallName(null);
+    showLocation(target);
+  }
+
+  function handleDraftDayChange(value: string) {
+    const nextDay = value === '__none__' ? null : value;
+    const all = boothContext?.halls ?? [];
+    if (!all.length) return markManualLocation({ eventDay: nextDay, hallId: draftHallId, hallName: draftHallName });
+    const choices = nextDay === null ? all : all.filter(h => h.day === nextDay);
+    const named = matchActivityHallByName(choices, draftHallName);
+    const hall = choices.find(h => h.id === draftHallId)
+      ?? (named.length === 1 ? named[0] : choices.length === 1 ? choices[0] : undefined);
+    markManualLocation({ eventDay: nextDay, hallId: hall?.id ?? '', hallName: hall?.name ?? null });
+  }
+
+  function handleDraftHallChange(nextHallValue: string) {
+    const { day, hallId } = decodeCrossDayHallValue(nextHallValue);
+    const selectedDay = day ?? draftEventDay;
+    const hall = boothContext?.halls?.find(h => h.id === hallId && (selectedDay === null || h.day === selectedDay));
+    markManualLocation({ eventDay: selectedDay ?? hall?.day ?? null, hallId, hallName: hall?.name ?? null });
+  }
+
+  function handleSelectBoothCandidate(candidate: TweetAiBoothCandidate) {
+    if (locked || !inAiScope(boothContext, candidate)) return;
+    lastCode.current = candidate.boothCode;
+    markManualLocation({ eventDay: candidate.eventDay, hallId: candidate.hallId ?? '', hallName: candidate.hallName });
+    setDraftBoothCode(candidate.boothCode);
+  }
+
+  function showAutomaticLocation(target: typeof baselineLocation.current) {
+    autoSynced.current = true;
+    setAutoSwitchedHallName(target.hallName);
+    showLocation(target);
+  }
+
+  function lookupEditedCode(nextCode: string) {
+    lastCode.current = nextCode;
+    manualLocation.current = false;
+    setApplyError(null);
+    const baseline = baselineLocation.current;
+    const result = resolveAiDraftBooth(boothContext, {
+      ...baseline, hallId: baseline.hallId || null, boothCode: nextCode.trim() || null,
+    });
+    if (result?.switchTo) return showAutomaticLocation(result.switchTo);
+    autoSynced.current = false;
+    setAutoSwitchedHallName(null);
+    if (draftEventDay !== baseline.eventDay || draftHallId !== baseline.hallId) showLocation(baseline);
+  }
+
+  function handleDraftBoothCodeChange(nextCode: string) {
+    setDraftBoothCode(nextCode);
+    lookupEditedCode(nextCode);
+  }
+
+  useEffect(() => {
+    manualLocation.current = false;
+    autoSynced.current = false;
+    baselineLocation.current = { eventDay: draftEventDay, hallId: draftHallId, hallName: draftHallName };
+    lastCode.current = draftBoothCode;
+    setAutoSwitchedHallName(null);
+  }, [parseMeta]);
+
+  useEffect(() => {
+    if (!parseMeta) return;
+    // Some inline callers edit the draft directly. Handle these edits just like the modal input.
+    if (lastCode.current !== draftBoothCode) {
+      lookupEditedCode(draftBoothCode);
+    } else if (!manualLocation.current && !autoSynced.current && live?.autoSwitched && live.switchTo) {
+      showAutomaticLocation(live.switchTo);
+    }
+  }, [parseMeta, draftBoothCode, live]);
+
+  // A portal poll may replace the catalog with only the underlying form's day loaded.
+  useEffect(() => {
+    if (parseMeta && inAiScope(boothContext, { eventDay: draftEventDay })) {
+      void boothContext?.ensureDayLoaded?.(draftEventDay);
+    }
+  }, [parseMeta, boothContext, draftEventDay]);
+
+  return {
+    availableDays, availableHalls, handleDraftDayChange, handleDraftHallChange, showAutomaticLocation, manualLocation,
+    handleDraftBoothCodeChange, handleSelectBoothCandidate, autoSwitchedHallName, boothCandidates, resolvedBoothState,
+  };
+}
 
 export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSession, runCropForProduct: TweetAiRecognition['runCropForProduct']) {
   const { locale, t } = useTasksMessages();
@@ -26,130 +176,12 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
   } = session.resources;
   const { effectiveCapabilities } = session.capabilities;
   const {
-    parseMeta, sourceImages, setSourceImages, draftEventDay, setDraftEventDay, draftHallId, setDraftHallId,
-    draftHallName, setDraftHallName, draftBoothCode, draftCircleName, draftBoothInfoUrl, draftBoothNotice, includeBoothNotice,
+    parseMeta, sourceImages, setSourceImages, draftEventDay, draftHallId, draftHallName, draftBoothCode, draftCircleName, draftBoothInfoUrl, draftBoothNotice, includeBoothNotice,
     draftProducts, setDraftProducts, catalogUploadPref, cropModalProductId, setCropModalProductId,
     setApplyError, applying, setApplying,
   } = session.draft;
-  // A portal poll may replace the catalog with only the underlying form's day loaded.
-  useEffect(() => {
-    if (parseMeta) void boothContext?.ensureDayLoaded?.(draftEventDay);
-  }, [parseMeta, boothContext, draftEventDay]);
-
-  // Filtered halls for selected day in confirmation card
-  const availableDays = useMemo(() => {
-    const list = boothContext?.days ? [...boothContext.days] : [];
-    if (draftEventDay && !list.includes(draftEventDay)) {
-      list.push(draftEventDay);
-    }
-    return list;
-  }, [boothContext?.days, draftEventDay]);
-
-  const availableHalls = useMemo(() => {
-    const all = boothContext?.halls ?? [];
-    if (all.length === 0) return [];
-    if (draftEventDay === null) return all;
-    const filtered = all.filter(h => h.day === draftEventDay);
-    return filtered.length > 0 ? filtered : all;
-  }, [boothContext?.halls, draftEventDay]);
-
-  const handleDraftDayChange = (nextDayValue: string) => {
-    const nextDay = nextDayValue === '__none__' ? null : nextDayValue;
-    setDraftEventDay(nextDay);
-    void boothContext?.ensureDayLoaded?.(nextDay);
-    const allHalls = boothContext?.halls ?? [];
-    if (allHalls.length === 0) return;
-    const dayHalls = nextDay !== null ? allHalls.filter(h => h.day === nextDay) : allHalls;
-    if (dayHalls.some(h => h.id === draftHallId)) return;
-    const currentName = allHalls.find(h => h.id === draftHallId)?.name;
-    const sameName = currentName ? dayHalls.find(h => h.name === currentName) : undefined;
-    if (sameName) {
-      setDraftHallId(sameName.id);
-      setDraftHallName(sameName.name);
-    } else if (dayHalls.length === 1) {
-      setDraftHallId(dayHalls[0].id);
-      setDraftHallName(dayHalls[0].name);
-    } else {
-      setDraftHallId('');
-      setDraftHallName(null);
-    }
-  };
-
-  const handleDraftHallChange = (nextHallId: string) => {
-    setDraftHallId(nextHallId);
-    const found = availableHalls.find(h => h.id === nextHallId)
-      ?? boothContext?.halls?.find(h => h.id === nextHallId && (draftEventDay === null || h.day === draftEventDay))
-      ?? boothContext?.halls?.find(h => h.id === nextHallId);
-    setDraftHallName(found?.name ?? null);
-    if (draftEventDay === null && found?.day) {
-      setDraftEventDay(found.day);
-      void boothContext?.ensureDayLoaded?.(found.day);
-    }
-  };
-
-  // Dynamic target booth lookup (updates instantaneously when user edits day/hall/boothCode!)
-  const resolvedBoothState = useMemo(() => {
-    if (boothContext?.lockLocation) {
-      return {
-        boothMatch: parseMeta?.serverBoothMatch ?? null,
-        targetHasCatalogImages: Boolean(boothContext.lockedHasCatalogImages),
-        existingBoothName: parseMeta?.serverBoothMatch?.existingBoothName ?? null,
-        existingBoothInfoUrl: parseMeta?.serverBoothMatch?.existingBoothInfoUrl ?? null,
-        matched: true,
-      };
-    }
-
-    const trimmedCode = draftBoothCode.trim() || null;
-    const resolvedHall = availableHalls.find(h => h.id === draftHallId)
-      ?? boothContext?.halls?.find(h => h.id === draftHallId && (draftEventDay === null || h.day === draftEventDay))
-      ?? boothContext?.halls?.find(h => h.id === draftHallId);
-    const resolvedHallName = resolvedHall?.name ?? draftHallName ?? null;
-
-    if (boothContext?.resolveBoothState) {
-      const live = boothContext.resolveBoothState({
-        eventDay: draftEventDay,
-        hallId: draftHallId || null,
-        boothCode: trimmedCode,
-      });
-      if (live) {
-        const boothMatch: TweetAiBoothMatch = {
-          matched: live.matched,
-          boothId: live.boothId ?? null,
-          joinedBoothId: live.joinedBoothId ?? null,
-          hallId: draftHallId || null,
-          hallName: resolvedHallName,
-          eventDay: draftEventDay,
-          boothCode: trimmedCode,
-          existingBoothName: live.existingBoothName ?? null,
-          existingBoothInfoUrl: live.existingBoothInfoUrl ?? null,
-          hasCatalogImages: live.hasCatalogImages,
-        };
-        return {
-          boothMatch,
-          targetHasCatalogImages: live.hasCatalogImages,
-          existingBoothName: live.existingBoothName ?? null,
-          existingBoothInfoUrl: live.existingBoothInfoUrl ?? null,
-          matched: live.matched,
-        };
-      }
-    }
-
-    const sameAsServer = Boolean(
-      parseMeta
-      && parseMeta.initialEventDay === draftEventDay
-      && (parseMeta.initialHallId ?? '') === draftHallId
-      && (parseMeta.initialBoothCode ?? '').toLowerCase() === (trimmedCode ?? '').toLowerCase(),
-    );
-    const serverMatch = sameAsServer ? parseMeta?.serverBoothMatch ?? null : null;
-    return {
-      boothMatch: serverMatch,
-      targetHasCatalogImages: Boolean(serverMatch?.hasCatalogImages),
-      existingBoothName: serverMatch?.existingBoothName ?? null,
-      existingBoothInfoUrl: serverMatch?.existingBoothInfoUrl ?? null,
-      matched: Boolean(serverMatch?.matched),
-    };
-  }, [boothContext, availableHalls, draftEventDay, draftHallId, draftHallName, draftBoothCode, parseMeta]);
-
+  const { showAutomaticLocation, manualLocation, ...location } = useAiLocationConfirmation(boothContext, session.draft);
+  const { resolvedBoothState } = location;
   const crossDay = useAiCrossDayBooth(boothContext?.crossDay, parseMeta, resolvedBoothState.boothMatch,
     draftEventDay, draftHallId, session.draft);
   const syncBoothToEventDays = crossDay.controls.selected;
@@ -321,6 +353,8 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
   );
 
   function directAllowed(current: PanelOptions, match: TweetAiBoothMatch | null) {
+    if (!current.boothContext?.lockLocation
+      && (!match?.matched || match.eventDay !== draftEventDay || match.hallId !== (draftHallId || null))) return false;
     return Boolean(current.onDirectSubmit && current.mode !== 'booth_metadata_only' && selectedProductRows.length
       && current.canDirectSubmit?.({
         matched: match?.matched ?? resolvedBoothState.matched, eventDay: draftEventDay, hallId: draftHallId || null,
@@ -333,7 +367,8 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
 
   const confirm = async (direct: boolean) => {
     if (!parseMeta || applying || disabled || croppingCount > 0) return;
-    if (direct && !canDirectSubmit) return;
+    // A pending lookup may finish during hydration. Known mismatches stay blocked.
+    if (direct && !canDirectSubmit && (resolvedBoothState.boothMatch || !boothContext?.ensureDayLoaded)) return;
 
     const confirmedProducts: TweetAiConfirmedProduct[] = [];
     if (mode !== 'booth_metadata_only') {
@@ -377,17 +412,15 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
       return;
     }
 
-    const resolvedHall = availableHalls.find(h => h.id === draftHallId)
-      ?? boothContext?.halls?.find(h => h.id === draftHallId && (draftEventDay === null || h.day === draftEventDay))
-      ?? boothContext?.halls?.find(h => h.id === draftHallId);
-
+    const effectiveLocation = reconcileAiLocation(boothContext, {
+      eventDay: draftEventDay, hallId: draftHallId || null, hallName: draftHallName,
+    });
     const uploadCatalog = catalogCheckboxState.checked && activeCatalogImages.length > 0;
     const payload: TweetAiApplyPayload = {
       ...(syncBoothToEventDays.length ? { syncBoothToEventDays } : {}),
       ...(crossDay.source ? { crossDaySource: crossDay.source } : {}),
-      eventDay: draftEventDay,
-      hallId: draftHallId || null,
-      hallName: resolvedHall?.name ?? draftHallName ?? null,
+      ...effectiveLocation,
+      ...(!direct && manualLocation.current ? { manualLocation: true } : {}),
       boothCode: draftBoothCode.trim() || null,
       circleName: draftCircleName.trim() || null,
       boothInfoUrl: normalizedBoothUrl,
@@ -402,12 +435,22 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
     setApplying(true);
     setApplyError(null);
     try {
-      const hydrated = await boothContext?.ensureDayLoaded?.(draftEventDay);
+      const hydrated = await boothContext?.ensureDayLoaded?.(effectiveLocation.eventDay);
       const current = optionsRef.current;
       if (!session.resources.mountedRef.current || current.disabled) return;
       const confirmed = refreshAiBoothMatch(current.boothContext, payload, hydrated);
       if (direct) {
-        if (!directAllowed(current, confirmed.boothMatch)) return;
+        const match = confirmed.boothMatch;
+        if (!match?.matched) return;
+        if (confirmed.eventDay !== payload.eventDay || confirmed.hallId !== payload.hallId
+          || match.eventDay !== payload.eventDay || match.hallId !== payload.hallId
+          || payload.eventDay !== draftEventDay || payload.hallId !== (draftHallId || null)) {
+          if (!current.boothContext?.lockLocation) {
+            showAutomaticLocation({ eventDay: match.eventDay, hallId: match.hallId ?? '', hallName: match.hallName });
+          }
+          return;
+        }
+        if (!directAllowed(current, match)) return;
         if (await current.onDirectSubmit?.(confirmed) === true) setExpandedState(false);
       } else {
         await current.onApply(confirmed);
@@ -421,7 +464,7 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
   };
 
   return {
-    crossDay, availableDays, availableHalls, handleDraftDayChange, handleDraftHallChange, resolvedBoothState,
+    crossDay, ...location,
     activeCatalogImages, effectiveAllowCatalogUpload, catalogCheckboxState, catalogDisabledHint,
     removeCatalogSourceImage, restoreAllCatalogSourceImages, updateProductRow, removeProductCrop,
     handleAddManualProductRow, handleToggleAllProducts, cropModalProduct, cropModalSourceImages,

@@ -21,7 +21,6 @@ import {
   TWEET_AI_MODEL_LABELS,
   decodeFetchedTweetImageToFile,
   formatTweetAiScrapeSourceLabel,
-  type TweetAiBoothMatch,
   type TweetAiCropBox,
 } from '../lib/tweet-ai-autofill.ts';
 import {
@@ -44,7 +43,9 @@ import {
   resolveConfirmedBoothNotice,
   initialAiDraftLocation,
   refreshAiBoothMatch,
+  reconcileAiLocation,
 } from './tweet-ai/autofill-model.ts';
+import { useAiLocationConfirmation } from './tweet-ai/useTweetAiConfirmation.ts';
 import type {
   EditableProductRow,
   ParseSuccessMeta,
@@ -349,115 +350,13 @@ export function TweetAiConfirmModal({
     runCropForProduct,
   ]);
 
-  const availableDays = useMemo(() => {
-    const list = boothContext?.days ? [...boothContext.days] : [];
-    if (draftEventDay && !list.includes(draftEventDay)) {
-      list.push(draftEventDay);
-    }
-    return list;
-  }, [boothContext?.days, draftEventDay]);
-
-  const availableHalls = useMemo(() => {
-    const all = boothContext?.halls ?? [];
-    if (all.length === 0) return [];
-    if (draftEventDay === null) return all;
-    return all.filter(h => h.day === draftEventDay);
-  }, [boothContext?.halls, draftEventDay]);
-
-  const handleDraftDayChange = (nextDayValue: string) => {
-    const nextDay = nextDayValue === '__none__' ? null : nextDayValue;
-    setDraftEventDay(nextDay);
-    void boothContext?.ensureDayLoaded?.(nextDay);
-    setApplyError(null);
-    const allHalls = boothContext?.halls ?? [];
-    if (allHalls.length === 0) return;
-    const dayHalls = nextDay !== null ? allHalls.filter(h => h.day === nextDay) : allHalls;
-    if (dayHalls.some(h => h.id === draftHallId)) return;
-    const currentName = allHalls.find(h => h.id === draftHallId)?.name;
-    const sameName = currentName ? dayHalls.find(h => h.name === currentName) : undefined;
-    if (sameName) {
-      setDraftHallId(sameName.id);
-      setDraftHallName(sameName.name);
-    } else if (dayHalls.length === 1) {
-      setDraftHallId(dayHalls[0].id);
-      setDraftHallName(dayHalls[0].name);
-    } else {
-      setDraftHallId('');
-      setDraftHallName(null);
-    }
-  };
-
-  const handleDraftHallChange = (nextHallId: string) => {
-    setDraftHallId(nextHallId);
-    setApplyError(null);
-    const found = availableHalls.find(h => h.id === nextHallId);
-    setDraftHallName(found?.name ?? null);
-    if (draftEventDay === null && found?.day) {
-      setDraftEventDay(found.day);
-      void boothContext?.ensureDayLoaded?.(found.day);
-    }
-  };
-
-  const resolvedBoothState = useMemo(() => {
-    if (boothContext?.lockLocation) {
-      return {
-        boothMatch: parseMeta?.serverBoothMatch ?? null,
-        targetHasCatalogImages: Boolean(boothContext.lockedHasCatalogImages),
-        existingBoothName: parseMeta?.serverBoothMatch?.existingBoothName ?? null,
-        existingBoothInfoUrl: parseMeta?.serverBoothMatch?.existingBoothInfoUrl ?? null,
-        matched: true,
-      };
-    }
-
-    const trimmedCode = draftBoothCode.trim() || null;
-    const resolvedHall = availableHalls.find(h => h.id === draftHallId);
-    const effectiveHallId = resolvedHall ? resolvedHall.id : (boothContext?.halls?.length ? null : (draftHallId || null));
-    const resolvedHallName = resolvedHall?.name ?? (effectiveHallId ? draftHallName : null);
-
-    if (boothContext?.resolveBoothState) {
-      const live = boothContext.resolveBoothState({
-        eventDay: draftEventDay,
-        hallId: effectiveHallId,
-        boothCode: trimmedCode,
-      });
-      if (live) {
-        const boothMatch: TweetAiBoothMatch = {
-          matched: live.matched,
-          boothId: live.boothId ?? null,
-          joinedBoothId: live.joinedBoothId ?? null,
-          hallId: effectiveHallId,
-          hallName: resolvedHallName,
-          eventDay: draftEventDay,
-          boothCode: trimmedCode,
-          existingBoothName: live.existingBoothName ?? null,
-          existingBoothInfoUrl: live.existingBoothInfoUrl ?? null,
-          hasCatalogImages: live.hasCatalogImages,
-        };
-        return {
-          boothMatch,
-          targetHasCatalogImages: live.hasCatalogImages,
-          existingBoothName: live.existingBoothName ?? null,
-          existingBoothInfoUrl: live.existingBoothInfoUrl ?? null,
-          matched: live.matched,
-        };
-      }
-    }
-
-    const sameAsServer = Boolean(
-      parseMeta
-      && parseMeta.initialEventDay === draftEventDay
-      && (parseMeta.initialHallId ?? '') === draftHallId
-      && (parseMeta.initialBoothCode ?? '').toLowerCase() === (trimmedCode ?? '').toLowerCase(),
-    );
-    const serverMatch = sameAsServer ? parseMeta?.serverBoothMatch ?? null : null;
-    return {
-      boothMatch: serverMatch,
-      targetHasCatalogImages: Boolean(serverMatch?.hasCatalogImages),
-      existingBoothName: serverMatch?.existingBoothName ?? null,
-      existingBoothInfoUrl: serverMatch?.existingBoothInfoUrl ?? null,
-      matched: Boolean(serverMatch?.matched),
-    };
-  }, [boothContext, availableHalls, draftEventDay, draftHallId, draftHallName, draftBoothCode, parseMeta]);
+  const {
+    availableDays, availableHalls, handleDraftDayChange, handleDraftHallChange, resolvedBoothState, manualLocation,
+    handleDraftBoothCodeChange, handleSelectBoothCandidate, autoSwitchedHallName, boothCandidates,
+  } = useAiLocationConfirmation(boothContext, {
+    parseMeta, draftEventDay, draftHallId, draftHallName, draftBoothCode,
+    setDraftEventDay, setDraftHallId, setDraftHallName, setDraftBoothCode, setApplyError,
+  });
 
   const crossDay = useAiCrossDayBooth(boothContext?.crossDay, open ? parseMeta : null, resolvedBoothState.boothMatch,
     draftEventDay, draftHallId, { setDraftCircleName, setDraftBoothInfoUrl, setDraftBoothNotice, setIncludeBoothNotice, setCatalogUploadPref });
@@ -667,22 +566,15 @@ export function TweetAiConfirmModal({
       return;
     }
 
-    const resolvedHall = availableHalls.find(h => h.id === draftHallId);
-    if (!boothContext?.lockLocation && draftHallId && (boothContext?.halls?.length ?? 0) > 0 && !resolvedHall) {
-      setApplyError(t('aiHallDayMismatch'));
-      return;
-    }
-
-    const effectiveHallId = resolvedHall ? resolvedHall.id : (boothContext?.halls?.length ? null : (draftHallId || null));
-    const effectiveHallName = resolvedHall?.name ?? (effectiveHallId ? draftHallName : null);
-
+    const effectiveLocation = reconcileAiLocation(boothContext, {
+      eventDay: draftEventDay, hallId: draftHallId || null, hallName: draftHallName,
+    });
     const uploadCatalog = catalogCheckboxState.checked && activeCatalogImages.length > 0;
     const payload: TweetAiApplyPayload = {
       ...(syncBoothToEventDays.length ? { syncBoothToEventDays } : {}),
       ...(crossDay.source ? { crossDaySource: crossDay.source } : {}),
-      eventDay: draftEventDay,
-      hallId: effectiveHallId,
-      hallName: effectiveHallName,
+      ...effectiveLocation,
+      ...(manualLocation.current ? { manualLocation: true } : {}),
       boothCode: draftBoothCode.trim() || null,
       circleName: draftCircleName.trim() || null,
       boothInfoUrl: normalizedBoothUrl,
@@ -697,7 +589,7 @@ export function TweetAiConfirmModal({
     setApplying(true);
     setApplyError(null);
     try {
-      const hydrated = await boothContext?.ensureDayLoaded?.(draftEventDay);
+      const hydrated = await boothContext?.ensureDayLoaded?.(effectiveLocation.eventDay);
       if (!mountedRef.current) return;
       const outcome = await onConfirm(refreshAiBoothMatch(boothContextRef.current, payload, hydrated));
       if (outcome === false) {
@@ -806,7 +698,10 @@ export function TweetAiConfirmModal({
             existingInfoUrl: resolvedBoothState.existingBoothInfoUrl,
             onDayChange: handleDraftDayChange,
             onHallChange: handleDraftHallChange,
-            onCodeChange: setDraftBoothCode,
+            autoSwitchedHallName,
+            candidates: boothCandidates,
+            onSelectCandidate: handleSelectBoothCandidate,
+            onCodeChange: handleDraftBoothCodeChange,
             onCircleNameChange: setDraftCircleName,
             onInfoUrlChange: url => {
               setDraftBoothInfoUrl(url);
@@ -842,7 +737,7 @@ export function TweetAiConfirmModal({
           }}
           onDiscard={onDiscard}
           onCancel={() => onOpenChange(false)}
-          onConfirm={() => { void handleConfirm(); }}
+          onConfirm={handleConfirm}
         />
 
         <TweetAiCropModal

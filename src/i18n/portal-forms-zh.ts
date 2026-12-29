@@ -124,6 +124,7 @@ export const portalFormsZh = {
   errCatalogMaxReached: '品书图最多补录 {max} 张。',
   errCatalogMaxRemaining: '品书图最多补录 {max} 张，本次还可选择 {remaining} 张。',
   errInvalidImageFile: '请选择有效的图片文件。',
+  aiAutoSwitchedHallNotice: '已自动切换至「{hall}」，请核对摊位。',
   aiLockedDayNotice: 'AI 识别到的活动日已冻结，未能自动切换日期，请手动选择可用活动日与摊位。',
   aiCheckBoothCodeNotice: 'AI 识别到摊位「{code}」，请手动核对摊位编号。',
   aiSelectHallBoothNotice: 'AI 识别到摊位「{code}」，请手动选择展厅与摊位。',

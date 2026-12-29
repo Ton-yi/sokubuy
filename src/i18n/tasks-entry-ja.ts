@@ -8,6 +8,7 @@ export const tasksEntryJa: Record<keyof typeof tasksEntryZh, string> = {
   teKeepCustomerHint: '追加後も依頼者を残し、次のスペースを入力します',
   teCustomerGroupEvent: 'このイベント',
   teCustomerGroupTeam: 'チーム常連',
+  teAiAutoSwitchedHallNotice: '「{hall}」に自動で切り替えました。スペースをご確認ください。',
   teAiDaySettledWarn: 'AI が読み取った開催日は精算済みのため、自動で切り替えられませんでした。選択可能な開催日とスペースを手動で選んでください。',
   teAiBoothUnmatchedMap: 'AI がスペース「{code}」を読み取りましたが、現在のマップに見つかりません。配置番号を確認してください。',
   teAiBoothSelectHall: 'AI がスペース「{code}」を読み取りました。ホールとスペースを手動で選んでください。',

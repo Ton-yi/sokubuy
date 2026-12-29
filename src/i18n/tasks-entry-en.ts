@@ -8,6 +8,7 @@ export const tasksEntryEn: Record<keyof typeof tasksEntryZh, string> = {
   teKeepCustomerHint: 'Keep the client after adding and move on to the next booth',
   teCustomerGroupEvent: 'This event',
   teCustomerGroupTeam: 'Team regulars',
+  teAiAutoSwitchedHallNotice: 'Automatically switched to {hall}. Check the booth before submitting.',
   teAiDaySettledWarn: 'The event day found by AI is already settled, so the day was not switched. Choose an available day and booth yourself.',
   teAiBoothUnmatchedMap: 'AI found booth "{code}", but it is not on the current map. Check the booth number.',
   teAiBoothSelectHall: 'AI found booth "{code}". Choose the hall and booth yourself.',

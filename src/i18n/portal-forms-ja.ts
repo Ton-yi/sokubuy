@@ -130,6 +130,7 @@ export const portalFormsJa: Record<keyof PortalFormsMessages, string> = {
   errCatalogMaxReached: 'お品書き画像の補足は最大 {max} 枚までです。',
   errCatalogMaxRemaining: 'お品書き画像の補足は最大 {max} 枚までです（あと {remaining} 枚選択できます）。',
   errInvalidImageFile: '有効な画像ファイルを選択してください。',
+  aiAutoSwitchedHallNotice: '「{hall}」に自動で切り替えました。スペースをご確認ください。',
   aiLockedDayNotice: 'AI が読み取った開催日は確定済みのため自動切替できませんでした。受付中の開催日とスペースを手動でお選びください。',
   aiCheckBoothCodeNotice: 'AI がスペース「{code}」を読み取りました。スペース番号をご確認ください。',
   aiSelectHallBoothNotice: 'AI がスペース「{code}」を読み取りました。ホールとスペースを手動でお選びください。',
