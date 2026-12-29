@@ -210,7 +210,9 @@ export const tasksAiJa: Record<keyof typeof tasksAiZh, string> = {
   // Input card: whole-card drop, smart paste; confirmation: hall auto-switch, one-tap candidates
   aiCardDropHint: 'ドロップしてお品書き画像を追加（{count}/{max}）',
   aiAutoSplitTextNotice: '本文を自動で分けました · 確認・編集',
-  aiManualTextAttached: '本文 {count} 文字を添付中 · 確認・編集',
+  aiAutoSplitTextLimitReached: '本文が上限の {max} 文字に達しているため、今回の本文は追加せず、リンクのみ入力しました。',
+  aiAutoSplitTextTruncated: '本文が上限の {max} 文字を超えたため、超過分は追加されていません。',
+  aiManualTextAttached:'本文 {count} 文字を添付中 · 確認・編集',
   aiManualTextClearAria: '添付した本文をクリア',
   aiAutoSwitchedHall: '{hall} に自動切替',
   aiBoothCandidatesHint: '近いスペース · タップで切り替え',

@@ -210,7 +210,9 @@ export const tasksAiEn: Record<keyof typeof tasksAiZh, string> = {
   // Input card: whole-card drop, smart paste; confirmation: hall auto-switch, one-tap candidates
   aiCardDropHint: 'Drop to add menu images ({count}/{max})',
   aiAutoSplitTextNotice: 'Post text separated · View or edit',
-  aiManualTextAttached: 'Post text attached ({count} chars) · View or edit',
+  aiAutoSplitTextLimitReached: 'The post text is already at the {max}-character limit, so the new text was left out and only the link was filled in.',
+  aiAutoSplitTextTruncated: 'The post text went over the {max}-character limit, so the rest was left out.',
+  aiManualTextAttached:'Post text attached ({count} chars) · View or edit',
   aiManualTextClearAria: 'Clear attached post text',
   aiAutoSwitchedHall: 'Switched to {hall}',
   aiBoothCandidatesHint: 'Similar booths, select to switch',

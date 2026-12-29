@@ -1,4 +1,4 @@
-import { useMemo, type ReactElement } from 'react';
+import { useMemo, useRef, type ReactElement } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Info, Sparkles, X } from 'lucide-react';
 import { imageInputEvents } from '../lib/image-input-events.ts';
 import { detectPublicAutofillUrlInText } from '../lib/tweet-ai-cropper.ts';
@@ -102,6 +102,8 @@ export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: Tweet
   const session = useTweetAiSession(options);
   const recognition = useTweetAiRecognition(options, session);
   const confirmation = useTweetAiConfirmation(options, session, recognition.runCropForProduct);
+  // Held here because collapsing the panel unmounts the input card while its text lives on in the session.
+  const lastSplitManualRef = useRef<{ url: string; body: string } | null>(null);
   const {
     capabilitiesOverride, boothContext, mode, catalogUploadDisabledReason,
     fillIfEmptyHint, hideReferencePrice, hideBoothNotice, confirmLabel, scene, compact, disabled,
@@ -272,7 +274,7 @@ export function TweetAiAutofillPanel({ confirmInModal = false, ...props }: Tweet
 
           {(!effectiveCapabilities || effectiveCapabilities.enabled) && (
             <>
-              <TweetAiInputCard session={session} recognition={recognition} options={options} />
+              <TweetAiInputCard session={session} recognition={recognition} options={options} lastSplitManualRef={lastSplitManualRef} />
 
               {confirmInModal && confirmModalSeed && (
                 <div className="tweet-ai-draft-reopen-bar" role="status">

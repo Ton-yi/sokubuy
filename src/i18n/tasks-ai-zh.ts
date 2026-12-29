@@ -208,7 +208,9 @@ export const tasksAiZh = {
   // Input card: whole-card drop, smart paste; confirmation: hall auto-switch, one-tap candidates
   aiCardDropHint: '松开即可添加品书图（{count}/{max}）',
   aiAutoSplitTextNotice: '已自动分离附带正文 · 查看编辑',
-  aiManualTextAttached: '已附正文 {count} 字 · 查看编辑',
+  aiAutoSplitTextLimitReached: '附带正文已达 {max} 字上限，本次粘贴的正文未加入，只填入了链接。',
+  aiAutoSplitTextTruncated: '附带正文超过 {max} 字上限，超出部分未加入。',
+  aiManualTextAttached:'已附正文 {count} 字 · 查看编辑',
   aiManualTextClearAria: '清空附带正文',
   aiAutoSwitchedHall: '已自动切换至 {hall}',
   aiBoothCandidatesHint: '相近摊位，点击一键切换',

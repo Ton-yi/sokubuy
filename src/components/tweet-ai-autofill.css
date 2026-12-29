@@ -1426,10 +1426,16 @@
   overflow-wrap: anywhere;
 }
 
-.tweet-ai-checkbox-line {
+/* The global `label` rule stacks its content in a column, and form hosts such as `.task-entry label`
+   repeat it with more weight. The panel-scoped selector wins over both, whatever the load order. */
+label.tweet-ai-checkbox-line,
+.tweet-ai-panel label.tweet-ai-checkbox-line {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
+  justify-self: start;
   gap: 6px;
+  min-width: 0;
   margin: 0;
   padding: 0;
   font-size: 0.74rem;
@@ -1444,18 +1450,25 @@
   color: var(--ui-ink);
 }
 
-.tweet-ai-checkbox-line[data-disabled] {
+label.tweet-ai-checkbox-line[data-disabled] {
   color: var(--ui-ink-muted);
   cursor: not-allowed;
 }
 
+.tweet-ai-checkbox-line > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Centred on the first line of text, so the box stays with it when the label wraps */
 .tweet-ai-checkbox-line input[type='checkbox'] {
   flex: 0 0 auto;
+  align-self: flex-start;
   width: 14px;
   height: 14px;
   min-width: 14px;
   min-height: 14px;
-  margin: 0;
+  margin: 1px 0 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1551,8 +1564,9 @@
   gap: 8px;
 }
 
-.tweet-ai-product-check {
+label.tweet-ai-product-check {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
   padding: 4px 2px;
@@ -2695,6 +2709,17 @@
   flex: 0 6 auto;
   max-width: 16em;
   color: var(--ui-ink-muted);
+}
+
+/* The venue is what tells these chips apart, so the location wraps instead of being cut off */
+.tweet-ai-candidate-chip[data-with-venue] {
+  border-radius: var(--ui-r-md);
+}
+
+.tweet-ai-candidate-chip[data-with-venue] > .tweet-ai-candidate-place {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .tweet-ai-fact-capsule {

@@ -172,18 +172,25 @@ const joinFacts = (...facts: readonly (string | null | undefined)[]) => facts.ma
 function BoothCandidates({ booth, locked }: { booth: TweetAiDualConfirmViewProps['booth']; locked: boolean }) {
   const { locale, t } = useTasksMessages();
   if (booth.context?.lockLocation || booth.matched || !booth.candidates?.length) return null;
+  const placeOf = (candidate: TweetAiBoothCandidate, venue?: string | null) =>
+    joinFacts(dayLabel(candidate.eventDay, booth.days, locale), venue, candidate.hallName);
+  const textOf = (candidate: TweetAiBoothCandidate) => joinFacts(placeOf(candidate), candidate.boothCode, candidate.existingBoothName);
+  // Two venues can use the same hall name on one day: only then does the chip spell out its venue.
+  const needsVenue = (candidate: TweetAiBoothCandidate) => booth.candidates?.some(other => other !== candidate && (
+    textOf(other) === textOf(candidate)
+    || (placeOf(other) === placeOf(candidate) && other.venueName?.trim() !== candidate.venueName?.trim())));
   return (
     <div className="tweet-ai-candidates" role="group" aria-label={t('aiBoothCandidatesHint')}>
       <span className="tweet-ai-candidates-hint" aria-hidden="true">{t('aiBoothCandidatesHint')}</span>
       {booth.candidates.map(candidate => {
-        const day = dayLabel(candidate.eventDay, booth.days, locale);
-        const place = joinFacts(day, candidate.hallName);
+        const venue = needsVenue(candidate) ? candidate.venueName?.trim() : null;
+        const place = placeOf(candidate, venue);
         const name = candidate.existingBoothName?.trim();
         return (
-          <button type="button" className="tweet-ai-candidate-chip" disabled={locked}
-            key={[candidate.eventDay, candidate.hallId, candidate.joinedBoothId ?? candidate.boothId, candidate.boothCode].join('|')}
-            aria-label={joinFacts(day, candidate.hallName, candidate.boothCode, name)}
-            title={joinFacts(day, candidate.venueName, candidate.hallName, candidate.boothCode, name)}
+          <button type="button" className="tweet-ai-candidate-chip" data-with-venue={venue ? '' : undefined} disabled={locked}
+            key={[candidate.eventDay, candidate.venueName ?? '', candidate.hallId, candidate.joinedBoothId ?? candidate.boothId, candidate.boothCode].join('|')}
+            aria-label={joinFacts(place, candidate.boothCode, name)}
+            title={joinFacts(placeOf(candidate, candidate.venueName), candidate.boothCode, name)}
             onClick={() => booth.onSelectCandidate?.(candidate)}>
             {place && <span className="tweet-ai-candidate-place">{place}</span>}
             <strong className="ui-num">{candidate.boothCode}</strong>

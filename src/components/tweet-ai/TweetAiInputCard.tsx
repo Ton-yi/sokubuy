@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type RefObject } from 'react';
 import { AlertTriangle, CheckCircle2, FileText, ImagePlus, Link2, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
 import type { SupportedLocale } from '../../i18n/index.ts';
 import { useTasksMessages } from '../../i18n/tasks.ts';
@@ -57,12 +57,16 @@ function splitPastedPost(text: string): { url: string; body: string } | null {
   return null;
 }
 
+/** Cuts to `max` without leaving half of a surrogate pair at the end. */
+const clipText = (text: string, max: number) => text.slice(0, Math.max(0, max)).replace(/[\uD800-\uDBFF]$/, '');
 const carriesFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes('Files');
 
-export function TweetAiInputCard({ options, session, recognition }: {
+export function TweetAiInputCard({ options, session, recognition, lastSplitManualRef }: {
   options: PanelOptions;
   session: TweetAiSession;
   recognition: TweetAiRecognition;
+  /** Owned by the panel, so it outlives this card when the panel collapses. */
+  lastSplitManualRef?: RefObject<{ url: string; body: string } | null>;
 }) {
   const { locale, t } = useTasksMessages();
   const { mode, scene, compact, disabled } = options;
@@ -88,8 +92,11 @@ export function TweetAiInputCard({ options, session, recognition }: {
   const [cardDragOver, setCardDragOver] = useState(false);
   const cardDragDepthRef = useRef(0);
   const [autoSplitTextNotice, setAutoSplitTextNotice] = useState(false);
+  /** Pasted text lost to the length limit: all of it (`full`) or its tail (`cut`). */
+  const [splitLimit, setSplitLimit] = useState<'full' | 'cut' | null>(null);
   /** Set only while the manual text is exactly what a paste split off, with no typing in between. */
-  const lastSplitRef = useRef<{ url: string; body: string } | null>(null);
+  const localSplitRef = useRef<{ url: string; body: string } | null>(null);
+  const lastSplitRef = lastSplitManualRef ?? localSplitRef;
   const manualTextRef = useRef<HTMLTextAreaElement>(null);
   const focusManualTextRef = useRef(false);
 
@@ -100,7 +107,9 @@ export function TweetAiInputCard({ options, session, recognition }: {
   }, [locked]);
 
   useEffect(() => {
-    if (parsing || !attachedText) setAutoSplitTextNotice(false);
+    if (!parsing && attachedText) return;
+    setAutoSplitTextNotice(false);
+    setSplitLimit(null);
   }, [parsing, attachedText]);
 
   useEffect(() => {
@@ -146,6 +155,9 @@ export function TweetAiInputCard({ options, session, recognition }: {
 
   const handleUrlPaste = (event: ClipboardEvent<HTMLInputElement>) => {
     if (locked || takePastedImages(event)) return;
+    // Pasting into part of an existing link is ordinary editing: the browser handles it alone.
+    const { selectionStart: start, selectionEnd: end } = event.currentTarget;
+    if (tweetUrlInput.trim() && !(start === 0 && end === tweetUrlInput.length)) return;
     const pasted = event.clipboardData.getData('text/plain') || event.clipboardData.getData('text');
     const split = splitPastedPost(pasted);
     const lastSplit = lastSplitRef.current;
@@ -162,13 +174,19 @@ export function TweetAiInputCard({ options, session, recognition }: {
     event.preventDefault();
     handleTweetUrlChange(split.url);
     const replace = !attachedText || untouchedSplit;
-    const next = (replace ? split.body
-      : manualText.includes(split.body) ? manualText
-        : `${manualText.trimEnd()}\n${split.body}`).slice(0, MANUAL_TEXT_MAX);
-    lastSplitRef.current = replace ? { url: split.url, body: next } : null;
-    setManualText(next);
-    setParseError(null);
-    setAutoSplitTextNotice(true);
+    const alreadyThere = !replace && manualText.includes(split.body);
+    const kept = replace ? '' : `${manualText.trimEnd()}\n`;
+    const added = alreadyThere ? split.body : clipText(split.body, MANUAL_TEXT_MAX - kept.length);
+    const complete = added === split.body;
+    setAutoSplitTextNotice(complete);
+    setSplitLimit(complete ? null : added ? 'cut' : 'full');
+    if (alreadyThere || !added) return;
+    lastSplitRef.current = replace ? { url: split.url, body: added } : null;
+    setManualText(kept + added);
+  };
+  const changeUrl = (value: string) => {
+    setSplitLimit(null);
+    handleTweetUrlChange(value);
   };
 
   const openManualText = () => {
@@ -227,18 +245,13 @@ export function TweetAiInputCard({ options, session, recognition }: {
               value={tweetUrlInput}
               disabled={disabled || parsing}
               placeholder={t('aiInputUrlPlaceholder')}
-              onChange={event => handleTweetUrlChange(event.currentTarget.value)}
+              onChange={event => changeUrl(event.currentTarget.value)}
               onPaste={handleUrlPaste}
               onKeyDown={handleUrlInputKeyDown}
             />
             <div className="tweet-ai-url-inline-actions">
               {tweetUrlInput && !parsing && (
-                <button
-                  type="button"
-                  className="tweet-ai-input-clear"
-                  aria-label={t('aiClearUrlAria')}
-                  onClick={() => handleTweetUrlChange('')}
-                >
+                <button type="button" className="tweet-ai-input-clear" aria-label={t('aiClearUrlAria')} onClick={() => changeUrl('')}>
                   <X size={13} aria-hidden="true" />
                 </button>
               )}
@@ -252,9 +265,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
               >
                 <ImagePlus size={15} aria-hidden="true" />
                 {manualImages.length > 0 && (
-                  <span className="tweet-ai-url-upload-count ui-num" aria-hidden="true">
-                    {manualImages.length}
-                  </span>
+                  <span className="tweet-ai-url-upload-count ui-num" aria-hidden="true">{manualImages.length}</span>
                 )}
               </button>
             </div>
@@ -296,11 +307,8 @@ export function TweetAiInputCard({ options, session, recognition }: {
               </span>
             </button>
             <button
-              type="button"
-              className="tweet-ai-text-note-clear"
-              aria-label={t('aiManualTextClearAria')}
-              title={t('aiManualTextClearAria')}
-              disabled={locked}
+              type="button" className="tweet-ai-text-note-clear" disabled={locked}
+              aria-label={t('aiManualTextClearAria')} title={t('aiManualTextClearAria')}
               onClick={event => {
                 setManualText('');
                 setParseError(null);
@@ -310,6 +318,12 @@ export function TweetAiInputCard({ options, session, recognition }: {
             >
               <X size={12} aria-hidden="true" />
             </button>
+          </div>
+        )}
+        {splitLimit && (
+          <div className="tweet-ai-status-banner tweet-ai-status-banner--warn" role="status">
+            <AlertTriangle size={15} aria-hidden="true" />
+            <span>{t(splitLimit === 'full' ? 'aiAutoSplitTextLimitReached' : 'aiAutoSplitTextTruncated', { max: MANUAL_TEXT_MAX })}</span>
           </div>
         )}
       </div>
@@ -358,9 +372,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
       {!manualSectionOpen && manualImages.length > 0 && (
         <div className="tweet-ai-url-image-preview">
           {imageStrip}
-          {manualImageWarning && (
-            <p className="tweet-ai-inline-hint">{manualImageWarning}</p>
-          )}
+          {manualImageWarning && <p className="tweet-ai-inline-hint">{manualImageWarning}</p>}
         </div>
       )}
 
@@ -371,9 +383,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
             <div
               className="tweet-ai-manual-text-input"
               data-drag-over={cardDragOver ? '' : undefined}
-              onPaste={event => {
-                if (!locked) takePastedImages(event);
-              }}
+              onPaste={event => { if (!locked) takePastedImages(event); }}
             >
               <textarea
                 ref={manualTextRef}
@@ -385,6 +395,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
                 placeholder={t('aiManualTextPlaceholder', { max: MAX_MANUAL_IMAGES })}
                 onChange={event => {
                   setManualText(event.currentTarget.value);
+                  setSplitLimit(null);
                   setParseError(null);
                 }}
               />
@@ -407,9 +418,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
           {(manualImages.length > 0 || manualImageWarning) && (
             <div className="tweet-ai-manual-image-strip">
               {imageStrip}
-              {manualImageWarning && (
-                <p className="tweet-ai-inline-hint">{manualImageWarning}</p>
-              )}
+              {manualImageWarning && <p className="tweet-ai-inline-hint">{manualImageWarning}</p>}
             </div>
           )}
         </div>
@@ -444,20 +453,10 @@ export function TweetAiInputCard({ options, session, recognition }: {
 
         <div className="tweet-ai-action-buttons">
           {parsing && (
-            <Button
-              variant="ghost"
-              size="sm"
-              scene={scene}
-              onClick={handleCancelParse}
-            >
-              {t('commonCancel')}
-            </Button>
+            <Button variant="ghost" size="sm" scene={scene} onClick={handleCancelParse}>{t('commonCancel')}</Button>
           )}
           <Button
-            variant="primary"
-            size="sm"
-            scene={scene}
-            loading={parsing}
+            variant="primary" size="sm" scene={scene} loading={parsing}
             disabled={disabled || loadingCapabilities || !effectiveCapabilities}
             onClick={() => { void handleParse(); }}
           >
