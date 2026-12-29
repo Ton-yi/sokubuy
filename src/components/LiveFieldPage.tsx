@@ -24,7 +24,7 @@ import { cloudConfig } from '../lib/supabase.ts';
 import { getFieldTranslator } from '../i18n/field.ts';
 import { purgeEventFieldOfflineCaches } from '../lib/field-offline-read-cache.ts';
 import FieldMapViewport from './FieldMapViewport.tsx';
-import { FieldSheet } from './live-field/FieldSheet.tsx';
+import { FieldSheet, type FieldActivity } from './live-field/FieldSheet.tsx';
 import FieldPurchaseEditor, { FieldTaskAssignment, fieldMoney, type PurchaseEditorRecovery } from './FieldPurchaseEditor.tsx';
 import { guardSheetHeaderControls } from './MobileBottomSheet.tsx';
 import { TweetAiHeaderTrigger } from './TweetAiAutofillPanel.tsx';
@@ -127,18 +127,9 @@ function useFieldTaskUpdates(
     refreshTaskNotifications: () => undefined,
     refreshFieldMarks: () => undefined,
   });
-  const accessScopeRef = useRef({
-    projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local',
-    userId,
-    teamId,
-    eventId,
-  });
-  accessScopeRef.current = {
-    projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local',
-    userId,
-    teamId,
-    eventId,
-  };
+  const projectRef = cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local';
+  const accessScopeRef = useRef({ projectRef, userId, teamId, eventId });
+  accessScopeRef.current = { projectRef, userId, teamId, eventId };
   const handleAccessLost = useCallback(() => {
     pollerRef.current?.stop();
     readsStopRef.current();
@@ -158,9 +149,7 @@ function useFieldTaskUpdates(
     setRouteStyleNotice(undefined);
     setAccessLost(true);
   }, []);
-  const boothQueue = useBoothPurchaseQueue(client, {
-    projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local', teamId, eventId, userId,
-  }, Boolean(data) && !accessLost, preferences.purchaseSyncSeconds, () => {
+  const boothQueue = useBoothPurchaseQueue(client, accessScopeRef.current, Boolean(data) && !accessLost, preferences.purchaseSyncSeconds, () => {
     pollerRef.current?.recordLocalMutation();
     refreshDeferralsRef.current();
     return refresh();
@@ -471,12 +460,12 @@ function createFieldSheetRenderer(
     'comparison' | 'list' | 'detailLocation' | 'chatActions' | 'mapActions' | 'sharing' | 'draftReader' |
     'deferralPanelView' | 'boothActions' | 'menus'>,
 ) {
-  const { activity, mapsLoaded, userId, client, eventDays } = model.props;
+  const { activity, mapsLoaded, userId, client, eventDays, onMapChange } = model.props;
   const {
     sheetStack, preferences, mapId, online, setWriteError, visibleSheet, busy, navigation, batchBusy,
     settingsExitGuardRef, settleBusy, teamId, eventId, setPreferences, markCommands, settingsSubpage,
     setSettingsSubpage, setSelected, photoRevision, setBatchBusy, data, readError, dayWithoutMap,
-    preparingMark, setSettleBusy, locale,
+    preparingMark, setSettleBusy, setDayWithoutMap, locale,
   } = model.session;
   const t = getFieldTranslator(locale);
   const {
@@ -490,8 +479,20 @@ function createFieldSheetRenderer(
   } = model.viewportState;
   const {
     tasksById, states, boothsById, rows, boothQueue, canWrite, mapsById, selectedDay, fieldMarks, activeMap,
-    pollerRef,
+    pollerRef, orderedMaps,
   } = model.updates;
+  // Switching maps temporarily clears activity. Keep the open order and its local file URLs alive.
+  const scopeKey = `${userId}:${teamId}:${eventId}`;
+  const addOpen = sheetStack.some(entry => entry.sheet.kind === 'add');
+  const lastAddActivity = useRef<{ scopeKey: string; activity: FieldActivity } | null>(null);
+  useEffect(() => {
+    if (!addOpen || lastAddActivity.current?.scopeKey !== scopeKey) lastAddActivity.current = null;
+    if (addOpen && activity) lastAddActivity.current = { scopeKey, activity };
+  }, [scopeKey, addOpen, activity]);
+  const retainedAddActivity = addOpen && lastAddActivity.current?.scopeKey === scopeKey
+    ? lastAddActivity.current.activity : null;
+  const effectiveAddActivity = activity ?? retainedAddActivity;
+  const addMapSwitching = !activity;
   const {
     chatBooths, rowsByBooth, searchRemoteChatBooths, joinedBooths, temporaryBoothMetaIndex,
     temporaryTaskBackedBoothIds, temporaryCustomerStats, getTemporaryBoothProducts,
@@ -530,13 +531,8 @@ function createFieldSheetRenderer(
   const { groupAction, setBoothCompletion, stepInlineQuantity, storeBoothPurchase } = model.boothActions;
   const { pageFeedback, singleSettleCatalogImages } = model.menus;
   const buildSettingsOutbox = () => buildFieldSettingsOutboxModel({
-    teamId,
-    eventId,
-    eventName: activity?.eventName,
-    eventDay: selectedDay,
-    rows,
-    states,
-    boothsById,
+    teamId, eventId, eventName: activity?.eventName, eventDay: selectedDay,
+    rows, states, boothsById,
     boothPurchases: boothEntries,
     boothCompletions: completionEntries,
     legacyPurchases: recoveryRows.flatMap(([, item]) => [item.pending, item.rejected].filter((x): x is NonNullable<typeof x> => Boolean(x))),
@@ -726,13 +722,13 @@ function createFieldSheetRenderer(
 
     return <FieldSheet stacked={index > 0}
       navigation={baseMapDetailOpen ? undefined : navigation} detailHeader={header} revealEditor={sheet.kind === 'mark'}
-      headerAction={sheet.kind === 'add' && activity
+      headerAction={sheet.kind === 'add' && effectiveAddActivity
         ? <span className="inline-flex" ref={guardSheetHeaderControls} data-no-swipe="">
           <TweetAiHeaderTrigger
             scene="expressive"
             expanded={tempOrderAiExpanded}
             hasDraft={tempOrderAiHasDraft}
-            disabled={busy || batchBusy}
+            disabled={busy || batchBusy || addMapSwitching}
             onClick={() => setTempOrderAiExpanded(prev => !prev)}
           />
         </span>
@@ -956,15 +952,16 @@ function createFieldSheetRenderer(
         <FieldPhotoGallery client={client} teamId={teamId} eventId={eventId} userId={userId} taskId={task.taskId} />}
       {sheet.kind === 'image' && task && sheet.image === 'product' &&
         <FieldDemandGallery client={client} teamId={teamId} eventId={eventId} userId={userId} images={taskProductImages(task)} label={t('sheetTitleProductImages')} />}
-      {sheet.kind === 'add' && activity && <FieldTemporaryOrder
+      {sheet.kind === 'add' && effectiveAddActivity && <FieldTemporaryOrder
         aiBoothNoteEnabled={progress?.aiBoothNoteEnabled} requireTaskProducts={progress?.requireTaskProducts ?? true}
-        key={userId}
-        client={client}
-        userId={userId}
-        teamId={teamId}
-        eventId={eventId}
-        activity={activity}
-        hallId={activeMap?.hall?.id}
+        key={scopeKey} client={client} userId={userId} teamId={teamId} eventId={eventId}
+        activity={effectiveAddActivity}
+        maps={orderedMaps} mapSwitching={!activity}
+        hallId={activity ? activeMap?.hall?.id : mapsById.get(effectiveAddActivity.map.id)?.hall?.id}
+        onSwitchMap={targetMapId => {
+          setDayWithoutMap(undefined);
+          onMapChange(targetMapId);
+        }}
         joinedBooths={joinedBooths}
         boothCode={activeBooth?.mapId === mapId ? activeBooth.code : undefined}
         busy={busy}

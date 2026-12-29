@@ -131,6 +131,7 @@ export const portalFormsEn: Record<keyof PortalFormsMessages, string> = {
   errCatalogMaxReached: 'You can add up to {max} menu images.',
   errCatalogMaxRemaining: 'You can add up to {max} menu images. Remaining: {remaining}.',
   errInvalidImageFile: 'Choose a valid image file.',
+  aiAutoSwitchedHallNotice: 'Automatically switched to {hall}. Check the booth before submitting.',
   aiLockedDayNotice: 'The event day found by AI is frozen, so the date was not switched. Choose an open event day and booth yourself.',
   aiCheckBoothCodeNotice: 'AI found booth "{code}". Please check the booth number.',
   aiSelectHallBoothNotice: 'AI found booth "{code}". Please choose the hall and booth yourself.',

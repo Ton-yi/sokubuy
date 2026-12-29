@@ -64,7 +64,7 @@ import {
   mergePurchaseLimitsIntoOrderNote,
   resolveBoothNameApplyAction,
   resolveCatalogBoothStateForAi,
-  resolveEntryTargetLocationFromAi,
+  resolveAiEntryWithDayLoading, resolveEntryTargetLocationFromAi,
 } from '../lib/tweet-ai-entry-adapters.ts';
 import { Button } from '../ui/index.ts';
 import ProductQuickPresetDialog from './ProductQuickPresetDialog.tsx';
@@ -481,12 +481,19 @@ export default function TaskEntryPanel({
     });
   }
 
-  function applyAiPayload(payload: TweetAiApplyPayload, activeCatalog = catalog) {
+  async function applyAiPayload(payload: TweetAiApplyPayload) {
     setError('');
     setAiNotice('');
     const notices: string[] = [];
     const preserve = !payload.boothCode?.trim() && !payload.boothMatch?.matched && boothValid;
-    const resolved = preserve ? null : resolveEntryTargetLocationFromAi(activeCatalog.halls, payload, { lockedDays, requireCanAdd: true });
+    const { activeCatalog, resolved } = preserve ? { activeCatalog: catalog, resolved: null }
+      : await resolveAiEntryWithDayLoading(payload, {
+        targetDay: payload.eventDay ?? day, lockedDays, ensureDayLoaded: onEnsureDayLoaded,
+      }, fresh => {
+        const activeCatalog = fresh ?? catalog;
+        const resolved = resolveEntryTargetLocationFromAi(activeCatalog.halls, payload, { lockedDays, requireCanAdd: true });
+        return { activeCatalog, halls: activeCatalog.halls, resolved };
+      });
 
     let targetKey: string | null = null;
     let targetExistingName: string | null = null;
@@ -498,6 +505,9 @@ export default function TaskEntryPanel({
     let targetSupportsUrl = false;
 
     if (resolved?.matched && resolved.hallId && resolved.boothCode) {
+      if (resolved.autoSwitchedHall) {
+        notices.push(t('teAiAutoSwitchedHallNotice', { hall: resolved.hallName ?? resolved.hallId }));
+      }
       setDay(resolved.day);
       setHallId(resolved.hallId);
       boothField.reset(resolved.boothCode);
@@ -617,12 +627,15 @@ export default function TaskEntryPanel({
   useEffect(() => {
     if (!initialAiPrefill || initialAiAppliedRef.current) return;
     const targetDay = initialBoothId ? initialDay ?? day : initialAiPrefill.eventDay ?? day;
-    if (onEnsureDayLoaded && catalog.halls.some(h => h.day === targetDay && h.boothsLoaded === false)) {
+    if (!initialAiPrefill.boothCode?.trim() && onEnsureDayLoaded
+      && catalog.halls.some(h => h.day === targetDay && h.boothsLoaded === false)) {
       void onEnsureDayLoaded(targetDay);
       return;
     }
     initialAiAppliedRef.current = true;
-    applyAiPayload(initialAiPrefill);
+    void applyAiPayload(initialAiPrefill).catch(cause => {
+      setError(cause instanceof Error ? cause.message : t('aiApplyFormFailed'));
+    });
   }, [initialAiPrefill, initialBoothId, initialDay, day, catalog, onEnsureDayLoaded]);
 
   function changeHall(id: string) {
@@ -997,8 +1010,7 @@ export default function TaskEntryPanel({
         confirmInModal={!mobileSheet.inSheet} confirmLabel={!mobileSheet.inSheet ? t('tmAiConfirmFill') : undefined}
         scene={mobileSheet.scene} compact disabled={busy || !catalog.canAdd}
         onApply={async payload => {
-          const fresh = await onEnsureDayLoaded?.(payload.eventDay ?? day);
-          applyAiPayload(payload, fresh ?? catalog);
+          await applyAiPayload(payload);
           onAiApplied?.();
         }}
       />

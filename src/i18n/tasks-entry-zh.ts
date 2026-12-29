@@ -6,6 +6,7 @@ export const tasksEntryZh = {
   teKeepCustomerHint: '添加后保留客户，换下一个摊位',
   teCustomerGroupEvent: '本活动',
   teCustomerGroupTeam: '团队常用',
+  teAiAutoSwitchedHallNotice: '已自动切换至「{hall}」，请核对摊位。',
   teAiDaySettledWarn: 'AI 识别到的活动日已结算，未能自动切换日期，请手动选择可用日期与摊位。',
   teAiBoothUnmatchedMap: 'AI 识别到摊位「{code}」，未在当前地图中匹配，请手动核对摊位号。',
   teAiBoothSelectHall: 'AI 识别到摊位「{code}」，请手动选择展厅与摊位。',

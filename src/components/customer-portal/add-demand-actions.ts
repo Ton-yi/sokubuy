@@ -8,7 +8,7 @@ import { checkDemandImageInput } from '../../lib/field-task-location.ts';
 import {
   buildPortalProductsFromAi, mergeBoothNoticeIntoNote, mergePurchaseLimitsIntoOrderNote,
   resolveCatalogBoothStateForAi, resolveEntryTargetLocationFromAi, finalizePortalSubmissionDraft,
-  preparePortalSubmissionWithUploads,
+  isAiLocationAllowed, matchActivityHallByName, preparePortalSubmissionWithUploads, resolveAiEntryWithDayLoading,
 } from '../../lib/tweet-ai-entry-adapters.ts';
 import type { TweetAiApplyPayload } from '../TweetAiAutofillPanel.tsx';
 import { isAbortError } from '../tweet-ai/autofill-model.ts';
@@ -16,7 +16,7 @@ import {
   type LocalCatalogDraft, type AddDemandFormProps, MAX_PRODUCTS, revokeLocalImages, validatePortalOrder,
 } from './portal-model.ts';
 import {
-  detectPortalAiScopeMismatch, formatPortalScopeSummaryText, matchesScopeHallName,
+  detectPortalAiScopeMismatch, formatPortalScopeSummaryText,
   type PortalAiScopeMismatch, type PortalScopeRestriction,
 } from './portal-scope.ts';
 import type { AddDemandDraft } from './useAddDemandDraft.ts';
@@ -27,10 +27,7 @@ import { nextPortalAddDraft } from '../../lib/customer-portal-mobile.ts';
 import { getLocale, type SupportedLocale } from '../../i18n/index.ts';
 import { getPortalTranslator, portalDayLabel } from '../../i18n/portal.ts';
 
-/**
- * Scope mismatch for an unmatched AI result, minus the cases where the location is merely incomplete:
- * booth dictionaries still loading, a code found in several open halls, or an open day/hall without a booth.
- */
+/** Distinguish incomplete or ambiguous matches from a confirmed scope violation. */
 function findAiScopeMismatch(
   scope: PortalScopeRestriction,
   state: AddDemandDraft,
@@ -38,32 +35,35 @@ function findAiScopeMismatch(
   resolved: ReturnType<typeof resolveEntryTargetLocationFromAi>,
   openHalls: Parameters<typeof resolveCatalogBoothStateForAi>[0],
 ): PortalAiScopeMismatch | null {
+  // Use the same numeric boundaries here and in the locator, even for an unmatched code.
+  const named = matchActivityHallByName(scope.allowedHalls ?? [], payload.hallName);
   const mismatch = detectPortalAiScopeMismatch({
-    scope,
-    payload,
-    matched: resolved.matched,
-    lockedDayBlocked: Boolean(resolved.lockedDayBlocked),
+    scope, payload: !payload.hallId && named.length ? { ...payload, hallName: named[0].name } : payload,
+    matched: resolved.matched, lockedDayBlocked: resolved.lockedDayBlocked,
     usableHallIds: state.usableHalls.map(hall => hall.id),
   });
+  if (mismatch?.kind !== 'day_out_of_scope' && !payload.hallId && payload.hallName?.trim()
+    && scope.allowedHalls && !named.length) {
+    return { kind: 'hall_out_of_scope', detectedHall: payload.hallName };
+  }
   if (mismatch?.kind === 'booth_out_of_scope') {
-    const boothMayBeOpen = openHalls.some(hall => hall.boothsLoaded === false || resolveCatalogBoothStateForAi(
-      [hall], { eventDay: null, hallId: null, boothCode: mismatch.detectedBoothCode },
-    ) !== null);
+    const boothMayBeOpen = openHalls.some(hall => {
+      if (hall.boothsLoaded === false) return true;
+      const hit = resolveCatalogBoothStateForAi([hall], { eventDay: null, hallId: null, boothCode: mismatch.detectedBoothCode });
+      return Boolean(hit && (hit.matched || (hit.candidates?.length ?? 0) > 0));
+    });
     return boothMayBeOpen ? null : mismatch;
   }
   if (mismatch?.kind === 'general_out_of_scope') {
     const locationIsOpen = resolved.day !== null || resolved.hallId !== null
-      || (!payload.eventDay && state.usableHalls.some(hall => matchesScopeHallName(payload.hallName, hall)));
+      || (!payload.eventDay && matchActivityHallByName(state.usableHalls, payload.hallName).length > 0);
     return locationIsOpen ? null : mismatch;
   }
   return mismatch;
 }
 
 function aiScopeNotice(
-  mismatch: PortalAiScopeMismatch,
-  scope: PortalScopeRestriction,
-  days: readonly string[],
-  locale: SupportedLocale,
+  mismatch: PortalAiScopeMismatch, scope: PortalScopeRestriction, days: readonly string[], locale: SupportedLocale,
 ): string {
   const t = getPortalTranslator(locale);
   const scopeText = formatPortalScopeSummaryText(scope, days, locale);
@@ -86,20 +86,21 @@ async function resolvePortalAiTarget(props: AddDemandFormProps, state: AddDemand
   const target = preserve && hall
     ? { ...payload, eventDay: day, hallId: hall.id, hallName: hall.name, boothCode: field.code, boothMatch: null }
     : payload;
-  const targetDay = target.eventDay ?? target.boothMatch?.eventDay ?? day;
-  const fresh = await props.actions.ensureDayLoaded?.(targetDay);
-  const catalog = fresh ? portalCatalogIndex(fresh, props.frozenDays) : props.catalog;
-  const portalCatalog = catalog.forAi(target.boothCode, target.boothMatch?.boothId, target.boothMatch?.joinedBoothId);
-  const resolved = resolveEntryTargetLocationFromAi(portalCatalog.halls, target, {
-    lockedDays: props.frozenDays, portalCatalog,
+  const verifiedDay = target.boothMatch?.matched && isAiLocationAllowed(target.boothMatch, props)
+    ? target.boothMatch.eventDay : null;
+  const options = { lockedDays: props.frozenDays, allowedEventDays: props.allowedEventDays, allowedHalls: props.allowedHalls };
+  return resolveAiEntryWithDayLoading(target, {
+    ...options, preserve, targetDay: target.eventDay ?? verifiedDay ?? day, ensureDayLoaded: props.actions.ensureDayLoaded,
+  }, fresh => {
+    const catalog = fresh ? portalCatalogIndex(fresh, props.frozenDays) : props.catalog;
+    const portalCatalog = catalog.forAi(target.boothCode, target.boothMatch?.boothId, target.boothMatch?.joinedBoothId);
+    const resolved = resolveEntryTargetLocationFromAi(portalCatalog.halls, target, { ...options, portalCatalog });
+    return { target, preserve, catalog, halls: catalog.usable, portalCatalog, resolved };
   });
-  return { target, preserve, catalog, portalCatalog, resolved };
 }
 
 export async function applyPortalDemandAi(
-  props: AddDemandFormProps,
-  state: AddDemandDraft,
-  payload: TweetAiApplyPayload,
+  props: AddDemandFormProps, state: AddDemandDraft, payload: TweetAiApplyPayload,
 ): Promise<void> {
   const locale = getLocale();
   const t = getPortalTranslator(locale);
@@ -125,6 +126,10 @@ export async function applyPortalDemandAi(
   let targetChanged = false;
 
   if (resolved.matched && resolved.hallId && resolved.boothCode) {
+    if (resolved.autoSwitchedHall) {
+      const switchedHallLabel = resolved.hallName ?? catalog.usableHall(resolved.hallId, resolved.day)?.name ?? resolved.hallId;
+      notices.push(t('aiAutoSwitchedHallNotice', { hall: switchedHallLabel }));
+    }
     targetChanged = !preserve && (
       resolved.boothId !== (field.booth?.id ?? null)
       || (resolved.partnerBoothId ?? null) !== (field.joined?.right.id ?? null)
@@ -282,9 +287,7 @@ async function sendPortalOrder(
 }
 
 export async function directSubmitPortalDemandAi(
-  props: AddDemandFormProps,
-  state: AddDemandDraft,
-  payload: TweetAiApplyPayload,
+  props: AddDemandFormProps, state: AddDemandDraft, payload: TweetAiApplyPayload,
 ): Promise<boolean> {
   const locale = getLocale();
   const t = getPortalTranslator(locale);
@@ -302,7 +305,8 @@ export async function directSubmitPortalDemandAi(
     controller.signal.throwIfAborted();
     if (resolved.lockedDayBlocked || frozenDays.includes(resolved.day)) throw new Error(t('aiLockedDayNotice'));
     if (!resolved.matched || !resolved.boothId || !resolved.hallId || !portalCatalog.canAdd
-      || !catalog.usableHall(resolved.hallId, resolved.day) || (target.hallId && target.hallId !== resolved.hallId)) {
+      || !catalog.usableHall(resolved.hallId, resolved.day)
+      || (!resolved.autoSwitchedHall && target.hallId && target.hallId !== resolved.hallId)) {
       throw new Error(t('errSelectBoothFromMap'));
     }
     const note = showNote

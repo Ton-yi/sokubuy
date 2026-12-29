@@ -18,6 +18,7 @@ import {
   type FieldOperation,
 } from '../lib/field-operations.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
+import type { EventMapRow } from '../lib/event-maps.ts';
 import { catalogDemandImageOptions, checkDemandImageInput, createDemandImagePreparer, demandImagePath, precompressDemandImage, uploadPreparedDemandImages, type FieldTaskLocationScope } from '../lib/field-task-location.ts';
 import { operationId } from '../lib/id.ts';
 import { fieldInteger } from '../lib/field-money.ts';
@@ -35,7 +36,9 @@ import {
   mergeBoothNoticeIntoNote,
   mergePurchaseLimitsIntoOrderNote,
   resolveFieldTempBoothStateForAi,
+  resolveFieldTargetMapFromAi,
   type FieldBoothExistingMeta,
+  type FieldTargetMapEntry,
   type FieldTempProductRow,
   type FieldTempSelectedImage,
 } from '../lib/tweet-ai-entry-adapters.ts';
@@ -54,6 +57,13 @@ import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 import './field-temporary-order.css';
 
 type AddCommand = Extract<FieldOperation, { type: 'add' }>;
+
+type PendingMapSwitch = {
+  targetMapId: string;
+  targetMapLabel: string;
+  payload: TweetAiApplyPayload;
+  extraNotices: string[];
+};
 
 type PendingBoothMetaDraft = {
   boothName: string | null;
@@ -145,6 +155,26 @@ function blankProductRow(): FieldTempProductRow {
 const DEFAULT_PERSISTED_CUSTOMER = '现场追加';
 const DEFAULT_PERSISTED_CUSTOMER_KEY = customerNameKey(DEFAULT_PERSISTED_CUSTOMER);
 
+function FieldItemImageQuality({ item, disabled, onChange }: {
+  item: FieldTempProductRow;
+  disabled: boolean;
+  onChange: (itemId: string, changes: Partial<FieldTempProductRow>) => void;
+}) {
+  if (!item.images.length) return null;
+  return <ImageHdToggle
+    scene="expressive"
+    pressed={item.hdImages}
+    disabled={disabled}
+    onPressedChange={hd => {
+      for (const image of item.images) void precompressDemandImage(image.file, { profile: 'default', hd });
+      onChange(item.id, {
+        hdImages: hd,
+        images: item.images.map(image => ({ ...image, id: operationId() })),
+      });
+    }}
+  />;
+}
+
 export default function FieldTemporaryOrder({
   client,
   teamId,
@@ -152,6 +182,9 @@ export default function FieldTemporaryOrder({
   userId,
   activity,
   hallId,
+  maps,
+  mapSwitching,
+  onSwitchMap,
   boothCode,
   joinedBooths,
   busy,
@@ -173,6 +206,9 @@ export default function FieldTemporaryOrder({
 }: FieldTaskLocationScope & {
   activity: FieldActivity;
   hallId?: string;
+  maps?: readonly EventMapRow[];
+  mapSwitching?: boolean;
+  onSwitchMap?: (targetMapId: string) => void;
   boothCode?: string;
   busy: boolean;
   canManageEvent?: boolean;
@@ -245,8 +281,10 @@ export default function FieldTemporaryOrder({
   });
   const [aiBoothMatchMeta, setAiBoothMatchMeta] = useState<{ boothId: string; meta: FieldBoothExistingMeta } | null>(null);
   const [aiNotice, setAiNotice] = useState('');
+  const [pendingMapSwitch, setPendingMapSwitch] = useState<PendingMapSwitch | null>(null);
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState(false);
+  const formDisabled = busy || uploading || Boolean(mapSwitching);
   const [getPrepared] = useState(createDemandImagePreparer);
   const fileInputs = useRef(new Map<string, HTMLInputElement>());
   const urls = useRef(new Set<string>());
@@ -309,26 +347,38 @@ export default function FieldTemporaryOrder({
     };
   }, []);
 
+  const activeHallId = hallId || maps?.find(map => map.id === activity.map.id)?.hall?.id || activity.map.id;
+  const availableMaps = useMemo<FieldTargetMapEntry[]>(() => {
+    const entries = (maps ?? []).map(map => ({
+      id: map.id, eventDay: map.event_day ?? null, hallId: map.hall?.id ?? map.id,
+      hallName: map.hall?.name ?? map.name, venueName: map.hall?.venue?.name,
+    }));
+    if (!entries.some(map => map.id === activity.map.id)) {
+      entries.push({ id: activity.map.id, eventDay: activity.eventDay ?? null, hallId: activeHallId,
+        hallName: activity.hallName, venueName: activity.venueName });
+    }
+    return entries;
+  }, [maps, activity.map.id, activity.eventDay, activeHallId, activity.hallName, activity.venueName]);
+  const currentBoothCode = useMemo(() => currentBoothId
+    ? joinedBooths.get(currentBoothId)?.code ?? activity.map.units.find(unit => unit.id === currentBoothId)?.code ?? null
+    : null, [activity.map.units, joinedBooths, currentBoothId]);
   const aiBoothContext = useMemo<TweetAiBoothContext>(() => ({
-    days: activity.eventDay !== undefined ? [activity.eventDay] : undefined,
-    halls: [
-      {
-        id: hallId || activity.map.id,
-        day: activity.eventDay ?? null,
-        name: activity.hallName,
-        venueName: activity.venueName,
-        canAdd: true,
-      },
-    ],
-    resolveBoothState: (query: { eventDay: string | null; hallId: string | null; boothCode: string | null }) => resolveFieldTempBoothStateForAi({
+    days: [...new Set(availableMaps.map(map => map.eventDay))],
+    halls: availableMaps.map(map => ({
+      id: map.hallId ?? map.id, day: map.eventDay, name: map.hallName, venueName: map.venueName ?? undefined, canAdd: true,
+    })),
+    defaultLocation: {
+      eventDay: activity.eventDay ?? null, hallId: activeHallId, hallName: activity.hallName, boothCode: currentBoothCode,
+    },
+    resolveBoothState: query => resolveFieldTempBoothStateForAi({
       booths: activity.map.units,
       joinedBooths,
       boothMetaIndex,
       activeEventDay: activity.eventDay ?? null,
-      activeHallId: hallId || activity.map.id,
+      activeHallId,
       query,
     }),
-  }), [activity.eventDay, activity.hallName, activity.venueName, activity.map.id, activity.map.units, hallId, joinedBooths, boothMetaIndex]);
+  }), [availableMaps, activity.eventDay, activity.hallName, activity.map.units, activeHallId, currentBoothCode, joinedBooths, boothMetaIndex]);
 
   function revokePreview(preview: string) {
     urls.current.delete(preview);
@@ -398,31 +448,6 @@ export default function FieldTemporaryOrder({
     setAiNotice('');
     const notices: string[] = [];
 
-    const matchResult = matchFieldTempTargetBooth({
-      units: activity.map.units,
-      joinedBooths,
-      payload,
-      activeEventDay: activity.eventDay ?? null,
-      activeHallId: hallId || activity.map.id,
-      activeHallName: activity.hallName,
-    });
-    let targetBoothId = currentBoothId;
-    let locationMismatched = false;
-    if (matchResult.status === 'matched') {
-      if (matchResult.isJoined) setAiMatchedJoinedId(matchResult.boothId);
-      setBoothId(matchResult.boothId);
-      targetBoothId = matchResult.boothId;
-    } else if (matchResult.status === 'mismatch') {
-      locationMismatched = true;
-      setBoothId('');
-      targetBoothId = '';
-      const aiLocLabel = [payload.eventDay, payload.hallName, payload.boothCode].filter(Boolean).join(' · ') || t('tempAiOtherLocation');
-      const activeLocLabel = [activity.eventDay, activity.hallName].filter(Boolean).join(' · ');
-      notices.push(t('tempAiLocationMismatch', { aiLoc: aiLocLabel, activeLoc: activeLocLabel }));
-    } else if (payload.boothCode) {
-      notices.push(t('tempAiBoothNotInHall', { code: payload.boothCode, hall: activity.hallName }));
-    }
-
     if (payload.products.length > 0) {
       const existingItemFiles = new Set(items.flatMap(item => item.images.map(image => image.file)));
       const { products: nextItems, truncatedCount } = buildFieldTempProductsFromAi(items, payload.products, {
@@ -454,6 +479,68 @@ export default function FieldTemporaryOrder({
           ? mergePurchaseLimitsIntoOrderNote(withNotice, payload.products)
           : withNotice;
       });
+    }
+
+    const resolution = resolveFieldTargetMapFromAi({
+      maps: availableMaps, activeMapId: activity.map.id, activeEventDay: activity.eventDay,
+      activeHallId, activeHallName: activity.hallName, payload,
+    });
+    if (resolution.kind === 'switch' && onSwitchMap) {
+      const { targetMap } = resolution;
+      const targetMapLabel = [targetMap.eventDay, targetMap.hallName].filter(Boolean).join(' · ');
+      setBoothId('');
+      metaBoothIdRef.current = '';
+      clearPendingBoothMeta();
+      setPendingMapSwitch({ targetMapId: targetMap.id, targetMapLabel, payload, extraNotices: notices });
+      setAiNotice([t('tempAiSwitchingMapNotice', { hall: targetMapLabel }), ...notices].join(' '));
+      onSwitchMap(targetMap.id);
+      return;
+    }
+    setPendingMapSwitch(null);
+    applyAiBooth(payload, notices);
+  }
+
+  useEffect(() => {
+    if (!pendingMapSwitch || mapSwitching || activity.map.id !== pendingMapSwitch.targetMapId) return;
+    const { payload, targetMapLabel, extraNotices } = pendingMapSwitch;
+    setPendingMapSwitch(null);
+    // Match against the resolved map even if the original ID was stale and only its alias matched.
+    applyAiBooth({
+      ...payload, eventDay: activity.eventDay ?? null, hallId: activeHallId, hallName: activity.hallName,
+    }, extraNotices, targetMapLabel);
+  }, [pendingMapSwitch, mapSwitching, activity.map.id]);
+
+  function applyAiBooth(payload: TweetAiApplyPayload, extraNotices: string[], switchedHall?: string) {
+    const notices = [...extraNotices];
+    const matchResult = matchFieldTempTargetBooth({
+      units: activity.map.units,
+      joinedBooths,
+      payload,
+      activeEventDay: activity.eventDay ?? null,
+      activeHallId,
+      activeHallName: activity.hallName,
+    });
+    if (switchedHall) {
+      const code = payload.boothCode?.trim() || payload.boothMatch?.boothCode;
+      notices.unshift(code && matchResult.status !== 'matched'
+        ? t('tempAiAutoSwitchedMapBoothMissing', { hall: switchedHall, code })
+        : t('tempAiAutoSwitchedMapNotice', { hall: switchedHall }));
+    }
+    let targetBoothId = currentBoothId;
+    let locationMismatched = false;
+    if (matchResult.status === 'matched') {
+      if (matchResult.isJoined) setAiMatchedJoinedId(matchResult.boothId);
+      setBoothId(matchResult.boothId);
+      targetBoothId = matchResult.boothId;
+    } else if (matchResult.status === 'mismatch') {
+      locationMismatched = true;
+      setBoothId('');
+      targetBoothId = '';
+      const aiLocLabel = [payload.eventDay, payload.hallName, payload.boothCode].filter(Boolean).join(' · ') || t('tempAiOtherLocation');
+      const activeLocLabel = [activity.eventDay, activity.hallName].filter(Boolean).join(' · ');
+      if (!switchedHall) notices.push(t('tempAiLocationMismatch', { aiLoc: aiLocLabel, activeLoc: activeLocLabel }));
+    } else if (payload.boothCode && !switchedHall) {
+      notices.push(t('tempAiBoothNotInHall', { code: payload.boothCode, hall: activity.hallName }));
     }
 
     // Track backend boothMatch state if it corresponds to this booth.
@@ -511,7 +598,7 @@ export default function FieldTemporaryOrder({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (request.current || busy) return;
+    if (request.current || formDisabled) return;
     if (!currentBoothId) {
       setError(t('tempBoothRequiredError'));
       return;
@@ -772,12 +859,12 @@ export default function FieldTemporaryOrder({
       onExpandedChange={onAiExpandedChange}
       hideCollapsedBar={onAiExpandedChange !== undefined}
       onDraftStateChange={onAiDraftStateChange}
-      disabled={busy || uploading}
+      disabled={formDisabled}
       onApply={handleAiApply}
     />
     {aiNotice && <p className="field-notice" role="status">{aiNotice}</p>}
     <form className="live-field-form field-temporary-order" data-field-sheet-keyboard-first onSubmit={submit}>
-      <fieldset disabled={busy || uploading}>
+      <fieldset disabled={formDisabled}>
         <FieldTempBoothPicker
           hallName={activity.hallName}
           units={activity.map.units}
@@ -785,9 +872,14 @@ export default function FieldTemporaryOrder({
           numbering={activity.map.numbering}
           boothMetaIndex={boothMetaIndex}
           value={currentBoothId}
-          disabled={busy || uploading}
+          disabled={formDisabled}
           required
           onChange={nextBoothId => {
+            if (mapSwitching) return;
+            if (pendingMapSwitch) {
+              setPendingMapSwitch(null);
+              setAiNotice('');
+            }
             setBoothId(nextBoothId);
             setError('');
             // Editing the text emits '' first; only committing a different booth discards staged booth metadata.
@@ -859,7 +951,7 @@ export default function FieldTemporaryOrder({
             const capId = `${nameId}-cap`;
             const capPanelId = `${nameId}-cap-panel`;
             const capOpen = openCaps.has(item.id) || item.limit.trim() !== '';
-            const imagesDisabled = busy || uploading;
+            const imagesDisabled = formDisabled;
             const itemImageEvents = imageInputEvents(files => chooseItemImages(item.id, files), imagesDisabled, {
               onDragStateChange: active => setDragItemId(previous => (active ? item.id : previous === item.id ? null : previous)),
             });
@@ -963,20 +1055,7 @@ export default function FieldTemporaryOrder({
                   ))}
                 </ul>
               )}
-              {item.images.length > 0 && (
-                <ImageHdToggle
-                  scene="expressive"
-                  pressed={item.hdImages}
-                  disabled={busy || uploading}
-                  onPressedChange={hd => {
-                    for (const image of item.images) void precompressDemandImage(image.file, { profile: 'default', hd });
-                    updateItem(item.id, {
-                      hdImages: hd,
-                      images: item.images.map(image => ({ ...image, id: operationId() })),
-                    });
-                  }}
-                />
-              )}
+              <FieldItemImageQuality item={item} disabled={imagesDisabled} onChange={updateItem} />
               <div className="field-entry-grid">
                 <div className="field-temp-price-field">
                   <label htmlFor={priceId}>{t('tempItemRefPriceLabel')}</label>
@@ -1083,7 +1162,7 @@ export default function FieldTemporaryOrder({
           onChange={event => setNote(event.currentTarget.value)}
         /></label>
         {error && <p className="field-error" role="alert">{error}</p>}
-        <button className="field-primary">{submitLabel}</button>
+        <button className="field-primary" disabled={formDisabled}>{submitLabel}</button>
       </fieldset>
     </form>
     {viewer && <FieldImageViewer
