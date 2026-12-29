@@ -3,8 +3,8 @@ import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import './live-field-task-card.css';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
-  AlertTriangle, Check, ChevronRight, ClipboardList, Clock, Info, KeyRound, Lock, MessageSquare, Pencil,
-  Plus, ReceiptText, RotateCw, Search, SlidersHorizontal, Undo2, X,
+  AlertTriangle, Check, ChevronRight, ClipboardList, Clock, Copy, Info, KeyRound, Lock, MessageSquare, Pencil,
+  Plus, ReceiptText, RotateCw, Search, SlidersHorizontal, Sparkles, Undo2, X,
 } from 'lucide-react';
 import {
   addCustomerPortalDemand, buildCustomerPortalUrl, CustomerPortalAccessError, CustomerPortalConflictError,
@@ -37,9 +37,13 @@ import {
 } from '../lib/customer-portal-mobile.ts';
 import {
   MobilePortalFilters, MobilePortalStream, MobilePortalSummary, MobilePortalThumbBar,
+  PortalIdentityPopover, PortalLinkStatusPopover, usePortalLinkCopy,
 } from './CustomerPortalMobileShell.tsx';
 import { MobileBottomSheet } from './MobileBottomSheet.tsx';
-import { PortalIdentityPinDialog, PortalIntakeWelcomeBanner } from './PortalIdentityPinSheet.tsx';
+import { PortalIdentityPinDialog } from './PortalIdentityPinSheet.tsx';
+import {
+  dismissIntakeWelcomeBanner, readIntakeWelcomeBanner, type CustomerPortalRecoveryPinStatus,
+} from '../lib/customer-portal-intake.ts';
 import {
   type StatusFilter, type AddTarget, type Panel, type PendingSwitch, type Notice, type PortalActions,
   EMPTY_QUICK_PRESETS, noDay, money, dayLabel, formatPortalExpiryTokyo, taskStatus,
@@ -73,30 +77,71 @@ export function PortalNoticeExpiryBar({ expiresAt }: { expiresAt: string | null 
   </p>;
 }
 
-export function PortalTopbarNoticeSlot({ scene: portalScene, isMobileTouch, hasNotice, expiresAt, onOpenNotice }: {
+export function PortalTopbarNoticeSlot({ scene: portalScene, isMobileTouch, hasNotice, onOpenNotice }: {
   scene: AppearanceScene;
   isMobileTouch: boolean;
   hasNotice: boolean;
-  expiresAt: string | null | undefined;
+  /** Not shown here any more: the link status popover carries the expiry. */
+  expiresAt?: string | null;
   onOpenNotice: () => void;
 }) {
   const { t } = usePortalMessages();
-  if (hasNotice) {
-    return <Button variant="ghost" size="sm" scene={portalScene} className="customer-portal__notice-trigger"
-      aria-label={t('noticeButtonAria')} title={t('noticeButtonAria')} onClick={onOpenNotice}>
-      <ReceiptText size={14} aria-hidden="true" />{!isMobileTouch && t('noticeButton')}
-    </Button>;
-  }
-  const formattedExpiry = formatPortalExpiryTokyo(expiresAt);
-  if (!formattedExpiry || !expiresAt) return null;
-  return <span
-    className="customer-portal__expiry-pill ui-num"
-    title={t('expiryPillTitle', { expiry: formattedExpiry })}
-    aria-label={t('expiryPillAria', { expiry: formattedExpiry })}
-  >
-    <Clock size={13} aria-hidden="true" />
-    <time dateTime={expiresAt}>{formattedExpiry}</time>
-  </span>;
+  if (!hasNotice) return null;
+  return <Button variant="ghost" size="sm" scene={portalScene} className="customer-portal__notice-trigger"
+    aria-label={t('noticeButtonAria')} title={t('noticeButtonAria')} onClick={onOpenNotice}>
+    <ReceiptText size={14} aria-hidden="true" />{!isMobileTouch && t('noticeButton')}
+  </Button>;
+}
+
+export const PORTAL_EXPIRY_SOON_MS = 72 * 60 * 60 * 1000;
+
+export function isPortalExpiringSoon(expiresAt: string | null | undefined, nowMs = Date.now()): boolean {
+  const parsed = new Date(expiresAt?.trim() || Number.NaN);
+  return Number.isFinite(parsed.getTime()) && parsed.getTime() - nowMs <= PORTAL_EXPIRY_SOON_MS;
+}
+
+/** A filter with a single choice stays hidden, unless its current value is hiding some tasks. */
+export function resolvePortalToolbarFilterVisibility(input: {
+  dayOptions: readonly string[];
+  hasUndated: boolean;
+  hallOptions: readonly (readonly [string, string])[];
+  day: string;
+  hall: string;
+  managed: readonly ManagedTask[];
+}): { showDayFilter: boolean; showHallFilter: boolean } {
+  const { dayOptions, hasUndated, hallOptions, day, hall, managed } = input;
+  const dayWouldHideTasks = Boolean(day) && managed.some(({ row }) => (row.eventDay ?? noDay) !== day);
+  const hallWouldHideTasks = Boolean(hall) && managed.some(({ row }) => JSON.stringify([row.venueName, row.hallName]) !== hall);
+  return {
+    showDayFilter: dayOptions.length + (hasUndated ? 1 : 0) > 1 || dayWouldHideTasks,
+    showHallFilter: hallOptions.length > 1 || hallWouldHideTasks,
+  };
+}
+
+/** One-line reminder after claiming a link from a public intake page, until dismissed or a recovery code is set. */
+export function PortalWelcomeStrip({ linkId, portalUrl, recoveryPin, onOpenPinDialog }: {
+  linkId: string;
+  portalUrl: string;
+  recoveryPin: CustomerPortalRecoveryPinStatus | null | undefined;
+  onOpenPinDialog: () => void;
+}) {
+  const { t } = usePortalMessages();
+  const [visible, setVisible] = useState(() => readIntakeWelcomeBanner(linkId));
+  const { state, copy } = usePortalLinkCopy(portalUrl);
+  if (!visible || recoveryPin?.enabled) return null;
+  return <section className="customer-portal__welcome-strip" aria-label={t('welcomeAria')}>
+    <Sparkles size={14} aria-hidden="true" />
+    <span role="status">{t(state === 'failed' ? 'identityPopoverCopyFailed' : 'welcomeStripText')}</span>
+    <div className="customer-portal__welcome-strip-actions">
+      <button type="button" disabled={!portalUrl} onClick={() => void copy()}>
+        {state === 'copied' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+        {t(state === 'copied' ? 'intakeCopied' : 'welcomeStripCopyBtn')}
+      </button>
+      <button type="button" onClick={onOpenPinDialog}><KeyRound size={13} aria-hidden="true" />{t('welcomeStripPinBtn')}</button>
+    </div>
+    <button type="button" className="customer-portal__welcome-strip-close" aria-label={t('closeNoticeAria')}
+      onClick={() => { dismissIntakeWelcomeBanner(linkId); setVisible(false); }}><X size={14} aria-hidden="true" /></button>
+  </section>;
 }
 
 export function PortalNoticeDialog({ scene: portalScene, client, token, notice, expiresAt, open, mustRead, updated, onConfirm, onClose }: {
@@ -632,9 +677,6 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   }
 
   const portalState = portal.eventFinalized ? 'event-finalized' : portal.eventClosed ? 'event-closed' : 'ok';
-  const expiresAt = portal.expiresAt ? new Date(portal.expiresAt) : null;
-  const expiresSoon = expiresAt !== null && expiresAt.getTime() - Date.now() < 3 * 24 * 60 * 60 * 1000;
-  const formattedExpiry = formatPortalExpiryTokyo(portal.expiresAt);
   const rowWithdrawTask = rowWithdrawId ? taskMap.get(rowWithdrawId) : undefined;
   const noticeKey = activeNotice ? noticeKeyOf(portal.linkId, activeNotice) : null;
   const noticeAcked = noticeKey ? ackedNotices.has(noticeKey) : false;
@@ -829,32 +871,35 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     </div>
   </div> : null;
 
+  const { showDayFilter, showHallFilter } = resolvePortalToolbarFilterVisibility({ dayOptions, hasUndated, hallOptions, day, hall, managed });
+  const hasScopeFilters = showDayFilter || showHallFilter;
   const filterFields = <>
-    <label className="customer-portal__filter">
+    {showDayFilter && <label className="customer-portal__filter">
       <span className="customer-portal__filter-label">{t('filterDayLabel')}</span>
       <select value={day} aria-label={t('filterDayLabel')} onChange={event => chooseDay(event.currentTarget.value)}>
         <option value="">{t('filterAllDays')}</option>
         {dayOptions.map(value => <option key={value} value={value}>{dayLabel(value, displayDays, locale)}</option>)}
         {hasUndated && <option value={noDay}>{t('undatedDay')}</option>}
       </select>
-    </label>
-    <label className="customer-portal__filter">
+    </label>}
+    {showHallFilter && <label className="customer-portal__filter">
       <span className="customer-portal__filter-label">{t('filterHallLabel')}</span>
       <select value={hall} aria-label={t('filterHallLabel')} onChange={event => chooseHall(event.currentTarget.value)}>
         <option value="">{t('filterAllHalls')}</option>
         {hallOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
-    </label>
+    </label>}
   </>;
+  const emptyActions = canAdd ? <div className="customer-portal__empty-actions">
+    {canUseAi && <Button variant="tonal" size="md" scene={portalScene} onClick={() => requestAdd({ aiExpanded: true })}>
+      <Sparkles size={14} aria-hidden="true" />{t('emptyGuideAiBtn')}
+    </Button>}
+    <Button variant="primary" size="md" scene={portalScene} onClick={() => requestAdd()}>
+      <Plus size={14} aria-hidden="true" />{t(canUseAi ? 'emptyGuideManualBtn' : 'addDemandBtn')}
+    </Button>
+  </div> : null;
 
   const effectiveTab = hasChatRooms ? activeTab : 'demands';
-  const modePillLabel = canEdit
-    ? t('modeEditable')
-    : portal.writeLockReason === 'cutoff_locked'
-      ? t('modeCutoffLocked')
-      : portal.writeLockReason === 'realtime_import_disabled'
-        ? t('modeRealtimeDisabled')
-        : t('modeReadOnly');
   const displayCustomerName = portal.customerName.trim() || t('unnamedCustomer');
   const portalUrl = (() => {
     if (!token) return window.location.href;
@@ -868,18 +913,10 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     portal.identity?.hasCollision || portal.identity?.canEditIdentity || portal.recoveryPin?.fromPublicIntake,
   );
 
-  const modeBadges = <>
-      {isLiveDirectThrough && (
-        <span className="customer-portal__live-pill" role="status">
-          <i className="customer-portal__live-dot" aria-hidden="true" />
-          {t('liveDirectPill')}
-        </span>
-      )}
-      <span className="customer-portal__mode-pill" data-mode={canEdit ? 'editable' : 'read_only'}>
-        {canEdit ? <Pencil size={12} aria-hidden="true" /> : <Lock size={12} aria-hidden="true" />}
-        {modePillLabel}
-      </span>
-  </>;
+  const identityPopover = <PortalIdentityPopover scene={portalScene} isMobileTouch={isMobileTouch} portal={portal}
+    customerName={displayCustomerName} portalUrl={portalUrl} onOpenDialog={section => setIdentityDialog({ open: true, section })} />;
+  const statusPopover = <PortalLinkStatusPopover scene={portalScene} isMobileTouch={isMobileTouch} portal={portal}
+    days={displayDays} isLiveDirectThrough={isLiveDirectThrough} expiresSoon={isPortalExpiringSoon(portal.expiresAt)} />;
   const viewTabs = hasChatRooms ? (
         <nav className="customer-portal__view-tabs" role="tablist" aria-label={t('viewTabsAria')}>
           <button
@@ -917,34 +954,10 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     <PortalTopbar scene={portalScene} languageSwitcher={!isMobileTouch ? <LanguageSwitcher compact className="language-switcher--desktop-only" /> : undefined}>
       <div className="customer-portal__identity">
         <strong className="customer-portal__event" title={visibleEventTitle}>{visibleEventTitle}</strong>
-        <span className="customer-portal__customer">
-          <span title={displayCustomerName}>{displayCustomerName}</span>{t('customerListSuffix')}
-        </span>
       </div>
-      {!isMobileTouch && modeBadges}
-      {hasIdentityOrPinControls && (
-        <Button
-          variant="ghost"
-          size="sm"
-          scene={portalScene}
-          className="customer-portal__notice-trigger"
-          aria-label={t('identityPinAria')}
-          title={t('identityPinAria')}
-          onClick={() => setIdentityDialog({
-            open: true,
-            section: portal.identity?.hasCollision ? 'identity' : 'pin',
-          })}
-        >
-          <KeyRound size={14} aria-hidden="true" />
-          {!isMobileTouch && (
-            portal.recoveryPin?.fromPublicIntake
-              ? (portal.recoveryPin.enabled ? t('identityPinSetLabel') : t('identityPinLabel'))
-              : t('identitySuffixLabel')
-          )}
-        </Button>
-      )}
+      {!isMobileTouch && <>{identityPopover}{statusPopover}</>}
       <PortalTopbarNoticeSlot scene={portalScene} isMobileTouch={isMobileTouch} hasNotice={Boolean(activeNotice)}
-        expiresAt={portal.expiresAt} onOpenNotice={() => setNoticeManualOpen(true)} />
+        onOpenNotice={() => setNoticeManualOpen(true)} />
       <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal__refresh size-9" aria-label={t('refreshListAria')}
         title={t('refreshListAria')} disabled={refreshing} onClick={() => void load()}>
         <RotateCw size={15} aria-hidden="true" data-spinning={refreshing || undefined} />
@@ -965,35 +978,9 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         </section> : portal.writeLockReason === 'realtime_import_disabled' ? <section className="customer-portal__banner" data-tone="warn" role="status">
           <Lock size={15} aria-hidden="true" /><span>{t('bannerRealtimeDisabled')}</span>
         </section> : null}
-        {expiresSoon && formattedExpiry && <section className="customer-portal__banner" data-tone="info" role="status">
-          <Info size={15} aria-hidden="true" /><span className="ui-num">{t('bannerExpiresSoon', { expiry: formattedExpiry })}</span>
-        </section>}
-        {portal.recoveryPin?.fromPublicIntake && (
-          <PortalIntakeWelcomeBanner
-            linkId={portal.linkId}
-            portalUrl={portalUrl}
-            recoveryPin={portal.recoveryPin}
-            onOpenPinDialog={() => setIdentityDialog({ open: true, section: 'pin' })}
-          />
-        )}
-        {portal.identity?.hasCollision && (
-          <section className="customer-portal__banner" data-tone="info" role="status">
-            <Info size={15} aria-hidden="true" />
-            <span>
-              {t('bannerCollisionPrefix')}<strong>#{portal.identity.nameSuffix}</strong>{t('bannerCollisionSuffix')}
-            </span>
-            {portal.identity.canEditIdentity !== false && (
-              <Button
-                variant="ghost"
-                size="sm"
-                scene={portalScene}
-                onClick={() => setIdentityDialog({ open: true, section: 'identity' })}
-              >
-                {t('bannerEditIdentityBtn')}
-              </Button>
-            )}
-          </section>
-        )}
+        {/* Slim version of PortalIntakeWelcomeBanner. Keep it in the demands tab: the chat tab locks the viewport. */}
+        {portal.recoveryPin?.fromPublicIntake && <PortalWelcomeStrip key={portal.linkId} linkId={portal.linkId} portalUrl={portalUrl}
+          recoveryPin={portal.recoveryPin} onOpenPinDialog={() => setIdentityDialog({ open: true, section: 'pin' })} />}
       </>}
       {refreshError && <section className="customer-portal__banner" data-tone="warn" role="alert">
         <AlertTriangle size={15} aria-hidden="true" /><span>{refreshError}</span>
@@ -1041,7 +1028,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
 
       <div className="customer-portal__demands-pane" hidden={effectiveTab !== 'demands'}>
       {isMobileTouch
-        ? <MobilePortalSummary customer={displayCustomerName} badges={modeBadges} summary={summary} />
+        ? <MobilePortalSummary customer={displayCustomerName} identitySlot={identityPopover} badges={statusPopover} summary={summary} />
         : <PortalDesktopKpi summary={summary} progressPercent={progressPercent} />}
 
       <section className="customer-portal__toolbar" aria-label={t('toolbarAria')}>
@@ -1053,7 +1040,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
             <X size={13} aria-hidden="true" />
           </button>}
         </label>
-        {isMobileTouch ? <MobilePortalFilters scene={portalScene} count={secondaryFilterCount} fields={filterFields}
+        {isMobileTouch ? hasScopeFilters && <MobilePortalFilters scene={portalScene} count={secondaryFilterCount} fields={filterFields}
           reset={resetSecondaryFilters} /> : compact ? <Popover>
           <PopoverTrigger className="customer-portal__filter-trigger" aria-label={activeFilterCount ? t('filterTriggerAriaCount', { count: activeFilterCount }) : t('filterTriggerAria')}>
             <SlidersHorizontal size={14} aria-hidden="true" />{t('filterTrigger')}{activeFilterCount > 0 && <span className="ui-num">（{activeFilterCount}）</span>}
@@ -1077,7 +1064,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
               {statusFilters.map(([value, label]) => <SegmentedControlItem key={value} value={value}>{label}</SegmentedControlItem>)}
             </SegmentedControl>
           </div>
-          <div className="customer-portal__filters">{filterFields}</div>
+          {hasScopeFilters && <div className="customer-portal__filters">{filterFields}</div>}
           {hasFilters && <Button variant="ghost" size="md" scene={portalScene} className="customer-portal__toolbar-reset" onClick={clearFilters}>{t('resetFilters')}</Button>}
         </>}
         {isMobileTouch && <div className="portal-mobile-status" role="group" aria-label={t('filterStatusLabel')}>
@@ -1111,13 +1098,16 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
                 activeTaskId={activeTaskId} activeBoothId={activeBoothId}
                 onSelectBooth={requestOpenBooth} onQuickAddBooth={canAdd ? requestQuickAdd : undefined}
                 renderTask={renderRow} />
-            </table> : <div className="customer-portal__empty">
-              <ClipboardList size={22} aria-hidden="true" />
-              <p>{managed.length ? t('emptyFiltered') : t('emptyNone')}</p>
-              {managed.length > 0 ? <Button variant="tonal" size="sm" scene={portalScene} onClick={clearFilters}>{t('clearFilters')}</Button>
-                : canAdd && <Button variant="primary" size="sm" scene={portalScene} onClick={() => requestAdd()}>
-                  <Plus size={14} aria-hidden="true" />{t('addDemandBtn')}
-                </Button>}
+            </table> : managed.length > 0 ? <div className="customer-portal__empty" data-kind="filtered">
+              <span className="customer-portal__empty-icon" aria-hidden="true"><Search size={20} /></span>
+              <strong>{t('emptyFiltered')}</strong>
+              <Button variant="tonal" size="sm" scene={portalScene} onClick={clearFilters}>{t('clearFilters')}</Button>
+            </div> : <div className="customer-portal__empty" data-kind="none">
+              <span className="customer-portal__empty-icon" aria-hidden="true"><ClipboardList size={22} /></span>
+              <strong>{t('emptyNone')}</strong>
+              <p>{t(!canAdd ? 'emptyGuideReadOnlyHint' : !canUseAi ? 'emptyGuideManualHint'
+                : effectiveAi.allowAiVision ? 'emptyGuideAiHint' : 'emptyGuideAiLinkHint')}</p>
+              {emptyActions}
             </div>}
           </div>
         </section>
@@ -1131,12 +1121,10 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
           }}>
           {guard}
           {detail ?? <div className="customer-portal__detail-placeholder">
-            <ClipboardList size={24} aria-hidden="true" />
+            <span className="customer-portal__empty-icon" aria-hidden="true"><ClipboardList size={22} /></span>
             <strong>{t('detailSelectPrompt')}</strong>
             <p>{detailPlaceholderText()}</p>
-            {canAdd && <Button variant="primary" size="md" scene={portalScene} onClick={() => requestAdd()}>
-              <Plus size={14} aria-hidden="true" />{t('addDemandBtn')}
-            </Button>}
+            {emptyActions}
           </div>}
         </aside>}
       </div>
@@ -1191,3 +1179,6 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
 }
 
 export { formatPortalExpiryTokyo } from './customer-portal/portal-model.ts';
+export {
+  PortalIdentityPopover, PortalIdentityPopoverBody, PortalLinkStatusPopover, PortalLinkStatusPopoverBody,
+} from './CustomerPortalMobileShell.tsx';

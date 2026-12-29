@@ -1,7 +1,7 @@
 .portal-demand-images {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(76px, 100%), 1fr));
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   max-width: 100%;
 }
@@ -30,6 +30,9 @@
   color: var(--ui-ink-secondary);
   font: inherit;
   cursor: pointer;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .portal-demand-images__thumb,
@@ -38,6 +41,19 @@
   width: 100%;
   aspect-ratio: 1;
   font-size: 0.74rem;
+}
+
+.portal-demand-images__fallback {
+  padding: 4px;
+  border-style: dashed;
+  border-color: var(--ui-border-strong);
+  line-height: 1.3;
+}
+
+.portal-demand-images__fallback > span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .portal-demand-images__thumb,
@@ -70,12 +86,13 @@
   to { background-position: -100% 0; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .portal-demand-images__placeholder,
-  .portal-row-thumbs > button[data-loading],
-  .portal-lightbox__status[data-loading] {
-    animation: none;
-  }
+@keyframes portal-demand-upload-progress {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+
+@keyframes portal-lightbox-image-in {
+  from { opacity: 0; }
 }
 
 .portal-demand-images__remove,
@@ -88,14 +105,28 @@
   border: 1px solid var(--ui-border-strong);
   border-radius: 50%;
   background-color: var(--ui-surface-lowest);
+  box-shadow: 0 1px 4px var(--ui-shadow-color-deep);
   color: var(--ui-ink);
   cursor: pointer;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    scale var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
+/* An opaque surface with a strong border stays readable on any photo, in both color modes. */
 .portal-demand-images__remove {
-  inset: 3px 3px auto auto;
+  inset: 4px 4px auto auto;
+  z-index: 1;
   width: 24px;
   height: 24px;
+}
+
+/* Larger hit area, kept to the corner so that most of the thumbnail still opens the preview. */
+.portal-demand-images__remove::after {
+  content: '';
+  position: absolute;
+  inset: -5px -5px -7px -7px;
 }
 
 .portal-demand-images__remove:disabled {
@@ -106,19 +137,21 @@
 .portal-row-thumbs {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
   max-width: 100%;
-  margin-top: 5px;
+  margin-top: 6px;
 }
 
 .portal-row-thumbs > button {
   width: 32px;
   max-width: 100%;
   height: 32px;
+  border-radius: var(--ui-r-xs);
 }
 
 .portal-row-thumbs > .portal-row-thumbs__count {
+  border-color: var(--ui-accent-soft-border);
   background-color: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg);
   font-size: 0.72rem;
@@ -126,12 +159,31 @@
 }
 
 .portal-demand-images button:not(:disabled):hover,
-.portal-row-thumbs > button:hover,
+.portal-row-thumbs > button:hover {
+  border-color: var(--ui-accent);
+  background-color: var(--ui-accent-soft);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--ui-accent-ring) 60%, transparent);
+  color: var(--ui-accent-soft-fg);
+}
+
 .portal-lightbox__prev:hover,
 .portal-lightbox__next:hover {
   border-color: var(--ui-accent-soft-border);
   background-color: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg);
+}
+
+.portal-demand-images .portal-demand-images__remove:not(:disabled):hover {
+  border-color: var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  box-shadow: 0 1px 4px var(--ui-shadow-color-deep);
+  color: var(--ui-danger-fg);
+}
+
+.portal-demand-images__remove:not(:disabled):active,
+.portal-lightbox__prev:active,
+.portal-lightbox__next:active {
+  scale: 0.94;
 }
 
 .portal-demand-images button:focus-visible,
@@ -143,19 +195,33 @@
 }
 
 .portal-demand-upload-chip {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   justify-self: start;
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-  padding: 2px 8px;
+  padding: 4px 6px 6px 10px;
+  overflow: hidden;
   border: 1px solid var(--ui-accent-soft-border);
   border-radius: var(--ui-r-sm);
   background-color: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg);
   font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+/* Runs along the bottom edge while uploading; the upload API reports no percentage. */
+.portal-demand-upload-chip::after {
+  content: '';
+  position: absolute;
+  inset: auto auto 0 0;
+  width: 34%;
+  height: 2px;
+  background-color: var(--ui-accent);
+  animation: portal-demand-upload-progress 1.4s var(--ui-ease-snappy) infinite;
 }
 
 .portal-demand-upload-chip > span {
@@ -165,14 +231,20 @@
 
 .portal-demand-upload-chip__cancel {
   flex: none;
-  min-height: 24px;
-  padding: 0 2px;
+  min-height: 26px;
+  padding: 0 8px;
   border: 0;
+  border-radius: var(--ui-r-xs);
   background: transparent;
   color: inherit;
   font: inherit;
-  text-decoration: underline;
+  font-weight: 600;
   cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.portal-demand-upload-chip__cancel:hover {
+  background-color: var(--ui-accent-soft-hover);
 }
 
 .portal-lightbox {
@@ -190,17 +262,25 @@
   overflow-wrap: anywhere;
 }
 
+.portal-lightbox__title > span:first-child {
+  min-width: 0;
+}
+
 .portal-lightbox__counter {
   flex: none;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-pill);
-  background: var(--ui-surface-low);
+  background: var(--ui-surface-base);
   color: var(--ui-ink-secondary);
-  font-size: 0.76rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: normal;
+  line-height: 1.5;
   white-space: nowrap;
 }
 
+/* The canvas tone recedes behind the photo: a light mat in light mode, the darkest surface in dark mode. */
 .portal-lightbox__stage {
   position: relative;
   display: grid;
@@ -208,8 +288,10 @@
   place-items: center;
   min-width: 0;
   height: min(58dvh, 32rem);
-  border-radius: var(--ui-r-sm);
-  background-color: var(--ui-surface-low);
+  overflow: hidden;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-canvas);
 }
 
 .portal-lightbox__stage > img {
@@ -217,6 +299,7 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  animation: portal-lightbox-image-in var(--ui-dur-base) var(--ui-ease-snappy);
 }
 
 .portal-lightbox__status {
@@ -226,27 +309,68 @@
   gap: 8px;
   width: 100%;
   height: 100%;
-  border-radius: inherit;
+  padding: 16px;
   color: var(--ui-ink-muted);
   font-size: 0.84rem;
+  text-align: center;
 }
 
 .portal-lightbox__prev,
 .portal-lightbox__next {
   top: 50%;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
+  border-color: var(--ui-border-subtle);
+  background-color: var(--ui-surface-glass-strong);
   transform: translateY(-50%);
 }
 
-.portal-lightbox__prev { left: 6px; }
-.portal-lightbox__next { right: 6px; }
+.portal-lightbox__prev { left: 10px; }
+.portal-lightbox__next { right: 10px; }
 
 .portal-lightbox__original {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  min-height: 32px;
+  margin-right: auto;
   color: var(--ui-accent-soft-fg);
   font-size: 0.8rem;
   text-decoration: underline;
+  text-decoration-color: var(--ui-accent-soft-border);
+  text-underline-offset: 3px;
+}
+
+.portal-lightbox__original:hover {
+  text-decoration-color: currentColor;
+}
+
+@media (pointer: coarse) {
+  .portal-demand-images__remove { width: 28px; height: 28px; }
+  .portal-row-thumbs { gap: 6px; }
+  .portal-row-thumbs > button { width: 36px; height: 36px; }
+  .portal-demand-upload-chip__cancel { min-height: 34px; }
+  .portal-lightbox__prev,
+  .portal-lightbox__next { width: 44px; height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-demand-images__placeholder,
+  .portal-row-thumbs > button[data-loading],
+  .portal-lightbox__status[data-loading],
+  .portal-lightbox__stage > img {
+    animation: none;
+  }
+
+  /* A still full-width line keeps the "in progress" cue without movement. */
+  .portal-demand-upload-chip::after {
+    width: 100%;
+    animation: none;
+  }
+
+  .portal-demand-images button,
+  .portal-row-thumbs > button,
+  .portal-lightbox :is(.portal-lightbox__prev, .portal-lightbox__next) {
+    transition: none;
+  }
 }

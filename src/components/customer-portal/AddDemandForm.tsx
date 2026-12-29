@@ -1,6 +1,6 @@
-import { useMemo, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, ImagePlus, Plus, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ImagePlus, Plus, X } from 'lucide-react';
 import { extractBoothInfoUrlFromPaste } from '../../lib/booth-info-url.ts';
 import {
   CUSTOMER_PORTAL_DEMAND_IMAGE_ACCEPT, CUSTOMER_PORTAL_MAX_CATALOG_IMAGES,
@@ -19,13 +19,27 @@ import { blankProduct } from '../../lib/customer-portal-mobile.ts';
 import {
   type AddDemandFormProps, MAX_PRODUCTS, noDay, dayLabel, softAmount, demandPreviewItems,
 } from './portal-model.ts';
-import { formatPortalScopeSummaryText } from './portal-scope.ts';
+import { formatPortalScopeSummaryText, formatScopeHallName } from './portal-scope.ts';
 import { PortalPricingBlock } from './PortalDemandEditor.tsx';
 import { BoothInfoLink } from './PortalTaskDetails.tsx';
 import { useAddDemandDraft } from './useAddDemandDraft.ts';
 import { applyPortalDemandAi, directSubmitPortalDemandAi, submitPortalDemand } from './add-demand-actions.ts';
 import { portalPriorityLabel, usePortalMessages } from '../../i18n/portal.ts';
 import { usePriorityDisplayStyle } from '../../lib/priority-display-style.ts';
+
+type LocationHall = { id: string; name: string; venueName: string };
+
+/** A day or hall with a single possible value needs no selector; `halls` are the open halls of the current day. */
+export function resolveAddDemandLocationVisibility(input: {
+  dayOptions: readonly (string | null)[];
+  halls: readonly LocationHall[];
+  allowedHalls?: readonly LocationHall[] | null;
+}): { hideDaySelect: boolean; hideHallSelect: boolean } {
+  return {
+    hideDaySelect: input.dayOptions.length <= 1,
+    hideHallSelect: input.allowedHalls?.length === 1 || input.halls.length <= 1,
+  };
+}
 
 export function AddDemandForm(props: AddDemandFormProps) {
   const { locale, t } = usePortalMessages();
@@ -70,6 +84,46 @@ export function AddDemandForm(props: AddDemandFormProps) {
       allowMaxPriceFallback: false,
     });
   }, [field.booth, field.joined, field.locationError, selected, existingTasks, showRef]);
+  const visibility = resolveAddDemandLocationVisibility({ dayOptions, halls, allowedHalls });
+  const { hideDaySelect } = visibility;
+  // A stale catalog can still list other halls next to the only allowed one. Keep the selector until that hall is set,
+  // otherwise the booth input would stay disabled with no way to choose a hall.
+  const hideHallSelect = visibility.hideHallSelect && (halls.length <= 1 || hall?.id === allowedHalls?.[0]?.id);
+  const locationHall = hall ?? halls[0] ?? allowedHalls?.[0];
+  const inlineLocation = [
+    hideDaySelect && day ? dayLabel(day, days, locale) : '',
+    hideHallSelect && locationHall ? formatScopeHallName(locationHall) || t('addUnnamedHall') : '',
+  ].filter(Boolean).join(' · ');
+
+  const boothFillParts = [
+    fillState.canFillBoothName ? t('boothFillPartCircle') : '',
+    fillState.canFillBoothInfoUrl ? t('boothFillPartLink') : '',
+    fillState.canFillCatalogImages ? t('boothFillPartCatalog') : '',
+  ].filter(Boolean);
+  const hasFillableBoothMeta = boothFillParts.length > 0;
+  const [fillA = '', fillB = '', fillC = ''] = boothFillParts;
+  const boothFillLabel = fillC ? t('boothFillToggleThree', { a: fillA, b: fillB, c: fillC })
+    : fillB ? t('boothFillToggleTwo', { a: fillA, b: fillB }) : t('boothFillToggleOne', { a: fillA });
+  const hasPendingBoothMeta = Boolean(
+    (fillState.canFillBoothName && draftBoothName.trim())
+    || (fillState.canFillBoothInfoUrl && draftBoothInfoUrl.trim())
+    || (fillState.canFillCatalogImages && pendingCatalogFiles.length > 0),
+  );
+  const boothFillKey = field.joined ? `${field.joined.left.id}:${field.joined.right.id}` : field.booth?.id ?? '';
+  const [boothFillExpanded, setBoothFillExpanded] = useState(() => hasPendingBoothMeta);
+  const boothFillNeedsAttention = hasPendingBoothMeta || Boolean(catalogFileError);
+  useEffect(() => {
+    if (boothFillNeedsAttention) setBoothFillExpanded(true);
+  }, [boothFillNeedsAttention]);
+  // Another booth starts collapsed again, unless AI already filled in something for it.
+  const lastBoothFillKey = useRef(boothFillKey);
+  useEffect(() => {
+    if (lastBoothFillKey.current === boothFillKey) return;
+    lastBoothFillKey.current = boothFillKey;
+    setBoothFillExpanded(hasPendingBoothMeta);
+  }, [boothFillKey, hasPendingBoothMeta]);
+
+  const singleProduct = products.length === 1;
   const catalogInputEvents = imageInputEvents(addPendingCatalogFiles, formLocked || !fillState.canFillCatalogImages);
   const aiTrigger = aiScope && usableHalls.length > 0 && (
     <TweetAiHeaderTrigger expanded={aiExpanded} hasDraft={aiHasDraft} disabled={formLocked}
@@ -126,27 +180,30 @@ export function AddDemandForm(props: AddDemandFormProps) {
         aria-labelledby={compact ? undefined : `${formId}-title`} noValidate>
       <fieldset className="customer-portal-detail__fieldset" disabled={locked}>
         <legend>{t('addBoothLegend')}</legend>
-        <div className="customer-portal-detail__grid" data-columns="2">
-          <label className="customer-portal-detail__field">
+        {(!hideDaySelect || !hideHallSelect) && <div className="customer-portal-detail__grid" data-columns={hideDaySelect || hideHallSelect ? '1' : '2'}>
+          {!hideDaySelect && <label className="customer-portal-detail__field">
             <span>{t('filterDayLabel')}</span>
             <select value={day ?? noDay} onChange={event => selectDay(event.currentTarget.value)}>
               {dayOptions.map(value => <option key={value ?? noDay} value={value ?? noDay}>{dayLabel(value, days, locale)}</option>)}
             </select>
-          </label>
-          <label className="customer-portal-detail__field">
+          </label>}
+          {!hideHallSelect && <label className="customer-portal-detail__field">
             <span>{t('filterHallLabel')}</span>
             <select value={hallId} onChange={event => selectHall(event.currentTarget.value)}>
               <option value="" disabled>{t('addHallPlaceholder')}</option>
-              {halls.map(item => <option key={item.id} value={item.id}>{[item.venueName, item.name].filter(Boolean).join(' · ') || t('addUnnamedHall')}</option>)}
+              {halls.map(item => <option key={item.id} value={item.id}>{formatScopeHallName(item) || t('addUnnamedHall')}</option>)}
             </select>
-          </label>
-        </div>
+          </label>}
+        </div>}
         <div ref={boothInput} className="customer-portal-detail__booth-input">
           <TaskEntryCombobox label={t('addBoothCodeLabel')} value={field.value} maxLength={40} required disabled={!hall || locked}
             placeholder={!hall ? t('addBoothSelectHallFirst') : hall.boothsLoaded === false ? t('addBoothLoading') : t('addBoothPlaceholder')} emptyText={t('addBoothEmptyText')}
             hideOptions={field.hideOptions} message={field.locationError}
-            labelEnd={field.joined && !field.locationError ? <span className="task-entry-joined-tag"
-              title={`${field.joined.left.code} ＋ ${field.joined.right.code}`}>{t('joinedBoothTag')}</span> : undefined}
+            labelEnd={<>
+              {field.joined && !field.locationError && <span className="task-entry-joined-tag"
+                title={`${field.joined.left.code} ＋ ${field.joined.right.code}`}>{t('joinedBoothTag')}</span>}
+              {inlineLocation && <span className="customer-portal-detail__location-inline ui-num">{`· ${inlineLocation}`}</span>}
+            </>}
             suggestions={field.suggestions}
             onChange={value => {
               field.change(value);
@@ -165,8 +222,17 @@ export function AddDemandForm(props: AddDemandFormProps) {
           {boothInfoUrl ? <BoothInfoLink url={boothInfoUrl} label={boothName || t('addBoothInfoLinkFallback')} />
             : <span>{boothName || t('addCircleUnregistered')}</span>}
         </div>}
-        {field.booth && !field.locationError && (fillState.canFillBoothName || fillState.canFillBoothInfoUrl || effectiveAi.allowCatalogImageUpload) && (
-          <div className="customer-portal-detail__booth-fill">
+        {field.booth && !field.locationError && hasFillableBoothMeta && <div className="customer-portal-detail__booth-meta" data-open={boothFillExpanded || undefined}>
+          <button type="button" className="customer-portal-detail__booth-fill-toggle" aria-expanded={boothFillExpanded}
+            aria-controls={boothFillExpanded ? `${formId}-booth-fill` : undefined}
+            onClick={() => setBoothFillExpanded(previous => !previous)}>
+            {!boothFillExpanded && <Plus size={13} aria-hidden="true" />}
+            <span>{boothFillLabel}</span>
+            {boothFillExpanded ? <small>{t('boothFillCollapseBtn')}</small>
+              : hasPendingBoothMeta && <small data-tone="pending">{t('boothFillPendingTag')}</small>}
+            <ChevronDown size={14} aria-hidden="true" />
+          </button>
+          {boothFillExpanded && <div id={`${formId}-booth-fill`} className="customer-portal-detail__booth-fill">
             {fillState.canFillBoothName && (
               <label className="customer-portal-detail__field">
                 <span>{t('addFillCircleLabel')}</span>
@@ -228,9 +294,7 @@ export function AddDemandForm(props: AddDemandFormProps) {
                 onDismiss={() => setDismissedTriggerUrl(quickTriggerUrl)}
               />
             )}
-            {fillState.hasCatalogImages ? (
-              <p className="customer-portal-detail__hint" role="status">{t('addCatalogExistsHint')}</p>
-            ) : effectiveAi.allowCatalogImageUpload ? (
+            {fillState.canFillCatalogImages && (
               <div className="customer-portal-detail__catalog-stage" {...catalogInputEvents}>
                 <div className="customer-portal-detail__catalog-head">
                   <span>{t('addCatalogStageLabel', { max: CUSTOMER_PORTAL_MAX_CATALOG_IMAGES })}</span>
@@ -277,10 +341,9 @@ export function AddDemandForm(props: AddDemandFormProps) {
                   </ul>
                 )}
               </div>
-            ) : null}
-          </div>
-        )}
-        <p className="customer-portal-detail__hint">{t('addBoothMetaHint')}</p>
+            )}
+          </div>}
+        </div>}
       </fieldset>
 
       <fieldset className="customer-portal-detail__fieldset" disabled={locked}>
@@ -291,14 +354,14 @@ export function AddDemandForm(props: AddDemandFormProps) {
             const cap = softAmount(product.cap);
             const capWarning = showRef && showMax && price != null && cap != null && cap < price;
             const croppedImages = product.croppedImages ?? [];
-            return <li key={product.id} className="customer-portal-detail__product">
-              <div className="customer-portal-detail__product-head">
+            return <li key={product.id} className="customer-portal-detail__product" data-single={singleProduct || undefined}>
+              {!singleProduct && <div className="customer-portal-detail__product-head">
                 <strong className="ui-num">{t('addProductHeading', { index: index + 1 })}</strong>
-                {products.length > 1 && <Button variant="ghost" size="sm" scene={portalScene} disabled={locked} aria-label={t('addProductRemoveAria', { index: index + 1 })}
+                <Button variant="ghost" size="sm" scene={portalScene} disabled={locked} aria-label={t('addProductRemoveAria', { index: index + 1 })}
                   onClick={() => removeProduct(product.id)}>
                   <X size={13} aria-hidden="true" />{t('removeBtn')}
-                </Button>}
-              </div>
+                </Button>
+              </div>}
               <div className="customer-portal-detail__field">
                 <div className="customer-portal-detail__field-head">
                   <label htmlFor={`${formId}-product-name-${product.id}`}>{t('fieldItemName')}<span className="customer-portal-detail__req" aria-hidden="true">*</span></label>
@@ -360,7 +423,7 @@ export function AddDemandForm(props: AddDemandFormProps) {
             </li>;
           })}
         </ol>
-        <Button variant="secondary" size="sm" scene={portalScene} disabled={locked || products.length >= MAX_PRODUCTS}
+        <Button variant="ghost" size="sm" scene={portalScene} className="customer-portal-detail__add-product" disabled={locked || products.length >= MAX_PRODUCTS}
           onClick={() => setProducts(previous => [...previous, blankProduct(nextId.current++)])}>
           <Plus size={13} aria-hidden="true" />{t('addAnotherProductBtn')}
         </Button>
@@ -392,7 +455,7 @@ export function AddDemandForm(props: AddDemandFormProps) {
         onRetry={actions.onRetryImage} onPreview={index => actions.onOpenPreview(t('fieldDemandImages'), demandPreviewItems(demandImages, locale), index)}
         onUploadingChange={setUploading} disabled={locked} multiProductHint={products.length > 1 && demandImages.length > 0} />
       {error && <p className="customer-portal-detail__error" role="alert">{error}</p>}
-      <div className="customer-portal-detail__actions">
+      <div className="customer-portal-detail__actions customer-portal-detail__add-actions">
         <Button variant="ghost" size="md" scene={portalScene} disabled={formLocked} onClick={onClose}>{t('cancelBtn')}</Button>
         <Button type="submit" variant="primary" size="md" scene={portalScene} loading={locked} disabled={formLocked}>
           {locked ? t('submittingBtn') : t('submitDemandBtn')}
