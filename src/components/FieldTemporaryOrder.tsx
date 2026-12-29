@@ -59,6 +59,7 @@ import './field-temporary-order.css';
 type AddCommand = Extract<FieldOperation, { type: 'add' }>;
 
 type PendingMapSwitch = {
+  previousMapId: string;
   targetMapId: string;
   targetMapLabel: string;
   payload: TweetAiApplyPayload;
@@ -184,6 +185,9 @@ export default function FieldTemporaryOrder({
   hallId,
   maps,
   mapSwitching,
+  frozenDays,
+  mapError,
+  onRetryMap,
   onSwitchMap,
   boothCode,
   joinedBooths,
@@ -208,6 +212,9 @@ export default function FieldTemporaryOrder({
   hallId?: string;
   maps?: readonly EventMapRow[];
   mapSwitching?: boolean;
+  frozenDays?: readonly (string | null)[];
+  mapError?: string;
+  onRetryMap?: () => void;
   onSwitchMap?: (targetMapId: string) => void;
   boothCode?: string;
   busy: boolean;
@@ -348,7 +355,7 @@ export default function FieldTemporaryOrder({
   }, []);
 
   const activeHallId = hallId || maps?.find(map => map.id === activity.map.id)?.hall?.id || activity.map.id;
-  const availableMaps = useMemo<FieldTargetMapEntry[]>(() => {
+  const allMaps = useMemo<FieldTargetMapEntry[]>(() => {
     const entries = (maps ?? []).map(map => ({
       id: map.id, eventDay: map.event_day ?? null, hallId: map.hall?.id ?? map.id,
       hallName: map.hall?.name ?? map.name, venueName: map.hall?.venue?.name,
@@ -359,6 +366,8 @@ export default function FieldTemporaryOrder({
     }
     return entries;
   }, [maps, activity.map.id, activity.eventDay, activeHallId, activity.hallName, activity.venueName]);
+  const availableMaps = useMemo(() => allMaps.filter(map =>
+    map.id === activity.map.id || !frozenDays?.includes(map.eventDay)), [allMaps, frozenDays, activity.map.id]);
   const currentBoothCode = useMemo(() => currentBoothId
     ? joinedBooths.get(currentBoothId)?.code ?? activity.map.units.find(unit => unit.id === currentBoothId)?.code ?? null
     : null, [activity.map.units, joinedBooths, currentBoothId]);
@@ -482,16 +491,24 @@ export default function FieldTemporaryOrder({
     }
 
     const resolution = resolveFieldTargetMapFromAi({
-      maps: availableMaps, activeMapId: activity.map.id, activeEventDay: activity.eventDay,
+      maps: allMaps, activeMapId: activity.map.id, activeEventDay: activity.eventDay,
       activeHallId, activeHallName: activity.hallName, payload,
     });
+    const targetDay = resolution.kind === 'switch' ? resolution.targetMap.eventDay
+      : resolution.kind === 'current' ? (activity.eventDay ?? null)
+      : payload.eventDay ?? (payload.boothMatch?.matched ? payload.boothMatch.eventDay : null);
+    if (resolution.kind !== 'current' && frozenDays?.includes(targetDay)) {
+      setPendingMapSwitch(null);
+      setAiNotice([t('tempAiFrozenDayNotice'), ...notices].join(' '));
+      return;
+    }
     if (resolution.kind === 'switch' && onSwitchMap) {
       const { targetMap } = resolution;
       const targetMapLabel = [targetMap.eventDay, targetMap.hallName].filter(Boolean).join(' · ');
       setBoothId('');
       metaBoothIdRef.current = '';
       clearPendingBoothMeta();
-      setPendingMapSwitch({ targetMapId: targetMap.id, targetMapLabel, payload, extraNotices: notices });
+      setPendingMapSwitch({ previousMapId: activity.map.id, targetMapId: targetMap.id, targetMapLabel, payload, extraNotices: notices });
       setAiNotice([t('tempAiSwitchingMapNotice', { hall: targetMapLabel }), ...notices].join(' '));
       onSwitchMap(targetMap.id);
       return;
@@ -862,7 +879,17 @@ export default function FieldTemporaryOrder({
       disabled={formDisabled}
       onApply={handleAiApply}
     />
-    {aiNotice && <p className="field-notice" role="status">{aiNotice}</p>}
+    {pendingMapSwitch && mapError ? (
+      <div className="field-error" role="alert">
+        <p>{t('tempAiMapSwitchFailed', { hall: pendingMapSwitch.targetMapLabel, error: mapError })}</p>
+        <button type="button" className="text-button" onClick={onRetryMap}>{t('tempAiRetryMapBtn')}</button>
+        <button type="button" className="text-button" onClick={() => {
+          setPendingMapSwitch(null);
+          setAiNotice('');
+          onSwitchMap?.(pendingMapSwitch.previousMapId);
+        }}>{t('tempAiReturnPrevMapBtn')}</button>
+      </div>
+    ) : aiNotice && <p className="field-notice" role="status">{aiNotice}</p>}
     <form className="live-field-form field-temporary-order" data-field-sheet-keyboard-first onSubmit={submit}>
       <fieldset disabled={formDisabled}>
         <FieldTempBoothPicker

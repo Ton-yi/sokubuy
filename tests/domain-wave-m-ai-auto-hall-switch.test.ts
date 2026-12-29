@@ -1280,3 +1280,359 @@ describe('Wave M (d): FieldTemporaryOrder cross-map auto-switch & LiveFieldPage 
     assert.ok(Object.values(fieldDeepRoomsZh).some(v => v.includes('已自动切换至')), 'field-deep-rooms-zh must contain auto-switch notice');
   });
 });
+
+const reviewProduct = {
+  name: '新刊', referenceUnitPriceMinor: 1000, quantity: 1, purchaseLimitText: '限购一件', croppedImageFile: null, cropBox: null,
+};
+
+test('Whole hall numbers and ranges precede compass-zone digit expansion', () => {
+  function match(query: string, ...names: string[]) {
+    return adapters.matchActivityHallByName(names.map(name => ({ name })), query).map(h => h.name);
+  }
+  assert.deepEqual(match('12号馆', '9-12号馆'), ['9-12号馆']);
+  assert.deepEqual(match('東12', '東123', '東9-12'), ['東9-12']);
+  for (const n of [1, 2]) {
+    assert.deepEqual(match(n + '号馆', '12号馆', '12ホール'), []);
+    assert.deepEqual(match('A' + n, 'A12'), []);
+  }
+  assert.deepEqual(match('西2', '西12'), ['西12']);
+  assert.deepEqual(match('东2', '東123'), ['東123']);
+});
+
+test('Deferred dictionaries prevent fallback away from the selected day and unverified global hits', async () => {
+  const { resolveAiDraftBooth } = await vite.ssrLoadModule('/src/components/tweet-ai/autofill-model.ts') as typeof import('../src/components/tweet-ai/autofill-model.ts');
+  const { halls } = makeMultiHallCatalog({ day2Loaded: false });
+  const days: (string | null)[] = [];
+  const context: Parameters<typeof resolveAiDraftBooth>[0] = {
+    halls, resolveBoothState(query) {
+      days.push(query.eventDay);
+      return resolveCatalogBoothStateForAi(halls, query);
+    },
+  };
+  const draft = makePayload({ eventDay: DAY2, hallId: HALL_SOUTH_34, hallName: '南34', boothCode: 'B-02b' });
+  assert.equal(resolveAiDraftBooth(context, draft), null);
+  assert.deepEqual(days, [DAY2]);
+  const partial = halls.map(h => h.id === HALL_EAST_123 ? { ...h, booths: [], boothsLoaded: false } : h);
+  assert.equal(resolveCatalogBoothStateForAi(partial, makePayload({ boothCode: 'B-02b' })), null);
+
+  const global = { ...draft, eventDay: null, hallId: null, hallName: null };
+  const tentative = resolveCatalogBoothStateForAi(halls, global);
+  assert.equal(tentative?.matched, false);
+  assert.equal(tentative?.hasCatalogImages, false);
+  assert.equal(tentative?.candidates?.[0].boothId, BOOTH_E456_B2);
+  const loadedHit = resolveCatalogBoothStateForAi(makeMultiHallCatalog().halls, global);
+  assert.ok(loadedHit?.matched);
+  for (const resolver of [context.resolveBoothState, () => loadedHit]) {
+    const result = resolveAiDraftBooth({ halls, resolveBoothState: resolver }, global);
+    assert.equal(result?.switchTo, null);
+    assert.equal(result?.boothMatch.matched, false);
+    assert.equal(result?.boothMatch.candidates?.[0].hallId, HALL_EAST_456);
+  }
+});
+
+test('Entry preheat verifies uniqueness after both unlocked days load', async () => {
+  const { halls } = makeMultiHallCatalog();
+  const third = { ...halls[3], day: DAY3, booths: halls[3].booths.map(b => ({ ...b, id: 'day3-copy' })) };
+  const visits: (string | null)[] = [];
+  const lookups: number[] = [];
+  const payload = makePayload({ boothCode: 'Z-09a' });
+  const { resolved } = await adapters.resolveAiEntryWithDayLoading(payload, {
+    targetDay: DAY1,
+    ensureDayLoaded: async day => {
+      visits.push(day);
+      return [...halls, third].map(h => visits.includes(h.day) ? h : { ...h, booths: [], boothsLoaded: false });
+    },
+  }, fresh => {
+    assert.ok(fresh);
+    lookups.push(visits.length);
+    return { halls: fresh, resolved: resolveEntryTargetLocationFromAi(fresh, payload) };
+  });
+  assert.deepEqual(visits, [DAY1, DAY2, DAY3]);
+  assert.deepEqual(lookups, [1, 3]);
+  assert.equal(resolved.matched, false);
+});
+
+async function mountReviewConfirmation(t: import('node:test').TestContext, catalog = makeMultiHallCatalog(), fresh = catalog) {
+  const { resolvePanelOptions } = await vite.ssrLoadModule('/src/components/tweet-ai/autofill-model.ts') as typeof import('../src/components/tweet-ai/autofill-model.ts');
+  const { useTweetAiSession } = await vite.ssrLoadModule('/src/components/tweet-ai/useTweetAiSession.ts') as typeof import('../src/components/tweet-ai/useTweetAiSession.ts');
+  const { useTweetAiConfirmation } = await vite.ssrLoadModule('/src/components/tweet-ai/useTweetAiConfirmation.ts') as typeof import('../src/components/tweet-ai/useTweetAiConfirmation.ts');
+  const env = installReactActGlobals();
+  t.after(() => env.cleanup());
+  let session!: ReturnType<typeof useTweetAiSession>;
+  let ui!: ReturnType<typeof useTweetAiConfirmation>;
+  const sent: TweetAiAdapterApplyPayload[] = [];
+  const applied: TweetAiAdapterApplyPayload[] = [];
+  const options = resolvePanelOptions({
+    client: null, scope: null, confirmInModal: false, defaultExpanded: true,
+    boothContext: {
+      days: catalog.days, halls: catalog.halls, ensureDayLoaded: async () => fresh,
+      resolveBoothState: (query, hydrated) => resolveCatalogBoothStateForAi((hydrated ?? catalog).halls, query),
+    },
+    onApply(payload) { applied.push(payload); }, onDirectSubmit(payload) { sent.push(payload); return true; }, canDirectSubmit: () => true,
+  });
+  function Probe() {
+    session = useTweetAiSession(options);
+    ui = useTweetAiConfirmation(options, session, async () => {});
+    return null;
+  }
+  await act(async () => env.root.render(createElement(Probe)));
+  await act(async () => {
+    const draft = session.draft;
+    draft.setParseMeta({
+      initialEventDay: DAY1, initialHallId: HALL_EAST_123, initialBoothCode: 'A-01a', serverBoothMatch: null,
+      cacheHit: false, scrapeSourceTier: 'manual', modelId: 'gemini', includeVision: false, hasPersonalPurchaseNote: false,
+    });
+    draft.setDraftEventDay(DAY1);
+    draft.setDraftHallId(HALL_EAST_123);
+    draft.setDraftHallName('東123');
+    draft.setDraftBoothCode('A-01a');
+    ui.handleAddManualProductRow();
+  });
+  await act(async () => ui.updateProductRow(session.draft.draftProducts[0].id, { name: '新刊' }));
+  return { get ui() { return ui; }, get draft() { return session.draft; }, sent, applied };
+}
+
+test('Manual hall and day choices leave relaxed hits as candidates until the user selects one', async t => {
+  const probe = await mountReviewConfirmation(t);
+  await act(async () => probe.ui.handleDraftBoothCodeChange('B-02b'));
+  assert.equal(probe.ui.canDirectSubmit, true);
+  for (const [day, hall] of [[DAY1, HALL_EAST_123], [DAY2, HALL_SOUTH_34]]) {
+    await act(async () => probe.ui.handleDraftHallChange(day + '::' + hall));
+    assert.equal(probe.draft.draftEventDay, day);
+    assert.equal(probe.draft.draftHallId, hall);
+    assert.equal(probe.ui.autoSwitchedHallName, null);
+    assert.equal(probe.ui.resolvedBoothState.matched, false);
+    assert.equal(probe.ui.resolvedBoothState.targetHasCatalogImages, false);
+    assert.deepEqual(probe.ui.boothCandidates.map(c => c.boothId), [BOOTH_E456_B2]);
+    assert.equal(probe.ui.canDirectSubmit, false);
+    await act(async () => probe.ui.handleDirectSubmit());
+    assert.equal(probe.sent.length, 0);
+  }
+  await act(async () => probe.ui.handleSelectBoothCandidate(probe.ui.boothCandidates[0]));
+  assert.equal(probe.ui.canDirectSubmit, true);
+  await act(async () => probe.ui.handleDirectSubmit());
+  assert.equal(probe.sent[0].hallId, HALL_EAST_456);
+});
+
+test('Applying a manually selected location keeps suggestions separate from the target', async t => {
+  const probe = await mountReviewConfirmation(t);
+  await act(async () => probe.ui.handleDraftBoothCodeChange('B-02b'));
+  await act(async () => probe.ui.handleDraftHallChange(HALL_EAST_123));
+  await act(async () => probe.ui.handleConfirmApply());
+  const [payload] = probe.applied;
+  assert.equal(payload.hallId, HALL_EAST_123);
+  assert.equal(payload.boothMatch?.matched, false);
+  assert.equal(payload.boothMatch?.candidates?.[0].hallId, HALL_EAST_456);
+  const target = resolveEntryTargetLocationFromAi(makeMultiHallCatalog().halls, payload);
+  assert.equal(target.hallId, HALL_EAST_123);
+  assert.equal(target.matched, false);
+});
+
+test('Hydration changes the displayed hall and requires a new confirmation before direct submission', async t => {
+  const catalog = makeMultiHallCatalog();
+  const fresh = { ...catalog, halls: catalog.halls.map(h => h.id === HALL_EAST_123 ? { ...h, booths: [] } : h) };
+  const probe = await mountReviewConfirmation(t, catalog, fresh);
+  assert.equal(probe.ui.canDirectSubmit, true);
+  await act(async () => probe.ui.handleDirectSubmit());
+  assert.equal(probe.sent.length, 0);
+  assert.equal(probe.draft.draftHallId, HALL_WEST_12);
+  assert.equal(probe.ui.autoSwitchedHallName, '西12');
+});
+
+test('Edited booth codes resolve from the initial or manually selected baseline', async t => {
+  const catalog = makeMultiHallCatalog();
+  const shared = { ...catalog.halls[0].booths[0], id: 'shared-day2' };
+  const probe = await mountReviewConfirmation(t, {
+    ...catalog, halls: catalog.halls.map(h => h.id === HALL_SOUTH_34 ? { ...h, booths: [...h.booths, shared] } : h),
+  });
+  for (const code of ['A-01a', '']) {
+    await act(async () => probe.ui.handleDraftBoothCodeChange('Z-09a'));
+    assert.equal(probe.draft.draftEventDay, DAY2);
+    assert.equal(probe.ui.autoSwitchedHallName, '南34');
+    await act(async () => probe.ui.handleDraftBoothCodeChange(code));
+    assert.equal(probe.draft.draftEventDay, DAY1);
+    assert.equal(probe.draft.draftHallId, HALL_EAST_123);
+    assert.equal(probe.ui.autoSwitchedHallName, null);
+  }
+  await act(async () => probe.ui.handleDraftHallChange(HALL_WEST_12));
+  await act(async () => probe.ui.handleDraftBoothCodeChange('Z-09a'));
+  await act(async () => probe.ui.handleDraftBoothCodeChange('A-01a'));
+  assert.equal(probe.draft.draftHallId, HALL_WEST_12);
+  assert.equal(probe.ui.autoSwitchedHallName, null);
+});
+
+test('Portal rejects switches on direct submit and preserves intervening edits on normal apply', async t => {
+  const { useAddDemandDraft } = await vite.ssrLoadModule('/src/components/customer-portal/useAddDemandDraft.ts') as typeof import('../src/components/customer-portal/useAddDemandDraft.ts');
+  const { directSubmitPortalDemandAi, applyPortalDemandAi } = await vite.ssrLoadModule('/src/components/customer-portal/add-demand-actions.ts') as typeof import('../src/components/customer-portal/add-demand-actions.ts');
+  const env = installReactActGlobals();
+  t.after(() => env.cleanup());
+  const { days, halls } = makeMultiHallCatalog();
+  const catalog: CustomerPortalCatalog = {
+    days, canAdd: true, halls: halls.map((h, idx) => ({
+      ...h, canAdd: true, mapId: 'm' + idx, boothCount: h.booths.length,
+      booths: h.booths.map(b => ({
+        ...b, boothName: b.boothName ?? null, boothInfoUrl: b.boothInfoUrl ?? null, hasCatalogImages: !!b.catalogImages?.length,
+      })),
+    })),
+  };
+  let pause = false;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let sends = 0;
+  const draft = createCustomerPortalDemandImageDraft(() => {});
+  const props: Parameters<typeof useAddDemandDraft>[0] = {
+    aiBoothNoteEnabled: false, scene: 'crisp', compact: false, client: {} as never, token: 'aa'.repeat(32),
+    sessionKey: 1, draft, sessions: { current: new Map() }, transitioning: false, catalog: portalCatalogIndex(catalog, []),
+    existingTasks: [], productQuickPresets: [], fieldPolicy: DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+    effectiveAi: { aiAutofillEnabled: true, allowedAiModels: null, allowAiVision: true, allowCatalogImageUpload: true },
+    priorityMode: 'three_tier', allowedPriorities: ['high', 'normal', 'low'], frozenDays: [], days: [DAY1, DAY2],
+    target: { day: DAY1, hallId: HALL_EAST_123 },
+    actions: {
+      edit: async () => { throw new Error('unused'); },
+      add: async () => { sends++; throw new Error('unexpected submission'); },
+      updateBoothPriority: async () => { throw new Error('unused'); },
+      uploadDemandImage: async () => { throw new Error('unused'); },
+      discardDemandImages() {}, getEditDraft: () => draft, signedUrls: new Map(), failedImagePaths: new Set(),
+      onImageError() {}, onRetryImage() {}, onOpenPreview() {}, reportError: String, reload() {},
+      ensureDayLoaded: async () => { if (pause) await gate; return catalog; },
+    },
+    onClose() {}, onAdded: async () => {}, onDirtyChange() {}, detectSourceUrl: detectPublicAutofillUrlFromInput,
+  };
+  let state!: ReturnType<typeof useAddDemandDraft>;
+  function Probe() { state = useAddDemandDraft(props); return null; }
+  await act(async () => env.root.render(createElement(Probe)));
+  const context = {
+    matched: true, boothId: BOOTH_E123_A1, joinedBoothId: null, eventDay: DAY1, hallId: HALL_EAST_123, boothCode: 'A-01a',
+    selectedProducts: [{ name: '新刊', priceText: '1000', quantityText: '1', purchaseLimitText: '' }],
+    boothNotice: '', includeBoothNotice: false,
+  };
+  assert.equal(state.canDirectSubmitAi(context), true);
+  assert.equal(state.canDirectSubmitAi({ ...context, hallId: null }), false);
+  assert.equal(state.canDirectSubmitAi({ ...context, boothId: BOOTH_E456_B2 }), false);
+  assert.equal(state.canDirectSubmitAi({ ...context, hallId: HALL_WEST_12, boothId: BOOTH_D2_W12_ME12 }), false);
+  for (const boothCode of ['B-02b', 'Z-09a']) {
+    await act(async () => {
+      await assert.rejects(directSubmitPortalDemandAi(props, state, makePayload({ boothCode, products: [reviewProduct] })),
+        error => String(error).includes(portalFormsZh.errSelectBoothFromMap));
+    });
+  }
+  assert.equal(sends, 0);
+  pause = true;
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = applyPortalDemandAi(props, state, makePayload({ boothCode: 'Z-09a', products: [reviewProduct] }));
+  });
+  await act(async () => state.updateProduct(state.products[0].id, { name: '手动商品' }));
+  await act(async () => { release(); await pending; });
+  assert.deepEqual(state.products.map(row => row.name), ['手动商品', '新刊']);
+  assert.ok(state.feedback.includes(DAY2 + ' · 南34'), state.feedback);
+  assert.equal(state.feedbackTone, 'info');
+});
+
+// Inspect the element tree returned by each mounted form without mounting its unrelated child dialogs.
+function reviewElements(node: unknown): { type: unknown; props: Record<string, any> }[] {
+  if (Array.isArray(node)) return node.flatMap(reviewElements);
+  if (!node || typeof node !== 'object' || !('type' in node) || !('props' in node)) return [];
+  const props = node.props as Record<string, any>;
+  return [{ type: node.type, props }, ...reviewElements(props.children)];
+}
+
+test('Task entry keeps customer, product and note edits during preheat and names the destination day', async t => {
+  const { default: TaskEntryPanel } = await vite.ssrLoadModule('/src/components/TaskEntryPanel.tsx') as typeof import('../src/components/TaskEntryPanel.tsx');
+  const env = installReactActGlobals();
+  t.after(() => env.cleanup());
+  const catalog = makeMultiHallCatalog({ day2Loaded: false });
+  const scope = { client: {} as SupabaseClient, userId: 'u1', teamId: 't1', eventId: 'e1' };
+  let release!: (catalog: TaskEntryCatalog) => void;
+  const gate = new Promise<TaskEntryCatalog>(resolve => { release = resolve; });
+  let waiting = false;
+  let controls!: Record<string, any>[];
+  function Probe() {
+    controls = reviewElements(TaskEntryPanel({
+      catalog, scope, initialDay: DAY1, initialHallId: HALL_EAST_123, onSave: async () => {}, onClose() {},
+      onEnsureDayLoaded: async day => {
+        if (day !== DAY2) return catalog;
+        waiting = true;
+        return gate;
+      },
+    })).map(node => node.props);
+    return null;
+  }
+  await act(async () => env.root.render(createElement(Probe)));
+  const ai = controls.find(p => p.boothContext && p.onApply)!;
+  assert.equal(ai.boothContext.halls.find((h: TaskEntryHall) => h.day === DAY2).boothsLoaded, false);
+  let pending!: Promise<void>;
+  await act(async () => { pending = ai.onApply(makePayload({ boothCode: 'Z-09a', products: [reviewProduct] })); });
+  assert.equal(waiting, true);
+  const customer = () => controls.find(p => p.onChoose && p.suggestions)!;
+  const note = () => controls.find(p => p.rows === 2 && p.maxLength === 2000)!;
+  const products = () => controls.filter(p => p.onUpdateProduct);
+  await act(async () => {
+    customer().onChoose({ label: 'Alice' });
+    products()[0].onUpdateProduct({ name: '手动商品' });
+    note().onChange({ currentTarget: { value: '保留备注' } });
+  });
+  await act(async () => { release(makeMultiHallCatalog()); await pending; });
+  assert.equal(customer().value, 'Alice');
+  assert.deepEqual(products().map(p => p.product.name), ['手动商品', '新刊']);
+  assert.match(note().value, /保留备注/);
+  assert.match(note().value, /限购一件/);
+  assert.ok(controls.some(p => p.role === 'status' && String(p.children).includes(DAY2 + ' · 南34')));
+});
+
+test('Field order blocks frozen maps and offers working recovery controls outside the disabled form', async t => {
+  const { default: FieldTemporaryOrder } = await vite.ssrLoadModule('/src/components/FieldTemporaryOrder.tsx') as typeof import('../src/components/FieldTemporaryOrder.tsx');
+  const env = installReactActGlobals();
+  t.after(() => env.cleanup());
+  const maps: EventMapRow[] = [
+    { id: 'first', name: '東123', event_day: DAY1, hall: { id: HALL_EAST_123, name: '東123', venue: null }, template: null },
+    { id: 'second', name: '南34', event_day: DAY2, hall: { id: HALL_SOUTH_34, name: '南34', venue: null }, template: null },
+  ];
+  const activity = {
+    eventDay: DAY1, hallName: '東123', map: { id: 'first', units: [{ id: BOOTH_E123_A1, code: 'A-01a' }] },
+  } as unknown as FieldActivity;
+  const switches: string[] = [];
+  let retries = 0;
+  const common = {
+    maps, activity, client: {} as SupabaseClient, userId: 'u1', teamId: 't1', eventId: 'e1', busy: false,
+    joinedBooths: new Map<string, FieldJoinedBooth>(), onSave: async () => true,
+    onSwitchMap(id: string) { switches.push(id); }, onRetryMap() { retries++; },
+  };
+  let tree!: ReturnType<typeof reviewElements>;
+  function Probe(options: { frozenDays?: string[]; mapSwitching?: boolean; mapError?: string }) {
+    tree = reviewElements(FieldTemporaryOrder({ ...common, ...options }));
+    return null;
+  }
+  const ai = () => tree.find(n => n.props.boothContext && n.props.onApply)!.props;
+  const payload = makePayload({ eventDay: DAY2, hallId: HALL_SOUTH_34, hallName: '南34', boothCode: 'Z-09a' });
+  await act(async () => env.root.render(createElement(Probe, { frozenDays: [DAY2] })));
+  assert.deepEqual(ai().boothContext.days, [DAY1]);
+  assert.deepEqual(ai().boothContext.halls.map((h: TaskEntryHall) => h.id), [HALL_EAST_123]);
+  await act(async () => ai().onApply({ ...payload, products: [reviewProduct], boothNotice: '保留备注' }));
+  assert.deepEqual(switches, []);
+  assert.ok(tree.some(n => n.props.children === fieldDeepRoomsZh.tempAiFrozenDayNotice));
+  const checkDraft = () => {
+    assert.ok(tree.some(n => n.props.item?.name === '新刊'));
+    assert.ok(tree.some(n => n.type === 'textarea' && String(n.props.value).includes('保留备注')));
+  };
+  checkDraft();
+  await act(async () => env.root.render(createElement(Probe, { frozenDays: [] })));
+  await act(async () => ai().onApply(payload));
+  assert.deepEqual(switches, ['second']);
+  await act(async () => env.root.render(createElement(Probe, { mapSwitching: true, mapError: 'offline' })));
+  const fieldset = tree.find(n => n.type === 'fieldset')!;
+  assert.equal(fieldset.props.disabled, true);
+  const alert = tree.find(n => n.props.role === 'alert')!;
+  assert.ok(alert);
+  assert.ok(!reviewElements(fieldset.props.children).some(n => n.props === alert.props));
+  const banner = reviewElements(alert.props.children);
+  assert.ok(banner.some(n => /南34/.test(String(n.props.children)) && /offline/.test(String(n.props.children))));
+  const button = (text: string) => banner.find(n => n.type === 'button' && n.props.children === text && !n.props.disabled)!.props;
+  await act(async () => button(fieldDeepRoomsZh.tempAiRetryMapBtn).onClick());
+  assert.equal(retries, 1);
+  checkDraft();
+  await act(async () => button(fieldDeepRoomsZh.tempAiReturnPrevMapBtn).onClick());
+  assert.deepEqual(switches, ['second', 'first']);
+  assert.ok(!tree.some(n => n.props.role === 'alert'));
+  checkDraft();
+});

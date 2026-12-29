@@ -460,7 +460,7 @@ function createFieldSheetRenderer(
     'comparison' | 'list' | 'detailLocation' | 'chatActions' | 'mapActions' | 'sharing' | 'draftReader' |
     'deferralPanelView' | 'boothActions' | 'menus'>,
 ) {
-  const { activity, mapsLoaded, userId, client, eventDays, onMapChange } = model.props;
+  const { activity, mapsLoaded, userId, client, eventDays, onMapChange, mapError, onRetryMap } = model.props;
   const {
     sheetStack, preferences, mapId, online, setWriteError, visibleSheet, busy, navigation, batchBusy,
     settingsExitGuardRef, settleBusy, teamId, eventId, setPreferences, markCommands, settingsSubpage,
@@ -957,6 +957,7 @@ function createFieldSheetRenderer(
         key={scopeKey} client={client} userId={userId} teamId={teamId} eventId={eventId}
         activity={effectiveAddActivity}
         maps={orderedMaps} mapSwitching={!activity}
+        mapError={addMapSwitching ? mapError : undefined} onRetryMap={onRetryMap} frozenDays={progress?.frozenDays}
         hallId={activity ? activeMap?.hall?.id : mapsById.get(effectiveAddActivity.map.id)?.hall?.id}
         onSwitchMap={targetMapId => {
           setDayWithoutMap(undefined);

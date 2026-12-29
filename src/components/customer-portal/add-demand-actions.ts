@@ -6,7 +6,7 @@ import {
 import { portalCatalogIndex } from '../../lib/customer-portal/portal-booth-dictionary-cache.ts';
 import { checkDemandImageInput } from '../../lib/field-task-location.ts';
 import {
-  buildPortalProductsFromAi, mergeBoothNoticeIntoNote, mergePurchaseLimitsIntoOrderNote,
+  aiSwitchLabel, buildPortalProductsFromAi, mergePortalAiProducts, mergeBoothNoticeIntoNote, mergePurchaseLimitsIntoOrderNote,
   resolveCatalogBoothStateForAi, resolveEntryTargetLocationFromAi, finalizePortalSubmissionDraft,
   isAiLocationAllowed, matchActivityHallByName, preparePortalSubmissionWithUploads, resolveAiEntryWithDayLoading,
 } from '../../lib/tweet-ai-entry-adapters.ts';
@@ -107,7 +107,7 @@ export async function applyPortalDemandAi(
   const { effectiveAi } = props;
   const {
     setFeedback, dayOptions, day, setDay, hallId, setHallId, field, setNote, setDraftBoothName,
-    setDraftBoothInfoUrl, pendingCatalogFiles, setPendingCatalogFiles, setCatalogFileError, products,
+    setDraftBoothInfoUrl, pendingCatalogFiles, setPendingCatalogFiles, setCatalogFileError, onAiProductsMerged,
     setProducts, setError, nextId, showRef, showNote, fillState,
   } = state;
   setError('');
@@ -127,8 +127,7 @@ export async function applyPortalDemandAi(
 
   if (resolved.matched && resolved.hallId && resolved.boothCode) {
     if (resolved.autoSwitchedHall) {
-      const switchedHallLabel = resolved.hallName ?? catalog.usableHall(resolved.hallId, resolved.day)?.name ?? resolved.hallId;
-      notices.push(t('aiAutoSwitchedHallNotice', { hall: switchedHallLabel }));
+      notices.push(t('aiAutoSwitchedHallNotice', { hall: aiSwitchLabel(resolved, day) }));
     }
     targetChanged = !preserve && (
       resolved.boothId !== (field.booth?.id ?? null)
@@ -210,24 +209,20 @@ export async function applyPortalDemandAi(
   }
 
   if (payload.products.length > 0) {
-    const existingCroppedFiles = new Set(products.flatMap(item => (item.croppedImages ?? []).map(img => img.file)));
-    const { products: nextProducts, truncatedCount } = buildPortalProductsFromAi(products, payload.products, {
-      showRef,
-      allocateId: () => nextId.current++,
-      createPreviewUrl: file => URL.createObjectURL(file),
-      maxProducts: MAX_PRODUCTS,
+    const { products: incoming, truncatedCount } = buildPortalProductsFromAi([], payload.products, {
+      showRef, allocateId: () => nextId.current++, createPreviewUrl: file => URL.createObjectURL(file), maxProducts: MAX_PRODUCTS,
     });
-    for (const item of nextProducts) {
-      for (const img of item.croppedImages ?? []) {
-        if (!existingCroppedFiles.has(img.file)) {
-          void precompressCustomerPortalDemandImage(img.file, 'add');
-        }
+    onAiProductsMerged.current = rows => {
+      const accepted = new Set(rows);
+      for (const row of incoming) {
+        if (!accepted.has(row)) revokeLocalImages(row.croppedImages ?? []);
+        else for (const img of row.croppedImages ?? []) void precompressCustomerPortalDemandImage(img.file, 'add');
       }
-    }
-    if (truncatedCount > 0) {
-      notices.push(t('aiProductsTruncatedNotice', { max: MAX_PRODUCTS, count: nextProducts.length }));
-    }
-    setProducts(nextProducts);
+      if (truncatedCount || incoming.some(row => !accepted.has(row))) {
+        setFeedback([...notices, t('aiProductsTruncatedNotice', { max: MAX_PRODUCTS, count: rows.length })].join(' '));
+      }
+    };
+    setProducts(previous => mergePortalAiProducts(previous, incoming, MAX_PRODUCTS));
   }
 
   if (showNote && (payload.boothNotice?.trim() || payload.products.length > 0)) {
@@ -306,7 +301,8 @@ export async function directSubmitPortalDemandAi(
     if (resolved.lockedDayBlocked || frozenDays.includes(resolved.day)) throw new Error(t('aiLockedDayNotice'));
     if (!resolved.matched || !resolved.boothId || !resolved.hallId || !portalCatalog.canAdd
       || !catalog.usableHall(resolved.hallId, resolved.day)
-      || (!resolved.autoSwitchedHall && target.hallId && target.hallId !== resolved.hallId)) {
+      || resolved.autoSwitchedHall || (target.hallId && target.hallId !== resolved.hallId)
+      || (target.eventDay !== null && target.eventDay !== resolved.day)) {
       throw new Error(t('errSelectBoothFromMap'));
     }
     const note = showNote

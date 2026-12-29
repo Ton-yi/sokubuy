@@ -163,6 +163,12 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
   const [dismissedTriggerUrl, setDismissedTriggerUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [products, setProducts] = useState<ProductDraft[]>(() => savedSession?.products ?? [blankProduct(0)]);
+  const onAiProductsMerged = useRef<((rows: ProductDraft[]) => void) | null>(null);
+  useEffect(() => {
+    const finish = onAiProductsMerged.current;
+    onAiProductsMerged.current = null;
+    finish?.(products);
+  }, [products]);
   const [busy, setBusy] = useState(() => Boolean(savedSession?.submitting) || transitioning);
   const [error, setError] = useState(() => savedSession?.error ?? '');
   const nextId = useRef(savedSession?.nextId ?? 1);
@@ -208,6 +214,7 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
       name: item.name,
       venueName: item.venueName,
       canAdd: item.canAdd,
+      boothsLoaded: item.boothsLoaded,
     })),
     resolveBoothState: (query, hydrated) => {
       const active = hydrated && !('customers' in hydrated) ? portalCatalogIndex(hydrated, props.frozenDays) : catalog;
@@ -224,7 +231,10 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
       || props.frozenDays.includes(eventDay) || fieldPolicy.maxUnitPriceMinor === 'required') return false;
     if (targetHall) {
       if (!catalog.usableHall(targetHall, eventDay)) return false;
+      const located = context.boothId ? catalog.locate(context.boothId) : undefined;
+      if (located && (located.hall.id !== targetHall || located.hall.day !== eventDay)) return false;
     } else {
+      if (catalog.byDay.get(eventDay)?.length !== 1) return false;
       const id = context.boothId ?? aiBoothContext.resolveBoothState?.(context)?.boothId;
       const location = id && catalog.locate(id);
       if (!location || location.hall.day !== eventDay || !catalog.usableHall(location.hall.id, eventDay)) return false;
@@ -431,7 +441,7 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
     setDraftBoothInfoUrl, pendingCatalogFiles, setPendingCatalogFiles, catalogFileError,
     setCatalogFileError, aiInitialUrl, setAiInitialUrl, aiAutoOpenKey, setAiAutoOpenKey, aiExpanded,
     setAiExpanded, aiHasDraft, setAiHasDraft, dismissedTriggerUrl, setDismissedTriggerUrl, setUploading,
-    products, setProducts, setBusy, error, setError, nextId, submitting, locked, formLocked, request,
+    products, setProducts, onAiProductsMerged, setBusy, error, setError, nextId, submitting, locked, formLocked, request,
     attempt, dirtyReporter, selected, showRef, showMax, showPriority, showNote, fillState, aiScope,
     aiBoothContext, quickTriggerUrl, setAttempt, setSessionSubmitting, clearPendingBoothMetadata,
     selectDay, selectHall, updateProduct, removeProduct, removeProductCroppedImage, addPendingCatalogFiles,

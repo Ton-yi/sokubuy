@@ -25,13 +25,9 @@ export function encodeCrossDayHallValue(day: string | null, hallId: string): str
 
 export function decodeCrossDayHallValue(raw: string): { day: string | null; hallId: string } {
   const sepIndex = raw.indexOf(CROSS_DAY_HALL_SEP);
-  if (sepIndex > 0) {
-    return {
-      day: raw.slice(0, sepIndex),
-      hallId: raw.slice(sepIndex + CROSS_DAY_HALL_SEP.length),
-    };
-  }
-  return { day: null, hallId: raw };
+  return sepIndex > 0
+    ? { day: raw.slice(0, sepIndex), hallId: raw.slice(sepIndex + CROSS_DAY_HALL_SEP.length) }
+    : { day: null, hallId: raw };
 }
 
 type AiCatalog = TaskEntryCatalog | CustomerPortalCatalog;
@@ -54,6 +50,7 @@ export type TweetAiBoothContext = {
     name: string;
     venueName?: string;
     canAdd?: boolean;
+    boothsLoaded?: boolean;
   }[];
   resolveBoothState?: (query: {
     eventDay: string | null;
@@ -169,6 +166,17 @@ function asBoothMatch(live: TweetAiResolvedBoothState, draft: AiBoothLocation): 
   };
 }
 
+/** Keep metadata on the suggestion only, never on the unverified location displayed in the form. */
+export function suggestAiBooth(match: TweetAiBoothMatch, draft: AiBoothLocation, halls?: TweetAiBoothContext['halls']): TweetAiBoothMatch {
+  const { matched, candidates, ...candidate } = match;
+  const venueName = halls?.find(h => h.id === match.hallId && (match.eventDay == null || h.day === match.eventDay))?.venueName;
+  return {
+    ...draft, matched: false, boothId: null, joinedBoothId: null, hasCatalogImages: false,
+    existingBoothName: null, existingBoothInfoUrl: null,
+    candidates: [{ ...candidate, venueName, boothCode: match.boothCode ?? draft.boothCode ?? '' }, ...(candidates ?? [])],
+  };
+}
+
 /** Live lookup for both the inline and modal editors. An ambiguous day must stay ambiguous. */
 export function resolveAiDraftBooth(context: TweetAiBoothContext | undefined, draft: AiBoothLocation) {
   if (context?.lockLocation || !context?.resolveBoothState || !draft.boothCode || !inAiScope(context, draft)) return null;
@@ -176,12 +184,16 @@ export function resolveAiDraftBooth(context: TweetAiBoothContext | undefined, dr
   const hall = context.halls?.find(h => h.id === draft.hallId && (eventDay === null || h.day === eventDay));
   const hallId = hall?.id ?? (context.halls?.length ? null : draft.hallId);
   let live = context.resolveBoothState({ eventDay, hallId, boothCode });
-  if (!live && eventDay !== null) {
+  const deferred = context.halls?.some(h => h.boothsLoaded === false && (eventDay === null || h.day === eventDay));
+  if (!live && eventDay !== null && !deferred) {
     live = context.resolveBoothState({ eventDay: null, hallId: null, boothCode });
     // A single-map resolver cannot verify which day or hall an unscoped match belongs to.
     if (live?.matched && !live.hallId && !live.eventDay) return null;
   }
   if (!live || (live.matched && !inAiScope(context, live))) return null;
+  if (live.matched && deferred && (eventDay === null || (live.eventDay != null && live.eventDay !== eventDay))) {
+    return { boothMatch: suggestAiBooth(asBoothMatch(live, draft), draft, context.halls), switchTo: null, autoSwitched: false };
+  }
   const switched = live.matched && live.hallId && (live.autoSwitched || live.hallId !== draft.hallId
     || (live.eventDay !== undefined && live.eventDay !== eventDay));
   const target = switched ? context.halls?.find(h => h.id === live.hallId
@@ -220,7 +232,10 @@ export function refreshAiBoothMatch(context: TweetAiBoothContext | undefined, pa
   const live = context.resolveBoothState({ eventDay, hallId, boothCode }, isAiCatalog(hydrated) ? hydrated : undefined);
   if (!live || (live.matched && !inAiScope(context, live))) return payload;
   const boothMatch = asBoothMatch(live, payload);
-  const switched = live.matched && live.hallId && (live.autoSwitched || live.hallId !== hallId);
+  if (payload.manualLocation && live.matched && (boothMatch.hallId !== hallId || boothMatch.eventDay !== eventDay)) {
+    return { ...payload, boothMatch: suggestAiBooth(boothMatch, { eventDay, hallId, hallName: payload.hallName, boothCode }, context.halls) };
+  }
+  const switched = live.matched && live.hallId && (live.autoSwitched || live.hallId !== hallId || boothMatch.eventDay !== eventDay);
   return {
     ...payload, boothMatch,
     ...(switched ? { eventDay: boothMatch.eventDay, hallId: boothMatch.hallId, hallName: boothMatch.hallName } : {}),

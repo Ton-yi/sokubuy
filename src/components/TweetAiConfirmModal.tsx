@@ -351,7 +351,7 @@ export function TweetAiConfirmModal({
   ]);
 
   const {
-    availableDays, availableHalls, handleDraftDayChange, handleDraftHallChange, resolvedBoothState,
+    availableDays, availableHalls, handleDraftDayChange, handleDraftHallChange, resolvedBoothState, manualLocation,
     handleDraftBoothCodeChange, handleSelectBoothCandidate, autoSwitchedHallName, boothCandidates,
   } = useAiLocationConfirmation(boothContext, {
     parseMeta, draftEventDay, draftHallId, draftHallName, draftBoothCode,
@@ -574,6 +574,7 @@ export function TweetAiConfirmModal({
       ...(syncBoothToEventDays.length ? { syncBoothToEventDays } : {}),
       ...(crossDay.source ? { crossDaySource: crossDay.source } : {}),
       ...effectiveLocation,
+      ...(manualLocation.current ? { manualLocation: true } : {}),
       boothCode: draftBoothCode.trim() || null,
       circleName: draftCircleName.trim() || null,
       boothInfoUrl: normalizedBoothUrl,

@@ -40,6 +40,8 @@ export type TweetAiAdapterConfirmedProduct = {
 };
 
 export type TweetAiAdapterApplyPayload = {
+  /** Keep the user's explicit selection when applying a draft with a suggested alternative. */
+  manualLocation?: boolean;
   eventDay: string | null;
   hallId: string | null;
   hallName: string | null;
@@ -94,6 +96,7 @@ export type ResolvedEntryLocation = {
   hallId: string | null;
   hallName?: string | null;
   autoSwitchedHall?: boolean;
+  autoSwitchedDay?: boolean;
   boothCode: string | null;
   boothId: string | null;
   partnerBoothId: string | null;
@@ -143,7 +146,9 @@ function hallKey(text: string) {
   return text.replace(/\s+/gu, '').replace(HALL_SUFFIX, '');
 }
 
-function hallDesignation(key: string) {
+const COMPASS_ZONE = /^(?:東|西|南|北)$/u;
+
+function hallDesignation(key: string, expandConcatenatedDigits: boolean) {
   const parts = /^(\D*?)(\d+(?:[-~−〜—–・·/,、+&]\d+)*)$/u.exec(key);
   if (!parts) return null;
   const zone = parts[1].replace(/[-_·・/]+$/u, '').replace(HALL_SUFFIX, '').replace(/地?區$/u, '');
@@ -155,7 +160,7 @@ function hallDesignation(key: string) {
       const [from, to] = bounds;
       if (bounds.length !== 2 || from >= to || to - from > 20) return null;
       for (let i = from; i <= to; i++) numbers.add(i);
-    } else if (group === parts[2] && /^[1-9]{2,9}$/u.test(group)
+    } else if (expandConcatenatedDigits && COMPASS_ZONE.test(zone) && group === parts[2] && /^[1-9]{2,9}$/u.test(group)
       && [...group].every((digit, i) => !i || Number(digit) === Number(group[i - 1]) + 1)) {
       for (const digit of group) numbers.add(Number(digit));
     } else {
@@ -186,12 +191,15 @@ export function matchActivityHallByName<T extends { name: string; venueName?: st
   if (exact.length) return exact.map(row => row.hall);
   const hasVenue = rows.some(row => row.prefixed);
   const pool = hasVenue ? rows.filter(row => row.prefixed) : rows;
-  const combined = pool.filter(({ key, queryKey }) => {
-    const q = hallDesignation(queryKey);
-    const h = hallDesignation(key);
-    return q && h && q.zone === h.zone && [...q.numbers].every(n => h.numbers.has(n));
-  });
-  if (combined.length) return combined.map(row => row.hall);
+  // A written number or range is more specific than the regional 東123 shorthand.
+  for (const expand of [false, true]) {
+    const combined = pool.filter(({ key, queryKey }) => {
+      const q = hallDesignation(queryKey, expand);
+      const h = hallDesignation(key, expand);
+      return q && h && q.zone === h.zone && [...q.numbers].every(n => h.numbers.has(n));
+    });
+    if (combined.length) return combined.map(row => row.hall);
+  }
   // A venue label may be present even when the catalog does not carry venue metadata.
   if (trailing !== raw && /^\D+\d/u.test(trailing) && !hasVenue) {
     return matchActivityHallByName(halls, trailing);
@@ -521,12 +529,12 @@ export function resolveCatalogBoothStateForAi(
   if (!code) return null;
   const scopedHalls = candidateHallsForQuery(halls, query);
   let matches = boothMatches(scopedHalls, code);
-  if (!matches.length && query.hallId) {
+  if (!matches.length && query.hallId && !scopedHalls.some(h => h.boothsLoaded === false)) {
     const dayHalls = query.eventDay === null ? halls : halls.filter(h => h.day === query.eventDay);
     matches = boothMatches(dayHalls, code);
   }
   if (!matches.length) return null;
-  if (matches.length > 1) {
+  if (matches.length > 1 || (query.eventDay === null && halls.some(h => h.boothsLoaded === false))) {
     const candidates = matches.map(target => ({
       ...boothCandidate(target, options?.portalCatalog), venueName: target.hall.venueName,
     }));
@@ -580,19 +588,23 @@ export async function resolveAiEntryWithDayLoading<Catalog, Result extends {
   const { targetDay, lockedDays, ensureDayLoaded, preserve } = options;
   if (!ensureDayLoaded || !isAiLocationAllowed(target, options)) return lookup(null);
   const fresh = lockedDays?.includes(targetDay) ? null : await ensureDayLoaded(targetDay);
-  let result = lookup(fresh ?? null);
-  if (preserve || !target.boothCode?.trim() || result.resolved.matched || result.resolved.lockedDayBlocked) return result;
+  const result = lookup(fresh ?? null);
+  if (preserve || target.manualLocation || !target.boothCode?.trim() || result.resolved.lockedDayBlocked) return result;
+  if (result.resolved.matched && target.eventDay !== null && !result.resolved.autoSwitchedDay) return result;
 
   const pending = new Set(result.halls.filter(h => h.day !== targetDay && h.canAdd !== false
     && h.boothsLoaded === false && !lockedDays?.includes(h.day)
     && isAiLocationAllowed({ eventDay: h.day, hallId: h.id, hallName: h.name }, options)).map(h => h.day));
-  for (const candidateDay of pending) {
-    if (!result.halls.some(h => h.day === candidateDay && h.canAdd !== false && h.boothsLoaded === false)) continue;
-    const hydrated = await ensureDayLoaded(candidateDay);
-    if (hydrated) result = lookup(hydrated);
-    if (result.resolved.matched || result.resolved.lockedDayBlocked) break;
-  }
-  return result;
+  // A hit on the first newly loaded day may still have a duplicate on the last day.
+  let latest: Catalog | null = null;
+  for (const candidateDay of pending) latest = await ensureDayLoaded(candidateDay) ?? latest;
+  return latest === null ? result : lookup(latest);
+}
+
+export function aiSwitchLabel(location: ResolvedEntryLocation, currentDay: string | null) {
+  const name = location.hallName ?? location.hallId ?? '';
+  return location.day && (location.autoSwitchedDay || (currentDay !== null && location.day !== currentDay))
+    ? [location.day, name].join(' · ') : name;
 }
 
 /** Resolve the confirmed location first, then try the same day before expanding to other open days. */
@@ -651,7 +663,7 @@ export function resolveEntryTargetLocationFromAi(
   }
 
   // A deferred dictionary is not evidence of a miss. Wait for the caller to hydrate it.
-  if (!found && code && !explicitDayLocked && !scopedHalls.some(h => h.boothsLoaded === false)) {
+  if (!found && code && !payload.manualLocation && !explicitDayLocked && !scopedHalls.some(h => h.boothsLoaded === false)) {
     const open = eligibleHalls.filter(h => !lockedDays.includes(h.day));
     const sameDay = payload.eventDay === null ? open : open.filter(h => h.day === payload.eventDay);
     found = uniqueBoothMatch(boothMatches(sameDay, code), payload.boothMatch);
@@ -674,6 +686,7 @@ export function resolveEntryTargetLocationFromAi(
       hallId: found.hall.id,
       hallName: found.hall.name,
       autoSwitchedHall,
+      autoSwitchedDay: payload.eventDay !== null && found.hall.day !== payload.eventDay,
       boothCode: found.code,
       boothId: found.booth.id,
       partnerBoothId: found.partnerBooth?.id ?? null,
@@ -933,6 +946,16 @@ export type PortalProductRow = {
   croppedImages?: PortalCroppedImageDraft[];
 };
 
+function portalProductBase(rows: readonly PortalProductRow[]) {
+  return rows.every(row => isBlankProductFields({ ...row, imageCount: row.croppedImages?.length ?? 0 })) ? [] : rows;
+}
+
+/** Pure updater: previews and IDs are allocated once, outside React's replayable state updates. */
+export function mergePortalAiProducts(previous: PortalProductRow[], incoming: PortalProductRow[], max: number) {
+  const base = incoming.length ? portalProductBase(previous) : previous;
+  return [...base, ...incoming.slice(0, Math.max(0, max - base.length))];
+}
+
 /**
  * Converts AI confirmed products into CustomerPortalPage AddDemandForm product drafts.
  * - Respects `showRef` (hidden reference price stays empty).
@@ -954,14 +977,7 @@ export function buildPortalProductsFromAi(
   if (!validIncoming.length) {
     return { products: [...existingProducts], truncatedCount: 0 };
   }
-  const allBlank = existingProducts.length > 0 && existingProducts.every(item => isBlankProductFields({
-    name: item.name,
-    price: item.price,
-    quantity: item.quantity,
-    cap: item.cap,
-    imageCount: item.croppedImages?.length ?? 0,
-  }));
-  const base = allBlank ? [] : [...existingProducts];
+  const base = portalProductBase(existingProducts);
   const remainingSlots = Math.max(0, maxProducts - base.length);
   const toAdd = validIncoming.slice(0, remainingSlots);
   const mapped: PortalProductRow[] = toAdd.map(item => ({

@@ -64,7 +64,7 @@ import {
   mergePurchaseLimitsIntoOrderNote,
   resolveBoothNameApplyAction,
   resolveCatalogBoothStateForAi,
-  resolveAiEntryWithDayLoading, resolveEntryTargetLocationFromAi,
+  aiSwitchLabel, resolveAiEntryWithDayLoading, resolveEntryTargetLocationFromAi,
 } from '../lib/tweet-ai-entry-adapters.ts';
 import { Button } from '../ui/index.ts';
 import ProductQuickPresetDialog from './ProductQuickPresetDialog.tsx';
@@ -232,6 +232,9 @@ export default function TaskEntryPanel({
     priority: 'normal',
     allocateId,
   }));
+  const entryStateRef = useRef(entryState);
+  entryStateRef.current = entryState;
+  const mountedRef = useRef(true);
   const [pinnedCustomers, setPinnedCustomers] = useState<Record<number, { id: string; name: string }>>(() => (
     initialPinnedId ? { [entryState.focusedCustomerId]: { id: initialPinnedId, name: initialResolvedCustomer } } : {}
   ));
@@ -325,6 +328,7 @@ export default function TaskEntryPanel({
     days: catalog.days,
     halls: catalog.halls.map(item => ({
       id: item.id, day: item.day, name: item.name, venueName: item.venueName, canAdd: item.canAdd,
+      boothsLoaded: item.boothsLoaded,
     })),
     resolveBoothState: (query, hydrated) => resolveCatalogBoothStateForAi((hydrated ?? catalog).halls, query),
   }), [catalog, scope, lockedDays, onEnsureDayLoaded, boothValid, hall, day, boothField.code]);
@@ -410,10 +414,14 @@ export default function TaskEntryPanel({
   useEffect(() => {
     onTargetChangeRef.current?.({ day, hallId: hallId || undefined, boothId: liveBoothId, joinedBoothCode: liveJoinedCode });
   }, [day, hallId, liveBoothId, liveJoinedCode]);
-  useEffect(() => () => {
-    request.current?.abort();
-    if (urlToastTimer.current !== undefined) window.clearTimeout(urlToastTimer.current);
-    onDirtyChangeRef.current?.(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      request.current?.abort();
+      if (urlToastTimer.current !== undefined) window.clearTimeout(urlToastTimer.current);
+      onDirtyChangeRef.current?.(false);
+    };
   }, []);
 
   useEffect(() => {
@@ -494,6 +502,7 @@ export default function TaskEntryPanel({
         const resolved = resolveEntryTargetLocationFromAi(activeCatalog.halls, payload, { lockedDays, requireCanAdd: true });
         return { activeCatalog, halls: activeCatalog.halls, resolved };
       });
+    if (!mountedRef.current) return;
 
     let targetKey: string | null = null;
     let targetExistingName: string | null = null;
@@ -506,7 +515,7 @@ export default function TaskEntryPanel({
 
     if (resolved?.matched && resolved.hallId && resolved.boothCode) {
       if (resolved.autoSwitchedHall) {
-        notices.push(t('teAiAutoSwitchedHallNotice', { hall: resolved.hallName ?? resolved.hallId }));
+        notices.push(t('teAiAutoSwitchedHallNotice', { hall: aiSwitchLabel(resolved, day) }));
       }
       setDay(resolved.day);
       setHallId(resolved.hallId);
@@ -602,9 +611,10 @@ export default function TaskEntryPanel({
     }
 
     if (payload.products.length > 0) {
-      const existingProductFiles = new Set(products.flatMap(item => item.productImages.map(image => image.file)));
+      const latest = entryStateRef.current;
+      const existingProductFiles = new Set(latest.products.flatMap(item => item.productImages.map(image => image.file)));
       const { state: nextState, truncatedCount } = applyAiProductsToMultiCustomerState(
-        entryState, payload.products, allocateId, MAX_SHARED_PRODUCTS,
+        latest, payload.products, allocateId, MAX_SHARED_PRODUCTS,
       );
       for (const item of nextState.products) {
         for (const image of item.productImages) {
@@ -634,6 +644,7 @@ export default function TaskEntryPanel({
     }
     initialAiAppliedRef.current = true;
     void applyAiPayload(initialAiPrefill).catch(cause => {
+      if (!mountedRef.current) return;
       setError(cause instanceof Error ? cause.message : t('aiApplyFormFailed'));
     });
   }, [initialAiPrefill, initialBoothId, initialDay, day, catalog, onEnsureDayLoaded]);
@@ -1011,7 +1022,7 @@ export default function TaskEntryPanel({
         scene={mobileSheet.scene} compact disabled={busy || !catalog.canAdd}
         onApply={async payload => {
           await applyAiPayload(payload);
-          onAiApplied?.();
+          if (mountedRef.current) onAiApplied?.();
         }}
       />
     )}
