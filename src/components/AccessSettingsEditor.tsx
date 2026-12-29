@@ -19,7 +19,7 @@ import {
   type JoinRole,
 } from '../lib/access-passphrases.ts';
 import { generateReadablePassphrase } from '../lib/access-passphrase-ux.ts';
-import { buildDirectJoinUrl } from '../lib/clean-routes.ts';
+import { buildDirectJoinUrl, resolveRouteKey } from '../lib/clean-routes.ts';
 import { getLocale } from '../i18n/index.ts';
 import {
   getWorkspaceTranslator, useWorkspaceMessages, workspaceBuildPassphraseInviteText,
@@ -345,8 +345,8 @@ export function AccessSettingsEditor({
   const directJoinUrl = livePassphrase && activeLatest
     ? buildDirectJoinUrl({
       scope,
-      teamKey: effectiveTeamSlug || teamId,
-      eventKey: eventId ? (effectiveEventSlug || eventId) : null,
+      teamKey: resolveRouteKey(effectiveTeamSlug, teamId),
+      eventKey: eventId ? resolveRouteKey(effectiveEventSlug, eventId) : null,
       code: livePassphrase,
       siteUrl: currentSiteUrl(),
     })

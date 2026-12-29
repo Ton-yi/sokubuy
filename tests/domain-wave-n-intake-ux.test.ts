@@ -547,3 +547,34 @@ test('portal-intake and tasks-portal-rules enforce zh-CN 暗号 wording, triling
   assert.doesNotMatch(intakeCss, COLOR_LITERAL_RE, 'customer-portal-intake.css has zero color literals');
   assert.match(intakeCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.cpi-pin-disclosure__panel/, 'reduced motion disables disclosure panel animation');
 });
+
+test('PortalIntakeHubCard disambiguates duplicate nonempty mother-link labels with token hints and scope details', () => {
+  const dupA = makeMotherLink({
+    intakeId: '00000000-0000-4000-8000-000000000311',
+    label: 'C109 常规委托',
+    token: TOKEN_A,
+    tokenHint: 'aaaa',
+    allowedEventDays: [DAY1],
+  });
+  const dupB = makeMotherLink({
+    intakeId: '00000000-0000-4000-8000-000000000312',
+    label: 'C109 常规委托',
+    token: TOKEN_B,
+    tokenHint: 'bbbb',
+    allowedEventDays: [DAY2],
+  });
+  const html = withWindowLocation('https://skby.app', '/', () =>
+    withLocale('zh-CN', () => renderToStaticMarkup(createElement(hubMod.PortalIntakeHubCard, {
+      intakeLinks: [dupA, dupB],
+      eventClosed: false,
+      isCopied: () => false,
+      onCopy() {},
+      onOpenManage() {},
+      onCreateIntake() {},
+      eventDays: EVENT_DAYS,
+      eventHalls: EVENT_HALLS,
+    }))),
+  );
+  assert.ok(html.includes('C109 常规委托 · #aaaa'), 'duplicate label A includes token hint');
+  assert.ok(html.includes('C109 常规委托 · #bbbb'), 'duplicate label B includes token hint');
+});

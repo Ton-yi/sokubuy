@@ -34,7 +34,7 @@ function resolveIntakeUrl(link: IntakeLink | undefined): string | null {
   }
 }
 
-type CopyableLink = { link: IntakeLink; url: string; label: string };
+type CopyableLink = { link: IntakeLink; url: string; label: string; detail?: string };
 
 /** Lets the mouse cross from the trigger to the chips without the tray closing on the way. */
 const LEAVE_CLOSE_DELAY_MS = 200;
@@ -185,9 +185,10 @@ function MultiCopyControl({ items, isCopied, onCopy }: {
         aria-hidden={!open}
       >
         <div className="portal-intake-hub__multi-list">
-          {items.map(({ link, url, label }) => {
+          {items.map(({ link, url, label, detail }) => {
             const chipCopied = isCopied(link.intakeId);
             const chipCapped = isCapped(link);
+            const accessibleLabel = detail ? `${label} · ${detail}` : label;
             return (
               <button
                 key={link.intakeId}
@@ -196,9 +197,9 @@ function MultiCopyControl({ items, isCopied, onCopy }: {
                 data-copied={chipCopied ? 'true' : undefined}
                 data-capped={chipCapped ? 'true' : undefined}
                 tabIndex={open ? 0 : -1}
-                title={label}
+                title={accessibleLabel}
                 aria-label={[
-                  t('cplIntakeHubCopyChipAria', { label }),
+                  t('cplIntakeHubCopyChipAria', { label: accessibleLabel }),
                   chipCapped && t('cplIntakeHubCapped'),
                   chipCopied && t('commonCopied'),
                 ].filter(Boolean).join(' · ')}
@@ -234,12 +235,22 @@ export function PortalIntakeHubCard({
   const live = intakeLinks.filter(link =>
     (link.status === 'active' || isCapped(link)) && !isIntakeStoppedByEventEnd(link, eventEndsAt));
   const primary = live.find(link => link.status === 'active') ?? live[0];
-  const copyableLinks: CopyableLink[] = [
+  const baseCopyable = [
     ...live.filter(link => link.status === 'active'),
     ...live.filter(link => link.status !== 'active'),
   ].flatMap(link => {
     const url = resolveIntakeUrl(link);
-    return url ? [{ link, url, label: link.label.trim() || t('cplIntakeDefaultLabel', { hint: link.tokenHint }) }] : [];
+    return url ? [{ link, url, baseLabel: link.label.trim() || t('cplIntakeDefaultLabel', { hint: link.tokenHint }) }] : [];
+  });
+  const labelCounts = new Map<string, number>();
+  for (const item of baseCopyable) {
+    labelCounts.set(item.baseLabel, (labelCounts.get(item.baseLabel) ?? 0) + 1);
+  }
+  const copyableLinks: CopyableLink[] = baseCopyable.map(({ link, url, baseLabel }) => {
+    if ((labelCounts.get(baseLabel) ?? 0) <= 1) return { link, url, label: baseLabel };
+    const scope = describeIntakeScope(link, eventDays, eventHalls, locale);
+    const detail = [scope?.days, scope?.halls].filter(Boolean).join(' · ') || undefined;
+    return { link, url, label: `${baseLabel} · #${link.tokenHint}`, ...(detail ? { detail } : {}) };
   });
   const single = copyableLinks.length === 1 ? copyableLinks[0] : undefined;
   const copied = Boolean(single && isCopied(single.link.intakeId));

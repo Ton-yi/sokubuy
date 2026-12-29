@@ -48,10 +48,13 @@
     gap: 4px 6px;
   }
   .portal-mobile-summary__identity strong { max-width: 100%; }
-  /* Two pills on one row: the status keeps its width and a long name is cut short instead. */
-  .portal-mobile-summary__identity[data-slotted] { flex-wrap: nowrap; }
   .customer-portal__identity-pill, .customer-portal__status-pill { min-height: 36px; padding-inline: 11px; box-shadow: none; }
   .customer-portal__identity-pill { min-width: 0; max-width: none; background-color: var(--ui-surface-low); font-size: .86rem; }
+  /* The status keeps its width; the identity pill takes what is left, up to its content. The status wraps only when less than 120px is left. */
+  .portal-mobile-summary__identity[data-slotted] > .customer-portal__identity-pill { flex: 1 1 120px; max-width: max-content; }
+  /* Inside the pill the name gives way first, down to 1.6em, then the suffix is cut short. */
+  .customer-portal__identity-pill > .customer-portal__identity-pill-name { flex: 1 0 1.6em; max-width: max-content; }
+  .customer-portal__identity-pill > .customer-portal__suffix-tag { flex: 0 1 auto; min-width: 0; }
 
   /* Popups opened from the pills: comfortable touch targets. */
   .customer-portal-popover { font-size: .84rem; }

@@ -243,7 +243,7 @@ export function CustomerPortalIntakePage({
     if (typeof window === 'undefined') return;
     setPathname(window.location.pathname || '/');
     setOrigin(window.location.origin);
-  }, []);
+  }, [locale]);
 
   // Load snapshot.
   useEffect(() => {
@@ -313,23 +313,25 @@ export function CustomerPortalIntakePage({
     }
   }, []);
 
+  const currentPathname = typeof window !== 'undefined' ? (window.location.pathname || '/') : pathname;
+
   const resumePortalUrl = useMemo(() => {
     if (!remembered || !origin) return '';
     try {
-      return buildCustomerPortalUrl(origin, pathname, remembered.token);
+      return buildCustomerPortalUrl(origin, currentPathname, remembered.token);
     } catch {
       return '';
     }
-  }, [remembered, origin, pathname]);
+  }, [remembered, origin, currentPathname, locale]);
 
   const claimPortalUrl = useMemo(() => {
     if (!claimResult || !origin) return '';
     try {
-      return buildCustomerPortalUrl(origin, pathname, claimResult.token);
+      return buildCustomerPortalUrl(origin, currentPathname, claimResult.token);
     } catch {
       return '';
     }
-  }, [claimResult, origin, pathname]);
+  }, [claimResult, origin, currentPathname, locale]);
 
   const handleResumeNavigate = useCallback(() => {
     if (!remembered || typeof window === 'undefined') return;

@@ -677,3 +677,31 @@ test('8. customer-portal-intake-model uses 暗号 instead of 口令 for all user
     assert.doesNotMatch(badPasscode.error, /口令/);
   }
 });
+
+test('9. legacy persisted zh-cn slugs decode cleanly while new registration rejects zh-cn and URL builders fall back to UUID', async () => {
+  const cleanRoutes = await server.ssrLoadModule('/src/lib/clean-routes.ts') as typeof import('../src/lib/clean-routes.ts');
+  const accessPassphrases = await server.ssrLoadModule('/src/lib/access-passphrases.ts') as typeof import('../src/lib/access-passphrases.ts');
+  const teamId = '11111111-1111-4111-8111-111111111111';
+
+  assert.equal(cleanRoutes.isValidRouteSlug('zh-cn'), false);
+  assert.equal(cleanRoutes.inspectSlugInput('zh-cn').status, 'reserved');
+  assert.equal(cleanRoutes.isValidPersistedRouteSlug('zh-cn'), true);
+  assert.equal(cleanRoutes.isValidPersistedRouteSlug('join'), false);
+  assert.equal(cleanRoutes.resolveRouteKey('zh-cn', teamId), teamId);
+  assert.equal(cleanRoutes.resolveRouteKey('my-team', teamId), 'my-team');
+
+  const parsed = accessPassphrases.parseMyAccessSpaces({
+    teams: [{
+      id: teamId,
+      name: 'Legacy Team',
+      slug: 'zh-cn',
+      role: 'owner',
+      isMine: true,
+      canManage: true,
+      membershipKind: 'member',
+    }],
+    events: [],
+  });
+  assert.equal(parsed.teams.length, 1);
+  assert.equal(parsed.teams[0]?.slug, 'zh-cn');
+});

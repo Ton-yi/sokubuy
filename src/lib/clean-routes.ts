@@ -18,12 +18,17 @@ const ISO_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 const DAY_INDEX_PATTERN = /^[1-9][0-9]{0,9}$/u;
 const MAX_PG_INT = 2_147_483_647;
 
-/** Wave 8 SQL reservations plus the frontend language alias (two-letter prefixes are already too short). */
-export const RESERVED_ROUTE_SLUGS: ReadonlySet<string> = new Set([
+/** Wave 8 SQL reservations enforced by database constraints. */
+export const SQL_RESERVED_ROUTE_SLUGS: ReadonlySet<string> = new Set([
   'join', 'portal', 'intake', 'field', 'fixture', 'ux-lab', 'login', 'overview', 'model', 'roadmap',
   'api', 'admin', 'assets', 'maps', 'team-maps', 'map-editor', 'import', 'lab', 'environment',
   'rehearsal-tasks', 'tasks', 'settings', 'auth', 'oauth', 'callback', 'public', 'static', 'health',
   'status', 'robots', 'favicon', 'manifest', 'sw', 'service-worker', 'day', 'event', 'team', 'teams', 'events',
+]);
+
+/** Wave 8 SQL reservations plus the frontend language alias (two-letter prefixes are already too short). */
+export const RESERVED_ROUTE_SLUGS: ReadonlySet<string> = new Set([
+  ...SQL_RESERVED_ROUTE_SLUGS,
   'zh-cn',
 ]);
 
@@ -36,6 +41,16 @@ export function normalizeSlugInput(raw?: string | null): string {
 
 export function isValidRouteSlug(value: unknown): value is string {
   return typeof value === 'string' && SLUG_PATTERN.test(value) && !RESERVED_ROUTE_SLUGS.has(value);
+}
+
+/** Validates slugs already persisted in the database without breaking legacy rows on newly added frontend aliases. */
+export function isValidPersistedRouteSlug(value: unknown): value is string {
+  return typeof value === 'string' && SLUG_PATTERN.test(value) && !SQL_RESERVED_ROUTE_SLUGS.has(value);
+}
+
+/** Uses a clean slug only when it is routable under current frontend reservations; otherwise falls back to the UUID. */
+export function resolveRouteKey(slug: string | null | undefined, id: string): string {
+  return isValidRouteSlug(slug) ? slug : id;
 }
 
 export function isUuidKey(value: unknown): value is string {

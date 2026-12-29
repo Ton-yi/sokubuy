@@ -6,6 +6,7 @@ import {
   buildCleanWorkspaceUrl,
   inspectSlugInput,
   normalizeSlugInput,
+  resolveRouteKey,
   SLUG_MAX_LENGTH,
 } from '../lib/clean-routes.ts';
 import { getLocale } from '../i18n/index.ts';
@@ -65,7 +66,7 @@ export function EventSlugField({
   const inspected = inspectSlugInput(value);
   const dirty = inspected.normalized !== baseline;
   const invalid = inspected.status !== 'empty' && inspected.status !== 'valid';
-  const teamKey = teamSlug || teamId;
+  const teamKey = resolveRouteKey(teamSlug, teamId);
   const previewUrl = inspected.status === 'valid'
     ? buildCleanWorkspaceUrl({ teamKey, eventKey: inspected.normalized, siteUrl: currentSiteUrl() })
     : '';
