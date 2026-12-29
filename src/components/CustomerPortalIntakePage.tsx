@@ -3,13 +3,13 @@ import {
   AlertTriangle,
   ArrowRight,
   Check,
+  ChevronDown,
   Copy,
   Eye,
   EyeOff,
   Info,
   KeyRound,
   Loader2,
-  Lock,
   MapPin,
   RotateCcw,
   ShieldCheck,
@@ -17,7 +17,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 
-import { AppearanceSwitcher, SegmentedControl, SegmentedControlItem } from '../ui/index.ts';
+import { AppearanceSwitcher } from '../ui/index.ts';
 import LanguageSwitcher from './LanguageSwitcher.tsx';
 import { PortalNoticeImages } from './PortalNoticeImages.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
@@ -51,13 +51,17 @@ import type {
 import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import './customer-portal-intake.css';
 
-export type CustomerPortalIntakePageProps = {
-  hash: string;
-};
-
 type Tab = 'claim' | 'recover';
 
 type ClaimSuccess = Extract<CustomerPortalIntakeClaimResult, { ok: true }>;
+
+export type CustomerPortalIntakePageProps = {
+  hash: string;
+  /** Initial-state overrides for server-side render tests. Production passes only `hash`. */
+  initialSnapshot?: CustomerPortalIntakeSnapshot | null;
+  initialClaimResult?: ClaimSuccess | null;
+  initialRemembered?: RememberedIntakeClaim | null;
+};
 
 type ClaimPayloadSnapshot = {
   key: string;
@@ -88,11 +92,9 @@ function formatClaimQuota(snapshot: CustomerPortalIntakeSnapshot, locale: Suppor
   return { text: t('intakeQuotaRemaining', { remaining, max: snapshot.maxClaims }), full: false };
 }
 
-function describeVerificationMode(mode: CustomerPortalIntakeSnapshot['verificationMode'], locale: SupportedLocale): string {
-  const t = getPortalTranslator(locale);
-  if (mode === 'passcode') return t('intakeVerifyPasscode');
-  if (mode === 'qa') return t('intakeVerifyQa');
-  return t('intakeVerifyNone');
+/** When new claims are closed, open on recovery: it is the only thing a returning client can still do. */
+function defaultTab(snapshot: CustomerPortalIntakeSnapshot): Tab {
+  return !snapshot.available && snapshot.canRecoverExisting ? 'recover' : 'claim';
 }
 
 /**
@@ -112,6 +114,41 @@ function formatScopeCalendarDay(day: string, locale: SupportedLocale): string {
   }
   const monthDay = `${match[1]}/${match[2]}`;
   return locale === 'ja' ? `${monthDay}(${weekday})` : `${monthDay}（${weekday}）`;
+}
+
+/** One-line summary of the open days and halls, or null when the link accepts everything. */
+function describeOpenRange(snapshot: CustomerPortalIntakeSnapshot, locale: SupportedLocale): string | null {
+  const t = getPortalTranslator(locale);
+  const days = (snapshot.allowedEventDays ?? []).filter(Boolean);
+  const hallsRestricted = Array.isArray(snapshot.allowedHalls);
+  if (days.length === 0 && !hallsRestricted) return null;
+
+  const listSeparator = locale === 'en' ? ', ' : '、';
+  const parts: string[] = [];
+  if (days.length > 0) parts.push(days.map(day => formatScopeCalendarDay(day, locale)).join(listSeparator));
+  if (hallsRestricted) {
+    // Name each venue once, however many of its halls are open.
+    const hallsByVenue = new Map<string, string[]>();
+    for (const hall of snapshot.allowedHalls ?? []) {
+      hallsByVenue.set(hall.venueName, [...(hallsByVenue.get(hall.venueName) ?? []), hall.name]);
+    }
+    const venues = [...hallsByVenue].map(([venue, halls]) => [venue, halls.join(listSeparator)].filter(Boolean).join(' · '));
+    parts.push(venues.length > 0 ? venues.join(' / ') : t('intakeScopeNoAvailableHalls'));
+  }
+  return `${t('intakeOpenRangePrefix')}${parts.join(' · ')}`;
+}
+
+/**
+ * On a collision the server's `customerName` already ends in " #suffix". The suffix is shown as its own
+ * badge, so take it off the name here to avoid printing it twice.
+ */
+function splitHandoffName(result: ClaimSuccess): { name: string; suffix: string | null } {
+  if (!result.hasCollision || !result.nameSuffix) return { name: result.customerName, suffix: null };
+  const tail = `#${result.nameSuffix}`;
+  const name = result.customerName.endsWith(tail)
+    ? result.customerName.slice(0, -tail.length).trimEnd()
+    : result.customerName;
+  return { name: name || result.customerName, suffix: result.nameSuffix };
 }
 
 async function copyTextWithFallback(text: string): Promise<boolean> {
@@ -143,16 +180,22 @@ function sanitizeDigits(value: string, maxLength: number): string {
   return value.replace(/\D+/gu, '').slice(0, maxLength);
 }
 
-export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps) {
+export function CustomerPortalIntakePage({
+  hash,
+  initialSnapshot,
+  initialClaimResult,
+  initialRemembered,
+}: CustomerPortalIntakePageProps) {
   const { locale, t } = usePortalMessages();
   const token = useMemo(() => parseCustomerPortalIntakeHash(stripPortalLangQuery(hash)), [hash]);
-  const [snapshot, setSnapshot] = useState<CustomerPortalIntakeSnapshot | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const hasInitialSnapshot = initialSnapshot !== undefined;
+  const [snapshot, setSnapshot] = useState<CustomerPortalIntakeSnapshot | null>(initialSnapshot ?? null);
+  const [loading, setLoading] = useState<boolean>(!hasInitialSnapshot);
   const [loadErrorCause, setLoadErrorCause] = useState<unknown>(null);
   const loadError = loadErrorCause === null ? null : localizePortalIntakeError(loadErrorCause, locale, 'intakeLoadErrorFallback');
-  const [remembered, setRemembered] = useState<RememberedIntakeClaim | null>(null);
-  const [tab, setTab] = useState<Tab>('claim');
-  const [claimResult, setClaimResult] = useState<ClaimSuccess | null>(null);
+  const [remembered, setRemembered] = useState<RememberedIntakeClaim | null>(initialRemembered ?? null);
+  const [tab, setTab] = useState<Tab>(initialSnapshot ? defaultTab(initialSnapshot) : 'claim');
+  const [claimResult, setClaimResult] = useState<ClaimSuccess | null>(initialClaimResult ?? null);
 
   // Claim form state
   const [claimName, setClaimName] = useState<string>('');
@@ -178,10 +221,14 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
   const [handoffPinSaving, setHandoffPinSaving] = useState<boolean>(false);
   const [handoffPinError, setHandoffPinError] = useState<string | null>(null);
   const [handoffPinSaved, setHandoffPinSaved] = useState<boolean>(false);
+  const [pinExpanded, setPinExpanded] = useState<boolean>(false);
+  const pinTriggerRef = useRef<HTMLButtonElement | null>(null);
   const actionCtrlRef = useRef<AbortController | null>(null);
   const handoffPinOpRef = useRef<{ key: string; id: string } | null>(null);
 
   useEffect(() => () => { actionCtrlRef.current?.abort(); }, []);
+
+  useEffect(() => { setPinExpanded(false); }, [claimResult]);
 
   const [pathname, setPathname] = useState<string>(() => {
     if (typeof window === 'undefined') return '/';
@@ -200,6 +247,7 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
 
   // Load snapshot.
   useEffect(() => {
+    if (hasInitialSnapshot) return;
     if (!token) {
       setSnapshot(null);
       setLoading(false);
@@ -215,11 +263,7 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
       .then(snap => {
         if (ctrl.signal.aborted) return;
         setSnapshot(snap);
-        if (!snap.available && snap.canRecoverExisting) {
-          setTab('recover');
-        } else {
-          setTab('claim');
-        }
+        setTab(defaultTab(snap));
         try {
           const found = readRememberedIntakeClaim(snap.intakeId);
           setRemembered(found);
@@ -236,7 +280,7 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
         setLoading(false);
       });
     return () => ctrl.abort();
-  }, [token]);
+  }, [hasInitialSnapshot, token]);
 
   // Hero visibility: never surface the event name when the link hides it.
   const shouldShowTeamName = Boolean(snapshot?.showTeamName && snapshot?.teamName);
@@ -501,6 +545,12 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
     }
   }, [claimResult, handoffPin, locale, t]);
 
+  const handlePinCollapse = useCallback(() => {
+    setPinExpanded(false);
+    // The close button leaves with the panel, so hand focus back to the trigger.
+    pinTriggerRef.current?.focus();
+  }, []);
+
   const topbar = (
     <header className="cpi-topbar">
       <span className="cpi-brand" aria-label={t('brandShort')}>
@@ -586,6 +636,8 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
 
   // Handoff screen takes over the page.
   if (claimResult) {
+    const handoffName = splitHandoffName(claimResult);
+    const linkCopied = handoffCopy === 'copied';
     return (
       <div className="cpi-root" lang={locale}>
         {topbar}
@@ -601,128 +653,146 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
 
               <div className="cpi-handoff__identity">
                 <span className="cpi-handoff__identity-label">{t('intakeHandoffNameLabel')}</span>
-                <span className="cpi-handoff__identity-name">{claimResult.customerName}</span>
-                {claimResult.hasCollision ? (
-                  <span className="cpi-pill cpi-pill--accent" style={{ alignSelf: 'flex-start' }}>
-                    <Info size={12} aria-hidden="true" />
-                    {t('intakeHandoffSuffixPill', { suffix: claimResult.nameSuffix })}
-                  </span>
+                <div className="cpi-handoff__identity-row">
+                  <span className="cpi-handoff__identity-name" title={claimResult.customerName}>{handoffName.name}</span>
+                  {handoffName.suffix ? (
+                    <span
+                      className="cpi-pill cpi-pill--accent cpi-handoff__suffix"
+                      title={t('intakeHandoffSuffixPill', { suffix: handoffName.suffix })}
+                    >
+                      {`#${handoffName.suffix}`}
+                    </span>
+                  ) : null}
+                </div>
+                {handoffName.suffix ? (
+                  <span className="cpi-handoff__identity-note">{t('intakeHandoffCollisionInline')}</span>
                 ) : null}
               </div>
 
-              {claimResult.hasCollision ? (
-                <div className="cpi-alert cpi-alert--info" role="status">
-                  <Info size={16} aria-hidden="true" className="cpi-alert__icon" />
-                  <div className="cpi-alert__body">
-                    {t('intakeHandoffCollisionPrefix')}
-                    <strong> #{claimResult.nameSuffix}</strong>
-                    {t('intakeHandoffCollisionSuffix')}
-                  </div>
-                </div>
-              ) : null}
-
-              <div className="cpi-field">
-                <label className="cpi-field__label">{t('intakeYourLinkLabel')}</label>
-                <div className="cpi-url-box" aria-label={t('intakeLinkUrlAria')}>
-                  <span className="cpi-url-box__text">{claimPortalUrl || t('intakeLinkGenerating')}</span>
-                </div>
-                <div className="cpi-card__actions">
+              <div className="cpi-handoff__focal">
+                <button
+                  type="button"
+                  className="cpi-btn cpi-btn--primary cpi-btn--block cpi-handoff__cta"
+                  onClick={handleEnterPortal}
+                >
+                  {t('intakeEnterPortalBtn')}
+                  <ArrowRight size={16} aria-hidden="true" />
+                </button>
+                <div className="cpi-link-bar">
+                  <span
+                    className="cpi-link-bar__url"
+                    role="group"
+                    aria-label={t('intakeLinkUrlAria')}
+                    title={claimPortalUrl || undefined}
+                  >
+                    {claimPortalUrl || t('intakeLinkGenerating')}
+                  </span>
                   <button
                     type="button"
-                    className="cpi-btn cpi-btn--secondary"
+                    className="cpi-btn cpi-btn--sm cpi-link-bar__copy"
+                    data-copied={linkCopied || undefined}
+                    aria-label={linkCopied ? undefined : t('intakeCopyLink')}
                     onClick={handleHandoffCopy}
                     disabled={!claimPortalUrl}
                   >
-                    {handoffCopy === 'copied' ? (
+                    {linkCopied ? (
                       <>
-                        <Check size={16} aria-hidden="true" />
+                        <Check size={14} aria-hidden="true" />
                         {t('intakeCopied')}
                       </>
                     ) : (
                       <>
-                        <Copy size={16} aria-hidden="true" />
-                        {t('intakeCopyLink')}
+                        <Copy size={14} aria-hidden="true" />
+                        {t('intakeCopyShort')}
                       </>
                     )}
                   </button>
                 </div>
-                <span className="cpi-field__hint">
-                  {t('intakeLinkHint')}
-                </span>
+                <p className="cpi-link-bar__hint">{t('intakeLinkHint')}</p>
               </div>
 
-              <div className="cpi-pin-inline">
-                <span className="cpi-pin-inline__heading">
-                  <KeyRound size={16} aria-hidden="true" />
-                  {t('intakePinOptionalHeading')}
-                </span>
-                <p className="cpi-pin-inline__copy">
-                  {t('intakePinOptionalDesc')}
-                </p>
-                {handoffPinSaved ? (
-                  <div className="cpi-alert cpi-alert--ok" role="status">
-                    <Check size={16} aria-hidden="true" className="cpi-alert__icon" />
-                    <div className="cpi-alert__body">
-                      {t('intakePinSavedNote')}
+              <div className="cpi-pin-disclosure">
+                <button
+                  ref={pinTriggerRef}
+                  type="button"
+                  className="cpi-pin-disclosure__trigger"
+                  aria-expanded={pinExpanded}
+                  aria-controls="cpi-handoff-pin-panel"
+                  onClick={() => setPinExpanded(v => !v)}
+                >
+                  <KeyRound size={15} aria-hidden="true" />
+                  <span className="cpi-pin-disclosure__label">{t('intakePinOptionalHeading')}</span>
+                  {handoffPinSaved ? (
+                    <span className="cpi-pill cpi-pill--ok">
+                      <Check size={12} aria-hidden="true" />
+                      {t('pinStatusSet')}
+                    </span>
+                  ) : null}
+                  <ChevronDown size={15} aria-hidden="true" className="cpi-pin-disclosure__chevron" />
+                </button>
+                {pinExpanded ? (
+                  <div id="cpi-handoff-pin-panel" className="cpi-pin-disclosure__panel">
+                    {handoffPinSaved ? (
+                      <div className="cpi-alert cpi-alert--ok" role="status">
+                        <Check size={16} aria-hidden="true" className="cpi-alert__icon" />
+                        <div className="cpi-alert__body">{t('intakePinSavedNote')}</div>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="cpi-pin-disclosure__desc">{t('intakePinOptionalDesc')}</p>
+                        <div className="cpi-field">
+                          <label htmlFor="cpi-handoff-pin" className="cpi-field__label">{t('intakePinFieldLabel')}</label>
+                          <input
+                            id="cpi-handoff-pin"
+                            className="cpi-input cpi-input--pin"
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            maxLength={6}
+                            pattern="[0-9]{6}"
+                            value={handoffPin}
+                            onChange={e => setHandoffPin(sanitizeDigits(e.currentTarget.value, 6))}
+                            placeholder="••••••"
+                            aria-describedby="cpi-handoff-pin-hint"
+                          />
+                          <span id="cpi-handoff-pin-hint" className="cpi-field__hint">{t('intakePinHint')}</span>
+                        </div>
+                        {handoffPinError ? (
+                          <div className="cpi-alert cpi-alert--danger" role="alert">
+                            <AlertTriangle size={16} aria-hidden="true" className="cpi-alert__icon" />
+                            <div className="cpi-alert__body">{handoffPinError}</div>
+                          </div>
+                        ) : null}
+                      </>
+                    )}
+                    <div className="cpi-pin-disclosure__actions">
+                      {handoffPinSaved ? null : (
+                        <button
+                          type="button"
+                          className="cpi-btn cpi-btn--secondary cpi-pin-disclosure__save"
+                          disabled={handoffPinSaving || handoffPin.length !== 6}
+                          onClick={handleHandoffPinSave}
+                        >
+                          {handoffPinSaving ? (
+                            <>
+                              <Loader2 size={16} aria-hidden="true" className="cpi-state__spinner" />
+                              {t('intakeSaving')}
+                            </>
+                          ) : (
+                            <>
+                              <ShieldCheck size={16} aria-hidden="true" />
+                              {t('intakeSavePinBtn')}
+                            </>
+                          )}
+                        </button>
+                      )}
+                      <button type="button" className="cpi-btn cpi-btn--ghost" onClick={handlePinCollapse}>
+                        {t('intakePinCollapseBtn')}
+                      </button>
                     </div>
                   </div>
-                ) : (
-                  <>
-                    <div className="cpi-field">
-                      <label htmlFor="cpi-handoff-pin" className="cpi-field__label">{t('intakePinFieldLabel')}</label>
-                      <input
-                        id="cpi-handoff-pin"
-                        className="cpi-input cpi-input--pin"
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        maxLength={6}
-                        pattern="[0-9]{6}"
-                        value={handoffPin}
-                        onChange={e => setHandoffPin(sanitizeDigits(e.currentTarget.value, 6))}
-                        placeholder="••••••"
-                        aria-describedby="cpi-handoff-pin-hint"
-                      />
-                      <span id="cpi-handoff-pin-hint" className="cpi-field__hint">
-                        {t('intakePinHint')}
-                      </span>
-                    </div>
-                    {handoffPinError ? (
-                      <div className="cpi-alert cpi-alert--danger" role="alert">
-                        <AlertTriangle size={16} aria-hidden="true" className="cpi-alert__icon" />
-                        <div className="cpi-alert__body">{handoffPinError}</div>
-                      </div>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="cpi-btn cpi-btn--secondary"
-                      disabled={handoffPinSaving || handoffPin.length !== 6}
-                      onClick={handleHandoffPinSave}
-                    >
-                      {handoffPinSaving ? (
-                        <>
-                          <Loader2 size={16} aria-hidden="true" className="cpi-state__spinner" />
-                          {t('intakeSaving')}
-                        </>
-                      ) : (
-                        <>
-                          <ShieldCheck size={16} aria-hidden="true" />
-                          {t('intakeSavePinBtn')}
-                        </>
-                      )}
-                    </button>
-                  </>
-                )}
+                ) : null}
               </div>
-
-              <button
-                type="button"
-                className="cpi-btn cpi-btn--primary cpi-btn--block"
-                onClick={handleEnterPortal}
-              >
-                {t('intakeEnterPortalBtn')}
-                <ArrowRight size={16} aria-hidden="true" />
-              </button>
             </section>
           </div>
         </main>
@@ -732,12 +802,17 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
   }
 
   const quota = formatClaimQuota(snapshot, locale);
-  const allowedDays = (snapshot.allowedEventDays ?? []).filter(Boolean);
-  const hallsRestricted = Array.isArray(snapshot.allowedHalls);
-  const allowedHalls = snapshot.allowedHalls ?? [];
-  const hasScopeRestriction = allowedDays.length > 0 || hallsRestricted;
-  const showTabs = snapshot.canRecoverExisting;
-  const activeTab: Tab = showTabs ? tab : 'claim';
+  const scopeCaption = describeOpenRange(snapshot, locale);
+  const isReadOnly = snapshot.accessMode === 'read_only';
+  const hasMetaPills = showLabelPill || quota !== null || isReadOnly;
+  const canSwitchTab = snapshot.available && snapshot.canRecoverExisting;
+  const activeTab: Tab = canSwitchTab ? tab : defaultTab(snapshot);
+  const unavailableNote = snapshot.available ? null : (
+    <div className="cpi-alert cpi-alert--quiet" role="status">
+      <Info size={16} aria-hidden="true" className="cpi-alert__icon" />
+      <div className="cpi-alert__body">{describeUnavailable(snapshot.unavailableReason, locale)}</div>
+    </div>
+  );
 
   return (
     <PriorityDisplayStyleProvider mode={snapshot.eventPriorityMode} style={snapshot.priorityDisplayStyle} locale={locale}>
@@ -747,13 +822,10 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
         <div className="cpi-column">
           {remembered ? (
             <section className="cpi-card cpi-card--resume" aria-label={t('intakeResumeAria')}>
-              <h2 className="cpi-card__title">
-                <UserCheck size={18} aria-hidden="true" style={{ verticalAlign: '-3px', marginRight: 6 }} />
-                {t('intakeResumeTitle', { name: remembered.customerName })}
+              <h2 className="cpi-card__heading">
+                <UserCheck size={16} aria-hidden="true" />
+                <span>{t('intakeResumeTitle', { name: remembered.customerName })}</span>
               </h2>
-              <p className="cpi-card__subtitle">
-                {t('intakeResumeDesc')}
-              </p>
               <div className="cpi-card__actions">
                 <button
                   type="button"
@@ -792,72 +864,40 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
             </section>
           ) : null}
 
-          <section className="cpi-card" aria-label={t('intakeEventInfoAria')}>
+          <section className="cpi-card cpi-card--unified" aria-labelledby="cpi-event-title">
             <div className="cpi-event">
               {shouldShowTeamName ? (
                 <span className="cpi-event__team">{snapshot.teamName}</span>
               ) : null}
-              <h1 className="cpi-card__title">{heroTitle}</h1>
-              <div className="cpi-event__pills">
-                {showLabelPill ? (
-                  <span className="cpi-pill" title={t('intakeLabelPillTitle')}>
-                    <Info size={12} aria-hidden="true" />
-                    {snapshot.label}
-                  </span>
-                ) : null}
-                <span className="cpi-pill cpi-pill--accent" title={t('intakeAccessModeTitle')}>
-                  {snapshot.accessMode === 'editable' ? t('intakeAccessEditable') : t('intakeAccessReadOnly')}
-                </span>
-                <span className="cpi-pill cpi-pill--muted" title={t('intakeVerifyModeTitle')}>
-                  <Lock size={12} aria-hidden="true" />
-                  {describeVerificationMode(snapshot.verificationMode, locale)}
-                </span>
-                {quota ? (
-                  <span
-                    className={`cpi-pill ${quota.full ? 'cpi-pill--warn' : ''}`}
-                    title={t('intakeQuotaTitle')}
-                  >
-                    {quota.text}
-                  </span>
-                ) : null}
-              </div>
+              <h1 id="cpi-event-title" className="cpi-card__title">{heroTitle}</h1>
+              {hasMetaPills ? (
+                <div className="cpi-event__pills">
+                  {showLabelPill ? (
+                    <span className="cpi-pill" title={t('intakeLabelPillTitle')}>{snapshot.label}</span>
+                  ) : null}
+                  {quota ? (
+                    <span
+                      className={quota.full ? 'cpi-pill cpi-pill--warn' : 'cpi-pill'}
+                      title={t('intakeQuotaTitle')}
+                    >
+                      {quota.text}
+                    </span>
+                  ) : null}
+                  {isReadOnly ? (
+                    <span className="cpi-pill cpi-pill--muted" title={t('intakeAccessModeTitle')}>
+                      <Eye size={12} aria-hidden="true" />
+                      {t('intakeAccessReadOnly')}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+              {scopeCaption ? (
+                <p className="cpi-scope-caption">
+                  <MapPin size={13} aria-hidden="true" />
+                  <span>{scopeCaption}</span>
+                </p>
+              ) : null}
             </div>
-
-            {hasScopeRestriction ? (
-              <div className="cpi-scope" role="region" aria-label={t('intakeScopeAria')}>
-                <h2 className="cpi-scope__title">
-                  <MapPin size={15} aria-hidden="true" />
-                  {t('intakeScopeTitle')}
-                </h2>
-                <dl className="cpi-scope__rows">
-                  <div className="cpi-scope__row">
-                    <dt className="cpi-scope__label">{t('intakeScopeDaysLabel')}</dt>
-                    <dd className="cpi-scope__pills">
-                      {allowedDays.length > 0 ? allowedDays.map(day => (
-                        <span key={day} className="cpi-scope__pill">{formatScopeCalendarDay(day, locale)}</span>
-                      )) : (
-                        <span className="cpi-scope__pill cpi-scope__pill--muted">{t('intakeScopeAllDays')}</span>
-                      )}
-                    </dd>
-                  </div>
-                  <div className="cpi-scope__row">
-                    <dt className="cpi-scope__label">{t('intakeScopeHallsLabel')}</dt>
-                    <dd className="cpi-scope__pills">
-                      {allowedHalls.length > 0 ? allowedHalls.map(h => (
-                        <span key={h.id} className="cpi-scope__pill">
-                          {[h.venueName, h.name].filter(Boolean).join(' · ')}
-                        </span>
-                      )) : (
-                        <span className="cpi-scope__pill cpi-scope__pill--muted">
-                          {hallsRestricted ? t('intakeScopeNoAvailableHalls') : t('intakeScopeAllHalls')}
-                        </span>
-                      )}
-                    </dd>
-                  </div>
-                </dl>
-                <p className="cpi-scope__hint">{t('intakeScopeHint')}</p>
-              </div>
-            ) : null}
 
             {snapshot.notice ? (
               <div className="cpi-notice" role="note">
@@ -866,7 +906,7 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
                   {t('intakeNoticeLabel')}
                 </span>
                 {snapshot.notice.title ? (
-                  <h3 className="cpi-notice__title">{snapshot.notice.title}</h3>
+                  <h2 className="cpi-notice__title">{snapshot.notice.title}</h2>
                 ) : null}
                 {snapshot.notice.body ? (
                   <SafeMarkdown
@@ -881,42 +921,10 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
                 ) : null}
               </div>
             ) : null}
-          </section>
 
-          {showTabs ? (
-            <SegmentedControl
-              value={activeTab}
-              onValueChange={(v: string) => {
-                if (v === 'claim' || v === 'recover') setTab(v);
-              }}
-              aria-label={t('intakeTabAria')}
-            >
-              <SegmentedControlItem value="claim">
-                {t('intakeTabClaim')}
-              </SegmentedControlItem>
-              <SegmentedControlItem value="recover">
-                {t('intakeTabRecover')}
-              </SegmentedControlItem>
-            </SegmentedControl>
-          ) : null}
-
-          {activeTab === 'claim' ? (
-            <section className="cpi-card" aria-label={t('intakeClaimSectionAria')}>
-              {!snapshot.available ? (
-                <div className="cpi-alert cpi-alert--warn" role="status">
-                  <AlertTriangle size={16} aria-hidden="true" className="cpi-alert__icon" />
-                  <div className="cpi-alert__body">
-                    <strong>{t('intakeUnavailableLead')}</strong>
-                    {describeUnavailable(snapshot.unavailableReason, locale)}
-                    {snapshot.canRecoverExisting ? (
-                      <>
-                        {' '}{t('intakeUnavailableCanRecoverBefore')}<strong>{t('intakeTabRecover')}</strong>{t('intakeUnavailableCanRecoverAfter')}
-                      </>
-                    ) : null}
-                  </div>
-                </div>
-              ) : (
-                <form className="cpi-form" onSubmit={handleClaimSubmit} noValidate>
+            {activeTab === 'claim' ? (
+              unavailableNote ?? (
+                <form key="claim" className="cpi-form" aria-label={t('intakeClaimSectionAria')} onSubmit={handleClaimSubmit} noValidate>
                   <div className="cpi-field">
                     <label htmlFor="cpi-claim-name" className="cpi-field__label">{t('intakeCustomerNameLabel')}</label>
                     <input
@@ -929,11 +937,7 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
                       maxLength={200}
                       autoComplete="nickname"
                       required
-                      aria-describedby="cpi-claim-name-hint"
                     />
-                    <span id="cpi-claim-name-hint" className="cpi-field__hint">
-                      {t('intakeClaimNameHint')}
-                    </span>
                   </div>
 
                   {snapshot.verificationMode === 'passcode' ? (
@@ -1011,22 +1015,14 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
                     </button>
                   </div>
                 </form>
-              )}
-            </section>
-          ) : null}
-
-          {activeTab === 'recover' && snapshot.canRecoverExisting ? (
-            <section className="cpi-card" aria-label={t('intakeRecoverSectionAria')}>
-              <div className="cpi-field">
-                <h2 className="cpi-card__title" style={{ fontSize: 16 }}>
-                  <RotateCcw size={16} aria-hidden="true" style={{ verticalAlign: '-3px', marginRight: 6 }} />
-                  {t('intakeRecoverTitle')}
+              )
+            ) : (
+              <form key="recover" className="cpi-form" aria-label={t('intakeRecoverSectionAria')} onSubmit={handleRecoverSubmit} noValidate>
+                {unavailableNote}
+                <h2 className="cpi-card__heading">
+                  <RotateCcw size={16} aria-hidden="true" />
+                  <span>{t('intakeTabRecover')}</span>
                 </h2>
-                <p className="cpi-card__subtitle">
-                  {t('intakeRecoverDesc')}
-                </p>
-              </div>
-              <form className="cpi-form" onSubmit={handleRecoverSubmit} noValidate>
                 <div className="cpi-field">
                   <label htmlFor="cpi-recover-name" className="cpi-field__label">{t('intakeCustomerNameLabel')}</label>
                   <input
@@ -1145,8 +1141,21 @@ export function CustomerPortalIntakePage({ hash }: CustomerPortalIntakePageProps
                   </button>
                 </div>
               </form>
-            </section>
-          ) : null}
+            )}
+
+            {canSwitchTab ? (
+              <div className="cpi-card__footer">
+                {/* One button for both directions, so keyboard focus survives the switch. */}
+                <button
+                  type="button"
+                  className="cpi-link-button cpi-card__switch"
+                  onClick={() => setTab(activeTab === 'claim' ? 'recover' : 'claim')}
+                >
+                  {activeTab === 'claim' ? t('intakeFooterToRecover') : t('intakeFooterToClaim')}
+                </button>
+              </div>
+            ) : null}
+          </section>
         </div>
       </main>
       {footer}
