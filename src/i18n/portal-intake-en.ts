@@ -2,7 +2,7 @@ import type { PortalIntakeMessages } from './portal-intake-zh.ts';
 
 /**
  * Public request link (#intake) and name / recovery code settings (English).
- * Terms follow `glossary.ts`: 口令→passphrase, 公开招单→public request link,
+ * Terms follow `glossary.ts`: 暗号→passphrase, 公开招单→public request link,
  * 专属链接→personal link, 找回码→recovery code, 尾码→suffix.
  * Clients read this copy themselves, so it addresses them as "you".
  */
@@ -162,4 +162,11 @@ export const portalIntakeEn: Record<keyof PortalIntakeMessages, string> = {
   intakeScopeAllHalls: 'All halls',
   intakeScopeNoAvailableHalls: 'No available halls',
   intakeScopeHint: 'This intake link only accepts booth requests within the open scope above.',
+  /* ----------------------------------------- unified claim card / handoff */
+  intakeOpenRangePrefix: 'Open for: ',
+  intakeFooterToRecover: 'Already have a link? Recover it',
+  intakeFooterToClaim: '← Back to get a new link',
+  intakeHandoffCollisionInline: 'Auto-added to distinguish same names (editable later)',
+  intakeCopyShort: 'Copy',
+  intakePinCollapseBtn: 'Close',
 };

@@ -198,4 +198,9 @@ export const tasksPortalRulesEn: Record<keyof typeof tasksPortalRulesZh, string>
   cpinScopeCardHallFallback: 'Selected halls: {count}',
   cpinScopeHubBadge: 'Limited scope',
   cpinScopePresetInvalidReason: 'No event days or halls are selected for the request scope. Select some or switch back to "No limit" before saving the preset.',
+
+  // PortalIntakeHubCard.tsx (two or more copyable mother links)
+  cplIntakeHubCopyMulti: 'Copy links · {count}',
+  cplIntakeHubCopyTrayAria: 'Choose a public intake link to copy',
+  cplIntakeHubCopyChipAria: 'Copy link: {label}',
 };

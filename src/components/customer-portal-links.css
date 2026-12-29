@@ -306,6 +306,143 @@
   margin-inline-start: auto;
 }
 
+/* Two or more copyable mother links: one trigger reveals a floating chip per link. */
+.portal-intake-hub__multi-copy {
+  position: relative;
+  display: inline-flex;
+}
+
+.portal-intake-hub__multi-chevron {
+  opacity: 0.72;
+  transition: transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+.portal-intake-hub__multi-copy[data-open='true'] .portal-intake-hub__multi-chevron {
+  transform: rotate(180deg);
+}
+
+.portal-intake-hub__multi-tray {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  width: max-content;
+  max-width: min(520px, calc(100vw - 32px));
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-glass-strong);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  backdrop-filter: blur(16px) saturate(1.3);
+  box-shadow: var(--ui-popup-shadow);
+  transform-origin: top right;
+  transition:
+    opacity var(--ui-dur-base) var(--ui-ease-spring),
+    transform var(--ui-dur-base) var(--ui-ease-spring),
+    visibility 0s;
+}
+
+/* Invisible bridge over the gap, so the pointer never leaves the control on its way down. */
+.portal-intake-hub__multi-tray::before {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: 8px;
+  content: '';
+}
+
+.portal-intake-hub__multi-copy[data-open='false'] > .portal-intake-hub__multi-tray {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px) scale(0.98);
+  transition:
+    opacity var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy),
+    visibility 0s linear var(--ui-dur-fast);
+}
+
+.portal-intake-hub__multi-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: min(300px, 50vh);
+  padding: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.portal-intake-hub__copy-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(240px, 100%);
+  min-height: 30px;
+  padding: 0 11px 0 9px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-lowest);
+  color: var(--ui-ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.3;
+  transition:
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.portal-intake-hub__copy-chip > svg {
+  flex: none;
+}
+
+.portal-intake-hub__copy-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.portal-intake-hub__copy-chip-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--ui-warn-fg);
+}
+
+.portal-intake-hub__copy-chip[data-capped='true'] {
+  background-color: var(--ui-surface-low);
+  color: var(--ui-ink-muted);
+}
+
+@media (hover: hover) {
+  .portal-intake-hub__copy-chip:hover {
+    border-color: var(--ui-accent-soft-border);
+    background-color: var(--ui-accent-soft);
+    color: var(--ui-accent-soft-fg);
+  }
+}
+
+.portal-intake-hub__copy-chip:active {
+  transform: scale(0.97);
+}
+
+.portal-intake-hub__copy-chip[data-copied='true'] {
+  border-color: var(--ui-ok-border);
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+/* Beside the sidebar or a docked Copilot the column is narrower than the window: keep the
+   right-anchored tray clear of the column's left edge, allowing for the manage button. */
+@container ws-main (max-width: 760px) {
+  .portal-intake-hub__multi-tray {
+    max-width: min(520px, calc(100cqi - 200px));
+  }
+}
+
 /* --------------------------------------------------------------------------
    C. Filter Toolbar
    -------------------------------------------------------------------------- */
@@ -2995,9 +3132,78 @@ label.portal-page__radio {
     width: 100%;
   }
 
-  .portal-intake-hub__actions > button {
+  .portal-intake-hub__actions > button,
+  .portal-intake-hub__multi-copy > button {
     flex: 1 1 auto;
     min-height: 36px;
+  }
+
+  /* The trigger shares its row with the manage button; the tray unfolds in flow on a full row below. */
+  .portal-intake-hub__multi-copy {
+    display: contents;
+  }
+
+  /* Cancels the row gap above the collapsed tray; the open list pads the same 6px back. */
+  .portal-intake-hub__actions[data-multi='true'] {
+    margin-block-end: -6px;
+  }
+
+  .portal-intake-hub__multi-tray {
+    position: static;
+    display: grid;
+    flex: 1 1 100%;
+    order: 1;
+    grid-template-rows: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+    border: 0;
+    border-radius: 0;
+    background-color: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+    transition:
+      grid-template-rows var(--ui-dur-slow) var(--ui-ease-spring),
+      opacity var(--ui-dur-base) var(--ui-ease-spring),
+      visibility 0s;
+  }
+
+  .portal-intake-hub__multi-tray::before {
+    content: none;
+  }
+
+  .portal-intake-hub__multi-copy[data-open='false'] > .portal-intake-hub__multi-tray {
+    grid-template-rows: 0fr;
+    transform: none;
+    transition:
+      grid-template-rows var(--ui-dur-base) var(--ui-ease-snappy),
+      opacity var(--ui-dur-fast) var(--ui-ease-snappy),
+      visibility 0s linear var(--ui-dur-base);
+  }
+
+  .portal-intake-hub__multi-list {
+    min-height: 0;
+    max-height: none;
+    padding: 2px 0 6px;
+    overflow: hidden;
+    transition: padding var(--ui-dur-base) var(--ui-ease-snappy);
+  }
+
+  .portal-intake-hub__multi-copy[data-open='false'] .portal-intake-hub__multi-list {
+    padding-block: 0;
+  }
+
+  .portal-intake-hub__copy-chip {
+    max-width: 100%;
+    min-height: 36px;
+  }
+
+  /* The unfolding list clips its overflow, so the focus ring sits inside the chip. */
+  .portal-intake-hub__copy-chip:focus-visible {
+    outline-offset: -2px;
+    box-shadow: none;
   }
 
   .portal-page__row-compact {
@@ -4161,7 +4367,19 @@ label.portal-page__radio {
 @media (prefers-reduced-motion: reduce) {
   .portal-intake-scope-chip,
   .portal-intake-scope-clear,
-  .portal-intake-scope-reset-btn {
+  .portal-intake-scope-reset-btn,
+  .portal-intake-hub__multi-chevron,
+  .portal-intake-hub__multi-list,
+  .portal-intake-hub__copy-chip {
     transition: none;
+  }
+
+  .portal-intake-hub__multi-copy[data-open] > .portal-intake-hub__multi-tray {
+    transform: none;
+    transition: none;
+  }
+
+  .portal-intake-hub__copy-chip:active {
+    transform: none;
   }
 }

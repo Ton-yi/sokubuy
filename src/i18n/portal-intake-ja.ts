@@ -3,7 +3,7 @@ import type { PortalIntakeMessages } from './portal-intake-zh.ts';
 /**
  * 公開依頼受付（#intake）とお名前／引き継ぎコード設定の文言（日本語）。
  * 用語は `glossary.ts` に準拠：客户→依頼者（ご本人には「お名前」「様」）、
- * 口令→合言葉、活动→イベント、专属链接→専用リンク、找回码→引き継ぎコード、
+ * 暗号→合言葉、活动→イベント、专属链接→専用リンク、找回码→引き継ぎコード、
  * 尾码→識別コード。依頼者ご本人向けのため です・ます 調で統一する。
  */
 export const portalIntakeJa: Record<keyof PortalIntakeMessages, string> = {
@@ -162,4 +162,11 @@ export const portalIntakeJa: Record<keyof PortalIntakeMessages, string> = {
   intakeScopeAllHalls: '全ホール',
   intakeScopeNoAvailableHalls: '利用可能なホールなし',
   intakeScopeHint: 'この募集リンクでは上記の対象範囲内のスペースのみ登録できます。',
+  /* ----------------------------------------- unified claim card / handoff */
+  intakeOpenRangePrefix: '対象範囲：',
+  intakeFooterToRecover: 'すでに専用リンクをお持ちですか？再取得する',
+  intakeFooterToClaim: '← 新規発行に戻る',
+  intakeHandoffCollisionInline: '同名の依頼者様がいるため自動で区別しました（後で変更可能）',
+  intakeCopyShort: 'コピー',
+  intakePinCollapseBtn: '閉じる',
 };

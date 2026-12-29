@@ -67,7 +67,7 @@ export const tasksPortalRulesZh = {
   cpeEventCutoffDesc: '开启后，本活动全部客户分享链接将暂时锁定禁止修改需求（不影响只读查看与聊天授权）。',
   cpeServerNoRealtimeCutoff: '当前服务版本尚未开放即时直通与截单设置。',
   cpePerLinkChatOnlyHint: '当前版本仅支持在单条链接中调整聊天室授权。',
-  cpeIntakeDefaultHeading: '公开招单默认配置（人数上限与 Passcode）',
+  cpeIntakeDefaultHeading: '公开招单默认配置（人数上限与暗号）',
   cpeUnsavedChangesLabel: '有尚未保存的更改',
   cpeSyncedWithServer: '已与服务端配置同步',
   cpeSystemDefaultHint: '当前为系统默认配置，可保存为本活动规则',
@@ -196,4 +196,9 @@ export const tasksPortalRulesZh = {
   cpinScopeCardHallFallback: '{count} 个指定展厅',
   cpinScopeHubBadge: '限定范围',
   cpinScopePresetInvalidReason: '接单范围尚未选择任何举办日或展厅，请先选择或切换回「不限」后再保存设定档。',
+
+  // PortalIntakeHubCard.tsx (two or more copyable mother links)
+  cplIntakeHubCopyMulti: '复制母链接 · {count}',
+  cplIntakeHubCopyTrayAria: '选择要复制的公开招单母链接',
+  cplIntakeHubCopyChipAria: '复制母链接：{label}',
 } as const;

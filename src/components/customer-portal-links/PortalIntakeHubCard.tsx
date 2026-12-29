@@ -1,4 +1,5 @@
-import { Check, Copy, Megaphone, Plus, SlidersHorizontal } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState, type FocusEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Check, ChevronDown, Copy, Megaphone, Plus, SlidersHorizontal } from 'lucide-react';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import type { CustomerPortalEventHallOption, CustomerPortalTypedIntakeLinkSummary } from '../../lib/customer-portal.ts';
 import { buildCustomerPortalIntakeUrl } from '../../lib/customer-portal-intake.ts';
@@ -33,6 +34,190 @@ function resolveIntakeUrl(link: IntakeLink | undefined): string | null {
   }
 }
 
+type CopyableLink = { link: IntakeLink; url: string; label: string };
+
+/** Lets the mouse cross from the trigger to the chips without the tray closing on the way. */
+const LEAVE_CLOSE_DELAY_MS = 200;
+
+/** Copy control for two or more mother links: hover, keyboard focus or a tap reveals one chip per link. */
+function MultiCopyControl({ items, isCopied, onCopy }: {
+  items: readonly CopyableLink[];
+  isCopied: PortalIntakeHubCardProps['isCopied'];
+  onCopy: PortalIntakeHubCardProps['onCopy'];
+}) {
+  const { t } = useTasksMessages();
+  const trayId = useId();
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const trayRef = useRef<HTMLDivElement>(null);
+  const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The first click after a hover-open keeps the tray open instead of toggling it shut. */
+  const openedByHover = useRef(false);
+  /** Presses inside can blur a chip (Safari, clipboard fallback); only keyboard blur closes the tray. */
+  const pressedInside = useRef(false);
+  const restoringFocus = useRef(false);
+
+  const clearLeaveTimer = useCallback(() => {
+    if (leaveTimer.current) clearTimeout(leaveTimer.current);
+    leaveTimer.current = null;
+  }, []);
+
+  const focusTrigger = useCallback(() => {
+    restoringFocus.current = true;
+    containerRef.current?.querySelector<HTMLButtonElement>(':scope > button')?.focus({ preventScroll: true });
+    restoringFocus.current = false;
+  }, []);
+
+  const closeTray = useCallback(() => {
+    clearLeaveTimer();
+    openedByHover.current = false;
+    // Closed chips are hidden, so a focused chip hands its focus back to the trigger first.
+    if (trayRef.current?.contains(document.activeElement)) focusTrigger();
+    setOpen(false);
+  }, [clearLeaveTimer, focusTrigger]);
+
+  useEffect(() => clearLeaveTimer, [clearLeaveTimer]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    pressedInside.current = false;
+
+    function handlePointerDown(event: PointerEvent) {
+      const inside = containerRef.current?.contains(event.target as Node | null) ?? false;
+      pressedInside.current = inside;
+      if (!inside) closeTray();
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      pressedInside.current = false;
+      if (event.key !== 'Escape' || event.isComposing) return;
+      // Leave focus alone when the user is working in another field while the tray is merely hovered.
+      const active = document.activeElement;
+      if (!active || active === document.body || containerRef.current?.contains(active)) focusTrigger();
+      closeTray();
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open, closeTray, focusTrigger]);
+
+  function handlePointerEnter(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType !== 'mouse') return;
+    clearLeaveTimer();
+    if (open) return;
+    openedByHover.current = true;
+    setOpen(true);
+  }
+
+  function handlePointerLeave(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType !== 'mouse') return;
+    clearLeaveTimer();
+    leaveTimer.current = setTimeout(() => {
+      leaveTimer.current = null;
+      // A keyboard user may still be on a chip while the mouse drifts away.
+      if (!trayRef.current?.querySelector(':focus-visible')) closeTray();
+    }, LEAVE_CLOSE_DELAY_MS);
+  }
+
+  function handleFocus(event: FocusEvent<HTMLDivElement>) {
+    // Presses focus the trigger just before their click; opening here would make that click close the tray.
+    if (restoringFocus.current || !event.target.matches(':focus-visible')) return;
+    clearLeaveTimer();
+    openedByHover.current = false;
+    setOpen(true);
+  }
+
+  function handleBlur(event: FocusEvent<HTMLDivElement>) {
+    if (pressedInside.current || containerRef.current?.contains(event.relatedTarget as Node | null)) return;
+    clearLeaveTimer();
+    openedByHover.current = false;
+    setOpen(false);
+  }
+
+  function handleTriggerClick() {
+    clearLeaveTimer();
+    if (!open) {
+      setOpen(true);
+    } else if (openedByHover.current) {
+      openedByHover.current = false;
+    } else {
+      closeTray();
+    }
+  }
+
+  const anyCopied = items.some(item => isCopied(item.link.intakeId));
+
+  return (
+    <div
+      ref={containerRef}
+      className="portal-intake-hub__multi-copy"
+      data-open={open ? 'true' : 'false'}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
+    >
+      <Button
+        variant="tonal"
+        size="sm"
+        scene="crisp"
+        className="portal-page__primary-action"
+        aria-expanded={open}
+        aria-controls={trayId}
+        onClick={handleTriggerClick}
+      >
+        {anyCopied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+        <span className="ui-num">{t('cplIntakeHubCopyMulti', { count: items.length })}</span>
+        <ChevronDown size={13} aria-hidden="true" className="portal-intake-hub__multi-chevron" />
+      </Button>
+
+      {/* Chips stay mounted so the tray can animate both ways. */}
+      <div
+        ref={trayRef}
+        id={trayId}
+        className="portal-intake-hub__multi-tray"
+        role="group"
+        aria-label={t('cplIntakeHubCopyTrayAria')}
+        aria-hidden={!open}
+      >
+        <div className="portal-intake-hub__multi-list">
+          {items.map(({ link, url, label }) => {
+            const chipCopied = isCopied(link.intakeId);
+            const chipCapped = isCapped(link);
+            return (
+              <button
+                key={link.intakeId}
+                type="button"
+                className="portal-intake-hub__copy-chip"
+                data-copied={chipCopied ? 'true' : undefined}
+                data-capped={chipCapped ? 'true' : undefined}
+                tabIndex={open ? 0 : -1}
+                title={label}
+                aria-label={[
+                  t('cplIntakeHubCopyChipAria', { label }),
+                  chipCapped && t('cplIntakeHubCapped'),
+                  chipCopied && t('commonCopied'),
+                ].filter(Boolean).join(' · ')}
+                onClick={() => onCopy(link, url)}
+              >
+                {chipCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                <span className="portal-intake-hub__copy-chip-label">{label}</span>
+                {chipCapped && (
+                  <span className="portal-intake-hub__copy-chip-dot" title={t('cplIntakeHubCapped')} aria-hidden="true" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Pinned summary of the public intake mother links; full management lives in the intake drawer. */
 export function PortalIntakeHubCard({
   intakeLinks,
@@ -49,8 +234,16 @@ export function PortalIntakeHubCard({
   const live = intakeLinks.filter(link =>
     (link.status === 'active' || isCapped(link)) && !isIntakeStoppedByEventEnd(link, eventEndsAt));
   const primary = live.find(link => link.status === 'active') ?? live[0];
-  const url = resolveIntakeUrl(primary);
-  const copied = Boolean(primary && isCopied(primary.intakeId));
+  const copyableLinks: CopyableLink[] = [
+    ...live.filter(link => link.status === 'active'),
+    ...live.filter(link => link.status !== 'active'),
+  ].flatMap(link => {
+    const url = resolveIntakeUrl(link);
+    return url ? [{ link, url, label: link.label.trim() || t('cplIntakeDefaultLabel', { hint: link.tokenHint }) }] : [];
+  });
+  const single = copyableLinks.length === 1 ? copyableLinks[0] : undefined;
+  const copied = Boolean(single && isCopied(single.link.intakeId));
+  const multi = copyableLinks.length >= 2;
   const capped = Boolean(primary && isCapped(primary));
   const scopeText = primary ? describeIntakeScope(primary, eventDays, eventHalls, locale) : null;
   const scopeTitle = [
@@ -99,14 +292,17 @@ export function PortalIntakeHubCard({
         )}
       </div>
 
-      <div className="portal-intake-hub__actions">
-        {primary && url && (
+      <div className="portal-intake-hub__actions" data-multi={multi ? 'true' : undefined}>
+        {multi && <MultiCopyControl items={copyableLinks} isCopied={isCopied} onCopy={onCopy} />}
+        {single && (
           <Button
             variant="tonal"
             size="sm"
             scene="crisp"
             className={copied ? 'portal-page__primary-action portal-page__copy-btn--ok' : 'portal-page__primary-action'}
-            onClick={() => onCopy(primary, url)}
+            /* The summary names the primary link, so say which one is copied when it is another. */
+            title={single.link === primary ? undefined : single.label}
+            onClick={() => onCopy(single.link, single.url)}
           >
             {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
             {copied ? t('commonCopied') : t('cplCopyMotherLink')}

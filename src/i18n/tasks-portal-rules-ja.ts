@@ -198,4 +198,9 @@ export const tasksPortalRulesJa: Record<keyof typeof tasksPortalRulesZh, string>
   cpinScopeCardHallFallback: '指定ホール {count}か所',
   cpinScopeHubBadge: '範囲限定',
   cpinScopePresetInvalidReason: '受付範囲の開催日・ホールが選択されていません。選択するか「制限なし」に戻してから、プリセットを保存してください。',
+
+  // PortalIntakeHubCard.tsx (two or more copyable mother links)
+  cplIntakeHubCopyMulti: '公開リンクをコピー · {count}',
+  cplIntakeHubCopyTrayAria: 'コピーする公開受付リンクを選択',
+  cplIntakeHubCopyChipAria: '公開リンクをコピー：{label}',
 };
