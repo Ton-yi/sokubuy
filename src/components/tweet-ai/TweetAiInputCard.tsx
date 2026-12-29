@@ -1,6 +1,10 @@
-import { AlertTriangle, CheckCircle2, ImagePlus, Link2, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import { AlertTriangle, CheckCircle2, FileText, ImagePlus, Link2, Plus, RefreshCw, Sparkles, X } from 'lucide-react';
 import type { SupportedLocale } from '../../i18n/index.ts';
 import { useTasksMessages } from '../../i18n/tasks.ts';
+import { extractBoothInfoUrlFromPaste } from '../../lib/booth-info-url.ts';
+import { extractClipboardImageFiles } from '../../lib/image-input-events.ts';
+import { detectPublicAutofillUrlInText } from '../../lib/tweet-ai-cropper.ts';
 import { Button } from '../../ui/index.ts';
 import { TweetAiModelChips } from '../TweetAiModelChips.tsx';
 import { MAX_MANUAL_IMAGES, MANUAL_IMAGE_ACCEPT, type PanelOptions } from './autofill-model.ts';
@@ -29,6 +33,32 @@ function scanCopy(locale: SupportedLocale, imageCount: number, hasUrl: boolean):
   };
 }
 
+const MANUAL_TEXT_MAX = 8000;
+/** Private-use stand-in for `://`, so an already rejected link is no longer read as one. */
+const SKIPPED_SCHEME = ':\uE000';
+
+/**
+ * Splits "post text + public link" into the link the recognizer accepts and the remaining text.
+ * Unsupported links stay in the text. Returns null when there is nothing worth separating.
+ */
+function splitPastedPost(text: string): { url: string; body: string } | null {
+  const detected = detectPublicAutofillUrlInText(text);
+  if (!detected) return null;
+  for (const match of text.matchAll(/https?:\/\//gi)) {
+    const at = match.index ?? 0;
+    const extracted = extractBoothInfoUrlFromPaste(
+      text.slice(0, at).replaceAll('://', SKIPPED_SCHEME) + text.slice(at),
+    );
+    if (!extracted) return null;
+    if (detectPublicAutofillUrlInText(extracted.url)?.canonicalUrl !== detected.canonicalUrl) continue;
+    const body = extracted.remainingText.replaceAll(SKIPPED_SCHEME, '://').trim();
+    return body.replace(/https?:\/\/\S+/gi, '').trim() ? { url: detected.canonicalUrl, body } : null;
+  }
+  return null;
+}
+
+const carriesFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes('Files');
+
 export function TweetAiInputCard({ options, session, recognition }: {
   options: PanelOptions;
   session: TweetAiSession;
@@ -44,15 +74,138 @@ export function TweetAiInputCard({ options, session, recognition }: {
   } = session.capabilities;
   const {
     tweetUrlInput, userPurchaseNote, setUserPurchaseNote, manualSectionOpen, setManualSectionOpen,
-    manualText, setManualText, manualImages, manualImageWarning, manualDragOver, setManualDragOver,
-    manualDragDepthRef, scrapeFallbackActive, scrapeFallbackMessage, parsing, parseError, setParseError,
+    manualText, setManualText, manualImages, manualImageWarning,
+    scrapeFallbackActive, scrapeFallbackMessage, parsing, parseError, setParseError,
     addManualImageFiles, removeManualImage, detectedTweetUrl,
   } = session.input;
   const { parseMeta, confirmModalSeed } = session.draft;
   const { handleParse, handleCancelParse, handleTweetUrlChange, handleUrlInputKeyDown } = recognition;
   const scan = parsing ? scanCopy(locale, manualImages.length, tweetUrlInput.trim().length > 0) : null;
+  const locked = disabled || parsing;
+  const attachedText = manualText.trim();
+
+  // Local on purpose: the session resets its own drag state while the manual drawer is closed.
+  const [cardDragOver, setCardDragOver] = useState(false);
+  const cardDragDepthRef = useRef(0);
+  const [autoSplitTextNotice, setAutoSplitTextNotice] = useState(false);
+  /** Set only while the manual text is exactly what a paste split off, with no typing in between. */
+  const lastSplitRef = useRef<{ url: string; body: string } | null>(null);
+  const manualTextRef = useRef<HTMLTextAreaElement>(null);
+  const focusManualTextRef = useRef(false);
+
+  useEffect(() => {
+    if (!locked) return;
+    cardDragDepthRef.current = 0;
+    setCardDragOver(false);
+  }, [locked]);
+
+  useEffect(() => {
+    if (parsing || !attachedText) setAutoSplitTextNotice(false);
+  }, [parsing, attachedText]);
+
+  useEffect(() => {
+    if (!manualSectionOpen || !focusManualTextRef.current) return;
+    focusManualTextRef.current = false;
+    manualTextRef.current?.focus();
+  }, [manualSectionOpen]);
+
+  const handleCardDragEnter = (event: DragEvent) => {
+    if (locked || !carriesFiles(event)) return;
+    event.preventDefault();
+    cardDragDepthRef.current += 1;
+    setCardDragOver(true);
+  };
+  const handleCardDragOver = (event: DragEvent) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = locked ? 'none' : 'copy';
+  };
+  const handleCardDragLeave = (event: DragEvent) => {
+    if (!carriesFiles(event)) return;
+    cardDragDepthRef.current = Math.max(0, cardDragDepthRef.current - 1);
+    if (cardDragDepthRef.current === 0) setCardDragOver(false);
+  };
+  const handleCardDrop = (event: DragEvent) => {
+    cardDragDepthRef.current = 0;
+    setCardDragOver(false);
+    const files = Array.from(event.dataTransfer.files);
+    if (!files.length) return;
+    event.preventDefault();
+    if (!locked) addManualImageFiles(files);
+  };
+
+  /** Stops here so the panel's own paste handler does not add the same images twice. */
+  const takePastedImages = (event: ClipboardEvent): boolean => {
+    const images = extractClipboardImageFiles(event.clipboardData);
+    if (!images.length) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    addManualImageFiles(images);
+    return true;
+  };
+
+  const handleUrlPaste = (event: ClipboardEvent<HTMLInputElement>) => {
+    if (locked || takePastedImages(event)) return;
+    const pasted = event.clipboardData.getData('text/plain') || event.clipboardData.getData('text');
+    const split = splitPastedPost(pasted);
+    const lastSplit = lastSplitRef.current;
+    const untouchedSplit = lastSplit !== null && lastSplit.body === manualText;
+    if (!split) {
+      // A bare link to another post must not be recognized together with the previous post's text.
+      const nextUrl = detectPublicAutofillUrlInText(pasted)?.canonicalUrl;
+      if (untouchedSplit && nextUrl && nextUrl !== lastSplit?.url) {
+        lastSplitRef.current = null;
+        setManualText('');
+      }
+      return;
+    }
+    event.preventDefault();
+    handleTweetUrlChange(split.url);
+    const replace = !attachedText || untouchedSplit;
+    const next = (replace ? split.body
+      : manualText.includes(split.body) ? manualText
+        : `${manualText.trimEnd()}\n${split.body}`).slice(0, MANUAL_TEXT_MAX);
+    lastSplitRef.current = replace ? { url: split.url, body: next } : null;
+    setManualText(next);
+    setParseError(null);
+    setAutoSplitTextNotice(true);
+  };
+
+  const openManualText = () => {
+    focusManualTextRef.current = true;
+    setManualSectionOpen(true);
+  };
+
+  const imageStrip = manualImages.length > 0 && (
+    <ul className="tweet-ai-image-strip" data-scanning={parsing ? '' : undefined}>
+      {manualImages.map((item, idx) => (
+        <li key={item.id} className="tweet-ai-image-tile" title={item.file.name || t('aiCatalogImageIndexed', { index: idx + 1 })}>
+          {/* Browsers expose a dragged <img> as a file, which would add the same picture again. */}
+          <img src={item.previewUrl} draggable={false} alt={item.file.name || t('aiUploadedImageIndexed', { index: idx + 1 })} />
+          <span className="tweet-ai-image-badge">{t('aiCropImageShort', { index: idx + 1 })}</span>
+          <button
+            type="button"
+            className="tweet-ai-image-remove"
+            aria-label={t('aiRemoveUploadAria', { index: idx + 1 })}
+            disabled={locked}
+            onClick={() => removeManualImage(item.id)}
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+
   return (
-    <div className="tweet-ai-input-card">
+    <div
+      className="tweet-ai-input-card"
+      data-drag-over={cardDragOver ? '' : undefined}
+      onDragEnter={handleCardDragEnter}
+      onDragOver={handleCardDragOver}
+      onDragLeave={handleCardDragLeave}
+      onDrop={handleCardDrop}
+    >
       <div className="tweet-ai-field">
         <div className="tweet-ai-field-head">
           <label htmlFor={urlInputId}>{t('aiInputUrlLabel')}</label>
@@ -75,6 +228,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
               disabled={disabled || parsing}
               placeholder={t('aiInputUrlPlaceholder')}
               onChange={event => handleTweetUrlChange(event.currentTarget.value)}
+              onPaste={handleUrlPaste}
               onKeyDown={handleUrlInputKeyDown}
             />
             <div className="tweet-ai-url-inline-actions">
@@ -116,15 +270,52 @@ export function TweetAiInputCard({ options, session, recognition }: {
             onClick={() => setManualSectionOpen(prev => !prev)}
           >
             <Plus size={16} aria-hidden="true" />
-            {!manualSectionOpen && (manualText.trim().length > 0 || manualImages.length > 0) && (
+            {!manualSectionOpen && (attachedText.length > 0 || manualImages.length > 0) && (
               <span className="tweet-ai-manual-plus-dot" aria-hidden="true" />
             )}
           </button>
         </div>
+        {!manualSectionOpen && attachedText.length > 0 && (
+          <div
+            className="tweet-ai-text-note"
+            data-fresh={autoSplitTextNotice ? '' : undefined}
+            role={autoSplitTextNotice ? 'status' : undefined}
+          >
+            <button
+              type="button"
+              className="tweet-ai-text-note-open"
+              title={attachedText.slice(0, 160)}
+              disabled={locked}
+              onClick={openManualText}
+            >
+              <FileText size={12} aria-hidden="true" />
+              <span>
+                {autoSplitTextNotice
+                  ? t('aiAutoSplitTextNotice')
+                  : t('aiManualTextAttached', { count: [...attachedText].length })}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="tweet-ai-text-note-clear"
+              aria-label={t('aiManualTextClearAria')}
+              title={t('aiManualTextClearAria')}
+              disabled={locked}
+              onClick={event => {
+                setManualText('');
+                setParseError(null);
+                // Keyboard users keep their place; a tap must not raise the on-screen keyboard.
+                if (event.detail === 0) urlInputRef.current?.focus();
+              }}
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </div>
 
       {mode !== 'booth_metadata_only' && (
-        <div className="tweet-ai-field">
+        <div className="tweet-ai-field tweet-ai-field--quiet">
           <div className="tweet-ai-field-head">
             <label htmlFor={noteInputId}>{t('aiBuyerNoteLabel')}</label>
             <span className="tweet-ai-field-meta">{t('aiBuyerNoteHint')}</span>
@@ -166,23 +357,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
 
       {!manualSectionOpen && manualImages.length > 0 && (
         <div className="tweet-ai-url-image-preview">
-          <ul className="tweet-ai-image-strip" data-scanning={parsing ? '' : undefined}>
-            {manualImages.map((item, idx) => (
-              <li key={item.id} className="tweet-ai-image-tile" title={item.file.name || t('aiCatalogImageIndexed', { index: idx + 1 })}>
-                <img src={item.previewUrl} alt={item.file.name || t('aiUploadedImageIndexed', { index: idx + 1 })} />
-                <span className="tweet-ai-image-badge">{t('aiCropImageShort', { index: idx + 1 })}</span>
-                <button
-                  type="button"
-                  className="tweet-ai-image-remove"
-                  aria-label={t('aiRemoveUploadAria', { index: idx + 1 })}
-                  disabled={disabled || parsing}
-                  onClick={() => removeManualImage(item.id)}
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
+          {imageStrip}
           {manualImageWarning && (
             <p className="tweet-ai-inline-hint">{manualImageWarning}</p>
           )}
@@ -190,55 +365,22 @@ export function TweetAiInputCard({ options, session, recognition }: {
       )}
 
       {manualSectionOpen && (
-        <div
-          className="tweet-ai-manual-drawer"
-          onDragEnter={event => {
-            if (disabled || parsing) return;
-            if (!event.dataTransfer.types.includes('Files')) return;
-            event.preventDefault();
-            manualDragDepthRef.current += 1;
-            setManualDragOver(true);
-          }}
-          onDragOver={event => {
-            if (!event.dataTransfer.types.includes('Files')) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = disabled || parsing ? 'none' : 'copy';
-          }}
-          onDragLeave={event => {
-            if (!event.dataTransfer.types.includes('Files')) return;
-            manualDragDepthRef.current = Math.max(0, manualDragDepthRef.current - 1);
-            if (manualDragDepthRef.current === 0) {
-              setManualDragOver(false);
-            }
-          }}
-          onDrop={event => {
-            manualDragDepthRef.current = 0;
-            setManualDragOver(false);
-            const files = Array.from(event.dataTransfer.files);
-            if (!files.length) return;
-            event.preventDefault();
-            if (!disabled && !parsing) addManualImageFiles(files);
-          }}
-        >
+        <div className="tweet-ai-manual-drawer">
           <div className="tweet-ai-field">
-            <label htmlFor={manualTextId}>{t('aiManualTextLabel')}</label>
+            <label className="tweet-ai-manual-label" htmlFor={manualTextId}>{t('aiManualTextLabel')}</label>
             <div
               className="tweet-ai-manual-text-input"
-              data-drag-over={manualDragOver ? '' : undefined}
+              data-drag-over={cardDragOver ? '' : undefined}
               onPaste={event => {
-                if (disabled || parsing) return;
-                const images = Array.from(event.clipboardData.files).filter(f => f.type.startsWith('image/'));
-                if (!images.length) return;
-                event.preventDefault();
-                event.stopPropagation();
-                addManualImageFiles(images);
+                if (!locked) takePastedImages(event);
               }}
             >
               <textarea
+                ref={manualTextRef}
                 id={manualTextId}
                 rows={compact ? 2 : 3}
                 value={manualText}
-                maxLength={8000}
+                maxLength={MANUAL_TEXT_MAX}
                 disabled={disabled || parsing}
                 placeholder={t('aiManualTextPlaceholder', { max: MAX_MANUAL_IMAGES })}
                 onChange={event => {
@@ -264,25 +406,7 @@ export function TweetAiInputCard({ options, session, recognition }: {
 
           {(manualImages.length > 0 || manualImageWarning) && (
             <div className="tweet-ai-manual-image-strip">
-              {manualImages.length > 0 && (
-                <ul className="tweet-ai-image-strip" data-scanning={parsing ? '' : undefined}>
-                  {manualImages.map((item, idx) => (
-                    <li key={item.id} className="tweet-ai-image-tile" title={item.file.name || t('aiCatalogImageIndexed', { index: idx + 1 })}>
-                      <img src={item.previewUrl} alt={item.file.name || t('aiUploadedImageIndexed', { index: idx + 1 })} />
-                      <span className="tweet-ai-image-badge">{t('aiCropImageShort', { index: idx + 1 })}</span>
-                      <button
-                        type="button"
-                        className="tweet-ai-image-remove"
-                        aria-label={t('aiRemoveUploadAria', { index: idx + 1 })}
-                        disabled={disabled || parsing}
-                        onClick={() => removeManualImage(item.id)}
-                      >
-                        <X size={12} aria-hidden="true" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              {imageStrip}
               {manualImageWarning && (
                 <p className="tweet-ai-inline-hint">{manualImageWarning}</p>
               )}
@@ -355,6 +479,15 @@ export function TweetAiInputCard({ options, session, recognition }: {
         <div className="tweet-ai-status-banner tweet-ai-status-banner--danger" role="alert">
           <AlertTriangle size={15} aria-hidden="true" />
           <span>{parseError}</span>
+        </div>
+      )}
+
+      {cardDragOver && (
+        <div className="tweet-ai-drop-veil" aria-hidden="true">
+          <span>
+            <ImagePlus size={15} />
+            {t('aiCardDropHint', { count: manualImages.length, max: MAX_MANUAL_IMAGES })}
+          </span>
         </div>
       )}
     </div>

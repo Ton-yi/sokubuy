@@ -17,13 +17,13 @@ export function TweetAiInlineConfirmation({ options, session, confirmation, pars
   const { boothContext, mode, disabled } = options;
   const { clearDraftResources, revokeTrackedUrl } = session.resources;
   const {
-    sourceImages, draftEventDay, draftHallId, draftBoothCode, setDraftBoothCode, draftCircleName,
+    sourceImages, draftEventDay, draftHallId, draftHallName, draftBoothCode, setDraftBoothCode, draftCircleName,
     setDraftCircleName, draftBoothInfoUrl, setDraftBoothInfoUrl, draftBoothNotice, setDraftBoothNotice, includeBoothNotice, setIncludeBoothNotice,
     draftProducts, setDraftProducts, setCropModalProductId, setCatalogUploadPref, applyError, setApplyError, applying,
   } = session.draft;
   const {
     crossDay, availableDays, availableHalls, handleDraftDayChange, handleDraftHallChange, resolvedBoothState,
-    activeCatalogImages, catalogCheckboxState, catalogDisabledHint, removeCatalogSourceImage,
+    handleDraftBoothCodeChange, handleSelectBoothCandidate, autoSwitchedHallName, boothCandidates, activeCatalogImages, catalogCheckboxState, catalogDisabledHint, removeCatalogSourceImage,
     restoreAllCatalogSourceImages, updateProductRow, removeProductCrop, handleAddManualProductRow,
     handleToggleAllProducts, cropModalSourceImages, croppingCount, handleConfirmApply,
   } = confirmation;
@@ -79,6 +79,7 @@ export function TweetAiInlineConfirmation({ options, session, confirmation, pars
           halls: availableHalls,
           day: draftEventDay,
           hallId: draftHallId,
+          hallName: draftHallName,
           code: draftBoothCode,
           circleName: draftCircleName,
           infoUrl: draftBoothInfoUrl,
@@ -88,9 +89,12 @@ export function TweetAiInlineConfirmation({ options, session, confirmation, pars
           matched: resolvedBoothState.matched,
           existingName: resolvedBoothState.existingBoothName,
           existingInfoUrl: resolvedBoothState.existingBoothInfoUrl,
+          autoSwitchedHallName,
+          candidates: boothCandidates,
+          onSelectCandidate: handleSelectBoothCandidate,
           onDayChange: handleDraftDayChange,
           onHallChange: handleDraftHallChange,
-          onCodeChange: setDraftBoothCode,
+          onCodeChange: handleDraftBoothCodeChange ?? setDraftBoothCode,
           onCircleNameChange: setDraftCircleName,
           onInfoUrlChange: url => {
             setDraftBoothInfoUrl(url);

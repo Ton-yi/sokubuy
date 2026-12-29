@@ -1,4 +1,10 @@
-/* Bulk AI workbench for tasks: intake on top, one review card per booth below, a footer that always tells the total. */
+/* Bulk AI workbench for tasks: intake on top, one review card per booth below, a footer that always tells the total.
+   The global sheet stacks every label and adds a second ring to focused buttons, so both are reset here. */
+
+/* The footer sits outside the scroll body, so it follows the dialog; everything else follows the body. */
+.tba-dialog {
+  container: tba-dialog / inline-size;
+}
 
 .tba-dialog .tba-subtitle {
   color: var(--ui-ink-muted);
@@ -6,6 +12,8 @@
 
 .tba-scroll {
   container: tba-body / inline-size;
+  overscroll-behavior: contain;
+  scroll-padding-block: 16px;
 }
 
 .tba-dialog .tba-scroll {
@@ -78,9 +86,25 @@
   }
 }
 
+:is(.tba-intake, .tba-drafts, .tba-card) :is(.tba-text-btn, .tba-icon-btn):not(:disabled):active {
+  background: var(--ui-surface-highest);
+}
+
+/* ---- Focus: buttons and links get one outline, fields get a tinted border with a soft halo ---- */
+
 :is(.tba-text-btn, .tba-icon-btn, .tba-attach, .tba-card__toggle, .tba-card__link, .tba-thumbs button):focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
+}
+
+/* The header fills the card edge to edge, so its ring stays inside. */
+.tba-card .tba-card__toggle:focus-visible {
+  outline-offset: -2px;
+}
+
+:is(.tba-text-btn, .tba-icon-btn, .tba-attach, .tba-card__toggle, .tba-card__link):focus-visible,
+:is(.tba-run__head, .tba-cta, .tba-card__actions, .tba-footer) > button:focus-visible {
+  box-shadow: none;
 }
 
 /* ---- Handoff banner and run feedback ---- */
@@ -152,17 +176,13 @@
   border: 1px solid var(--ui-border-strong);
   border-radius: var(--ui-r-lg);
   background: var(--ui-surface-lowest);
-  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy), box-shadow var(--ui-dur-fast) var(--ui-ease-snappy), background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy), box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.tba-intake-box:focus-within {
-  border-color: var(--ui-accent);
-  box-shadow: 0 0 0 3px var(--ui-accent-ring);
-}
-
+/* Only the text field lights the frame. The buttons inside carry their own ring. */
+.tba-intake-box:has(> textarea:focus),
 .tba-intake-box[data-drag-over] {
   border-color: var(--ui-accent);
-  background: var(--ui-accent-soft);
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
 
@@ -178,7 +198,7 @@
   padding-bottom: 42px;
   border: 0;
   border-radius: inherit;
-  outline: none;
+  outline: 2px solid transparent;
   background: transparent;
   box-shadow: none;
   color: var(--ui-ink);
@@ -197,6 +217,46 @@
   color: var(--ui-ink-secondary);
 }
 
+/* The veil only shows where a drop lands. It never receives the drop itself. */
+.tba-drop-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  border-radius: inherit;
+  background: color-mix(in oklch, var(--ui-accent-soft) 72%, transparent);
+  box-shadow: inset 0 0 26px color-mix(in oklch, var(--ui-accent) 14%, transparent);
+  pointer-events: none;
+  animation: tba-fade var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.tba-drop-veil > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 7px 13px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-lowest);
+  box-shadow: 0 6px 18px -8px var(--ui-shadow-color-deep);
+  color: var(--ui-accent-soft-fg);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.tba-drop-veil svg {
+  flex: none;
+  color: var(--ui-accent);
+}
+
+@keyframes tba-fade {
+  from { opacity: 0; }
+}
+
 .tba-intake-tools {
   position: absolute;
   right: 7px;
@@ -204,10 +264,12 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  max-width: calc(100% - 14px);
   pointer-events: none;
 }
 
 .tba-count {
+  flex: none;
   padding: 2px 8px;
   border-radius: var(--ui-r-pill);
   background: var(--ui-surface-high);
@@ -216,8 +278,27 @@
   line-height: 1.5;
 }
 
+/* Only useful with a keyboard at hand, and only while the text field has it. */
+.tba-shortcut {
+  display: none;
+  padding: 2px 6px;
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tba-intake-box:has(> textarea:focus) .tba-shortcut {
+    display: block;
+    animation: tba-fade var(--ui-dur-base) var(--ui-ease-snappy);
+  }
+}
+
 .tba-intake-box .tba-attach {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: 32px;
@@ -251,9 +332,10 @@
   align-items: center;
   gap: 8px;
   margin: 0;
-  padding: 12px 14px 2px;
+  padding: 12px 14px 4px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
+  scroll-padding-inline: 14px;
   list-style: none;
   scrollbar-width: thin;
 }
@@ -280,6 +362,7 @@
   height: 100%;
   border-radius: inherit;
   object-fit: cover;
+  user-select: none;
 }
 
 .tba-thumbs > li:not(.tba-thumbs__clear) > button {
@@ -318,6 +401,7 @@
 }
 
 .tba-chip {
+  min-width: 0;
   padding: 3px 10px;
   border-radius: var(--ui-r-pill);
   background: var(--ui-surface-high);
@@ -328,12 +412,14 @@
 
 .tba-customer {
   display: flex;
-  flex: 0 1 280px;
+  flex: 0 1 300px;
+  flex-direction: row;
   align-items: center;
   gap: 8px;
   min-width: 0;
   color: var(--ui-ink-muted);
   font-size: 13px;
+  font-weight: 400;
 }
 
 .tba-customer > span {
@@ -359,16 +445,34 @@
   padding: 0 10px;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-sm);
-  outline: none;
+  outline: 2px solid transparent;
   background: var(--ui-surface-lowest);
   color: var(--ui-ink);
   font: inherit;
   font-size: 14px;
+  text-overflow: ellipsis;
   transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy), box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-:is(.tba-customer, .tba-field) > :is(input, select):focus,
-.tba-item input:focus {
+/* Without this, iOS keeps its own minimum width and centres the date. */
+.tba-field > input[type='date'] {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.tba-field > input[type='date']::-webkit-date-and-time-value {
+  text-align: start;
+}
+
+@media (hover: hover) {
+  :is(.tba-customer, .tba-field) > :is(input, select):not(:disabled):hover,
+  .tba-item input:not(:disabled):hover {
+    border-color: var(--ui-border-strong);
+  }
+}
+
+:is(.tba-customer, .tba-field) > :is(input, select):not(:disabled):focus,
+.tba-item input:not(:disabled):focus {
   border-color: var(--ui-accent);
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
@@ -380,10 +484,16 @@
   opacity: 1;
 }
 
-.tba-field > input[aria-invalid='true'],
-.tba-item input[aria-invalid='true'] {
+.tba-field > input[aria-invalid='true']:not(:disabled),
+.tba-item input[aria-invalid='true']:not(:disabled) {
   border-color: var(--ui-danger-border);
   background: var(--ui-danger-bg);
+}
+
+.tba-field > input[aria-invalid='true']:not(:disabled):focus,
+.tba-item input[aria-invalid='true']:not(:disabled):focus {
+  border-color: var(--ui-danger-fg);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ui-danger-fg) 24%, transparent);
 }
 
 :is(.tba-customer, .tba-field) > input::placeholder,
@@ -395,6 +505,7 @@
 
 .tba-run {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 10px 14px 12px;
   border: 1px solid var(--ui-border-hairline);
@@ -403,21 +514,22 @@
 }
 
 .tba-run__head {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 4px 12px;
+  gap: 2px 12px;
   color: var(--ui-ink-muted);
   font-size: 13px;
+  line-height: 1.5;
 }
 
 .tba-run__head strong {
+  min-width: 0;
   color: var(--ui-ink);
   font-weight: 600;
 }
 
 .tba-run__percent {
-  margin-left: auto;
   color: var(--ui-ink);
   font-weight: 600;
 }
@@ -434,7 +546,7 @@
 .tba-run__stages > li {
   margin: 0;
   overflow: hidden;
-  color: var(--ui-ink-subtle);
+  color: var(--ui-ink-muted);
   font-size: 12px;
   line-height: 1.4;
   text-overflow: ellipsis;
@@ -452,11 +564,12 @@
 }
 
 .tba-run__stages > li[data-state='done'] {
-  color: var(--ui-ink-muted);
+  color: var(--ui-ink-secondary);
 }
 
 .tba-run__stages > li[data-state='active'] {
-  color: var(--ui-ink);
+  color: var(--ui-accent);
+  font-weight: 600;
 }
 
 .tba-run__stages > li:is([data-state='done'], [data-state='active'])::before {
@@ -464,10 +577,10 @@
 }
 
 .tba-run__stages > li[data-state='active']::before {
-  animation: tba-stage-breathe 1.4s ease-in-out infinite alternate;
+  animation: tba-breathe 1.4s ease-in-out infinite alternate;
 }
 
-@keyframes tba-stage-breathe {
+@keyframes tba-breathe {
   from { opacity: 0.4; }
   to { opacity: 1; }
 }
@@ -475,55 +588,116 @@
 /* ---- Draft list ---- */
 
 .tba-drafts__head {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 4px 12px;
+  gap: 2px 12px;
   color: var(--ui-ink-muted);
   font-size: 13px;
 }
 
 .tba-drafts__head h3 {
+  min-width: 0;
   margin: 0;
   color: var(--ui-ink);
   font-size: 15px;
   font-weight: 600;
   line-height: 1.4;
+  letter-spacing: normal;
 }
 
-.tba-drafts__head [data-tone='ok'] {
+.tba-drafts__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  min-width: 0;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.tba-drafts__stats > [data-tone] {
+  font-weight: 600;
+}
+
+.tba-drafts__stats > [data-tone='ok'] {
   color: var(--ui-ok-fg);
 }
 
-.tba-drafts__head [data-tone='danger'] {
+.tba-drafts__stats > [data-tone='danger'] {
   color: var(--ui-danger-fg);
 }
 
-.tba-drafts .tba-drafts__head .tba-text-btn {
-  margin-left: auto;
-}
+/* ---- Draft card: surfaces. Scene and mode only swap these variables, and the status rules after them win. ---- */
 
 .tba-card {
-  border: 1px solid var(--ui-border-subtle);
+  /* The shared booth code chip paints itself with this name. */
+  --copilot-card: var(--ui-surface-lowest);
+  --tba-card-head: var(--ui-surface-low);
+  --tba-card-line: var(--ui-border-subtle);
+  --tba-pad: 14px;
+  border: 1px solid var(--tba-card-line);
   border-radius: var(--ui-r-lg);
-  background: var(--ui-card-bg);
-  box-shadow: 0 1px 2px var(--ui-shadow-color);
+  background: var(--copilot-card);
+  box-shadow: var(--ui-specular-top), 0 1px 2px var(--ui-shadow-color), 0 10px 22px -18px var(--ui-shadow-color-deep);
   transition: border-color var(--ui-dur-base) var(--ui-ease-snappy), background-color var(--ui-dur-base) var(--ui-ease-snappy);
 }
 
-.tba-card[data-status='error'] {
-  border-color: var(--ui-danger-border);
+/* Cards read as raised in dark mode only when they are lighter than the dialog. */
+:where([data-ui-resolved-mode='dark']) .tba-card {
+  --copilot-card: var(--ui-surface-base);
+  --tba-card-head: color-mix(in oklch, var(--ui-surface-high) 60%, var(--ui-surface-base));
 }
 
-.tba-card:is([data-status='saved'], [data-status='dismissed']) {
-  border-color: var(--ui-border-hairline);
-  background: var(--ui-surface-low);
+/* Expressive: a tonal header instead of a drawn outline. */
+:where(.tba-dialog[data-ui-scene='expressive']) .tba-card {
+  --tba-card-head: color-mix(in oklch, var(--ui-accent-soft) 48%, var(--copilot-card));
+  --tba-card-line: var(--ui-border-hairline);
+}
+
+.tba-card[data-status='saving'] {
+  --tba-card-head: color-mix(in oklch, var(--ui-info-bg) 60%, var(--copilot-card));
+  --tba-card-line: var(--ui-info-border);
+}
+
+.tba-card[data-status='error'] {
+  --tba-card-head: color-mix(in oklch, var(--ui-danger-bg) 60%, var(--copilot-card));
+  --tba-card-line: var(--ui-danger-border);
+}
+
+.tba-card[data-status='saved'] {
+  --copilot-card: var(--ui-surface-low);
+  --tba-card-head: color-mix(in oklch, var(--ui-ok-bg) 50%, var(--ui-surface-low));
+  --tba-card-line: var(--ui-border-hairline);
   box-shadow: none;
 }
 
+.tba-card[data-status='dismissed'] {
+  --copilot-card: transparent;
+  --tba-card-head: transparent;
+  border-style: dashed;
+  box-shadow: none;
+}
+
+/* ---- Draft card: header ---- */
+
 .tba-card__head {
   margin: 0;
+  border-radius: calc(var(--ui-r-lg) - 1px);
   font: inherit;
+  letter-spacing: normal;
+}
+
+/* The tint covers the lit top edge of the card, so the header repeats it. */
+.tba-card[data-expanded] > .tba-card__head {
+  border-bottom: 1px solid var(--ui-border-hairline);
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
+  background: var(--tba-card-head);
+  box-shadow: var(--ui-specular-top);
+}
+
+.tba-card[data-status='dismissed'] > .tba-card__head {
+  box-shadow: none;
 }
 
 .tba-card .tba-card__toggle {
@@ -532,17 +706,36 @@
   gap: 10px;
   box-sizing: border-box;
   width: 100%;
-  min-height: 48px;
+  min-height: 50px;
   margin: 0;
-  padding: 8px 14px;
+  padding: 9px var(--tba-pad);
   border: 0;
-  border-radius: var(--ui-r-lg);
+  border-radius: inherit;
   background: transparent;
   color: var(--ui-ink);
   font: inherit;
   font-size: 14px;
   text-align: start;
   cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+@media (hover: hover) {
+  .tba-card:not([data-expanded], [data-status='error'], [data-status='saving']):hover {
+    border-color: var(--ui-border-strong);
+  }
+
+  .tba-card .tba-card__toggle:hover {
+    background: color-mix(in oklch, var(--ui-ink) 3%, transparent);
+  }
+
+  .tba-card__toggle:hover .tba-card__chevron {
+    color: var(--ui-ink);
+  }
+}
+
+.tba-card .tba-card__toggle:active {
+  background: color-mix(in oklch, var(--ui-ink) 6%, transparent);
 }
 
 .tba-card__index {
@@ -571,6 +764,7 @@
 
 .tba-card__facts {
   flex: none;
+  min-width: 0;
   color: var(--ui-ink-secondary);
   font-size: 13px;
 }
@@ -580,7 +774,7 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   padding: 2px 9px;
   border: 1px solid transparent;
   border-radius: var(--ui-r-pill);
@@ -595,24 +789,48 @@
   color: var(--ui-warn-fg);
 }
 
+.tba-card__dupe > svg {
+  flex: none;
+}
+
 .tba-card__status {
   background: var(--ui-surface-high);
   color: var(--ui-ink-secondary);
 }
 
 .tba-card[data-status='saving'] .tba-card__status {
+  border-color: var(--ui-info-border);
   background: var(--ui-info-bg);
   color: var(--ui-info-fg);
 }
 
+.tba-card[data-status='saving'] .tba-card__status::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: tba-breathe 900ms ease-in-out infinite alternate;
+}
+
 .tba-card[data-status='saved'] .tba-card__status {
+  border-color: var(--ui-ok-border);
   background: var(--ui-ok-bg);
   color: var(--ui-ok-fg);
 }
 
 .tba-card[data-status='error'] .tba-card__status {
+  border-color: var(--ui-danger-border);
   background: var(--ui-danger-bg);
   color: var(--ui-danger-fg);
+  font-weight: 600;
+}
+
+.tba-card[data-status='dismissed'] .tba-card__status {
+  border-color: var(--ui-border-subtle);
+  background: transparent;
+  color: var(--ui-ink-muted);
 }
 
 .tba-card[data-status='dismissed'] :is(.tba-card__lead, .tba-card__circle, .tba-card__facts) {
@@ -622,18 +840,28 @@
 .tba-card__chevron {
   flex: none;
   color: var(--ui-ink-muted);
-  transition: transform var(--ui-dur-base) var(--ui-ease-snappy);
+  transition: transform var(--ui-dur-base) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .tba-card[data-expanded] .tba-card__chevron {
   transform: rotate(180deg);
 }
 
+/* ---- Draft card: details ---- */
+
 .tba-card__body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
-  padding: 4px 14px 14px;
+  padding: var(--tba-pad);
+  animation: tba-reveal var(--ui-dur-base) var(--ui-ease-snappy);
+}
+
+@keyframes tba-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
 }
 
 .tba-card__dupes {
@@ -648,6 +876,7 @@
 
 .tba-card__dupes p {
   margin: 0;
+  line-height: inherit;
 }
 
 .tba-card__dupes ul {
@@ -665,7 +894,7 @@
   gap: 10px 14px;
 }
 
-.tba-card__fields > :is([data-wide], .copilot-verify) {
+.tba-card__fields > :is([data-wide='always'], .copilot-verify) {
   grid-column: 1 / -1;
 }
 
@@ -674,12 +903,14 @@
   align-content: start;
   gap: 4px;
   min-width: 0;
+  font-weight: 400;
 }
 
 .tba-field__label {
   color: var(--ui-ink-muted);
   font-size: 12px;
-  line-height: 1.4;
+  font-weight: 500;
+  line-height: 17px;
 }
 
 .tba-card__items {
@@ -701,11 +932,13 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   color: var(--ui-ink-muted);
   font-size: 13px;
 }
 
 .tba-item .tba-item__qty {
+  flex: none;
   width: 64px;
 }
 
@@ -714,6 +947,7 @@
 }
 
 .tba-item__cap {
+  flex: none;
   padding: 1px 7px;
   border-radius: var(--ui-r-xs);
   background: var(--ui-surface-high);
@@ -736,6 +970,7 @@
   color: var(--ui-ink-secondary);
   font-size: 12px;
   text-decoration: none;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .tba-card__link > svg {
@@ -758,11 +993,13 @@
 
 .tba-card__check {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   justify-self: start;
   gap: 8px;
   color: var(--ui-ink-secondary);
   font-size: 13px;
+  font-weight: 400;
   line-height: 1.5;
   cursor: pointer;
 }
@@ -786,6 +1023,13 @@
   gap: 8px;
 }
 
+/* Closes the form with a hairline from edge to edge. */
+.tba-card__body > .tba-card__actions {
+  margin: 0 calc(var(--tba-pad) * -1) calc(var(--tba-pad) * -1);
+  padding: 12px var(--tba-pad);
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
 .tba-card__actions[data-compact] {
   padding: 0 10px 10px;
 }
@@ -795,22 +1039,38 @@
   align-items: center;
   gap: 6px;
   margin: 0;
-  padding: 0 14px 12px;
+  padding: 0 var(--tba-pad) 12px;
   color: var(--ui-ok-fg);
   font-size: 13px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .tba-card__receipt > svg {
   flex: none;
 }
 
-/* ---- Footer ---- */
+/* ---- Footer. The list scrolls above it, never behind it, so depth comes from a solid base and an upward shadow. ---- */
 
 .tba-footer {
+  position: relative;
+  z-index: 1;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  /* The dialog already floats 12px above the screen edge. */
+  padding-bottom: max(12px, calc(env(safe-area-inset-bottom, 0px) - 4px));
+  border-top: 1px solid var(--ui-border-hairline);
+  background: var(--ui-surface-low);
+  box-shadow: 0 -10px 26px -16px var(--ui-shadow-color-deep), var(--ui-specular-top);
+}
+
+:where(.tba-dialog[data-ui-scene='expressive']) .tba-footer {
+  background: var(--ui-surface-lowest);
+}
+
+:where([data-ui-resolved-mode='dark']) .tba-footer {
+  background: var(--ui-surface-base);
 }
 
 .tba-footer__copy {
@@ -823,10 +1083,15 @@
 
 .tba-footer__copy p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .tba-footer__notice:empty {
   display: none;
+}
+
+.tba-footer__notice[data-tone] {
+  font-weight: 500;
 }
 
 .tba-footer__notice[data-tone='ok'] {
@@ -837,11 +1102,7 @@
   color: var(--ui-warn-fg);
 }
 
-/* ---- Dark mode: raised cards read from a lit top edge, since a drop shadow barely shows ---- */
-
-[data-ui-resolved-mode='dark'] .tba-card:not([data-status='saved'], [data-status='dismissed']) {
-  box-shadow: inset 0 1px 0 var(--ui-specular-top), 0 1px 3px var(--ui-shadow-color-deep);
-}
+/* ---- Dark mode leftovers that no token covers ---- */
 
 [data-ui-resolved-mode='dark'] .tba-thumbs img {
   filter: brightness(0.92);
@@ -851,17 +1112,74 @@
   color-scheme: dark;
 }
 
-/* ---- Narrow dialogs, whatever the screen size ---- */
+/* ---- Wide body: the booth check sits beside its field, so a card needs three rows instead of five ---- */
+
+@container tba-body (min-width: 720px) {
+  .tba-card__fields {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  /* Level with the input: one label line plus its gap further down. */
+  .tba-card__fields > .copilot-verify {
+    grid-column: span 2;
+    align-self: start;
+    min-height: 34px;
+    margin-top: 21px;
+  }
+
+  /* The hint takes the label line, which leaves the chips level with the input. */
+  .tba-card__fields > .copilot-verify[data-state='candidates'] {
+    row-gap: 4px;
+    margin-top: 0;
+  }
+
+  /* Always starts a row, so nothing shifts when the booth check comes and goes. */
+  .tba-card__fields > [data-wide]:not(:last-child) {
+    grid-column: 1 / span 2;
+  }
+
+  .tba-card__fields > [data-wide='narrow'] + [data-wide='narrow'] {
+    grid-column: span 2;
+  }
+}
+
+/* ---- Narrow body, whatever the screen size ---- */
 
 @container tba-body (max-width: 620px) {
+  .tba-customer {
+    flex: 1 1 100%;
+  }
+
+  .tba-controls {
+    gap: 8px;
+  }
+
+  .tba-controls > .tba-text-btn {
+    border-color: var(--ui-border-subtle);
+  }
+
+  .tba-chip {
+    flex: 1 1 140px;
+  }
+
+  .tba-cta {
+    flex: 1 1 auto;
+    margin-left: 0;
+  }
+
+  .tba-cta > button {
+    flex: 1 1 auto;
+    font-size: 13px;
+  }
+
   .tba-card .tba-card__toggle {
     display: grid;
     grid-template-areas: 'index lead status chevron' 'index facts dupe dupe';
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto 16px;
     gap: 4px 10px;
   }
 
-  .tba-card__index { grid-area: index; align-self: start; line-height: 1.8; }
+  .tba-card__index { grid-area: index; align-self: start; line-height: 24px; }
   .tba-card__lead { grid-area: lead; }
   .tba-card__facts { grid-area: facts; }
   .tba-card__dupe { grid-area: dupe; justify-self: end; }
@@ -872,16 +1190,141 @@
     grid-template-areas: 'name remove' 'numbers numbers';
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 6px 8px;
-    padding-bottom: 6px;
+    padding-bottom: 8px;
+  }
+
+  /* Two lines per item need a divider to stay together. */
+  .tba-item + .tba-item {
+    padding-top: 8px;
+    border-top: 1px solid var(--ui-border-hairline);
   }
 
   .tba-item__name { grid-area: name; }
   .tba-item__numbers { grid-area: numbers; flex-wrap: wrap; }
   .tba-item > .tba-icon-btn { grid-area: remove; }
 
-  .tba-customer { flex: 1 1 100%; }
-  .tba-cta { flex: 1 1 100%; }
-  .tba-cta > * { flex: 1 1 auto; }
+  .tba-item .tba-item__price {
+    flex: 1 1 96px;
+    width: auto;
+    max-width: 160px;
+  }
+
+  .tba-item__cap {
+    margin-inline-start: auto;
+  }
+}
+
+/* A phone held upright: about 336px of body inside a 390px screen. */
+@container tba-body (max-width: 440px) {
+  .tba-run__head {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+
+  .tba-run__count {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .tba-run__count:empty {
+    display: none;
+  }
+
+  /* Four labels share the width, so they wrap instead of being cut. */
+  .tba-run__stages > li {
+    overflow: visible;
+    font-size: 11.5px;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .tba-drafts__head {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .tba-drafts__stats {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  .tba-card {
+    --tba-pad: 12px;
+  }
+
+  /* The status moves down a line and gives its room to the circle name. */
+  .tba-card .tba-card__toggle {
+    grid-template-areas: 'index lead lead chevron' 'index facts status status';
+  }
+
+  .tba-card__status {
+    justify-self: end;
+  }
+
+  .tba-card__dupe {
+    grid-row: 3;
+    grid-column: 2 / -1;
+    justify-self: start;
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  /* The day holds ten digits at 16px, the booth code rarely more than six. */
+  .tba-card__fields {
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .tba-card__fields > [data-wide] {
+    grid-column: 1 / -1;
+  }
+
+  .tba-card__body > .tba-card__actions > button:last-child {
+    flex: 1 1 auto;
+  }
+}
+
+@container tba-body (max-width: 300px) {
+  .tba-card__fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Two steady rows: what is waiting, then the way out next to the main action. */
+@container tba-dialog (max-width: 660px) {
+  .tba-footer {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-inline: 14px;
+  }
+
+  .tba-footer__copy {
+    grid-column: 1 / 3;
+  }
+
+  .tba-footer__copy:not(:has(+ .tba-footer__clear)) {
+    grid-column: 1 / -1;
+  }
+
+  .tba-footer__clear {
+    grid-column: 3;
+  }
+
+  /* Long labels wrap inside the button instead of pushing it past the edge. */
+  .tba-footer__commit {
+    grid-column: 2 / -1;
+    height: auto;
+    min-height: 40px;
+    padding-block: 6px;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.35;
+    white-space: normal;
+    text-wrap: balance;
+  }
+
+  .tba-footer[data-confirming] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 640px) {
@@ -898,11 +1341,9 @@
   .tba-item input {
     font-size: 16px;
   }
-
-  .tba-footer__copy {
-    flex-basis: 100%;
-  }
 }
+
+/* ---- Touch: 44px targets, and 16px fields so iOS does not zoom into a focused one ---- */
 
 @media (pointer: coarse) {
   :is(.tba-intake, .tba-drafts, .tba-card) .tba-text-btn,
@@ -912,7 +1353,8 @@
   .tba-card__check,
   .tba-card__actions > *,
   .tba-cta > *,
-  .tba-run__head > button {
+  .tba-run__head > button,
+  .tba-footer > button {
     min-height: 44px;
   }
 
@@ -954,12 +1396,23 @@
   :is(.tba-customer, .tba-field) > :is(input, select),
   .tba-item input,
   .tba-card,
+  .tba-card .tba-card__toggle,
   .tba-card__chevron,
+  .tba-card__link,
   .tba-run__stages > li::before {
     transition: none;
   }
 
+  .tba-card__body,
+  .tba-drop-veil,
+  .tba-intake-box:has(> textarea:focus) .tba-shortcut,
+  .tba-card[data-status='saving'] .tba-card__status::before {
+    animation: none;
+  }
+
+  /* Without the breathing, the running stage still has to differ from a finished one. */
   .tba-run__stages > li[data-state='active']::before {
+    opacity: 0.55;
     animation: none;
   }
 }
