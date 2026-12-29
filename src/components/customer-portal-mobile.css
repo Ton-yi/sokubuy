@@ -8,7 +8,6 @@
     padding: env(safe-area-inset-top) 12px 0;
   }
   .customer-portal__brand-mark { width: 24px; height: 24px; }
-  .customer-portal__customer { display: none; }
   .customer-portal__topbar-main { order: 0; flex: 1 1 0; gap: 3px; padding: 0; border: 0; }
   .customer-portal__topbar button { min-width: 40px; min-height: 40px; }
   .customer-portal__topbar-actions { margin-left: auto; }
@@ -49,6 +48,22 @@
     gap: 4px 6px;
   }
   .portal-mobile-summary__identity strong { max-width: 100%; }
+  /* Two pills on one row: the status keeps its width and a long name is cut short instead. */
+  .portal-mobile-summary__identity[data-slotted] { flex-wrap: nowrap; }
+  .customer-portal__identity-pill, .customer-portal__status-pill { min-height: 36px; padding-inline: 11px; box-shadow: none; }
+  .customer-portal__identity-pill { min-width: 0; max-width: none; background-color: var(--ui-surface-low); font-size: .86rem; }
+
+  /* Popups opened from the pills: comfortable touch targets. */
+  .customer-portal-popover { font-size: .84rem; }
+  .customer-portal-popover__section > button, .customer-portal-popover__actions > button { min-height: 42px; }
+
+  .customer-portal__welcome-strip { grid-template-columns: auto minmax(0, 1fr) auto; padding: 5px 5px 9px 12px; }
+  .customer-portal__welcome-strip-actions { grid-row: 2; grid-column: 2 / -1; }
+  .customer-portal__welcome-strip button { min-height: 34px; padding-inline: 12px; }
+  .customer-portal__welcome-strip button.customer-portal__welcome-strip-close { grid-row: 1; grid-column: 3; width: 34px; }
+
+  .customer-portal__empty { padding: 40px 18px 44px; }
+  .customer-portal__empty > button, .customer-portal__empty-actions > button { min-height: 44px; }
   /* 36px hit target; the negative margins keep it from making the head row taller. */
   .portal-mobile-summary__toggle {
     display: grid;
@@ -61,7 +76,7 @@
     color: var(--ui-ink-secondary);
   }
   .portal-mobile-summary__toggle:active { background: var(--ui-surface-base); }
-  .portal-mobile-summary__head [aria-expanded=true] svg { transform: rotate(180deg); }
+  .portal-mobile-summary__toggle[aria-expanded=true] svg { transform: rotate(180deg); }
   /* Each metric draws its dot in the gap on its left. The clip hides it at the start of every line. */
   .portal-mobile-summary__metrics {
     flex-wrap: wrap;
@@ -99,6 +114,8 @@
     align-items: center;
     gap: 8px;
   }
+  /* One day and one hall: no filter button, so the search box takes the whole row. */
+  .customer-portal__toolbar:not(:has(> .portal-mobile-filter-trigger)) { grid-template-columns: minmax(0, 1fr); }
   .customer-portal__search input { height: 42px; font-size: 16px; border-radius: var(--ui-r-md); }
   .customer-portal__search-clear { right: 0; width: 36px; height: 40px; }
   .portal-mobile-filter-trigger, .portal-mobile-status button {

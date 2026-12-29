@@ -188,6 +188,7 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
   const [hdImages, setHdImages] = useState(false);
   const [uploadingName, setUploadingName] = useState('');
   const [uploadError, setUploadError] = useState('');
+  const [dragging, setDragging] = useState(false);
   const uploadDisabled = disabled || Boolean(uploadingName);
   const full = images.length >= CUSTOMER_PORTAL_MAX_DEMAND_IMAGES;
 
@@ -280,7 +281,8 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
     setUploadError('');
   }
 
-  const inputEvents = imageInputEvents(files => { void handleFiles(files); }, uploadDisabled);
+  const inputEvents = imageInputEvents(files => { void handleFiles(files); }, uploadDisabled, { onDragStateChange: setDragging });
+  const dragOver = (dragging && !uploadDisabled) || undefined;
   const filePicker = <>
     <button type="button" className="customer-portal-detail__note-upload" aria-label={t('uploadBtnAria')}
       title={t('uploadBtnTitle')} disabled={uploadDisabled || full} onClick={() => picker.current?.click()}>
@@ -296,7 +298,7 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
   return <div className="customer-portal-detail__field">
     {showNote ? <>
       <label htmlFor={`${idPrefix}-note`}>{t('fieldNote')}{noteRequired && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}</label>
-      <div className="customer-portal-detail__note-input" {...inputEvents}>
+      <div className="customer-portal-detail__note-input" data-drag-over={dragOver} {...inputEvents}>
         <textarea id={`${idPrefix}-note`} value={noteValue} maxLength={2000} rows={3} disabled={disabled}
           required={noteRequired} placeholder={notePlaceholder} onChange={e => onNoteChange(e.currentTarget.value)} />
         {filePicker}
@@ -304,7 +306,7 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
     </> : <>
       <span id={`${idPrefix}-images-label`}>{t('fieldDemandImages')}</span>
       <div className="customer-portal-detail__image-dropzone" role="group" aria-labelledby={`${idPrefix}-images-label`}
-        tabIndex={uploadDisabled ? -1 : 0} data-disabled={uploadDisabled || undefined} {...inputEvents}
+        tabIndex={uploadDisabled ? -1 : 0} data-disabled={uploadDisabled || undefined} data-drag-over={dragOver} {...inputEvents}
         onClick={e => {
           if (uploadDisabled || full || (e.target as Element).closest('button, input')) return;
           picker.current?.click();
@@ -318,8 +320,8 @@ export function PortalDemandImageField({ idPrefix, showNote, noteRequired, noteV
         {filePicker}
       </div>
     </>}
-    <small className="customer-portal-detail__hint ui-num"><ImageHdToggle scene="crisp" mode="next" pressed={hdImages}
-      onPressedChange={setHdImages} disabled={uploadDisabled || full} /> {t('uploadCountLabel', { count: images.length, max: CUSTOMER_PORTAL_MAX_DEMAND_IMAGES })}</small>
+    <small className="customer-portal-detail__hint customer-portal-detail__image-meta ui-num"><ImageHdToggle scene="crisp" mode="next" pressed={hdImages}
+      onPressedChange={setHdImages} disabled={uploadDisabled || full} /> <span>{t('uploadCountLabel', { count: images.length, max: CUSTOMER_PORTAL_MAX_DEMAND_IMAGES })}</span></small>
     {multiProductHint && <small className="customer-portal-detail__hint">{t('uploadMultiProductHint')}</small>}
     {uploadingName && <div className="portal-demand-upload-chip" role="status"><span>{t('uploadProgress', { name: uploadingName })}</span>
       <button type="button" className="portal-demand-upload-chip__cancel" onClick={cancelUpload}>{t('cancelBtn')}</button>

@@ -128,7 +128,7 @@ test('PortalTopbarNoticeSlot and PortalNoticeExpiryBar handle notice + expiry br
   assert.equal(renderToStaticMarkup(createElement(PortalNoticeExpiryBar, { expiresAt: null })), '');
   assert.equal(renderToStaticMarkup(createElement(PortalNoticeExpiryBar, { expiresAt: 'invalid' })), '');
 
-  // 3. No notice + expiry present: topbar renders read-only YYYY-MM-DD HH:MM pill (not a button).
+  // 3. No notice + expiry present: topbar notice slot stays empty (expiry now lives inside the Link Status popover).
   for (const isMobileTouch of [false, true]) {
     const expirySlotHtml = renderToStaticMarkup(
       createElement(PortalTopbarNoticeSlot, {
@@ -139,12 +139,7 @@ test('PortalTopbarNoticeSlot and PortalNoticeExpiryBar handle notice + expiry br
         onOpenNotice() {},
       }),
     );
-    assert.equal(expirySlotHtml.includes('<button'), false);
-    assert.equal(expirySlotHtml.includes('填写须知'), false);
-    assert.match(expirySlotHtml, /<span[^>]*class="customer-portal__expiry-pill ui-num"/);
-    assert.match(expirySlotHtml, /<time dateTime="2026-12-31T14:59:00\.000Z">2026-12-31 23:59<\/time>/);
-    const visibleText = expirySlotHtml.replace(/<[^>]+>/g, '').trim();
-    assert.equal(visibleText, '2026-12-31 23:59');
+    assert.equal(expirySlotHtml, '');
   }
 
   // 4. No notice + no expiry: renders zero empty placeholder.
@@ -266,8 +261,8 @@ test('CustomerPortalPage and stylesheets enforce footer removal, detail scroll c
   assert.equal(roomsRuleMatch[0].includes('justify-content: flex-end'), false);
 
   // 6. Full-viewport lock in chat tab prevents outer page scrolling while transcript scrolls internally,
-  //    suppressing demand/onboarding banners on chat tab and keeping composer reachable on short viewports.
-  assert.match(portalPageSource, /\{effectiveTab === 'demands' && <>[\s\S]*PortalIntakeWelcomeBanner[\s\S]*<\/>\}/);
+  //    suppressing demand/onboarding strips on chat tab and keeping composer reachable on short viewports.
+  assert.match(portalPageSource, /\{effectiveTab === 'demands' && <>[\s\S]*<PortalWelcomeStrip[\s\S]*<\/>\}/);
   assert.match(chatCss, /html:has\(\.customer-portal\[data-active-tab='chat'\]\)[\s\S]*overflow:\s*hidden/);
   assert.match(chatCss, /\.customer-portal\[data-active-tab='chat'\]\s*\{[\s\S]*height:\s*100dvh;[\s\S]*overflow:\s*hidden;/);
   assert.match(chatCss, /\.customer-portal\[data-active-tab='chat'\]\s+\.portal-chat__shell\s*\{[\s\S]*overflow:\s*hidden auto;/);
