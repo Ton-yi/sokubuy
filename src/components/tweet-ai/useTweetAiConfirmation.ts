@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import { useAiCrossDayBooth } from './useAiCrossDayBooth.ts';
 import { normalizeBoothInfoUrl } from '../../lib/booth-info-url.ts';
-import type { TweetAiBoothMatch, TweetAiCropBox } from '../../lib/tweet-ai-autofill.ts';
+import type { TweetAiBoothCandidate, TweetAiBoothMatch, TweetAiCropBox } from '../../lib/tweet-ai-autofill.ts';
 import { resolveCatalogUploadCheckboxState } from '../../lib/tweet-ai-cropper.ts';
 import type { TweetAiSourceImage } from '../TweetAiCropModal.tsx';
 import {
@@ -27,7 +27,7 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
   const { effectiveCapabilities } = session.capabilities;
   const {
     parseMeta, sourceImages, setSourceImages, draftEventDay, setDraftEventDay, draftHallId, setDraftHallId,
-    draftHallName, setDraftHallName, draftBoothCode, draftCircleName, draftBoothInfoUrl, draftBoothNotice, includeBoothNotice,
+    draftHallName, setDraftHallName, draftBoothCode, setDraftBoothCode, draftCircleName, draftBoothInfoUrl, draftBoothNotice, includeBoothNotice,
     draftProducts, setDraftProducts, catalogUploadPref, cropModalProductId, setCropModalProductId,
     setApplyError, applying, setApplying,
   } = session.draft;
@@ -420,8 +420,17 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
     }
   };
 
+  const autoSwitchedHallName: string | null = null;
+  const boothCandidates: readonly TweetAiBoothCandidate[] = [];
+  const handleDraftBoothCodeChange = (nextCode: string) => {
+    setDraftBoothCode(nextCode);
+    setApplyError(null);
+  };
+  const handleSelectBoothCandidate = (_candidate: TweetAiBoothCandidate) => {};
+
   return {
-    crossDay, availableDays, availableHalls, handleDraftDayChange, handleDraftHallChange, resolvedBoothState,
+    crossDay, availableDays, availableHalls, handleDraftDayChange, handleDraftHallChange,
+    handleDraftBoothCodeChange, handleSelectBoothCandidate, autoSwitchedHallName, boothCandidates, resolvedBoothState,
     activeCatalogImages, effectiveAllowCatalogUpload, catalogCheckboxState, catalogDisabledHint,
     removeCatalogSourceImage, restoreAllCatalogSourceImages, updateProductRow, removeProductCrop,
     handleAddManualProductRow, handleToggleAllProducts, cropModalProduct, cropModalSourceImages,

@@ -1,10 +1,29 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AppearanceScene } from '../../lib/appearance.ts';
 import {
-  type TweetAiAuthScope, type TweetAiBoothMatch, type TweetAiCapabilities, type TweetAiCropBox,
+  type TweetAiAuthScope, type TweetAiBoothCandidate, type TweetAiBoothMatch, type TweetAiCapabilities, type TweetAiCropBox,
   type TweetAiModelId, type TweetAiParseInput, type TweetAiParseResult, TWEET_AI_MODEL_LABELS,
   TweetAiAutofillError, type TweetAiQuotaSummary,
 } from '../../lib/tweet-ai-autofill.ts';
+
+export type { TweetAiBoothCandidate };
+
+export const CROSS_DAY_HALL_SEP = '::';
+
+export function encodeCrossDayHallValue(day: string | null, hallId: string): string {
+  return day && hallId ? `${day}${CROSS_DAY_HALL_SEP}${hallId}` : hallId;
+}
+
+export function decodeCrossDayHallValue(raw: string): { day: string | null; hallId: string } {
+  const sepIndex = raw.indexOf(CROSS_DAY_HALL_SEP);
+  if (sepIndex > 0) {
+    return {
+      day: raw.slice(0, sepIndex),
+      hallId: raw.slice(sepIndex + CROSS_DAY_HALL_SEP.length),
+    };
+  }
+  return { day: null, hallId: raw };
+}
 import type { QuickBarScrapeHandoffSeed } from '../../lib/task-ai-quick-bar.ts';
 import type { SupportedLocale } from '../../i18n/index.ts';
 import { getTasksTranslator } from '../../i18n/tasks.ts';
@@ -41,9 +60,15 @@ export type TweetAiBoothContext = {
     matched: boolean;
     boothId?: string | null;
     joinedBoothId?: string | null;
+    hallId?: string | null;
+    hallName?: string | null;
+    eventDay?: string | null;
+    boothCode?: string | null;
     existingBoothName?: string | null;
     existingBoothInfoUrl?: string | null;
     hasCatalogImages: boolean;
+    candidates?: readonly TweetAiBoothCandidate[];
+    autoSwitched?: boolean;
   } | null;
   lockLocation?: boolean;
   lockedLocationLabel?: string;

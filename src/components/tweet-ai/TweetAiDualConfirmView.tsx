@@ -11,7 +11,7 @@ import {
 } from '../../lib/tweet-ai-confirm-summary.ts';
 import { Button, DialogBody, DialogFooter } from '../../ui/index.ts';
 import FieldImageViewer from '../FieldImageViewer.tsx';
-import { formatShortDay, type EditableProductRow, type SourceCatalogImage, type TweetAiBoothContext } from './autofill-model.ts';
+import { formatShortDay, type EditableProductRow, type SourceCatalogImage, type TweetAiBoothCandidate, type TweetAiBoothContext } from './autofill-model.ts';
 import { TweetAiBoothNoteField } from './TweetAiBoothNoteField.tsx';
 
 const ZH_COPY = {
@@ -64,6 +64,9 @@ export type TweetAiDualConfirmViewProps = {
     code: string; circleName: string; infoUrl: string;
     notice: string; includeNotice: boolean; hideNotice?: boolean;
     matched: boolean; existingName?: string | null; existingInfoUrl?: string | null;
+    autoSwitchedHallName?: string | null;
+    candidates?: readonly TweetAiBoothCandidate[];
+    onSelectCandidate?: (candidate: TweetAiBoothCandidate) => void;
     onDayChange: SetText; onHallChange: SetText; onCodeChange: SetText; onCircleNameChange: SetText;
     onInfoUrlChange: SetText; onNoticeChange: SetText; onIncludeNoticeChange: (included: boolean) => void;
   };

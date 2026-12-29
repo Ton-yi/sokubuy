@@ -134,6 +134,19 @@ export type TweetAiParsedDraft = {
   products: TweetAiParsedProduct[];
 };
 
+export type TweetAiBoothCandidate = {
+  boothId: string | null;
+  joinedBoothId: string | null;
+  hallId: string | null;
+  hallName: string | null;
+  venueName?: string | null;
+  eventDay: string | null;
+  boothCode: string;
+  existingBoothName: string | null;
+  existingBoothInfoUrl?: string | null;
+  hasCatalogImages?: boolean;
+};
+
 export type TweetAiBoothMatch = {
   matched: boolean;
   boothId: string | null;
@@ -145,6 +158,7 @@ export type TweetAiBoothMatch = {
   existingBoothName: string | null;
   existingBoothInfoUrl: string | null;
   hasCatalogImages: boolean;
+  candidates?: readonly TweetAiBoothCandidate[];
 };
 
 export type TweetAiFetchedImage = {
@@ -1082,6 +1096,50 @@ function decodeBoothMatch(raw: unknown, message: string): TweetAiBoothMatch | nu
       existingBoothInfoUrl = normalized;
     }
   }
+  let candidates: TweetAiBoothCandidate[] | undefined;
+  if (row.candidates !== undefined && row.candidates !== null) {
+    if (!Array.isArray(row.candidates)) throw new Error(message);
+    const decoded: TweetAiBoothCandidate[] = [];
+    for (const entry of row.candidates) {
+      const item = asRecord(entry, message);
+      const cBoothId = item.boothId === undefined ? null : item.boothId;
+      const cJoinedId = item.joinedBoothId === undefined ? null : item.joinedBoothId;
+      const cHallId = item.hallId === undefined ? null : item.hallId;
+      const cEventDay = item.eventDay === undefined ? null : item.eventDay;
+      const cCode = typeof item.boothCode === 'string' ? item.boothCode.trim() : '';
+      if (
+        !cCode
+        || (cBoothId !== null && !isUuid(cBoothId))
+        || (cJoinedId !== null && !isUuid(cJoinedId))
+        || (cHallId !== null && !isUuid(cHallId))
+        || (cEventDay !== null && !isCalendarDay(cEventDay))
+      ) {
+        throw new Error(message);
+      }
+      let cInfoUrl: string | null = null;
+      if (item.existingBoothInfoUrl !== null && item.existingBoothInfoUrl !== undefined) {
+        if (typeof item.existingBoothInfoUrl !== 'string') throw new Error(message);
+        if (item.existingBoothInfoUrl.trim()) {
+          const normalized = normalizeBoothInfoUrl(item.existingBoothInfoUrl);
+          if (!normalized) throw new Error(message);
+          cInfoUrl = normalized;
+        }
+      }
+      decoded.push({
+        boothId: cBoothId,
+        joinedBoothId: cJoinedId,
+        hallId: cHallId,
+        hallName: decodeNullableString(item.hallName, message),
+        venueName: decodeNullableString(item.venueName, message),
+        eventDay: cEventDay,
+        boothCode: cCode,
+        existingBoothName: decodeNullableString(item.existingBoothName, message),
+        ...(cInfoUrl ? { existingBoothInfoUrl: cInfoUrl } : {}),
+        ...(typeof item.hasCatalogImages === 'boolean' ? { hasCatalogImages: item.hasCatalogImages } : {}),
+      });
+    }
+    if (decoded.length > 0) candidates = decoded;
+  }
   return {
     matched: row.matched,
     boothId,
@@ -1093,6 +1151,7 @@ function decodeBoothMatch(raw: unknown, message: string): TweetAiBoothMatch | nu
     existingBoothName: decodeNullableString(row.existingBoothName, message),
     existingBoothInfoUrl,
     hasCatalogImages: row.hasCatalogImages,
+    ...(candidates ? { candidates } : {}),
   };
 }
 
