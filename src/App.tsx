@@ -14,7 +14,7 @@ import {
 import RouteErrorBoundary from './components/RouteErrorBoundary.tsx';
 import FieldThumbnailHoverPreview from './components/FieldThumbnailHoverPreview.tsx';
 import { useLocale, type SupportedLocale } from './i18n/index.ts';
-import { captureInitialCleanRoute, parseCleanRoute, type CleanRoute } from './lib/clean-routes.ts';
+import { captureInitialCleanRoute, parseCleanRoute, resolveClearedCleanPathname, type CleanRoute } from './lib/clean-routes.ts';
 import { isUxLabHash, parseUxLabHash, parseUxLabStudio, resolveUxLabLandingTab } from './lib/ux-lab-route.ts';
 import { resolveOfflineLastFieldLocation, shouldAutoResumeLastFieldOffline } from './lib/field-last-location.ts';
 import { cloudConfig } from './lib/supabase.ts';
@@ -161,8 +161,8 @@ function pageFromHash(cleanRoute?: CleanRoute | null): Page {
   const hash = window.location.hash;
   const baseHash = hash.split('?')[0];
   // 客户免登录分享链接与公开招单链接优先于登录与工作区路由；无效令牌也由对应客户页统一呈现失效提示。
-  if (hash.startsWith('#portal=')) return 'portal';
-  if (hash.startsWith('#intake=')) return 'intake';
+  if (hash.startsWith('#p/') || hash.startsWith('#portal=')) return 'portal';
+  if (hash.startsWith('#i/') || hash.startsWith('#intake=')) return 'intake';
   if (isUxLabHash(hash)) return 'ux-lab';
   if (baseHash === '#glossary') return 'glossary';
   if (baseHash === '#promo' || baseHash.startsWith('#promo/')) return 'promo';
@@ -182,11 +182,12 @@ function pageFromHash(cleanRoute?: CleanRoute | null): Page {
 function clearCleanPathname() {
   if (typeof window === 'undefined') return;
   const hasCodeHash = window.location.hash.startsWith('#code=');
-  if (window.location.pathname === '/' && !hasCodeHash) return;
-  const keepLang = new URLSearchParams(window.location.search).get('lang');
+  const pathname = resolveClearedCleanPathname(window.location.pathname);
+  if (window.location.pathname === pathname && !hasCodeHash) return;
+  const keepLang = pathname === '/' ? new URLSearchParams(window.location.search).get('lang') : null;
   const search = keepLang ? `?lang=${encodeURIComponent(keepLang)}` : '';
   const nextHash = hasCodeHash ? '' : window.location.hash;
-  window.history.replaceState(window.history.state, '', '/' + search + nextHash);
+  window.history.replaceState(window.history.state, '', pathname + search + nextHash);
 }
 
 export default function App({ client: workspaceClient, initialCleanRoute }: { client?: SupabaseClient; initialCleanRoute?: CleanRoute | null } = {}){
@@ -416,7 +417,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   }
 
   // 客户分享页与公开招单页独立于员工工作区：不挂载（也不保留）EnvironmentPage，不传入员工会话客户端，
-  // 内部只使用匿名客户端；切换到另一条 #portal= / #intake= 链接时以 key 重建。
+  // 内部只使用匿名客户端；切换到另一条客户链接时以 key 重建。
   // 顶层保底边界：任何未被子边界接住的渲染或分包错误只显示恢复卡片，不卸载整站。
   const guarded = (node: ReactNode) => <RouteErrorBoundary resetKey={page}>{node}<FieldThumbnailHoverPreview /></RouteErrorBoundary>;
   if (page === 'portal') {

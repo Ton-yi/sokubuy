@@ -218,7 +218,7 @@ test('classifyReconciliationLineGap separates short, pending_allocation, floor_u
   });
 });
 
-test('buildClientReconciliationDeck links InkStamp verification, shortage breakdown, and active skby.app #portal= URLs', () => {
+test('buildClientReconciliationDeck links InkStamp verification, shortage breakdown, and active skby.app #p/ URLs', () => {
   const token = 'a'.repeat(64);
   const portalMap = buildPortalUrlMapByCustomerKey([
     {
@@ -273,7 +273,7 @@ test('buildClientReconciliationDeck links InkStamp verification, shortage breakd
   const lin = deck.find(c => c.customerName === '小林')!;
   assert.equal(lin.verified, true);
   assert.equal(lin.shortageQty, 0);
-  assert.equal(lin.portalUrl, `https://skby.app/#portal=${token}`);
+  assert.equal(lin.portalUrl, `https://skby.app/#p/${Buffer.from(token, 'hex').toString('base64url')}`);
 
   const qing = deck.find(c => c.customerName === '阿晴')!;
   assert.equal(qing.verified, false);

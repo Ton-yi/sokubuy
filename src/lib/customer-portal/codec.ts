@@ -16,6 +16,46 @@ export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export const LOWER_HEX_TOKEN_RE = /^[0-9a-f]{64}$/;
 export const ANY_CASE_HEX_TOKEN_RE = /^[0-9a-fA-F]{64}$/;
 export const PORTAL_HASH_RE = /^#portal=([0-9a-fA-F]{64})$/;
+const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+/** Encode the 32 token bytes without padding. The final four bits occupy the high bits of sextet 43. */
+export function encodePortalTokenBase64url(hexToken: string): string {
+  if (typeof hexToken !== 'string' || !ANY_CASE_HEX_TOKEN_RE.test(hexToken)) {
+    throw new Error('分享链接令牌格式无效。');
+  }
+  let result = '';
+  let bits = 0;
+  let pending = 0;
+  for (let i = 0; i < hexToken.length; i += 2) {
+    pending = (pending << 8) | Number.parseInt(hexToken.slice(i, i + 2), 16);
+    bits += 8;
+    while (bits >= 6) {
+      bits -= 6;
+      result += BASE64URL[(pending >>> bits) & 63];
+    }
+  }
+  return result + BASE64URL[(pending & 15) << 2];
+}
+
+export function decodePortalTokenBase64url(shortToken: string): string | null {
+  if (typeof shortToken !== 'string' || shortToken.length !== 43) return null;
+  const bytes = new Uint8Array(32);
+  let offset = 0;
+  let bits = 0;
+  let pending = 0;
+  for (let i = 0; i < shortToken.length; i++) {
+    const value = BASE64URL.indexOf(shortToken[i]);
+    if (value < 0 || (i === 42 && (value & 0x03) !== 0)) return null;
+    pending = (pending << 6) | value;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes[offset++] = (pending >>> bits) & 255;
+    }
+  }
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export const TOKEN_HINT_RE = /^[0-9a-f]{4}$/;
 export const REVISION_RE = /^(0|[1-9]\d*)$/;
 export const POSITIVE_VERSION_RE = /^[1-9][0-9]{0,18}$/;

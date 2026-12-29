@@ -24,10 +24,12 @@ test('intake hash parsing & URL builder reject malformed tokens and query leaks'
   assert.equal(parseCustomerPortalIntakeHash(`#intake=${MIXED_TOKEN}`), MIXED_TOKEN.toLowerCase());
   assert.equal(parseCustomerPortalIntakeHash(`#portal=${VALID_TOKEN}`), null);
   assert.equal(parseCustomerPortalIntakeHash('#intake=short'), null);
-  assert.equal(formatCustomerPortalIntakeHash(MIXED_TOKEN), `#intake=${MIXED_TOKEN.toLowerCase()}`);
+  const shortHash = `#i/${Buffer.from(MIXED_TOKEN, 'hex').toString('base64url')}`;
+  assert.equal(formatCustomerPortalIntakeHash(MIXED_TOKEN), shortHash);
+  assert.equal(parseCustomerPortalIntakeHash(shortHash), MIXED_TOKEN.toLowerCase());
 
   const url = buildCustomerPortalIntakeUrl('https://s.bbeday.cc', '/', MIXED_TOKEN);
-  assert.equal(url, `https://s.bbeday.cc/#intake=${MIXED_TOKEN.toLowerCase()}`);
+  assert.equal(url, `https://s.bbeday.cc/${shortHash}`);
   assert.throws(() => buildCustomerPortalIntakeUrl('javascript:alert(1)', '/', VALID_TOKEN));
   assert.throws(() => buildCustomerPortalIntakeUrl('https://s.bbeday.cc', '/?leak=1', VALID_TOKEN));
 });

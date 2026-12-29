@@ -195,7 +195,7 @@ test('installChunkLoadRecovery wires vite:preloadError and prunes expired guard 
 });
 
 test('shouldShowReturnWorkspace hides root/login/portal routes and enables sub-routes', () => {
-  for (const hidden of ['', '#', '#environment', '#login', '#portal=tok123', '#intake=tok456']) {
+  for (const hidden of ['', '#', '#environment', '#login', '#portal=tok123', '#intake=tok456', '#p/tok123', '#i/tok456']) {
     assert.equal(shouldShowReturnWorkspace(hidden), false, `expected false for ${hidden}`);
   }
   for (const visible of ['#field', '#field/t/e/m', '#tasks/t/e', '#maps', '#team-maps/123', '#overview']) {

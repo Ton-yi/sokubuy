@@ -474,11 +474,13 @@ test('Stage 8E-2 CustomerPortalLinksPage classifies 4 row variants, excludes fie
         ['orphan:l-temp', 'orphan'],
       ],
     );
+    const shortA = Buffer.from(tokenA, 'hex').toString('base64url');
+    const shortC = Buffer.from(tokenC, 'hex').toString('base64url');
     if (rows[0]?.variant === 'hasToken') {
-      assert.equal(rows[0].fullUrl, `https://s.bbeday.cc/#portal=${tokenA}`);
+      assert.equal(rows[0].fullUrl, `https://s.bbeday.cc/#p/${shortA}`);
     }
     if (rows[2]?.variant === 'hasToken') {
-      assert.equal(rows[2].fullUrl, `https://s.bbeday.cc/#portal=${tokenC}`);
+      assert.equal(rows[2].fullUrl, `https://s.bbeday.cc/#p/${shortC}`);
     }
 
     // Exact 64-hex token search vs 4-char suffix collision check
@@ -514,6 +516,16 @@ test('Stage 8E-2 CustomerPortalLinksPage classifies 4 row variants, excludes fie
       links: [makeLink('l-leg-hint', 'c-leg-hint', '渡边さん', '1234', { token: null })],
     })[0]!;
 
+    for (const query of [shortA, `#p/${shortA}`, `https://skby.app/ja#p/${shortA}?lang=ja`]) {
+      assert.equal(portalMod.matchesPortalRow(rows[0]!, query), true);
+      assert.equal(portalMod.matchesPortalRow(collidingRow, query), false);
+      assert.equal(portalMod.matchesPortalRow(legacySameHintRow, query), false);
+    }
+    for (const query of [`#p/${shortA.toLowerCase()}`, `#p/${shortA}1234`, `#P/${shortA}1234`, `#p/${shortA}?x=1234`]) {
+      assert.equal(portalMod.matchesPortalRow(rows[0]!, query), false);
+      assert.equal(portalMod.matchesPortalRow(legacySameHintRow, query), false);
+    }
+
     // Full 64-hex token or full #portal= URL matches ONLY exact token owner, never same-suffix siblings or legacy rows
     assert.equal(portalMod.matchesPortalRow(rows[0]!, tokenA), true);
     assert.equal(portalMod.matchesPortalRow(rows[0]!, `https://s.bbeday.cc/#portal=${tokenA.toUpperCase()}`), true);
@@ -524,6 +536,7 @@ test('Stage 8E-2 CustomerPortalLinksPage classifies 4 row variants, excludes fie
     // 4-char suffix or customer name still matches as expected
     assert.equal(portalMod.matchesPortalRow(rows[0]!, '1234'), true);
     assert.equal(portalMod.matchesPortalRow(collidingRow, '#portal=····1234'), true);
+    assert.equal(portalMod.matchesPortalRow(legacySameHintRow, '#p/····1234'), true);
     assert.equal(portalMod.matchesPortalRow(legacySameHintRow, '1234'), true);
     assert.equal(portalMod.matchesPortalRow(rows[0]!, '山田'), true);
     assert.equal(portalMod.matchesPortalRow(rows[0]!, '不存在的客户'), false);

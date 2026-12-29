@@ -7,6 +7,7 @@ export { saveCustomerPortalProfile, deleteCustomerPortalProfile } from './custom
 export { decodeCustomerPortalIntakeLinkSummary } from './customer-portal/decode-links.ts';
 export type { CustomerPortalScopeHallInfo, CustomerPortalEventHallOption } from './customer-portal/types.ts';
 export { updateCustomerPortalEventSettings } from './customer-portal-event-settings.ts';
+export { encodePortalTokenBase64url, decodePortalTokenBase64url } from './customer-portal/codec.ts';
 export { isCustomerPortalDemandImagePath, isValidCustomerPortalToken, sameCustomerPortalNotice, isCustomerPortalChatImagePath } from './customer-portal/codec.ts';
 export { CustomerPortalAccessError, CustomerPortalReadOnlyError, CustomerPortalConflictError, CustomerPortalLockedError, CustomerPortalPolicyError, CustomerPortalQuotaError, CustomerPortalOverlapError } from './customer-portal/errors.ts';
 export { isCustomerPortalProfileScopeKind, isCustomerPortalProfileExpiryMode, DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, cloneCustomerPortalFieldPolicy, resolveEffectivePortalAiPolicy, sameCustomerPortalFieldPolicy, summarizePortalFieldPolicy } from './customer-portal/field-policy.ts';
