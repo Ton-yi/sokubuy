@@ -666,8 +666,9 @@ export function resolveEntryTargetLocationFromAi(
   if (!found && code && !payload.manualLocation && !explicitDayLocked && !scopedHalls.some(h => h.boothsLoaded === false)) {
     const open = eligibleHalls.filter(h => !lockedDays.includes(h.day));
     const sameDay = payload.eventDay === null ? open : open.filter(h => h.day === payload.eventDay);
-    found = uniqueBoothMatch(boothMatches(sameDay, code), payload.boothMatch);
-    if (!found && payload.eventDay !== null && !sameDay.some(h => h.boothsLoaded === false)) {
+    const sameDayMatches = boothMatches(sameDay, code);
+    found = uniqueBoothMatch(sameDayMatches, payload.boothMatch);
+    if (!found && sameDayMatches.length === 0 && payload.eventDay !== null && !sameDay.some(h => h.boothsLoaded === false)) {
       const otherDays = open.filter(h => h.day !== payload.eventDay);
       found = uniqueBoothMatch(boothMatches(otherDays, code), payload.boothMatch);
     }

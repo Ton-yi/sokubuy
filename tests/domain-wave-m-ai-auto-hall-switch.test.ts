@@ -1593,9 +1593,10 @@ test('Field order blocks frozen maps and offers working recovery controls outsid
   } as unknown as FieldActivity;
   const switches: string[] = [];
   let retries = 0;
+  const savedCommands: unknown[] = [];
   const common = {
-    maps, activity, client: {} as SupabaseClient, userId: 'u1', teamId: 't1', eventId: 'e1', busy: false,
-    joinedBooths: new Map<string, FieldJoinedBooth>(), onSave: async () => true,
+    maps, activity, boothCode: 'A-01a', client: {} as SupabaseClient, userId: 'u1', teamId: 't1', eventId: 'e1', busy: false,
+    joinedBooths: new Map<string, FieldJoinedBooth>(), onSave: async (cmd: unknown) => { savedCommands.push(cmd); return true; },
     onSwitchMap(id: string) { switches.push(id); }, onRetryMap() { retries++; },
   };
   let tree!: ReturnType<typeof reviewElements>;
@@ -1604,13 +1605,19 @@ test('Field order blocks frozen maps and offers working recovery controls outsid
     return null;
   }
   const ai = () => tree.find(n => n.props.boothContext && n.props.onApply)!.props;
+  const boothPicker = () => tree.find(n => 'units' in n.props && 'onChange' in n.props && 'value' in n.props)!.props;
   const payload = makePayload({ eventDay: DAY2, hallId: HALL_SOUTH_34, hallName: '南34', boothCode: 'Z-09a' });
   await act(async () => env.root.render(createElement(Probe, { frozenDays: [DAY2] })));
+  assert.equal(boothPicker().value, BOOTH_E123_A1);
   assert.deepEqual(ai().boothContext.days, [DAY1]);
   assert.deepEqual(ai().boothContext.halls.map((h: TaskEntryHall) => h.id), [HALL_EAST_123]);
   await act(async () => ai().onApply({ ...payload, products: [reviewProduct], boothNotice: '保留备注' }));
   assert.deepEqual(switches, []);
+  assert.equal(boothPicker().value, '', 'frozen-day rejection must clear stale booth selection on current map');
   assert.ok(tree.some(n => n.props.children === fieldDeepRoomsZh.tempAiFrozenDayNotice));
+  const form = tree.find(n => n.type === 'form')!;
+  await act(async () => { await form.props.onSubmit({ preventDefault() {} }); });
+  assert.deepEqual(savedCommands, [], 'form submit must not save frozen-day AI items onto stale current-day booth');
   const checkDraft = () => {
     assert.ok(tree.some(n => n.props.item?.name === '新刊'));
     assert.ok(tree.some(n => n.type === 'textarea' && String(n.props.value).includes('保留备注')));
@@ -1635,4 +1642,46 @@ test('Field order blocks frozen maps and offers working recovery controls outsid
   assert.deepEqual(switches, ['second', 'first']);
   assert.ok(!tree.some(n => n.props.role === 'alert'));
   checkDraft();
+});
+
+test('resolveEntryTargetLocationFromAi preserves same-day ambiguity instead of jumping to a unique match on another day', () => {
+  const { halls } = makeMultiHallCatalog();
+  // Suppose DAY1 has "X-77a" in TWO other halls (東456 & 西12), while DAY2 has "X-77a" in ONE hall (南34).
+  const ambiguousHalls: TaskEntryHall[] = halls.map(hall => {
+    if (hall.id === HALL_EAST_456) {
+      return {
+        ...hall,
+        booths: [...hall.booths, {
+          id: 'b-e456-x77', code: 'X-77a', prefix: 'X', number: 77, suffix: 'a',
+          cellId: 'c-e456-x77', boothName: '東456 X77', boothInfoUrl: null, catalogImages: [],
+        }],
+      };
+    }
+    if (hall.id === HALL_WEST_12) {
+      return {
+        ...hall,
+        booths: [...hall.booths, {
+          id: 'b-w12-x77', code: 'X-77a', prefix: 'X', number: 77, suffix: 'a',
+          cellId: 'c-w12-x77', boothName: '西12 X77', boothInfoUrl: null, catalogImages: [],
+        }],
+      };
+    }
+    if (hall.id === HALL_SOUTH_34) {
+      return {
+        ...hall,
+        booths: [...hall.booths, {
+          id: 'b-s34-x77', code: 'X-77a', prefix: 'X', number: 77, suffix: 'a',
+          cellId: 'c-s34-x77', boothName: '南34 X77', boothInfoUrl: null, catalogImages: [],
+        }],
+      };
+    }
+    return hall;
+  });
+  const result = resolveEntryTargetLocationFromAi(
+    ambiguousHalls,
+    makePayload({ eventDay: DAY1, hallId: HALL_EAST_123, hallName: '東123', boothCode: 'X-77a' }),
+    { requireCanAdd: true },
+  );
+  assert.equal(result.matched, false, 'must not jump to DAY2 when DAY1 has ambiguous matches');
+  assert.notEqual(result.day, DAY2, 'must stay on requested DAY1 rather than moving to DAY2');
 });

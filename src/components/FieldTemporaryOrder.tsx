@@ -498,6 +498,9 @@ export default function FieldTemporaryOrder({
       : resolution.kind === 'current' ? (activity.eventDay ?? null)
       : payload.eventDay ?? (payload.boothMatch?.matched ? payload.boothMatch.eventDay : null);
     if (resolution.kind !== 'current' && frozenDays?.includes(targetDay)) {
+      setBoothId('');
+      metaBoothIdRef.current = '';
+      clearPendingBoothMeta();
       setPendingMapSwitch(null);
       setAiNotice([t('tempAiFrozenDayNotice'), ...notices].join(' '));
       return;
