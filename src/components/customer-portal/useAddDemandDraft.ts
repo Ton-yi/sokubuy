@@ -138,7 +138,16 @@ export function useAddDemandDraft(props: AddDemandFormProps) {
     fieldResetRef.current('');
   }, [catalog, day, dayOptions, autoScope.uniqueOpenDay, autoScope.uniqueOpenHall]);
   useEffect(() => {
-    if (!hallId || !dayOptions.includes(day)) return;
+    if (!dayOptions.includes(day)) return;
+    if (!hallId) {
+      const uniqueHallId = halls.length === 1
+        ? halls[0].id
+        : autoScope.uniqueOpenHall && halls.some(item => item.id === autoScope.uniqueOpenHall!.id)
+          ? autoScope.uniqueOpenHall.id
+          : '';
+      if (uniqueHallId) setHallId(uniqueHallId);
+      return;
+    }
     if (halls.some(item => item.id === hallId)) return;
     const nextHallId = halls.length === 1
       ? halls[0].id

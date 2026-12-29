@@ -85,10 +85,13 @@ export function AddDemandForm(props: AddDemandFormProps) {
     });
   }, [field.booth, field.joined, field.locationError, selected, existingTasks, showRef]);
   const visibility = resolveAddDemandLocationVisibility({ dayOptions, halls, allowedHalls });
-  const { hideDaySelect } = visibility;
-  // A stale catalog can still list other halls next to the only allowed one. Keep the selector until that hall is set,
-  // otherwise the booth input would stay disabled with no way to choose a hall.
-  const hideHallSelect = visibility.hideHallSelect && (halls.length <= 1 || hall?.id === allowedHalls?.[0]?.id);
+  const hideDaySelect = visibility.hideDaySelect && (dayOptions.length === 0 || dayOptions.includes(day));
+  // Never hide the hall selector while `hall` is still unresolved (e.g. a restored unselected draft or
+  // mid-refresh scope narrowing before effect reconciliation), otherwise the booth input stays disabled.
+  const hideHallSelect = visibility.hideHallSelect && (
+    halls.length === 0
+    || (halls.length === 1 ? Boolean(hall) : hall?.id === allowedHalls?.[0]?.id)
+  );
   const locationHall = hall ?? halls[0] ?? allowedHalls?.[0];
   const inlineLocation = [
     hideDaySelect && day ? dayLabel(day, days, locale) : '',

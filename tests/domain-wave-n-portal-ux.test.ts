@@ -499,6 +499,28 @@ test('resolveAddDemandLocationVisibility and AddDemandForm hide single day/hall 
   });
   assert.equal((twoBothHtml.match(/<select\b/g) ?? []).length, 2);
   assert.equal(twoBothHtml.includes('customer-portal-detail__location-inline'), false);
+
+  // 4. Regression guard: restored unselected draft (hallId === '') on a narrowed single-hall catalog
+  //    MUST keep the hall <select> visible until a hall is selected (and useAddDemandDraft reconciles it).
+  const unselectedSessions = new Map<number, AddSession>([[1, {
+    day: DAY1,
+    hallId: '',
+    boothValue: '',
+    draftBoothName: '',
+    draftBoothInfoUrl: '',
+    pendingCatalogFiles: [],
+    priority: 'normal',
+    note: '',
+    demandImages: [],
+    products: [{ id: 1, name: '', quantity: '1', price: '', cap: '' }],
+    nextId: 2,
+    error: '',
+    submitting: false,
+  }]]);
+  const unselectedSingleHallHtml = renderAddForm({ sessions: { current: unselectedSessions } });
+  assert.equal((unselectedSingleHallHtml.match(/<select\b/g) ?? []).length, 1, 'hall select stays visible while hallId is empty');
+  const draftHookSrc = readFileSync(new URL('../src/components/customer-portal/useAddDemandDraft.ts', import.meta.url), 'utf8');
+  assert.match(draftHookSrc, /if \(!hallId\) \{[\s\S]*setHallId\(uniqueHallId\)/);
 });
 
 test('AddDemandForm collapses optional booth fill by default, auto-expands with pending AI data, removes verbose hint, and hides Item #1 header', () => {
