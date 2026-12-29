@@ -448,14 +448,16 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
         {fieldLabels.priority}
         {fieldPolicy.priority === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
       </legend>
-      {allowedPriorities.map(value => {
-        const resolved = priorityDisplay.resolveTier(value, { mode: priorityMode, locale });
-        return <label key={value} data-tier={value} data-tone={resolved.tone} data-checked={fields.priority === value || undefined}>
-          <input type="radio" name={`${formId}-priority`} value={value} checked={fields.priority === value}
-            onChange={() => update('priority', value)} />
-          <span>{formatPriorityOption(value)}</span>
-        </label>;
-      })}
+      <div className="customer-portal-detail__radio-options" data-count={allowedPriorities.length}>
+        {allowedPriorities.map(value => {
+          const resolved = priorityDisplay.resolveTier(value, { mode: priorityMode, locale });
+          return <label key={value} data-tier={value} data-tone={resolved.tone} data-checked={fields.priority === value || undefined}>
+            <input type="radio" name={`${formId}-priority`} value={value} checked={fields.priority === value}
+              onChange={() => update('priority', value)} />
+            <span>{formatPriorityOption(value)}</span>
+          </label>;
+        })}
+      </div>
       {legacyPriority && <p className="customer-portal-detail__hint" role="status">
         {t('legacyPriorityHint', { label: formatPriorityOption(legacyPriority) })}
       </p>}

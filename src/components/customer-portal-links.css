@@ -306,15 +306,24 @@
   margin-inline-start: auto;
 }
 
-/* Two or more copyable mother links: one trigger reveals a floating chip per link. */
+/* Two or more copyable mother links. With room in the hub (`data-layout="inline"`) the chips unfold to
+   the left of the trigger, which never moves under the pointer. Otherwise (`"stack"`, and always on
+   phones) they unfold in flow on a full row below. */
 .portal-intake-hub__multi-copy {
-  position: relative;
-  display: inline-flex;
+  --hub-tray-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --hub-tray-time: 360ms;
+  --hub-tray-hide-delay: 0s;
+  display: contents;
+}
+
+.portal-intake-hub__multi-copy[data-open='false'] {
+  --hub-tray-time: 260ms;
+  --hub-tray-hide-delay: 260ms;
 }
 
 .portal-intake-hub__multi-chevron {
   opacity: 0.72;
-  transition: transform var(--ui-dur-base) var(--ui-ease-spring);
+  transition: transform var(--hub-tray-time) var(--hub-tray-ease);
 }
 
 .portal-intake-hub__multi-copy[data-open='true'] .portal-intake-hub__multi-chevron {
@@ -322,53 +331,199 @@
 }
 
 .portal-intake-hub__multi-tray {
-  position: absolute;
-  inset-inline-end: 0;
-  top: calc(100% + 6px);
-  z-index: 30;
-  width: max-content;
-  max-width: min(520px, calc(100vw - 32px));
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-r-md);
-  background-color: var(--ui-surface-glass-strong);
-  -webkit-backdrop-filter: blur(16px) saturate(1.3);
-  backdrop-filter: blur(16px) saturate(1.3);
-  box-shadow: var(--ui-popup-shadow);
-  transform-origin: top right;
+  display: grid;
+  min-width: 0;
   transition:
-    opacity var(--ui-dur-base) var(--ui-ease-spring),
-    transform var(--ui-dur-base) var(--ui-ease-spring),
-    visibility 0s;
-}
-
-/* Invisible bridge over the gap, so the pointer never leaves the control on its way down. */
-.portal-intake-hub__multi-tray::before {
-  position: absolute;
-  inset-inline: 0;
-  bottom: 100%;
-  height: 8px;
-  content: '';
+    grid-template-columns var(--hub-tray-time) var(--hub-tray-ease),
+    grid-template-rows var(--hub-tray-time) var(--hub-tray-ease),
+    opacity var(--hub-tray-time) var(--hub-tray-ease),
+    visibility 0s linear var(--hub-tray-hide-delay);
 }
 
 .portal-intake-hub__multi-copy[data-open='false'] > .portal-intake-hub__multi-tray {
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
-  transform: translateY(-4px) scale(0.98);
-  transition:
-    opacity var(--ui-dur-fast) var(--ui-ease-snappy),
-    transform var(--ui-dur-fast) var(--ui-ease-snappy),
-    visibility 0s linear var(--ui-dur-fast);
 }
 
 .portal-intake-hub__multi-list {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
-  max-height: min(300px, 50vh);
-  padding: 8px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  transition:
+    padding var(--hub-tray-time) var(--hub-tray-ease),
+    transform var(--hub-tray-time) var(--hub-tray-ease);
+}
+
+.portal-intake-hub__multi-copy[data-open='false'] .portal-intake-hub__multi-list {
+  transform: translateY(-4px);
+}
+
+/* The exact complement of the phone rules further down, so neither set has to undo the other. */
+@media not all and (max-width: 680px) {
+  .portal-intake-hub__actions:has(> .portal-intake-hub__multi-copy[data-layout='inline']) {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+
+  /* The hub text gives way to the chips by shortening the link name, so the card keeps its height. */
+  .portal-intake-hub:has(.portal-intake-hub__multi-copy[data-layout='inline']) .portal-intake-hub__summary {
+    flex-wrap: nowrap;
+  }
+
+  .portal-intake-hub:has(.portal-intake-hub__multi-copy[data-layout='inline']) .portal-intake-hub__summary > strong {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .portal-intake-hub:has(.portal-intake-hub__multi-copy[data-layout='inline']) .portal-intake-hub__summary > span {
+    flex: none;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='inline'] {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    margin-inline-end: 4px;
+    border-radius: var(--ui-r-pill);
+    isolation: isolate;
+  }
+
+  /* The capsule is drawn outside the box, so showing it never shifts the trigger. */
+  .portal-intake-hub__multi-copy[data-layout='inline']::before {
+    position: absolute;
+    inset: -4px;
+    z-index: -1;
+    border: 1px solid var(--ui-border-subtle);
+    border-radius: calc(var(--ui-r-pill) + 4px);
+    background-color: var(--ui-surface-low);
+    box-shadow: var(--ui-card-shadow-hover);
+    content: '';
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--hub-tray-time) var(--hub-tray-ease);
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='inline'][data-open='true']::before {
+    opacity: 1;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='inline'] > button {
+    transition-property: background-color, border-color, border-radius, color, transform, box-shadow, filter;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='inline'][data-open='true'] > button {
+    border-radius: inherit;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='inline'] .portal-intake-hub__multi-chevron {
+    transform: rotate(90deg);
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='inline'][data-open='true'] .portal-intake-hub__multi-chevron {
+    transform: rotate(-90deg);
+  }
+
+  /* `minmax(0, …)` matters here: the tray is sized by its content, and a bare `0fr` track may then keep
+     the chips' min-content width, which would leave the closed tray open. */
+  .portal-intake-hub__multi-copy[data-layout='inline'] > .portal-intake-hub__multi-tray {
+    flex: none;
+    order: -1;
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: end;
+    overflow: hidden;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='inline'][data-open='false'] > .portal-intake-hub__multi-tray {
+    grid-template-columns: minmax(0, 0fr);
+  }
+
+  /* The tray does the clipping. Chips hang from the trigger's side and are uncovered leftwards. */
+  .portal-intake-hub__multi-copy[data-layout='inline'] .portal-intake-hub__multi-list {
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    padding-inline-end: 6px;
+    overflow: visible;
+    transform-origin: right center;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='inline'][data-open='false'] .portal-intake-hub__multi-list {
+    transform: translateX(10px) scale(0.96);
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='inline'] .portal-intake-hub__copy-chip {
+    flex: none;
+    max-width: 220px;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='inline'][data-open='false'] .portal-intake-hub__copy-chip {
+    opacity: 0;
+  }
+
+  /* Opening only: chips further from the trigger fade in slightly later. */
+  .portal-intake-hub__multi-copy[data-layout='inline'][data-open='true'] .portal-intake-hub__copy-chip:nth-last-child(2) {
+    --hub-chip-delay: 30ms;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='inline'][data-open='true'] .portal-intake-hub__copy-chip:nth-last-child(3) {
+    --hub-chip-delay: 60ms;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='inline'][data-open='true'] .portal-intake-hub__copy-chip:nth-last-child(n + 4) {
+    --hub-chip-delay: 90ms;
+  }
+
+  /* Stack: both wrappers dissolve, so the tray becomes a full row of the hub itself. The list pads the
+     row gap back while open, which leaves no gap above the collapsed tray. */
+  .portal-intake-hub:has(.portal-intake-hub__multi-copy[data-layout='stack']) {
+    row-gap: 0;
+  }
+
+  .portal-intake-hub__actions:has(> .portal-intake-hub__multi-copy[data-layout='stack']) {
+    display: contents;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='stack'] > button {
+    margin-inline: auto -4px;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='stack'] > .portal-intake-hub__multi-tray {
+    flex: 0 0 100%;
+    order: 1;
+    grid-template-rows: 1fr;
+    grid-template-columns: 100%;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='stack'][data-open='false'] > .portal-intake-hub__multi-tray {
+    grid-template-rows: 0fr;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='stack'] .portal-intake-hub__multi-list {
+    padding-block-start: 10px;
+  }
+
+  .portal-intake-hub__multi-copy[data-layout='stack'][data-open='false'] .portal-intake-hub__multi-list {
+    padding-block-start: 0;
+  }
+
+  /* Beside a docked Copilot the buttons no longer fit next to the text: move them down together. */
+  @container ws-main (max-width: 720px) {
+    .portal-intake-hub:has(.portal-intake-hub__multi-copy[data-layout='stack']) > .portal-intake-hub__main {
+      flex-basis: calc(100% - 50px);
+    }
+
+    .portal-intake-hub__actions:has(> .portal-intake-hub__multi-copy[data-layout='stack']) > button,
+    .portal-intake-hub__multi-copy[data-layout='stack'] > button {
+      margin-block-start: 10px;
+    }
+  }
 }
 
 .portal-intake-hub__copy-chip {
@@ -376,7 +531,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  max-width: min(240px, 100%);
+  max-width: min(220px, 100%);
   min-height: 30px;
   padding: 0 11px 0 9px;
   border: 1px solid var(--ui-border-subtle);
@@ -390,7 +545,14 @@
     background-color var(--ui-dur-fast) var(--ui-ease-snappy),
     border-color var(--ui-dur-fast) var(--ui-ease-snappy),
     color var(--ui-dur-fast) var(--ui-ease-snappy),
-    transform var(--ui-dur-fast) var(--ui-ease-snappy);
+    transform var(--ui-dur-fast) var(--ui-ease-snappy),
+    opacity 240ms var(--hub-tray-ease) var(--hub-chip-delay, 0s);
+}
+
+/* The unfolding tray clips its overflow, so the focus ring sits inside the chip. */
+.portal-intake-hub__copy-chip:focus-visible {
+  outline-offset: -2px;
+  box-shadow: none;
 }
 
 .portal-intake-hub__copy-chip > svg {
@@ -433,14 +595,6 @@
   border-color: var(--ui-ok-border);
   background-color: var(--ui-ok-bg);
   color: var(--ui-ok-fg);
-}
-
-/* Beside the sidebar or a docked Copilot the column is narrower than the window: keep the
-   right-anchored tray clear of the column's left edge, allowing for the manage button. */
-@container ws-main (max-width: 760px) {
-  .portal-intake-hub__multi-tray {
-    max-width: min(520px, calc(100cqi - 200px));
-  }
 }
 
 /* --------------------------------------------------------------------------
@@ -2819,11 +2973,45 @@ label.portal-page__radio {
 /* --------------------------------------------------------------------------
    I. Drawers, Settings Layout, Responsive Breakpoints & Reduced Motion
    -------------------------------------------------------------------------- */
-/* Drawers (settings / intake / audit): near-fullscreen sheet on phones, right-hand panel from 900px. */
+/* Drawers (settings / intake / audit): near-fullscreen sheet on phones, right-hand panel from 860px.
+   The whole sheet travels in from its own edge. The popup animates the `translate` property, so the
+   transition has to name it; the dialog default only covers `transform`. */
+.portal-page__drawer-viewport {
+  align-items: flex-end;
+  /* The dialog focuses its first control while the sheet is still off screen. `clip` keeps that focus
+     from scrolling the sheet into view mid-slide; `hidden` is the fallback for older engines. */
+  overflow: hidden;
+  overflow: clip;
+}
+
+.portal-page__drawer-backdrop {
+  transition: opacity 340ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.portal-page__drawer-backdrop[data-ending-style] {
+  transition: opacity 240ms ease-out;
+}
+
 .portal-page__drawer-content {
   height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
   max-height: none;
   overflow-wrap: anywhere;
+  transition:
+    translate 380ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 260ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.portal-page__drawer-content[data-starting-style],
+.portal-page__drawer-content[data-ending-style] {
+  scale: 1;
+  translate: 0 calc(100% + 24px);
+  opacity: 0;
+}
+
+.portal-page__drawer-content[data-ending-style] {
+  transition:
+    translate 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 220ms ease-out;
 }
 
 .portal-page__drawer-feedback {
@@ -2845,16 +3033,18 @@ label.portal-page__radio {
 }
 
 @media (min-width: 860px) {
+  .portal-page__drawer-viewport {
+    justify-content: flex-end;
+    padding: 12px;
+  }
+
   .portal-page__drawer-content {
     height: calc(100dvh - 24px);
-    margin: -12px -12px -12px auto;
-    transition-property: opacity, translate;
   }
 
   .portal-page__drawer-content[data-starting-style],
   .portal-page__drawer-content[data-ending-style] {
-    scale: 1;
-    translate: 28px 0;
+    translate: calc(100% + 24px) 0;
   }
 }
 
@@ -3042,11 +3232,33 @@ label.portal-page__radio {
 .portal-page__disclosure-chevron {
   flex: none;
   color: var(--ui-ink-muted);
-  transition: rotate var(--ui-dur-fast) var(--ui-ease-snappy);
+  transition: rotate 300ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .portal-page__disclosure[data-open='true'] .portal-page__disclosure-chevron {
   rotate: 180deg;
+}
+
+/* The row track animates the height; `inert` on this wrapper keeps the collapsed fields out of reach. */
+.portal-page__disclosure-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  grid-template-columns: minmax(0, 1fr);
+  opacity: 0;
+  transition:
+    grid-template-rows 340ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 240ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.portal-page__disclosure[data-open='true'] > .portal-page__disclosure-collapse {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.portal-page__disclosure-inner {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .portal-page__disclosure-body {
@@ -3056,10 +3268,12 @@ label.portal-page__radio {
   min-width: 0;
   padding: 14px;
   border-top: 1px solid var(--ui-border-hairline);
+  translate: 0 -4px;
+  transition: translate 340ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-.portal-page__disclosure-body[hidden] {
-  display: none;
+.portal-page__disclosure[data-open='true'] .portal-page__disclosure-body {
+  translate: none;
 }
 
 .portal-page__settings-body .portal-page__preset select {
@@ -3138,57 +3352,26 @@ label.portal-page__radio {
     min-height: 36px;
   }
 
-  /* The trigger shares its row with the manage button; the tray unfolds in flow on a full row below. */
-  .portal-intake-hub__multi-copy {
-    display: contents;
-  }
-
   /* Cancels the row gap above the collapsed tray; the open list pads the same 6px back. */
   .portal-intake-hub__actions[data-multi='true'] {
     margin-block-end: -6px;
   }
 
+  /* The trigger shares its row with the manage button; the tray unfolds in flow on a full row below,
+     whatever `data-layout` says. */
   .portal-intake-hub__multi-tray {
-    position: static;
-    display: grid;
     flex: 1 1 100%;
     order: 1;
     grid-template-rows: 1fr;
-    grid-template-columns: minmax(0, 1fr);
-    width: auto;
-    min-width: 0;
-    max-width: 100%;
-    border: 0;
-    border-radius: 0;
-    background-color: transparent;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    box-shadow: none;
-    transition:
-      grid-template-rows var(--ui-dur-slow) var(--ui-ease-spring),
-      opacity var(--ui-dur-base) var(--ui-ease-spring),
-      visibility 0s;
-  }
-
-  .portal-intake-hub__multi-tray::before {
-    content: none;
+    grid-template-columns: 100%;
   }
 
   .portal-intake-hub__multi-copy[data-open='false'] > .portal-intake-hub__multi-tray {
     grid-template-rows: 0fr;
-    transform: none;
-    transition:
-      grid-template-rows var(--ui-dur-base) var(--ui-ease-snappy),
-      opacity var(--ui-dur-fast) var(--ui-ease-snappy),
-      visibility 0s linear var(--ui-dur-base);
   }
 
   .portal-intake-hub__multi-list {
-    min-height: 0;
-    max-height: none;
     padding: 2px 0 6px;
-    overflow: hidden;
-    transition: padding var(--ui-dur-base) var(--ui-ease-snappy);
   }
 
   .portal-intake-hub__multi-copy[data-open='false'] .portal-intake-hub__multi-list {
@@ -3198,12 +3381,6 @@ label.portal-page__radio {
   .portal-intake-hub__copy-chip {
     max-width: 100%;
     min-height: 36px;
-  }
-
-  /* The unfolding list clips its overflow, so the focus ring sits inside the chip. */
-  .portal-intake-hub__copy-chip:focus-visible {
-    outline-offset: -2px;
-    box-shadow: none;
   }
 
   .portal-page__row-compact {
@@ -3253,6 +3430,7 @@ label.portal-page__radio {
 
 @media (prefers-reduced-motion: reduce) {
   .portal-page *,
+  .portal-page__drawer-backdrop,
   .portal-page__drawer-content,
   .portal-page__drawer-content * {
     transition-duration: 1ms !important;
@@ -4374,8 +4552,8 @@ label.portal-page__radio {
     transition: none;
   }
 
+  .portal-intake-hub__multi-copy[data-layout]::before,
   .portal-intake-hub__multi-copy[data-open] > .portal-intake-hub__multi-tray {
-    transform: none;
     transition: none;
   }
 

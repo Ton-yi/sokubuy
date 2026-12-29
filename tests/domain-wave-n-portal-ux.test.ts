@@ -756,3 +756,25 @@ test('TaskDetail, BoothDetail, and trilingual Wave N portal catalogs stay comple
     assert.ok(lines <= 350, `${name}: ${lines} lines (limit <= 350)`);
   }
 });
+
+test('portal priority selectors adapt layout dynamically for 3-tier and 5-tier groups across add, edit, and booth detail', () => {
+  i18nMod.setLocale('zh-CN');
+  const threeHtml = renderAddForm({ allowedPriorities: ['high', 'normal', 'low'] });
+  assert.match(threeHtml, /customer-portal-detail__radio-options"[^>]*data-count="3"/);
+
+  const fiveHtml = renderAddForm({ allowedPriorities: ['must', 'high', 'normal', 'low', 'casual'] });
+  assert.match(fiveHtml, /customer-portal-detail__radio-options"[^>]*data-count="5"/);
+
+  const editorSrc = readFileSync(new URL('../src/components/customer-portal/PortalDemandEditor.tsx', import.meta.url), 'utf8');
+  assert.match(editorSrc, /customer-portal-detail__radio-options" data-count=\{allowedPriorities\.length\}/);
+
+  const detailsSrc = readFileSync(new URL('../src/components/customer-portal/PortalTaskDetails.tsx', import.meta.url), 'utf8');
+  assert.match(detailsSrc, /customer-portal-detail__priority-head/);
+  assert.match(detailsSrc, /customer-portal-detail__priority-pills" data-count=\{allowedPriorities\.length\}/);
+
+  const portalCss = readFileSync(new URL('../src/components/customer-portal.css', import.meta.url), 'utf8');
+  assert.match(portalCss, /container:\s*portal-priority\s*\/\s*inline-size/);
+  assert.match(portalCss, /\[data-count='3'\]\s*\{[\s\S]*?grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(portalCss, /\[data-count='5'\]\s*\{[\s\S]*?grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(portalCss, /@container\s+portal-priority\s*\(min-width:\s*480px\)[\s\S]*?grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/);
+});

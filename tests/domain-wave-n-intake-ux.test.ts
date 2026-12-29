@@ -302,16 +302,27 @@ test('PortalIntakeHubCard renders localized multi-link trigger, ordered chips wi
   });
 });
 
-test('PortalIntakeHubCard source & CSS enforce hover delay buffer, Escape/outside close, non-collapsing copy, mobile flow & reduced motion', () => {
+test('PortalIntakeHubCard source & CSS enforce iOS horizontal inline/stack expand, hover buffer, Escape/outside close, drawer/disclosure animations & reduced motion', () => {
   const hubSrc = readSource('src/components/customer-portal-links/PortalIntakeHubCard.tsx');
+  const linksPageSrc = readSource('src/components/CustomerPortalLinksPage.tsx');
+  const settingsSrc = readSource('src/components/customer-portal-links/EventSettingsPanel.tsx');
   const cssSrc = stripCssComments(readSource('src/components/customer-portal-links.css'));
 
   assert.match(hubSrc, /LEAVE_CLOSE_DELAY_MS\s*=\s*200/, 'hover leave delay ~200ms buffer');
+  assert.match(hubSrc, /data-layout=\{layout\}/, 'multi-copy exposes dynamic inline/stack layout');
+  assert.match(hubSrc, /measureTrayLayout/, 'measures hub room before choosing inline vs stack');
   assert.match(hubSrc, /addEventListener\('pointerdown'/, 'outside pointerdown closes tray');
   assert.match(hubSrc, /event\.key\s*!==\s*'Escape'/, 'Escape closes tray');
   assert.match(hubSrc, /onClick=\{\(\) => onCopy\(link, url\)\}/, 'chip click calls onCopy without forcing close');
+  assert.match(cssSrc, /--hub-tray-ease:\s*cubic-bezier\(0\.32,\s*0\.72,\s*0,\s*1\)/, 'uses iOS spring curve for hub tray');
+  assert.match(cssSrc, /\.portal-intake-hub__multi-copy\[data-layout='inline'\]\[data-open='false'\]\s*>\s*\.portal-intake-hub__multi-tray[\s\S]*?grid-template-columns:\s*minmax\(0,\s*0fr\)/, 'inline horizontal collapse uses minmax(0, 0fr)');
   assert.match(cssSrc, /@media\s*\(max-width:\s*680px\)[\s\S]*?\.portal-intake-hub__multi-tray[\s\S]*?grid-template-rows:\s*1fr/, 'mobile switches to in-flow grid-row reveal');
   assert.match(cssSrc, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.portal-intake-hub__multi-tray/, 'reduced-motion disables tray transition');
+  assert.match(linksPageSrc, /viewportClassName="portal-page__drawer-viewport"/, 'PortalDrawer uses dedicated drawer viewport');
+  assert.match(linksPageSrc, /backdropClassName="portal-page__drawer-backdrop"/, 'PortalDrawer uses dedicated drawer backdrop');
+  assert.match(cssSrc, /\.portal-page__drawer-content\[data-starting-style\][\s\S]*?translate:\s*calc\(100%\s*\+\s*24px\)\s+0/, 'desktop drawer slides fully from right edge');
+  assert.match(settingsSrc, /portal-page__disclosure-collapse[\s\S]*?inert=\{!open\}/, 'SettingsDisclosure animates height while keeping collapsed fields inert');
+  assert.match(cssSrc, /\.portal-page__disclosure-collapse[\s\S]*?grid-template-rows:\s*0fr/, 'disclosure uses grid-template-rows collapse animation');
   assert.doesNotMatch(hubSrc, COLOR_LITERAL_RE, 'PortalIntakeHubCard.tsx has zero color literals');
   assert.doesNotMatch(cssSrc, COLOR_LITERAL_RE, 'customer-portal-links.css has zero color literals');
 });

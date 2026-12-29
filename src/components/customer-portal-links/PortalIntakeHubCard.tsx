@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type FocusEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { Check, ChevronDown, Copy, Megaphone, Plus, SlidersHorizontal } from 'lucide-react';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import type { CustomerPortalEventHallOption, CustomerPortalTypedIntakeLinkSummary } from '../../lib/customer-portal.ts';
@@ -38,6 +38,73 @@ type CopyableLink = { link: IntakeLink; url: string; label: string; detail?: str
 
 /** Lets the mouse cross from the trigger to the chips without the tray closing on the way. */
 const LEAVE_CLOSE_DELAY_MS = 200;
+
+/** `inline` unfolds the chips to the left of the trigger, `stack` on a full row below the hub. */
+type TrayLayout = 'inline' | 'stack';
+
+/** Width the hub text keeps beside the open chips; a longer title row asks for more. */
+const MAIN_MIN_WIDTH = 220;
+/** Room for the link name in front of the usage figures, which never shorten. */
+const LINK_NAME_MIN_WIDTH = 72;
+/** Capsule outset and margin around the chips, plus sub-pixel rounding. */
+const TRAY_ALLOWANCE = 16;
+
+function columnGap(element: Element): number {
+  return Number.parseFloat(getComputedStyle(element).columnGap) || 0;
+}
+
+/** One-line width of items that never shrink, each followed by its gap. */
+function rowWidth(items: ArrayLike<Element>, gap: number): number {
+  return Array.from(items).reduce((total, item) => total + (item as HTMLElement).offsetWidth + gap, 0);
+}
+
+/** Only reads widths that are the same in both layouts, so the answer cannot flip back and forth. */
+function measureTrayLayout(hub: Element, control: Element, tray: Element): TrayLayout {
+  const actions = control.parentElement;
+  const list = tray.firstElementChild;
+  const titleRow = hub.querySelector('.portal-intake-hub__title-row');
+  if (!actions || !list || !titleRow) return 'stack';
+  const { paddingLeft, paddingRight } = getComputedStyle(hub);
+  const available = hub.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight);
+  const hubGap = columnGap(hub);
+  const mainWidth = Math.max(
+    MAIN_MIN_WIDTH,
+    rowWidth(titleRow.children, columnGap(titleRow)),
+    rowWidth(hub.querySelectorAll('.portal-intake-hub__summary > span'), 0) + LINK_NAME_MIN_WIDTH,
+  );
+  const buttons = actions.querySelectorAll(':scope > button, :scope > .portal-intake-hub__multi-copy > button');
+  const needed = rowWidth(hub.querySelectorAll('.portal-intake-hub__icon'), hubGap)
+    + mainWidth + hubGap
+    + rowWidth(list.children, columnGap(list))
+    + rowWidth(buttons, columnGap(actions))
+    + TRAY_ALLOWANCE;
+  return needed <= available ? 'inline' : 'stack';
+}
+
+/** `contentKey` changes whenever the trigger or chip texts do, which a resize observer on the hub cannot see. */
+function useTrayLayout(
+  controlRef: RefObject<HTMLDivElement | null>,
+  trayRef: RefObject<HTMLDivElement | null>,
+  contentKey: string,
+): TrayLayout {
+  const [layout, setLayout] = useState<TrayLayout>('inline');
+  useLayoutEffect(() => {
+    const control = controlRef.current;
+    const tray = trayRef.current;
+    const hub = control?.closest('.portal-intake-hub');
+    if (!control || !tray || !hub) return undefined;
+    const measure = () => setLayout(measureTrayLayout(hub, control, tray));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(hub);
+    // The trigger's own width changes when a web font finishes loading.
+    const trigger = control.querySelector(':scope > button');
+    if (trigger) observer.observe(trigger);
+    return () => observer.disconnect();
+  }, [controlRef, trayRef, contentKey]);
+  return layout;
+}
 
 /** Copy control for two or more mother links: hover, keyboard focus or a tap reveals one chip per link. */
 function MultiCopyControl({ items, isCopied, onCopy }: {
@@ -150,12 +217,15 @@ function MultiCopyControl({ items, isCopied, onCopy }: {
   }
 
   const anyCopied = items.some(item => isCopied(item.link.intakeId));
+  const triggerLabel = t('cplIntakeHubCopyMulti', { count: items.length });
+  const layout = useTrayLayout(containerRef, trayRef, [triggerLabel, ...items.map(item => item.label)].join('\n'));
 
   return (
     <div
       ref={containerRef}
       className="portal-intake-hub__multi-copy"
       data-open={open ? 'true' : 'false'}
+      data-layout={layout}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={handlePointerLeave}
       onFocus={handleFocus}
@@ -171,7 +241,7 @@ function MultiCopyControl({ items, isCopied, onCopy }: {
         onClick={handleTriggerClick}
       >
         {anyCopied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-        <span className="ui-num">{t('cplIntakeHubCopyMulti', { count: items.length })}</span>
+        <span className="ui-num">{triggerLabel}</span>
         <ChevronDown size={13} aria-hidden="true" className="portal-intake-hub__multi-chevron" />
       </Button>
 

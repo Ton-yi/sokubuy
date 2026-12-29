@@ -437,16 +437,18 @@ export function AddDemandForm(props: AddDemandFormProps) {
           {t('fieldPriority')}
           {fieldPolicy.priority === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
         </legend>
-        {allowedPriorities.map(value => {
-          const tierDisplay = priorityDisplay.resolveTier(value, { locale });
-          const labelText = priorityDisplay.style.preset === 'standard'
-            ? portalPriorityLabel(value, locale)
-            : tierDisplay.label;
-          return <label key={value} data-tier={value} data-tone={tierDisplay.tone} data-checked={priority === value || undefined}>
-            <input type="radio" name={`${formId}-priority`} value={value} checked={priority === value} onChange={() => { setPriority(value); setError(''); }} />
-            <span>{labelText}</span>
-          </label>;
-        })}
+        <div className="customer-portal-detail__radio-options" data-count={allowedPriorities.length}>
+          {allowedPriorities.map(value => {
+            const tierDisplay = priorityDisplay.resolveTier(value, { locale });
+            const labelText = priorityDisplay.style.preset === 'standard'
+              ? portalPriorityLabel(value, locale)
+              : tierDisplay.label;
+            return <label key={value} data-tier={value} data-tone={tierDisplay.tone} data-checked={priority === value || undefined}>
+              <input type="radio" name={`${formId}-priority`} value={value} checked={priority === value} onChange={() => { setPriority(value); setError(''); }} />
+              <span>{labelText}</span>
+            </label>;
+          })}
+        </div>
       </fieldset>}
       <PortalDemandImageField idPrefix={formId} showNote={showNote} noteRequired={fieldPolicy.note === 'required'}
         noteValue={note} onNoteChange={value => { setNote(value); setError(''); }}

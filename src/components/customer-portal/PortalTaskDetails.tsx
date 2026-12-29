@@ -306,8 +306,11 @@ function BoothPrioritySection({ scene: portalScene, task, boothTasks, portal, ca
       : '';
 
   return <section className="customer-portal-detail__section customer-portal-detail__booth-priority" aria-label={t('boothPriorityTitle')}>
-    <h3>{t('boothPriorityTitle')}</h3>
-    <div className="customer-portal-detail__priority-pills" role="group" aria-label={t('boothPriorityGroupAria')}>
+    <div className="customer-portal-detail__priority-head">
+      <h3>{t('boothPriorityTitle')}</h3>
+      {mixed && <span className="customer-portal-detail__priority-mixed" aria-label={t('boothPriorityMixedAria')}>{t('boothPriorityMixed')}</span>}
+    </div>
+    <div className="customer-portal-detail__priority-pills" data-count={allowedPriorities.length} role="group" aria-label={t('boothPriorityGroupAria')}>
       {allowedPriorities.map(tier => {
         const active = currentPriority === tier;
         const loading = busy === tier;
@@ -322,7 +325,6 @@ function BoothPrioritySection({ scene: portalScene, task, boothTasks, portal, ca
           {loading && <RotateCw size={12} aria-hidden="true" data-spinning="true" />}
         </button>;
       })}
-      {mixed && <span className="customer-portal-detail__priority-mixed" aria-label={t('boothPriorityMixedAria')}>{t('boothPriorityMixed')}</span>}
     </div>
     {interactive ? <p className="customer-portal-detail__hint">
       {t('boothPriorityHint')}

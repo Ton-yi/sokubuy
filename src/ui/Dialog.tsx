@@ -24,6 +24,8 @@ export type DialogContentProps = Omit<BaseDialog.Popup.Props, 'children'> & {
    */
   fixedHeight?: boolean;
   backdropClassName?: BaseDialog.Backdrop.Props['className'];
+  /** Styles the full-screen layer that positions the popup, e.g. to dock it as a side sheet. */
+  viewportClassName?: BaseDialog.Viewport.Props['className'];
 };
 
 const sizeClasses: Record<DialogSize, string> = {
@@ -39,6 +41,7 @@ export function DialogContent({
   children,
   className,
   backdropClassName,
+  viewportClassName,
   size = 'md',
   showClose = true,
   closeLabel,
@@ -61,7 +64,12 @@ export function DialogContent({
           backdropClassName,
         )}
       />
-      <BaseDialog.Viewport className="fixed inset-0 z-[101] flex items-end justify-center overflow-y-auto p-3 sm:items-center sm:p-6">
+      <BaseDialog.Viewport
+        className={mergeBaseClassName(
+          'fixed inset-0 z-[101] flex items-end justify-center overflow-y-auto p-3 sm:items-center sm:p-6',
+          viewportClassName,
+        )}
+      >
         <BaseDialog.Popup
           data-ui-root=""
           data-ui-scene={scene}

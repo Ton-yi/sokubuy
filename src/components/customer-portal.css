@@ -2752,14 +2752,17 @@
   .customer-portal-detail__pricing-expand { transition: none; }
 }
 
+/* Query container: the tier layout below follows the panel width, not the viewport. */
 .customer-portal-detail__radio-group {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  width: 100%;
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
+  container: portal-priority / inline-size;
 }
 
 .customer-portal-detail__radio-group > legend {
@@ -2771,12 +2774,21 @@
   font-weight: 600;
 }
 
-.customer-portal-detail__radio-group > label {
+.customer-portal-detail__radio-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.customer-portal-detail__radio-options > label {
   position: relative;
   display: inline-flex;
   flex-direction: row;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  min-width: 0;
   min-height: 32px;
   padding: 4px 12px;
   border: 1px solid var(--ui-border-subtle);
@@ -2785,25 +2797,32 @@
   color: var(--ui-ink-secondary);
   font-size: 0.8rem;
   font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
   cursor: pointer;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    scale var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.mobile-sheet .customer-portal-detail__radio-group > label {
+.mobile-sheet .customer-portal-detail__radio-options > label {
   min-height: 40px;
 }
 
-.customer-portal-detail__radio-group > label > span {
+/* One line whenever it fits; an over-long custom label wraps into even lines instead of overflowing. */
+.customer-portal-detail__radio-options > label > span,
+.customer-portal-detail__priority-pill > span {
   min-width: 0;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
-.customer-portal-detail__radio-group > label:hover {
+.customer-portal-detail__radio-options > label:hover {
   border-color: var(--ui-border-strong);
   background-color: var(--ui-surface-low);
 }
 
-.customer-portal-detail__radio-group > label[data-checked='true'] {
+.customer-portal-detail__radio-options > label[data-checked='true'] {
   border-color: var(--ui-accent-soft-border);
   background-color: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg);
@@ -2820,47 +2839,47 @@
   accent-color: var(--ui-accent);
 }
 
-.customer-portal-detail__radio-group > label:has(input:focus-visible) {
+.customer-portal-detail__radio-options > label:has(input:focus-visible) {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
 }
 
-.customer-portal-detail__radio-group > label[data-tier='must'][data-checked='true'] {
+.customer-portal-detail__radio-options > label[data-tier='must'][data-checked='true'] {
   border-color: var(--ui-danger-border);
   background-color: var(--ui-danger-bg);
   color: var(--ui-danger-fg);
   font-weight: 700;
 }
 
-.customer-portal-detail__radio-group > label[data-tier='high'][data-checked='true'] {
+.customer-portal-detail__radio-options > label[data-tier='high'][data-checked='true'] {
   border-color: var(--ui-warn-border);
   background-color: var(--ui-warn-bg);
   color: var(--ui-warn-fg);
 }
 
-.customer-portal-detail__radio-group > label[data-tier='normal'][data-checked='true'] {
+.customer-portal-detail__radio-options > label[data-tier='normal'][data-checked='true'] {
   border-color: var(--ui-border-strong);
   background-color: var(--ui-surface-high);
   color: var(--ui-ink);
 }
 
-.customer-portal-detail__radio-group > label[data-tier='low'][data-checked='true'] {
+.customer-portal-detail__radio-options > label[data-tier='low'][data-checked='true'] {
   border-color: var(--ui-info-border);
   background-color: var(--ui-info-bg);
   color: var(--ui-info-fg);
 }
 
-.customer-portal-detail__radio-group > label[data-tier='casual'] {
+.customer-portal-detail__radio-options > label[data-tier='casual'] {
   border-style: dashed;
 }
 
-.customer-portal-detail__radio-group > label[data-tier='casual'][data-checked='true'] {
+.customer-portal-detail__radio-options > label[data-tier='casual'][data-checked='true'] {
   border-color: var(--ui-border-strong);
   background-color: var(--ui-surface-high);
   color: var(--ui-ink-secondary);
 }
 
-[data-ui-scene='expressive'] .customer-portal-detail__radio-group > label {
+[data-ui-scene='expressive'] .customer-portal-detail__radio-options > label {
   min-height: 40px;
   padding: 6px 14px;
   font-size: 0.85rem;
@@ -2869,20 +2888,38 @@
 .customer-portal-detail__booth-priority {
   display: grid;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
+  container: portal-priority / inline-size;
+}
+
+.customer-portal-detail__priority-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+/* The badge comes and goes with the choice below, so it must not change the row height. */
+.customer-portal-detail__priority-head > .customer-portal-detail__priority-mixed {
+  margin-block: -3px;
 }
 
 .customer-portal-detail__priority-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  align-items: center;
+  min-width: 0;
 }
 
 .customer-portal-detail__priority-pill {
   position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+  min-width: 0;
   min-height: 32px;
   padding: 4px 12px;
   border: 1px solid var(--ui-border-subtle);
@@ -2891,10 +2928,17 @@
   color: var(--ui-ink-secondary);
   font-size: 0.8rem;
   font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
   cursor: pointer;
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
     border-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    color var(--ui-dur-fast) var(--ui-ease-snappy);
+    color var(--ui-dur-fast) var(--ui-ease-snappy),
+    scale var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.customer-portal-detail__priority-pill > svg {
+  flex: none;
 }
 
 .mobile-sheet .customer-portal-detail__priority-pill {
@@ -2978,6 +3022,71 @@
   min-height: 40px;
   padding: 8px 16px;
   font-size: 0.88rem;
+}
+
+/* Tier layout by option count, shared by the radio groups and the booth pills.
+   A single option keeps its natural size; 2 to 5 always fill the row with no orphan pill. */
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills):is([data-count='2'], [data-count='4']) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='3'] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* 3 + 2 on six tracks, so both rows end on the same edges. */
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] > :nth-child(-n + 3) {
+  grid-column: span 2;
+}
+
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] > :nth-child(n + 4) {
+  grid-column: span 3;
+}
+
+/* Labels are centered in equal columns, so the side padding is only a minimum inset. */
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills):not([data-count='1']) > :nth-child(n) {
+  padding-inline: 6px;
+}
+
+@container portal-priority (min-width: 440px) {
+  :is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='4'] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  :is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='4'] > :nth-child(n) {
+    gap: 4px;
+    padding-inline: 4px;
+  }
+}
+
+/* Japanese radio groups stay on 3 + 2: 余裕があれば next to a radio dot needs about 565px for five equal columns,
+   more than any portal panel offers. */
+@container portal-priority (min-width: 480px) {
+  :is(.customer-portal-detail__radio-options:not(:lang(ja)), .customer-portal-detail__priority-pills)[data-count='5'] {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  :is(.customer-portal-detail__radio-options:not(:lang(ja)), .customer-portal-detail__priority-pills)[data-count='5'] > :nth-child(n) {
+    grid-column: auto;
+    gap: 4px;
+    padding-inline: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .customer-portal-detail__radio-options > label:active:not(:has(input:disabled)),
+  .customer-portal-detail__priority-pill:active:not(:disabled) {
+    scale: 0.98;
+  }
 }
 
 .customer-portal-detail__form .customer-portal-detail__booth-input .task-entry-combo input {
