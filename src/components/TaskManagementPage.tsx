@@ -16,8 +16,7 @@ import { shouldEagerlyLoadTaskCatalog } from '../lib/task-catalog-throttle.ts';
 import { catalogLookupIndex } from '../lib/task-entry-booth.ts';
 import { loadEventDays } from '../lib/map-management.ts';
 import {
-  ensureDayBoothDictionariesLoaded, isTaskEntryCatalogDayLoaded, loadTaskEntryCatalog,
-  mergeHydratedDayIntoCatalog, patchTaskEntryCatalog, type TaskEntryBooth, type TaskEntryCatalog, type TaskEntryHall,
+  loadTaskEntryCatalog, patchTaskEntryCatalog, type TaskEntryBooth, type TaskEntryHall,
 } from '../lib/task-entry.ts';
 import { loadManagedTasks, taskBoothGroup, type ManagedTask, type ManagedTasks, type TaskManagementScope } from '../lib/task-management.ts';
 import {
@@ -62,7 +61,7 @@ import {
 import { useTasksMessages } from '../i18n/tasks.ts';
 import { describeDeleteTask, describeDeleteSelection, deleteConfirmLabel, useTaskDeletion, useTaskEditorActions } from './task-management/taskEdits.ts';
 import { useTaskListFilters } from './task-management/useTaskListFilters.tsx';
-import { useTaskAiEntry, useTaskEditorGuard } from './task-management/taskEditorTransitions.ts';
+import { useTaskAiEntry, useTaskEditorGuard, useTaskEditorCatalog } from './task-management/taskEditorTransitions.ts';
 import TaskProductSummaryView from './task-management/TaskProductSummaryView.tsx';
 import { TaskListViewModeToggle } from './task-management/TaskProductSummaryRowItem.tsx';
 import TaskGalleryView from './task-management/TaskGalleryView.tsx';
@@ -142,8 +141,8 @@ function ManagementWorkspace({
   const [metadataAttempt, setMetadataAttempt] = useState(0);
   const [calendar, setCalendar] = useState<string[]>();
   const [calendarError, setCalendarError] = useState(false);
-  const [catalog, setCatalog] = useState<TaskEntryCatalog>();
-  const [catalogError, setCatalogError] = useState('');
+  const { catalog, catalogRef, catalogError, setCatalogError, publishCatalog, ensureCatalogDayLoaded,
+    catalogBaselineTasksRef, latestTasks } = useTaskEditorCatalog(scope);
   const [internalPage, setInternalPage] = useState<TaskManagementSubPage>(controlledPage ?? 'tasks');
   // 实际渲染页一律以内部状态为准；宿主切换 controlledPage 时经未保存保护后才同步，避免直接卸载编辑器丢稿。
   const page = internalPage;
@@ -184,12 +183,7 @@ function ManagementWorkspace({
 
   const tasksLifetimeRef = useRef<AbortController>(undefined);
   const catalogLifetimeRef = useRef<AbortController>(undefined);
-  const dayRequests = useRef(new Map<string | null, { days: TaskEntryCatalog['days']; controller: AbortController }>());
-  const catalogRef = useRef<TaskEntryCatalog | undefined>(catalog);
-  catalogRef.current = catalog;
-  const catalogBaselineTasksRef = useRef<ManagedTask[] | undefined>(undefined);
   const activeDayRef = useRef<string | null | undefined>(externalDay);
-  const latestTasks = useRef<ManagedTask[]>(undefined);
   const coordinator = useMemo(() => createTaskRefreshCoordinator({
     catalogFromTasks: true,
     async loadTasks() {
@@ -201,7 +195,7 @@ function ManagementWorkspace({
         if (signal.aborted) return undefined;
         const previous = latestTasks.current;
         latestTasks.current = result.tasks;
-        if (previous) setCatalog(current => current && patchTaskEntryCatalog(current, previous, result.tasks));
+        if (previous && catalogRef.current) publishCatalog(patchTaskEntryCatalog(catalogRef.current, previous, result.tasks));
         setData(result);
         setError('');
         setDenied(false);
@@ -212,7 +206,7 @@ function ManagementWorkspace({
           latestTasks.current = undefined;
           coordinator.invalidateCatalog();
           catalogLifetimeRef.current?.abort();
-          setCatalog(undefined);
+          publishCatalog(undefined);
           setData(undefined);
           setDenied(true);
         }
@@ -234,7 +228,7 @@ function ManagementWorkspace({
         if (signal.aborted) return;
         const latest = latestTasks.current;
         catalogBaselineTasksRef.current = baseline;
-        setCatalog(baseline && latest && baseline !== latest ? patchTaskEntryCatalog(result, baseline, latest) : result);
+        publishCatalog(baseline && latest && baseline !== latest ? patchTaskEntryCatalog(result, baseline, latest) : result);
         setCatalogError('');
       } catch (cause) {
         if (signal.aborted) return;
@@ -247,45 +241,9 @@ function ManagementWorkspace({
     isCatalogUiActive: () => catalogUiActiveRef.current,
   }), [client, teamId, eventId, userId]);
 
-  const ensureCatalogDayLoaded = useCallback((targetDay: string | null) => {
-    const baseCatalog = catalogRef.current;
-    if (!baseCatalog || isTaskEntryCatalogDayLoaded(baseCatalog, targetDay)) return;
-    const previous = dayRequests.current.get(targetDay);
-    if (previous?.days === baseCatalog.days) return;
-    previous?.controller.abort();
-    const controller = new AbortController();
-    dayRequests.current.set(targetDay, { days: baseCatalog.days, controller });
-    void withFieldRequestDeadline(controller.signal, deadline =>
-      ensureDayBoothDictionariesLoaded(baseCatalog, { client, teamId, eventId, userId }, targetDay, deadline))
-      .then(hydrated => {
-        if (controller.signal.aborted || hydrated === baseCatalog) return;
-        setCatalog(current => {
-          if (!current) return current;
-          const merged = mergeHydratedDayIntoCatalog(current, hydrated, targetDay, baseCatalog);
-          if (merged === current) return current;
-          const baseline = catalogBaselineTasksRef.current;
-          const latest = latestTasks.current;
-          return baseline && latest && baseline !== latest ? patchTaskEntryCatalog(merged, baseline, latest) : merged;
-        });
-      })
-      .catch(cause => {
-        if (!controller.signal.aborted && catalogRef.current?.days === baseCatalog.days) {
-          setCatalogError(cause instanceof Error ? cause.message : tRef.current('tmDayBoothLoadError'));
-        }
-      })
-      .finally(() => {
-        if (dayRequests.current.get(targetDay)?.controller === controller) dayRequests.current.delete(targetDay);
-      });
-  }, [client, teamId, eventId, userId]);
-
-  useEffect(() => () => {
-    for (const request of dayRequests.current.values()) request.controller.abort();
-    dayRequests.current.clear();
-  }, [client, teamId, eventId, userId]);
-
   useEffect(() => {
     latestTasks.current = undefined;
-    setCatalog(undefined);
+    publishCatalog(undefined);
     coordinator.start();
     void coordinator.refreshTasks();
     const onResume = () => { void coordinator.refreshTasks(); };
@@ -361,9 +319,6 @@ function ManagementWorkspace({
   }, [catalog, day, ensureCatalogDayLoaded]);
   const boothEditorRow = editor === 'booth' ? editingBoothTasks[0]?.row : undefined;
   const boothEditorDay = boothEditorRow ? boothEditorRow.eventDay ?? null : undefined;
-  useEffect(() => {
-    if (catalog && boothEditorDay !== undefined) ensureCatalogDayLoaded(boothEditorDay);
-  }, [catalog, boothEditorDay, ensureCatalogDayLoaded]);
   const current = activeId === null ? undefined : tasks.find(task => task.row.taskId === activeId) ?? displayed[0];
   const confirmed = review ? tasks.filter(task => isTaskManagementConfirmed(review, task.state)).length : 0;
   const selectedTasks = tasks.filter(({ row }) => selected.has(row.taskId));
@@ -494,6 +449,9 @@ function ManagementWorkspace({
     : editor === 'ai' && catalog ? 'ai'
       : editor === 'booth' && data ? 'booth'
         : editor === 'batch' && selectedTasks.length && canMoveSelection ? 'batch' : 'task';
+  useEffect(() => {
+    if (renderedEditor === 'booth' && catalog && boothEditorDay !== undefined) void ensureCatalogDayLoaded(boothEditorDay);
+  }, [renderedEditor, catalog, boothEditorDay, ensureCatalogDayLoaded]);
   const guard = useTaskEditorGuard({
     setMobileSheetOpen, renderedEditor, current, activeId, setActiveId, setDiscardedDrafts, setEditor,
     showDetail
@@ -555,14 +513,25 @@ function ManagementWorkspace({
       () => openBoothEditor(task));
   }
 
-  function requestOpenEntry(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string, aiPrefill?: TweetAiApplyPayload) {
+  function requestOpenEntry(location?: TaskEntryHall, booth?: TaskEntryBooth, joinedBoothCode?: string,
+    ai?: { row: ManagedTask['row']; payload: TweetAiApplyPayload }) {
     showDetail();
-    const target: EntryTarget = { ...entryTarget(location, booth, joinedBoothCode), ...(aiPrefill ? { aiPrefill } : {}) };
+    const target: EntryTarget = entryTarget(location, booth, joinedBoothCode);
+    if (ai) {
+      const { row, payload } = ai;
+      target.day = row.eventDay ?? null;
+      target.hallId = location?.id;
+      target.boothId = booth?.id ?? row.joinedBoothIds?.[0] ?? row.eventBoothId;
+      target.entrySource = 'booth';
+      target.aiPrefill = { ...payload, eventDay: target.day, hallId: location?.id ?? null,
+        hallName: row.hallName, boothCode: row.boothCode };
+    }
     // 与表单内即时位置比对：开窗后在表单中改选其他摊位，再点原摊位的「+」不会被误判为同一目标。
     const live = liveEntryTargetRef.current;
-    const same = !aiPrefill && renderedEditor === 'add' && live.day === target.day && live.hallId === target.hallId
+    const same = !ai && renderedEditor === 'add' && live.day === target.day && live.hallId === target.hallId
       && live.boothId === target.boothId && live.joinedBoothCode === target.joinedBoothCode;
-    const label = booth ? t('tmAddCustomerForBooth', { code: joinedBoothCode ?? booth.code })
+    const code = ai?.row.boothCode ?? joinedBoothCode ?? booth?.code;
+    const label = code ? t('tmAddCustomerForBooth', { code })
       : location ? t('tmAddTaskInHall', { hall: [location.venueName, location.name].filter(Boolean).join(' · ') || t('tmHallFallback') }) : t('tmAddTask');
     guardSwitch(label, same, () => openEntry(target));
   }
@@ -586,7 +555,8 @@ function ManagementWorkspace({
   });
 
   const memberAiContext = desktopAiBoothContext && catalog ? {
-    ...desktopAiBoothContext, crossDay: { scope, halls: catalog.halls, lockedDays: lockedDates, ensureDay: ensureCatalogDayLoaded },
+    ...desktopAiBoothContext, ensureDayLoaded: ensureCatalogDayLoaded,
+    crossDay: { scope, halls: catalog.halls, lockedDays: lockedDates, ensureDay: ensureCatalogDayLoaded },
   } : desktopAiBoothContext;
 
   function requestCloseMobileSheet() {
@@ -752,8 +722,14 @@ function ManagementWorkspace({
       onDirtyChange={handleBoothDirtyChange} onOpenTask={id => requestOpenTask(id)}
       onAddDemand={canAdd && boothWritable && location && booth
         ? () => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined) : undefined}
-      onAiAddDemands={canAdd && boothWritable && location && booth
-        ? payload => requestOpenEntry(location, booth, row.joinedBoothIds ? row.boothCode : undefined, payload) : undefined}
+      onAiAddDemands={canAdd && boothWritable ? payload => {
+        const day = row.eventDay ?? null;
+        void ensureCatalogDayLoaded(day);
+        const halls = catalog?.halls.filter(h => h.day === day && h.canAdd !== false) ?? [];
+        const hall = location ?? halls.find(h => row.eventMapId && h.mapId === row.eventMapId)
+          ?? halls.find(h => h.name === row.hallName && (!row.venueName || h.venueName === row.venueName));
+        requestOpenEntry(hall, booth, row.joinedBoothIds ? row.boothCode : undefined, { row, payload });
+      } : undefined}
       onAiApplied={clearQuickBarAndDraft} />
       : <p className="task-management-empty">{t('tmBoothNoEditableTasks')}</p>;
   } else if (renderedEditor === 'batch' && selectedTasks.length && canMoveSelection) {

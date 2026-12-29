@@ -35,24 +35,25 @@ export function MobilePortalSummary({ customer, badges, summary }: {
       <div className="portal-mobile-summary__identity">
         <strong title={customer}>{customer}</strong>{badges}
       </div>
-      <button type="button" aria-label={t('summaryDetailsAria')} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <ChevronDown size={16} />
+      <button type="button" className="portal-mobile-summary__toggle" aria-label={t('summaryDetailsAria')} aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}>
+        <ChevronDown size={16} aria-hidden="true" />
       </button>
     </div>
-    <div className="portal-mobile-summary__metrics ui-mono">
+    <div className="portal-mobile-summary__metrics ui-mono ui-num">
       <span>{metrics.count}</span><span>{t('mobileSummaryProgress', { percent: metrics.progress })}</span>
       <span>{metrics.planned}</span><span>{metrics.actual}</span>
     </div>
     <div className="customer-portal__kpi-bar" aria-hidden="true"><span style={{ width: `${metrics.progress}%` }} /></div>
     {expanded && <div className="portal-mobile-summary__details">
-      <div className="customer-portal__kpi-chips">
+      <div className="customer-portal__kpi-chips ui-num">
         <span>{t('kpiChipPending', { count: summary.pending })}</span><span data-tone="ok">{t('kpiChipPurchased', { count: summary.purchased })}</span>
         {summary.pendingAllocation > 0 && <span data-tone="info">{t('kpiChipPendingAllocation', { count: summary.pendingAllocation })}</span>}
         <span data-tone="warn">{t('kpiChipPartial', { count: summary.partial })}</span><span data-tone="danger">{t('kpiChipUnavailable', { count: summary.unavailable })}</span>
         <span>{t('kpiChipCancelled', { count: summary.cancelled })}</span>
       </div>
-      {summary.plannedUnknown > 0 && <small>{t('kpiPlannedUnknown', { count: summary.plannedUnknown })}</small>}
-      {summary.actualUnknown > 0 && <small>{t('kpiActualUnknown', { count: summary.actualUnknown })}</small>}
+      {summary.plannedUnknown > 0 && <small className="ui-num">{t('kpiPlannedUnknown', { count: summary.plannedUnknown })}</small>}
+      {summary.actualUnknown > 0 && <small className="ui-num">{t('kpiActualUnknown', { count: summary.actualUnknown })}</small>}
     </div>}
   </section>;
 }
@@ -65,7 +66,7 @@ export function MobilePortalFilters({ count, fields, reset, scene }: {
   return <>
     <button type="button" className="portal-mobile-filter-trigger"
       aria-label={t('mobileFilterTriggerAria', { count })} aria-haspopup="dialog" onClick={() => setOpen(true)}>
-      <SlidersHorizontal size={16} />{t('filterTrigger')}{count > 0 && <b>{count}</b>}
+      <SlidersHorizontal size={16} />{t('filterTrigger')}{count > 0 && <b className="ui-num">{count}</b>}
     </button>
     <MobileBottomSheet open={open} title={t('filterPopoverTitle')} scene={scene} onClose={() => setOpen(false)}
       className="portal-mobile-filter-sheet">
@@ -113,7 +114,7 @@ function MobileBoothCard({ booth, priorityMode, activeTaskId, onOpenBooth, onAdd
             aria-label={pill.mixed ? t('mobileBoothPriorityMixedAria', { label: pillLabel }) : t('mobileBoothPriorityAria', { label: pillLabel })}>
             {pillLabel}{pill.mixed && <small>{t('mobileBoothPriorityMixed')}</small>}
           </span>}</span>
-        <small>{t('mobileBoothStats', { total: booth.tasks.length, recorded: booth.recorded })}</small>
+        <small className="ui-num">{t('mobileBoothStats',{ total: booth.tasks.length, recorded: booth.recorded })}</small>
       </button>
       <div className="portal-mobile-booth__actions" onClick={event => event.stopPropagation()}>
         {infoUrl && <a href={infoUrl} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
@@ -140,7 +141,7 @@ export function MobilePortalStream({ tasks, halls, dayLabel, frozenDays, onQuick
       const hall = section.hall;
       return <section key={section.id} className="portal-mobile-stream__section">
         <h2><span>{dayLabel(day)}</span><strong>{[section.venue, section.name].filter(Boolean).join(' · ') || t('unnamedHall')}</strong>
-          <small>{t('mobileHallCount', { count: section.count })}</small></h2>
+          <small className="ui-num">{t('mobileHallCount',{ count: section.count })}</small></h2>
         {section.booths.map(booth => {
           const location = booth.booth;
           const add = onQuickAdd && hall && hall.canAdd !== false && !frozenDays.includes(hall.day) && location
@@ -158,7 +159,7 @@ export function MobilePortalThumbBar({ tabs, count, recorded, onAdd, onAiAdd, sc
   const { t } = usePortalMessages();
   if (!tabs && !onAdd && !onAiAdd) return null;
   return <div className="portal-mobile-thumb">
-    {tabs || <span className="ui-num">{t('mobileThumbSummary', { count, recorded })}</span>}
+    {tabs || <span className="portal-mobile-thumb__summary ui-num">{t('mobileThumbSummary', { count, recorded })}</span>}
     {(onAiAdd || onAdd) && <div className="portal-mobile-thumb__actions">
       {onAiAdd && <Button scene={scene} variant="tonal" className="portal-mobile-thumb__ai" onClick={onAiAdd}>
         <Sparkles size={15} aria-hidden="true" />{t('aiFillBtn')}

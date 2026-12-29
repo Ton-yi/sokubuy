@@ -113,14 +113,9 @@ export const portalCoreJa: Record<keyof PortalCoreMessages, string> = {
   lockOutOfPortalScope: 'このスペースは現在のリンクの受付対象日・ホール外のため閲覧のみとなります',
   lockDefault: 'この依頼は現在ロックされているため、変更できません',
   /* --------------------------------------------------------- portal scope */
-  portalScopeBarAria: 'このリンクの受付対象範囲',
-  portalScopeBarTitle: '受付対象範囲',
-  portalScopeDaysLabel: '開催日',
-  portalScopeHallsLabel: 'ホール',
   portalScopeAllDays: '全開催日',
   portalScopeAllHalls: '全ホール',
   portalScopeNoAvailableHalls: '利用可能なホールなし',
-  portalScopeReadonlyHint: '対象外の既存依頼は閲覧のみとなり、編集や新規追加はできません。',
   /* ------------------------------------------------------ day / hall / booth */
   undatedDay: '開催日未指定',
   dayNumbered: '{index}日目 · {date}',

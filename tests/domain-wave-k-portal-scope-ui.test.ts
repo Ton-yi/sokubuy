@@ -11,6 +11,7 @@ import {
   normalizeScopeValues,
   sameScopeValues,
 } from '../src/components/customer-portal-links/intake-scope.ts';
+import type { AddDemandFormProps, PortalActions } from '../src/components/customer-portal/portal-model.ts';
 import {
   detectPortalAiScopeMismatch,
   formatPortalScopeSummaryText,
@@ -22,9 +23,12 @@ import { portalEn, portalJa, portalLockReasonText, portalZh } from '../src/i18n/
 import { tasksEn, tasksJa, tasksZh } from '../src/i18n/tasks.ts';
 import {
   DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY,
+  type CustomerPortalCatalog,
   type CustomerPortalEventSettings,
+  type CustomerPortalInfo,
   type CustomerPortalLockReason,
   type CustomerPortalProfile,
+  type CustomerPortalTask,
   type CustomerPortalTypedIntakeLinkSummary,
 } from '../src/lib/customer-portal.ts';
 import { DEFAULT_CUSTOMER_PORTAL_INTAKE_DEFAULTS } from '../src/lib/customer-portal-intake-model.ts';
@@ -33,12 +37,19 @@ import type { TaskManagementScope } from '../src/lib/task-management.ts';
 type RulesModule = typeof import('../src/components/customer-portal-links/intake-rules.ts');
 type ManagerModule = typeof import('../src/components/CustomerPortalIntakeManager.tsx');
 type HubModule = typeof import('../src/components/customer-portal-links/PortalIntakeHubCard.tsx');
+type AddFormModule = typeof import('../src/components/customer-portal/AddDemandForm.tsx');
+type TaskDetailsModule = typeof import('../src/components/customer-portal/PortalTaskDetails.tsx');
+type DictionaryModule = typeof import('../src/lib/customer-portal/portal-booth-dictionary-cache.ts');
 
 // `intake-rules.ts` imports `.tsx` modules, so it goes through Vite like the components.
+// The booth dictionary keeps module-level caches, so it must be the same instance the form uses.
 let server: ViteDevServer;
 let rulesMod: RulesModule;
 let managerMod: ManagerModule;
 let hubMod: HubModule;
+let addFormMod: AddFormModule;
+let taskDetailsMod: TaskDetailsModule;
+let dictionaryMod: DictionaryModule;
 
 before(async () => {
   server = await createServer({
@@ -50,6 +61,9 @@ before(async () => {
   rulesMod = (await server.ssrLoadModule('/src/components/customer-portal-links/intake-rules.ts')) as RulesModule;
   managerMod = (await server.ssrLoadModule('/src/components/CustomerPortalIntakeManager.tsx')) as ManagerModule;
   hubMod = (await server.ssrLoadModule('/src/components/customer-portal-links/PortalIntakeHubCard.tsx')) as HubModule;
+  addFormMod = (await server.ssrLoadModule('/src/components/customer-portal/AddDemandForm.tsx')) as AddFormModule;
+  taskDetailsMod = (await server.ssrLoadModule('/src/components/customer-portal/PortalTaskDetails.tsx')) as TaskDetailsModule;
+  dictionaryMod = (await server.ssrLoadModule('/src/lib/customer-portal/portal-booth-dictionary-cache.ts')) as DictionaryModule;
 });
 
 after(async () => { await server.close(); });
@@ -696,11 +710,10 @@ const TASK_SCOPE_KEYS = [
 ];
 const PORTAL_SCOPE_KEYS = [
   'lockOutOfPortalScope', 'rowOutOfScopeChip',
-  'portalScopeBarAria', 'portalScopeBarTitle', 'portalScopeDaysLabel', 'portalScopeHallsLabel',
-  'portalScopeAllDays', 'portalScopeAllHalls', 'portalScopeNoAvailableHalls', 'portalScopeReadonlyHint',
+  'portalScopeAllDays', 'portalScopeAllHalls', 'portalScopeNoAvailableHalls',
   'intakeScopeAria', 'intakeScopeTitle', 'intakeScopeDaysLabel', 'intakeScopeHallsLabel',
   'intakeScopeAllDays', 'intakeScopeAllHalls', 'intakeScopeNoAvailableHalls', 'intakeScopeHint',
-  'addScopeBannerTitle', 'addScopeAutoSelectedHint',
+  'addScopeBannerTitle',
   'aiScopeDayOutOfRangeNotice', 'aiScopeHallOutOfRangeNotice', 'aiScopeBoothOutOfRangeNotice',
   'aiScopeUnmatchedGeneralNotice',
 ];
@@ -859,4 +872,227 @@ test('PortalIntakeHubCard shows the limited scope badge only when the primary pa
     makeLink(),
   ]);
   assert.equal(disabledRestricted.includes('>限定范围<'), false);
+});
+
+const EAST_BOOTH_DAY1 = '00000000-0000-4000-8000-0000000000b1';
+const EAST_BOOTH_DAY2 = '00000000-0000-4000-8000-0000000000b2';
+
+const eastCatalogHall = (day: string, boothId: string): CustomerPortalCatalog['halls'][number] => ({
+  id: EAST_ID, day, name: EAST.name, venueName: VENUE, mapId: null, canAdd: true, boothsLoaded: true,
+  booths: [{ id: boothId, code: 'A-01a', prefix: 'A', number: 1, suffix: 'a' }],
+});
+
+const PORTAL_CATALOG: CustomerPortalCatalog = {
+  days: [DAY1, DAY2],
+  canAdd: true,
+  halls: [eastCatalogHall(DAY1, EAST_BOOTH_DAY1), eastCatalogHall(DAY2, EAST_BOOTH_DAY2)],
+};
+
+const notCalled = async (): Promise<never> => { throw new Error('not used while rendering'); };
+const makeImageDraft = (): AddDemandFormProps['draft'] => ({ add() {}, commit() {}, retain() {}, pending: () => [] });
+const PORTAL_ACTIONS: PortalActions = {
+  edit: notCalled,
+  add: notCalled,
+  updateBoothPriority: notCalled,
+  uploadDemandImage: notCalled,
+  discardDemandImages() {},
+  getEditDraft: makeImageDraft,
+  signedUrls: new Map(),
+  failedImagePaths: new Set(),
+  onImageError() {},
+  onRetryImage() {},
+  onOpenPreview() {},
+  reportError: () => '',
+  reload() {},
+};
+
+function renderAddForm(
+  compact: boolean,
+  scope: Pick<AddDemandFormProps, 'allowedEventDays' | 'allowedHalls'>,
+): string {
+  return renderToStaticMarkup(createElement(addFormMod.AddDemandForm, {
+    scene: 'crisp',
+    compact,
+    client: null,
+    token: null,
+    sessionKey: 1,
+    draft: makeImageDraft(),
+    sessions: { current: new Map() },
+    transitioning: false,
+    catalog: dictionaryMod.portalCatalogIndex(PORTAL_CATALOG, []),
+    productQuickPresets: [],
+    fieldPolicy: { ...DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY },
+    effectiveAi: { aiAutofillEnabled: false, allowedAiModels: null, allowAiVision: false, allowCatalogImageUpload: false },
+    priorityMode: 'five_tier',
+    allowedPriorities: ['must', 'high', 'normal', 'low', 'casual'],
+    frozenDays: [],
+    days: EVENT_DAYS,
+    target: {},
+    actions: PORTAL_ACTIONS,
+    onClose() {},
+    onAdded: async () => {},
+    onDirtyChange() {},
+    detectSourceUrl: () => null,
+    ...scope,
+  }));
+}
+
+test('AddDemandForm shows the open scope as one quiet caption and nothing for unrestricted links', () => {
+  const captionText = `<span>当前链接开放范围：</span><span>第 1 天 · 12/30、第 2 天 · 12/31 · ${VENUE} · 東1ホール</span></p>`;
+
+  const desktop = renderAddForm(false, PORTAL_SCOPE);
+  const desktopHeader = desktop.match(/<header class="customer-portal-detail__head">.*?<\/header>/s)?.[0] ?? '';
+  assert.match(desktopHeader, /<div class="customer-portal-detail__head-main"><h2[^>]*>[^<]+<\/h2><p class="customer-portal-detail__scope-caption">/);
+  assert.ok(desktopHeader.includes(captionText));
+  assert.equal(desktop.includes('customer-portal-detail__scope-caption--compact'), false);
+
+  // The sheet has its own title, so the caption is the first line of the form.
+  const mobile = renderAddForm(true, PORTAL_SCOPE);
+  assert.equal(mobile.includes('customer-portal-detail__head"'), false);
+  assert.match(
+    mobile,
+    /^<div class="customer-portal-detail customer-portal-detail--add"[^>]*><p class="customer-portal-detail__scope-caption customer-portal-detail__scope-caption--compact">/,
+  );
+  assert.ok(mobile.includes(captionText));
+
+  for (const html of [desktop, mobile]) {
+    assert.equal(html.split('<p class="customer-portal-detail__scope-caption').length - 1, 1, 'one caption');
+    for (const removed of ['customer-portal-detail__scope-strip', 'customer-portal__scope-bar', '已自动预选']) {
+      assert.equal(html.includes(removed), false, removed);
+    }
+  }
+
+  for (const compact of [false, true]) {
+    const open = renderAddForm(compact, { allowedEventDays: null, allowedHalls: null });
+    assert.ok(open.includes('customer-portal-detail__form'), 'the form itself still renders');
+    assert.equal(open.includes('customer-portal-detail__scope-caption'), false);
+  }
+});
+
+test('CustomerPortalPage no longer renders the portal scope bar', () => {
+  const source = readFileSync(new URL('../src/components/CustomerPortalPage.tsx', import.meta.url), 'utf8');
+  // The module path stays: it still provides the KPI cards and the scope filters.
+  assert.doesNotMatch(source, /\bPortalScopeBar\b(?!\.tsx)/);
+  assert.equal(source.includes('customer-portal__scope-bar'), false);
+});
+
+test('CustomerPortalPage trusts a bare booth code only for mapped tasks in halls that are still loading', () => {
+  const source = readFileSync(new URL('../src/components/CustomerPortalPage.tsx', import.meta.url), 'utf8');
+  assert.match(
+    source,
+    /const canUseUnloadedFallback = Boolean\(task\.boothIsMapped && location && location\.boothsLoaded === false && task\.boothCode\);/,
+  );
+  assert.match(source, /const canAddHere = canAdd && Boolean\(location && \(booth \|\| canUseUnloadedFallback\)\);/);
+  // Both entries share the gate, and opening a booth still loads its day.
+  assert.match(source, /onAdd=\{canAddHere && boothAddTarget \?/);
+  assert.match(source, /onAiAdd=\{canAddHere && canUseAi && boothAddTarget \?/);
+  assert.match(source, /void ensureDayLoaded\(task\.row\.eventDay \?\? null\);/);
+});
+
+test('the mobile portal bar wraps its actions under the chat tabs and reserves room for both rows', () => {
+  const css = readFileSync(new URL('../src/components/customer-portal-mobile.css', import.meta.url), 'utf8');
+  assert.match(css, /\.portal-mobile-thumb:has\(> \.customer-portal__view-tabs\) \{ flex-wrap: wrap;/);
+  // An `auto` basis makes the bar wrap at label width; a zero basis would squeeze the tabs instead.
+  assert.match(css, /\.portal-mobile-thumb \.customer-portal__view-tabs \{ flex: 999 1 auto;/);
+  assert.match(
+    css,
+    /\.customer-portal\[data-active-tab='demands'\]:has\(\.customer-portal__chat-pane\) \.customer-portal__main \{\s*padding-bottom: calc\(134px \+ env\(safe-area-inset-bottom\)\);/,
+  );
+});
+
+const PORTAL_INFO: CustomerPortalInfo = {
+  linkId: '00000000-0000-4000-8000-000000000401',
+  eventName: 'C109',
+  eventStatus: 'prepared',
+  eventClosed: false,
+  eventFinalized: false,
+  customerName: '测试客户',
+  accessMode: 'editable',
+  effectiveCanEdit: true,
+  expiresAt: null,
+  tokenHint: 'abcd',
+  revision: '1',
+  days: EVENT_DAYS,
+  frozenDays: [],
+  allowRealtimeImport: true,
+  cutoffLocked: false,
+  writeLockReason: null,
+  hasValidCustomerName: true,
+  fieldPolicy: { ...DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY },
+  priorityMode: 'off',
+  supportsBoothPriority: false,
+  allowedPriorities: [],
+  notice: null,
+  showProductQuickPresets: false,
+  productQuickPresets: [],
+  chatRooms: [],
+};
+
+const PORTAL_TASK: CustomerPortalTask = {
+  taskId: '00000000-0000-4000-8000-000000000501',
+  taskVersion: '1',
+  requestId: '00000000-0000-4000-8000-000000000502',
+  eventBoothId: EAST_BOOTH_DAY1,
+  eventMapId: '00000000-0000-4000-8000-000000000503',
+  boothIsMapped: true,
+  eventDay: DAY1,
+  venueName: VENUE,
+  hallName: EAST.name,
+  boothCode: 'A-01a',
+  boothName: '星屑工房',
+  boothInfoUrl: null,
+  itemName: '新刊',
+  quantityRequested: 1,
+  unitLabel: '',
+  referenceUnitPriceMinor: 1000,
+  maxUnitPriceMinor: null,
+  priority: 'normal',
+  note: null,
+  demandImages: [],
+  externalImages: [],
+  executionStatus: 'assigned',
+  resultStatus: 'not_recorded',
+  provisional: null,
+  purchase: null,
+  pendingAllocation: false,
+  settlementFrozen: false,
+  settlementLocationLocked: false,
+  locked: false,
+  priorityLocked: false,
+  lockReason: null,
+};
+
+test('BoothDetail offers both the manual and the AI entry, and only while adding is allowed', () => {
+  const render = (canAdd: boolean, handlers: { onAdd?: () => void; onAiAdd?: () => void }, compact = false) =>
+    renderToStaticMarkup(createElement(taskDetailsMod.BoothDetail, {
+      scene: 'crisp',
+      compact,
+      task: PORTAL_TASK,
+      boothTasks: [PORTAL_TASK],
+      portal: PORTAL_INFO,
+      canEdit: true,
+      canAdd,
+      actions: PORTAL_ACTIONS,
+      onClose() {},
+      onOpenTask() {},
+      onBoothPriorityUpdated() {},
+      ...handlers,
+    }));
+  const onAdd = () => {};
+  const onAiAdd = () => {};
+  assert.equal(portalZh.boothAddDemandBtn, '为此摊位新增需求');
+  assert.equal(portalZh.boothAiAddDemandBtn, 'AI 识别追加');
+
+  for (const compact of [false, true]) {
+    const actions = render(true, { onAdd, onAiAdd }, compact).split('customer-portal-detail__booth-actions')[1] ?? '';
+    assert.equal(actions.split('<button').length - 1, 2);
+    assert.ok(actions.includes(portalZh.boothAddDemandBtn));
+    assert.ok(actions.includes(portalZh.boothAiAddDemandBtn));
+  }
+
+  const manualOnly = render(true, { onAdd });
+  assert.ok(manualOnly.includes(portalZh.boothAddDemandBtn));
+  assert.equal(manualOnly.includes(portalZh.boothAiAddDemandBtn), false);
+
+  assert.equal(render(false, { onAdd, onAiAdd }).includes('customer-portal-detail__booth-actions'), false);
 });

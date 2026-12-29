@@ -68,6 +68,9 @@ export function TweetAiInlineConfirmation({ options, session, confirmation, pars
         hideReferencePrice={options.hideReferencePrice}
         requireTaskProducts={options.requireTaskProducts}
         confirmLabel={options.confirmLabel}
+        directSubmitLabel={options.directSubmitLabel}
+        applyToFormLabel={options.applyToFormLabel}
+        onDirectSubmit={options.onDirectSubmit && confirmation.canDirectSubmit ? confirmation.handleDirectSubmit : undefined}
         croppingCount={croppingCount}
         applyError={applyError}
         booth={{

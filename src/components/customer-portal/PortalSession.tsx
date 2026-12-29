@@ -4,7 +4,7 @@ import {
 import {
   CustomerPortalAccessError, createCustomerPortalDemandImageDraft, ensurePortalDayBoothDictionariesLoaded,
   isCustomerPortalDemandImagePath, signCustomerPortalDemandImages, getCustomerPortalAnonClient,
-  loadCustomerPortalSnapshot, parseCustomerPortalHash, type CustomerPortalSnapshot,
+  loadCustomerPortalSnapshot, parseCustomerPortalHash, type CustomerPortalCatalog, type CustomerPortalSnapshot,
 } from '../../lib/customer-portal.ts';
 import { PortalDictionaryMismatch } from '../../lib/customer-portal/portal-booth-dictionary-cache.ts';
 import type {
@@ -45,9 +45,14 @@ export function usePortalSessionData(
   const loadSeq = useRef(0);
   const loadRequest = useRef<AbortController>(undefined);
   const activeDayRef = useRef<string | null | undefined>(undefined);
-  const dayLoadRequest = useRef<AbortController>(undefined);
+  const dayLoads = useRef(new Map<string | null, {
+    controller: AbortController; promise: Promise<CustomerPortalCatalog | null>;
+  }>());
+  const cancelDayLoads = useCallback(() => {
+    for (const request of dayLoads.current.values()) request.controller.abort();
+    dayLoads.current.clear();
+  }, []);
   const snapshotRef = useRef(snapshot);
-  snapshotRef.current = snapshot;
   function getEditDraft(taskId: string) {
     let draft = editDrafts.current.get(taskId);
     if (!draft) {
@@ -98,7 +103,8 @@ export function usePortalSessionData(
 
   const invalidateSession = useCallback(() => {
     loadRequest.current?.abort();
-    dayLoadRequest.current?.abort();
+    cancelDayLoads();
+    snapshotRef.current = undefined;
     setSnapshot(undefined);
     setPanel({ kind: 'none' });
     editSessions.current.clear();
@@ -110,7 +116,7 @@ export function usePortalSessionData(
     dirtyRef.current = false;
     setDirty(false);
     setPhase('invalid');
-  }, [setPanel, dirtyRef, setDirty]);
+  }, [setPanel, dirtyRef, setDirty, cancelDayLoads]);
 
   const load = useCallback(async (): Promise<CustomerPortalSnapshot | null> => {
     if (!token) { setPhase('invalid'); return null; }
@@ -126,6 +132,7 @@ export function usePortalSessionData(
         activeDay: activeDayRef.current,
       });
       if (request.signal.aborted || seq !== loadSeq.current) return null;
+      snapshotRef.current = next;
       setSnapshot(next);
       setPhase('ready');
       setRefreshError('');
@@ -269,29 +276,50 @@ export function usePortalSessionData(
     return () => window.clearInterval(timer);
   }, [load, pollIntervalMs]);
 
-  const ensureDayLoaded = useCallback((targetDay: string | null) => {
+  const ensureDayLoaded = useCallback((targetDay: string | null): Promise<CustomerPortalCatalog | null> => {
     activeDayRef.current = targetDay;
-    const currentSnapshot = snapshotRef.current;
-    if (!client || !token || !currentSnapshot?.catalog) return;
-    if (!currentSnapshot.catalog.halls.some(item => item.day === targetDay && item.boothsLoaded === false)) return;
-    dayLoadRequest.current?.abort();
-    const request = new AbortController();
-    dayLoadRequest.current = request;
-    const baseCatalog = currentSnapshot.catalog;
-    void ensurePortalDayBoothDictionariesLoaded(baseCatalog, client, token, targetDay, request.signal)
-      .then(updated => {
-        if (request.signal.aborted || updated === baseCatalog) return;
-        setSnapshot(prev => (prev && prev.catalog === baseCatalog ? { ...prev, catalog: updated } : prev));
-      })
-      .catch(cause => {
-        if (request.signal.aborted || snapshotRef.current?.catalog !== baseCatalog) return;
-        if (cause instanceof CustomerPortalAccessError) invalidateSession();
-        else if (cause instanceof PortalDictionaryMismatch) void load();
-        else setRefreshError(cause instanceof Error ? cause.message : getPortalTranslator(getLocale())('dayDictErrorFallback'));
-      });
+    const catalog = snapshotRef.current?.catalog;
+    if (!client || !token || !catalog) return Promise.resolve(null);
+    const pending = (base: CustomerPortalCatalog) => base.halls.some(h => h.day === targetDay && h.boothsLoaded === false);
+    if (!pending(catalog)) return Promise.resolve(catalog);
+    const existing = dayLoads.current.get(targetDay);
+    if (existing) return existing.promise;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const promise = (async () => {
+      while (!signal.aborted) {
+        const current = snapshotRef.current;
+        if (!current?.catalog) return null;
+        const base = current.catalog;
+        if (!pending(base)) return base;
+        try {
+          const updated = await ensurePortalDayBoothDictionariesLoaded(base, client, token, targetDay, signal);
+          if (signal.aborted) return null;
+          // A refresh or another day won the race. Hydrate against its deferred hall map.
+          if (snapshotRef.current?.catalog !== base) continue;
+          if (updated !== base) {
+            snapshotRef.current = { ...current, catalog: updated };
+            setSnapshot(snapshotRef.current);
+          }
+          return pending(updated) ? null : updated;
+        } catch (cause) {
+          if (signal.aborted) return null;
+          if (snapshotRef.current?.catalog !== base) continue;
+          if (cause instanceof CustomerPortalAccessError) invalidateSession();
+          else if (cause instanceof PortalDictionaryMismatch) return (await load())?.catalog ?? null;
+          else setRefreshError(cause instanceof Error ? cause.message : getPortalTranslator(getLocale())('dayDictErrorFallback'));
+          return null;
+        }
+      }
+      return null;
+    })().finally(() => {
+      if (dayLoads.current.get(targetDay)?.controller === controller) dayLoads.current.delete(targetDay);
+    });
+    dayLoads.current.set(targetDay, { controller, promise });
+    return promise;
   }, [client, token, invalidateSession, load]);
 
-  useEffect(() => () => { dayLoadRequest.current?.abort(); }, [client, token]);
+  useEffect(() => cancelDayLoads, [client, token, cancelDayLoads]);
 
   return {
     client, phase, snapshot, refreshError, refreshing, editSessions, addSessions, editDrafts, addDrafts,

@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState, useMemo, type Dispatch, type SetStateAction } from 'react';
-import type { ManagedTask } from '../../lib/task-management.ts';
+import type { ManagedTask, TaskManagementScope } from '../../lib/task-management.ts';
 import type { TaskManagementEditorMode } from '../../lib/task-management-ux.ts';
 import { cleanEditors, editorDirty, planEditorTransition, type DirtyFlags } from '../../lib/task-management-adaptive.ts';
 import { createTaskRefreshCoordinator } from '../../lib/booth-management.ts';
-import type { TaskEntryCatalog } from '../../lib/task-entry.ts';
+import {
+  ensureDayBoothDictionariesLoaded, isTaskEntryCatalogDayLoaded, mergeHydratedDayIntoCatalog,
+  patchTaskEntryCatalog, type TaskEntryCatalog,
+} from '../../lib/task-entry.ts';
+import { withFieldRequestDeadline } from '../../lib/field-operations.ts';
 import type { TweetAiApplyPayload, TweetAiBoothContext } from '../TweetAiAutofillPanel.tsx';
 import { resolveQuickConfirmCommitPlan, type QuickBarScrapeHandoffSeed, type TweetAiConfirmSeed } from '../../lib/task-ai-quick-bar.ts';
 import type { TweetAiAuthScope, TweetAiCapabilities, TweetAiParseResult } from '../../lib/tweet-ai-autofill.ts';
@@ -11,6 +15,66 @@ import { resolveCatalogBoothStateForAi } from '../../lib/tweet-ai-entry-adapters
 import type { Editor, PendingSwitch, EntryTarget } from './TaskManagementViews.tsx';
 import type { TaskEditorActions } from './taskEdits.ts';
 import { useTasksMessages } from '../../i18n/tasks.ts';
+
+/** Keep day hydration and task patches on the same catalog between React renders. */
+export function useTaskEditorCatalog({ client, teamId, eventId, userId }: TaskManagementScope) {
+  const { t } = useTasksMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const [catalog, setCatalog] = useState<TaskEntryCatalog>();
+  const [catalogError, setCatalogError] = useState('');
+  const dayRequests = useRef(new Map<string | null, {
+    days: TaskEntryCatalog['days']; controller: AbortController; promise: Promise<TaskEntryCatalog | null>;
+  }>());
+  const catalogRef = useRef<TaskEntryCatalog | undefined>(catalog);
+  const publishCatalog = useCallback((next: TaskEntryCatalog | undefined) => {
+    catalogRef.current = next;
+    setCatalog(next);
+  }, []);
+  const catalogBaselineTasksRef = useRef<ManagedTask[] | undefined>(undefined);
+  const latestTasks = useRef<ManagedTask[]>(undefined);
+
+  const ensureCatalogDayLoaded = useCallback((targetDay: string | null): Promise<TaskEntryCatalog | null> => {
+    const baseCatalog = catalogRef.current;
+    if (!baseCatalog || isTaskEntryCatalogDayLoaded(baseCatalog, targetDay)) return Promise.resolve(baseCatalog ?? null);
+    const previous = dayRequests.current.get(targetDay);
+    if (previous?.days === baseCatalog.days) return previous.promise;
+    previous?.controller.abort();
+    const controller = new AbortController();
+    const promise = withFieldRequestDeadline(controller.signal, deadline =>
+      ensureDayBoothDictionariesLoaded(baseCatalog, { client, teamId, eventId, userId }, targetDay, deadline))
+      .then(hydrated => {
+        const current = catalogRef.current;
+        if (controller.signal.aborted || !current) return null;
+        const merged = mergeHydratedDayIntoCatalog(current, hydrated, targetDay, baseCatalog);
+        if (merged !== current) {
+          const baseline = catalogBaselineTasksRef.current;
+          const latest = latestTasks.current;
+          publishCatalog(baseline && latest && baseline !== latest ? patchTaskEntryCatalog(merged, baseline, latest) : merged);
+        }
+        return isTaskEntryCatalogDayLoaded(catalogRef.current, targetDay) ? catalogRef.current ?? null : null;
+      })
+      .catch(cause => {
+        if (!controller.signal.aborted && catalogRef.current?.days === baseCatalog.days) {
+          setCatalogError(cause instanceof Error ? cause.message : tRef.current('tmDayBoothLoadError'));
+        }
+        return null;
+      })
+      .finally(() => {
+        if (dayRequests.current.get(targetDay)?.controller === controller) dayRequests.current.delete(targetDay);
+      });
+    dayRequests.current.set(targetDay, { days: baseCatalog.days, controller, promise });
+    return promise;
+  }, [client, teamId, eventId, userId, publishCatalog]);
+
+  useEffect(() => () => {
+    for (const request of dayRequests.current.values()) request.controller.abort();
+    dayRequests.current.clear();
+  }, [client, teamId, eventId, userId]);
+
+  return { catalog, catalogRef, catalogError, setCatalogError, publishCatalog, ensureCatalogDayLoaded,
+    catalogBaselineTasksRef, latestTasks };
+}
 
 type TaskEditorGuardOptions = {
   setMobileSheetOpen: Dispatch<SetStateAction<boolean>>;
@@ -159,7 +223,7 @@ export function useTaskAiEntry({
             venueName: item.venueName,
             canAdd: item.canAdd,
           })),
-          resolveBoothState: query => resolveCatalogBoothStateForAi(catalog.halls, query),
+          resolveBoothState: (query, hydrated) => resolveCatalogBoothStateForAi((hydrated ?? catalog).halls, query),
         }
       : undefined
   ), [catalog]);
@@ -228,10 +292,17 @@ export function useTaskAiEntry({
     });
   }
 
+  function aiEntryTarget(payload: TweetAiApplyPayload): EntryTarget {
+    const target = entryTarget();
+    const day = payload.eventDay ?? payload.boothMatch?.eventDay ?? target.day;
+    const hallId = payload.hallId ?? payload.boothMatch?.hallId ?? (day === target.day ? target.hallId : undefined);
+    return { ...target, day, hallId, aiPrefill: payload };
+  }
+
   function handleQuickConfirmApply(payload: TweetAiApplyPayload): boolean {
     const isDirty = editorDirty(renderedEditorRef.current, dirtyRef.current);
     const plan = resolveQuickConfirmCommitPlan({ activeEditorDirty: isDirty });
-    const target: EntryTarget = { ...entryTarget(), aiPrefill: payload };
+    const target = aiEntryTarget(payload);
     if (plan.shouldGuard) {
       setQuickConfirmOpen(false);
       guardSwitch(t('tmEditAddAiFilled'), false, () => {
@@ -250,7 +321,7 @@ export function useTaskAiEntry({
   }
 
   function handleDedicatedAiApply(payload: TweetAiApplyPayload): boolean {
-    const target: EntryTarget = { ...entryTarget(), aiPrefill: payload };
+    const target = aiEntryTarget(payload);
     commitSwitch(() => {
       openEntry(target);
       setAiHandoffSeed(null);

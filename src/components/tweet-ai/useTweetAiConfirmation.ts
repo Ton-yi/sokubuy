@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import { useAiCrossDayBooth } from './useAiCrossDayBooth.ts';
 import { normalizeBoothInfoUrl } from '../../lib/booth-info-url.ts';
@@ -7,16 +7,18 @@ import { resolveCatalogUploadCheckboxState } from '../../lib/tweet-ai-cropper.ts
 import type { TweetAiSourceImage } from '../TweetAiCropModal.tsx';
 import {
   type TweetAiConfirmedProduct, type TweetAiApplyPayload, type EditableProductRow,
-  resolveConfirmedBoothNotice, parsePriceMinorInputStrict, parseQuantityInputStrict, formatErrorMessage, type PanelOptions,
+  resolveConfirmedBoothNotice, refreshAiBoothMatch, parsePriceMinorInputStrict, parseQuantityInputStrict, formatErrorMessage, type PanelOptions,
 } from './autofill-model.ts';
 import type { TweetAiSession } from './useTweetAiSession.ts';
 import type { TweetAiRecognition } from './useTweetAiRecognition.ts';
 
 export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSession, runCropForProduct: TweetAiRecognition['runCropForProduct']) {
   const { locale, t } = useTasksMessages();
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
   const {
     boothContext, mode, allowCatalogImageUpload, catalogUploadDisabledReason, hideReferencePrice,
-    hideBoothNotice, disabled, onApply,
+    hideBoothNotice, disabled,
   } = options;
   const { setExpandedState } = session.controls;
   const {
@@ -29,6 +31,11 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
     draftProducts, setDraftProducts, catalogUploadPref, cropModalProductId, setCropModalProductId,
     setApplyError, applying, setApplying,
   } = session.draft;
+  // A portal poll may replace the catalog with only the underlying form's day loaded.
+  useEffect(() => {
+    if (parseMeta) void boothContext?.ensureDayLoaded?.(draftEventDay);
+  }, [parseMeta, boothContext, draftEventDay]);
+
   // Filtered halls for selected day in confirmation card
   const availableDays = useMemo(() => {
     const list = boothContext?.days ? [...boothContext.days] : [];
@@ -49,6 +56,7 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
   const handleDraftDayChange = (nextDayValue: string) => {
     const nextDay = nextDayValue === '__none__' ? null : nextDayValue;
     setDraftEventDay(nextDay);
+    void boothContext?.ensureDayLoaded?.(nextDay);
     const allHalls = boothContext?.halls ?? [];
     if (allHalls.length === 0) return;
     const dayHalls = nextDay !== null ? allHalls.filter(h => h.day === nextDay) : allHalls;
@@ -75,6 +83,7 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
     setDraftHallName(found?.name ?? null);
     if (draftEventDay === null && found?.day) {
       setDraftEventDay(found.day);
+      void boothContext?.ensureDayLoaded?.(found.day);
     }
   };
 
@@ -311,8 +320,20 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
     [selectedProductRows],
   );
 
-  const handleConfirmApply = async () => {
+  function directAllowed(current: PanelOptions, match: TweetAiBoothMatch | null) {
+    return Boolean(current.onDirectSubmit && current.mode !== 'booth_metadata_only' && selectedProductRows.length
+      && current.canDirectSubmit?.({
+        matched: match?.matched ?? resolvedBoothState.matched, eventDay: draftEventDay, hallId: draftHallId || null,
+        boothCode: draftBoothCode.trim() || null, boothId: match?.boothId ?? null,
+        joinedBoothId: match?.joinedBoothId ?? null, selectedProducts: selectedProductRows,
+        boothNotice: draftBoothNotice, includeBoothNotice: !current.hideBoothNotice && includeBoothNotice,
+      }));
+  }
+  const canDirectSubmit = directAllowed(options, resolvedBoothState.boothMatch);
+
+  const confirm = async (direct: boolean) => {
     if (!parseMeta || applying || disabled || croppingCount > 0) return;
+    if (direct && !canDirectSubmit) return;
 
     const confirmedProducts: TweetAiConfirmedProduct[] = [];
     if (mode !== 'booth_metadata_only') {
@@ -381,8 +402,17 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
     setApplying(true);
     setApplyError(null);
     try {
-      await onApply(payload);
-      setExpandedState(false);
+      const hydrated = await boothContext?.ensureDayLoaded?.(draftEventDay);
+      const current = optionsRef.current;
+      if (!session.resources.mountedRef.current || current.disabled) return;
+      const confirmed = refreshAiBoothMatch(current.boothContext, payload, hydrated);
+      if (direct) {
+        if (!directAllowed(current, confirmed.boothMatch)) return;
+        if (await current.onDirectSubmit?.(confirmed) === true) setExpandedState(false);
+      } else {
+        await current.onApply(confirmed);
+        setExpandedState(false);
+      }
     } catch (error) {
       setApplyError(formatErrorMessage(error, t('aiApplyFormFailed')));
     } finally {
@@ -395,7 +425,8 @@ export function useTweetAiConfirmation(options: PanelOptions, session: TweetAiSe
     activeCatalogImages, effectiveAllowCatalogUpload, catalogCheckboxState, catalogDisabledHint,
     removeCatalogSourceImage, restoreAllCatalogSourceImages, updateProductRow, removeProductCrop,
     handleAddManualProductRow, handleToggleAllProducts, cropModalProduct, cropModalSourceImages,
-    handleCropModalConfirm, selectedProductRows, croppingCount, handleConfirmApply,
+    handleCropModalConfirm, selectedProductRows, croppingCount, canDirectSubmit,
+    handleConfirmApply: () => confirm(false), handleDirectSubmit: () => confirm(true),
   };
 }
 

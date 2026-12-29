@@ -99,11 +99,11 @@ async function stageProposal({ input, operationId, claimToken }: Claimed, batch:
   const { catalog, resolved } = await resolveProposalCatalogBooth(scope, proposal, signal, cache.catalogs);
   if (!resolved) throw new Error('BOOTH_NOT_FOUND');
   if (!catalog.canAdd || resolved.hall.canAdd === false) throw new Error('NO_PERMISSION');
-  const meta = resolved.joinedPartner ? resolved.booth.joinedBooth : resolved.booth;
+  const meta = resolved.joinedPartner ? resolved.booth.joinedBooth ?? resolved.joinedPartner.joinedBooth : resolved.booth;
   const boothKey = `${teamId}:${eventId}:${resolved.booth.id}:${resolved.joinedPartner?.id ?? ''}`;
   const prior = batch ? cache.touched.get(boothKey) : undefined;
   const existingName = meta?.boothName ?? null, nextName = proposal.boothName?.trim();
-  const writeName = Boolean(!prior?.wroteName && nextName && nextName !== existingName);
+  const writeName = Boolean(!prior?.wroteName && nextName && !existingName?.trim());
   const url = !prior?.wroteUrl && !meta?.boothInfoUrl && !meta?.boothURL && proposal.boothInfoUrl ? normalizeBoothInfoUrl(proposal.boothInfoUrl) : null;
   const attach = !prior?.wroteNote && input.attachCatalogImages !== false && !meta?.catalogImages?.length;
   const { catalogImages, items } = await prepareImages(input, attach, batch, cache, signal);

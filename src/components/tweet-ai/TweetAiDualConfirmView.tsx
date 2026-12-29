@@ -55,6 +55,7 @@ export type TweetAiDualConfirmViewProps = {
   applying: boolean; disabled?: boolean; confirmReady?: boolean;
   fillIfEmptyHint?: boolean; hideReferencePrice?: boolean; requireTaskProducts?: boolean;
   confirmLabel?: string; croppingCount: number; applyError: string | null;
+  directSubmitLabel?: string; applyToFormLabel?: string; onDirectSubmit?: () => void;
   booth: {
     context?: TweetAiBoothContext;
     days: readonly (string | null)[];
@@ -248,8 +249,10 @@ export function TweetAiDualConfirmView(props: TweetAiDualConfirmViewProps) {
     ? [`${t('aiTargetBoothPrefix')}${booth.context?.lockedLocationLabel || booth.code || t('aiCurrentEditingBooth')}`, booth.circleName]
     : [booth.day && formatShortDay(booth.day, Math.max(0, booth.days.indexOf(booth.day)), locale), hallText, booth.code, booth.circleName]
   ).map(fact => fact?.trim()).filter(Boolean).join(' · ');
+  const direct = showProducts && summary.selectedItemCount > 0 ? props.onDirectSubmit : undefined;
   const baseLabel = props.confirmLabel ?? t(!showProducts ? 'aiApplyBoothOnlyBtn' : modal ? 'aiConfirmAndFillBtn' : 'aiApplyInlineBtn');
   const confirmText = croppingCount > 0 ? t('aiCroppingProgress', { count: croppingCount })
+    : direct ? `${props.directSubmitLabel ?? baseLabel} (${summary.selectedItemCount})`
     : summary.selectedItemCount > 0 ? t('aiConfirmWithCount', { label: baseLabel, count: summary.selectedItemCount }) : baseLabel;
 
   const poster = activeImage && (
@@ -372,8 +375,12 @@ export function TweetAiDualConfirmView(props: TweetAiDualConfirmViewProps) {
       <Button variant={modal ? 'ghost' : 'secondary'} size="sm" scene={scene} className="tweet-ai-confirm-discard-btn"
         disabled={applying} onClick={props.onDiscard}>{t('aiDiscardDraftBtn')}</Button>
       {props.onCancel && <Button variant="secondary" size="sm" scene={scene} disabled={applying} onClick={props.onCancel}>{t('commonCancel')}</Button>}
-      <Button variant="primary" size="sm" scene={scene} loading={applying || croppingCount > 0}
+      {direct && <Button variant="secondary" size="sm" scene={scene}
         disabled={locked || croppingCount > 0 || props.confirmReady === false} onClick={props.onConfirm}>
+        {props.applyToFormLabel ?? t('aiApplyInlineBtn')}
+      </Button>}
+      <Button variant="primary" size="sm" scene={scene} loading={applying || croppingCount > 0}
+        disabled={locked || croppingCount > 0 || props.confirmReady === false} onClick={direct ?? props.onConfirm}>
         {!applying && croppingCount === 0 && <Check size={14} aria-hidden="true" />}<span>{confirmText}</span>
       </Button>
     </div>

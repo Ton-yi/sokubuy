@@ -108,14 +108,9 @@ export const portalCoreZh = {
   lockOutOfPortalScope: '该摊位不在当前链接开放的举办日或展厅范围内，保留只读查看',
   lockDefault: '该需求当前已锁定，暂不可修改',
   /* --------------------------------------------------------- portal scope */
-  portalScopeBarAria: '当前链接开放范围',
-  portalScopeBarTitle: '本链接开放范围',
-  portalScopeDaysLabel: '举办日',
-  portalScopeHallsLabel: '展厅',
   portalScopeAllDays: '全部举办日',
   portalScopeAllHalls: '全部展厅',
   portalScopeNoAvailableHalls: '暂无可用展厅',
-  portalScopeReadonlyHint: '范围外的已有需求保留只读查看，不可编辑或新增。',
   /* ------------------------------------------------------ day / hall / booth */
   undatedDay: '未指定日期',
   dayNumbered: '第 {index} 天 · {date}',

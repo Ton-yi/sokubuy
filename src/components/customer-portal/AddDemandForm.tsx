@@ -1,6 +1,6 @@
 import { useMemo, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Compass, ImagePlus, Plus, X } from 'lucide-react';
+import { AlertTriangle, ImagePlus, Plus, X } from 'lucide-react';
 import { extractBoothInfoUrlFromPaste } from '../../lib/booth-info-url.ts';
 import {
   CUSTOMER_PORTAL_DEMAND_IMAGE_ACCEPT, CUSTOMER_PORTAL_MAX_CATALOG_IMAGES,
@@ -23,7 +23,7 @@ import { formatPortalScopeSummaryText } from './portal-scope.ts';
 import { PortalPricingBlock } from './PortalDemandEditor.tsx';
 import { BoothInfoLink } from './PortalTaskDetails.tsx';
 import { useAddDemandDraft } from './useAddDemandDraft.ts';
-import { applyPortalDemandAi, submitPortalDemand } from './add-demand-actions.ts';
+import { applyPortalDemandAi, directSubmitPortalDemandAi, submitPortalDemand } from './add-demand-actions.ts';
 import { portalPriorityLabel, usePortalMessages } from '../../i18n/portal.ts';
 import { usePriorityDisplayStyle } from '../../lib/priority-display-style.ts';
 
@@ -44,8 +44,9 @@ export function AddDemandForm(props: AddDemandFormProps) {
     products, setProducts, error, setError, nextId, locked, formLocked, selected, showRef, showMax,
     showPriority, showNote, fillState, aiScope, aiBoothContext, quickTriggerUrl, clearPendingBoothMetadata,
     selectDay, selectHall, updateProduct, removeProduct, removeProductCroppedImage, addPendingCatalogFiles,
-    removePendingCatalogFile, feedbackTone, hasScopeRestriction, autoScope,
+    removePendingCatalogFile, feedbackTone, hasScopeRestriction,
   } = state;
+  const scopeSummaryText = hasScopeRestriction ? formatPortalScopeSummaryText({ allowedEventDays, allowedHalls }, days, locale) : '';
   const handleAiApply = (payload: TweetAiApplyPayload) => applyPortalDemandAi(props, state, payload);
   const submit = (event: FormEvent<HTMLFormElement>) => submitPortalDemand(props, state, event);
 
@@ -77,7 +78,10 @@ export function AddDemandForm(props: AddDemandFormProps) {
   return <div className="customer-portal-detail customer-portal-detail--add" data-ui-scene={portalScene} ref={shell}>
     {mobileSheet.actionSlot && createPortal(aiTrigger, mobileSheet.actionSlot)}
     {!compact && <header className="customer-portal-detail__head">
-      <h2 id={`${formId}-title`} className="customer-portal-detail__title">{t('addTitle')}</h2>
+      <div className="customer-portal-detail__head-main">
+        <h2 id={`${formId}-title`} className="customer-portal-detail__title">{t('addTitle')}</h2>
+        {hasScopeRestriction && <p className="customer-portal-detail__scope-caption"><span>{t('addScopeBannerTitle')}</span><span>{scopeSummaryText}</span></p>}
+      </div>
       <div className="customer-portal-detail__head-actions">
         {aiTrigger}
         <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label={t('addCloseAria')} disabled={formLocked} onClick={onClose}>
@@ -85,6 +89,7 @@ export function AddDemandForm(props: AddDemandFormProps) {
         </Button>
       </div>
     </header>}
+    {compact && hasScopeRestriction && <p className="customer-portal-detail__scope-caption customer-portal-detail__scope-caption--compact"><span>{t('addScopeBannerTitle')}</span><span>{scopeSummaryText}</span></p>}
     {feedback && (feedbackTone === 'warn'
       ? <div className="customer-portal-detail__scope-warn" role="status"><AlertTriangle size={14} aria-hidden="true" /><span>{feedback}</span></div>
       : <p className="customer-portal-detail__hint" role="status">{feedback}</p>)}
@@ -111,19 +116,16 @@ export function AddDemandForm(props: AddDemandFormProps) {
           disabled={formLocked}
           defaultExpanded={Boolean(target.aiExpanded)}
           onApply={handleAiApply}
+          onDirectSubmit={payload => directSubmitPortalDemandAi(props, state, payload)}
+          canDirectSubmit={state.canDirectSubmitAi}
+          directSubmitLabel={t('aiDirectSubmitBtn')}
+          applyToFormLabel={t('aiFillFormAdjustBtn')}
         />
       )}
       <form className="customer-portal-detail__form" onSubmit={submit} aria-label={compact ? t('addTitle') : undefined}
         aria-labelledby={compact ? undefined : `${formId}-title`} noValidate>
       <fieldset className="customer-portal-detail__fieldset" disabled={locked}>
         <legend>{t('addBoothLegend')}</legend>
-        {hasScopeRestriction && <div className="customer-portal-detail__scope-strip">
-          <Compass size={14} aria-hidden="true" />
-          <strong>{t('addScopeBannerTitle')}</strong>
-          <span>{formatPortalScopeSummaryText({ allowedEventDays, allowedHalls }, days, locale)}</span>
-          {autoScope.hasSingleAutoSelected && (dayOptions.length === 1 || halls.length === 1)
-            && <small className="customer-portal-detail__scope-auto">{t('addScopeAutoSelectedHint')}</small>}
-        </div>}
         <div className="customer-portal-detail__grid" data-columns="2">
           <label className="customer-portal-detail__field">
             <span>{t('filterDayLabel')}</span>

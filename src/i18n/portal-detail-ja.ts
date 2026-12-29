@@ -52,6 +52,7 @@ export const portalDetailJa: Record<keyof PortalDetailMessages, string> = {
   boothLockedAria: 'ロック済み',
   boothMaintainedHint: 'サークル名・告知リンク・お品書き画像は担当チームが管理しており、ここでは確認のみ行えます。',
   boothAddDemandBtn: 'このスペースへ追加依頼',
+  boothAiAddDemandBtn: 'AI で読み取って追加',
   chatRoomKindMain: 'メイン',
   chatRoomKindDay: '開催日',
   chatRoomKindVenue: '会場',

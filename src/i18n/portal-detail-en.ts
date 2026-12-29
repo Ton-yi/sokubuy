@@ -52,6 +52,7 @@ export const portalDetailEn: Record<keyof PortalDetailMessages, string> = {
   boothLockedAria: 'Locked',
   boothMaintainedHint: 'The circle name, booth link, and menu images are managed by the team and shown here for reference.',
   boothAddDemandBtn: 'Add request here',
+  boothAiAddDemandBtn: 'AI scan & add',
   chatRoomKindMain: 'Main',
   chatRoomKindDay: 'Event day',
   chatRoomKindVenue: 'Venue',

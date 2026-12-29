@@ -1,4 +1,4 @@
-import { useCallback, type KeyboardEvent } from 'react';
+import { useCallback, useRef, type KeyboardEvent } from 'react';
 import { useTasksMessages } from '../../i18n/tasks.ts';
 import {
   TweetAiAutofillError, decodeFetchedTweetImageToFile, parseTweetAiAutofill,
@@ -9,7 +9,7 @@ import {
 } from '../../lib/tweet-ai-cropper.ts';
 import { resolveQuickBarScrapeFallbackMessage } from '../../lib/task-ai-quick-bar.ts';
 import {
-  resolveInitialAiLocation, type SourceCatalogImage, type EditableProductRow, mapDenyReasonMessage, isAbortError,
+  initialAiDraftLocation, type SourceCatalogImage, type EditableProductRow, mapDenyReasonMessage, isAbortError,
   formatErrorMessage, type PanelOptions,
 } from './autofill-model.ts';
 import type { TweetAiSession } from './useTweetAiSession.ts';
@@ -17,6 +17,8 @@ import type { TweetAiSession } from './useTweetAiSession.ts';
 export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSession) {
   const { locale, t } = useTasksMessages();
   const { client, parseOverride, boothContext, mode, disabled, confirmInModal } = options;
+  const boothContextRef = useRef(boothContext);
+  boothContextRef.current = boothContext;
   const { scopeRef } = session.controls;
   const {
     nextProductIdRef, nextConfirmSeedIdRef, activeParseAbortRef, activeCropAbortRef, trackObjectUrl,
@@ -233,14 +235,9 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
         mergedSourceImages.map(img => [img.index, img]),
       );
 
-      const { eventDay, hallId, hallName } = resolveInitialAiLocation(
-        boothContext,
-        result.draft.eventDay,
-        result.draft.hallId,
-        result.draft.hallName,
-        result.boothMatch,
-      );
-      const nextBoothCode = result.draft.boothCode ?? result.boothMatch?.boothCode ?? '';
+      const currentContext = boothContextRef.current;
+      const { eventDay, hallId, hallName, nextBoothCode, serverBoothMatch } = initialAiDraftLocation(currentContext, result);
+      void currentContext?.ensureDayLoaded?.(eventDay);
       const nextBoothInfoUrl = result.tweet?.url
         ?? retainedFallbackUrl
         ?? detectedTweetUrl?.canonicalUrl
@@ -292,7 +289,7 @@ export function useTweetAiRecognition(options: PanelOptions, session: TweetAiSes
         initialEventDay: eventDay,
         initialHallId: hallId || null,
         initialBoothCode: nextBoothCode.trim() || null,
-        serverBoothMatch: result.boothMatch,
+        serverBoothMatch,
       });
 
       // Kick off automatic canvas cropping ONLY for products that have a non-null cropBox

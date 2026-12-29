@@ -110,7 +110,7 @@ type Props = {
   onTargetChange?: (target: TaskEntryTarget) => void;
   getExtraBoothProducts?: (target: { boothId: string; joinedBoothId?: string; partnerBoothId?: string }) => readonly BoothExistingProductSource[];
   onAiApplied?: () => void;
-  onEnsureDayLoaded?: (day: string | null) => void;
+  onEnsureDayLoaded?: (day: string | null) => Promise<TaskEntryCatalog | null> | void;
 };
 
 export type TaskEntryTarget = { day: string | null; hallId?: string; boothId?: string; joinedBoothCode?: string };
@@ -319,13 +319,15 @@ export default function TaskEntryPanel({
   ), [scope?.client, scope?.teamId, scope?.eventId]);
   const aiBoothContext = useMemo<TweetAiBoothContext>(() => ({
     crossDay: { scope, halls: catalog.halls, lockedDays, ensureDay: onEnsureDayLoaded },
+    ensureDayLoaded: onEnsureDayLoaded,
+    defaultLocation: boothValid && hall
+      ? { eventDay: day, hallId: hall.id, hallName: hall.name, boothCode: boothField.code } : undefined,
     days: catalog.days,
     halls: catalog.halls.map(item => ({
       id: item.id, day: item.day, name: item.name, venueName: item.venueName, canAdd: item.canAdd,
     })),
-    resolveBoothState: (query: { eventDay: string | null; hallId: string | null; boothCode: string | null }) =>
-      resolveCatalogBoothStateForAi(catalog.halls, query),
-  }), [catalog, scope, lockedDays, onEnsureDayLoaded]);
+    resolveBoothState: (query, hydrated) => resolveCatalogBoothStateForAi((hydrated ?? catalog).halls, query),
+  }), [catalog, scope, lockedDays, onEnsureDayLoaded, boothValid, hall, day, boothField.code]);
 
   const normalizedCustomer = customer.normalize('NFKC').trim().toLowerCase();
   const teamCustomerKeys = useMemo(
@@ -479,11 +481,12 @@ export default function TaskEntryPanel({
     });
   }
 
-  function applyAiPayload(payload: TweetAiApplyPayload) {
+  function applyAiPayload(payload: TweetAiApplyPayload, activeCatalog = catalog) {
     setError('');
     setAiNotice('');
     const notices: string[] = [];
-    const resolved = resolveEntryTargetLocationFromAi(catalog.halls, payload, { lockedDays, requireCanAdd: true });
+    const preserve = !payload.boothCode?.trim() && !payload.boothMatch?.matched && boothValid;
+    const resolved = preserve ? null : resolveEntryTargetLocationFromAi(activeCatalog.halls, payload, { lockedDays, requireCanAdd: true });
 
     let targetKey: string | null = null;
     let targetExistingName: string | null = null;
@@ -494,7 +497,7 @@ export default function TaskEntryPanel({
     let targetCatalogUploadCount = 0;
     let targetSupportsUrl = false;
 
-    if (resolved.matched && resolved.hallId && resolved.boothCode) {
+    if (resolved?.matched && resolved.hallId && resolved.boothCode) {
       setDay(resolved.day);
       setHallId(resolved.hallId);
       boothField.reset(resolved.boothCode);
@@ -506,16 +509,16 @@ export default function TaskEntryPanel({
       targetHasCatalogImages = resolved.hasCatalogImages;
       targetCatalogUploadCount = resolved.existingCatalogUploadCount;
       targetSupportsUrl = resolved.supportsBoothInfoUrl;
-    } else if (resolved.lockedDayBlocked) {
+    } else if (resolved?.lockedDayBlocked) {
       notices.push(t('teAiDaySettledWarn'));
-    } else if (resolved.hallId) {
+    } else if (resolved?.hallId) {
       setDay(resolved.day);
       setHallId(resolved.hallId);
       boothField.reset(resolved.boothCode ?? '');
       if (payload.boothCode) notices.push(t('teAiBoothUnmatchedMap', { code: payload.boothCode }));
-    } else if (resolved.day !== null && catalog.days.includes(resolved.day)) {
+    } else if (resolved && resolved.day !== null && activeCatalog.days.includes(resolved.day)) {
       setDay(resolved.day);
-      const availableHalls = catalog.halls.filter(current => current.day === resolved.day);
+      const availableHalls = activeCatalog.halls.filter(current => current.day === resolved.day);
       setHallId(availableHalls.length === 1 ? availableHalls[0].id : '');
       boothField.reset();
       if (payload.boothCode) notices.push(t('teAiBoothSelectHall', { code: payload.boothCode }));
@@ -613,9 +616,14 @@ export default function TaskEntryPanel({
 
   useEffect(() => {
     if (!initialAiPrefill || initialAiAppliedRef.current) return;
+    const targetDay = initialBoothId ? initialDay ?? day : initialAiPrefill.eventDay ?? day;
+    if (onEnsureDayLoaded && catalog.halls.some(h => h.day === targetDay && h.boothsLoaded === false)) {
+      void onEnsureDayLoaded(targetDay);
+      return;
+    }
     initialAiAppliedRef.current = true;
     applyAiPayload(initialAiPrefill);
-  }, [initialAiPrefill]);
+  }, [initialAiPrefill, initialBoothId, initialDay, day, catalog, onEnsureDayLoaded]);
 
   function changeHall(id: string) {
     setPendingAiCircleName(null);
@@ -988,7 +996,11 @@ export default function TaskEntryPanel({
         boothContext={aiBoothContext} allowCatalogImageUpload={catalog.canAdd}
         confirmInModal={!mobileSheet.inSheet} confirmLabel={!mobileSheet.inSheet ? t('tmAiConfirmFill') : undefined}
         scene={mobileSheet.scene} compact disabled={busy || !catalog.canAdd}
-        onApply={payload => { applyAiPayload(payload); onAiApplied?.(); }}
+        onApply={async payload => {
+          const fresh = await onEnsureDayLoaded?.(payload.eventDay ?? day);
+          applyAiPayload(payload, fresh ?? catalog);
+          onAiApplied?.();
+        }}
       />
     )}
     {aiNotice && <p className="task-entry-hint" role="status">{aiNotice}</p>}

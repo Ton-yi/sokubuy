@@ -4,7 +4,8 @@ import {
   ensureDayBoothDictionariesLoaded, loadTaskEntryBoothMeta, loadTaskEntryCatalog,
   type TaskEntryBooth, type TaskEntryCatalog, type TaskEntryHall,
 } from './task-entry.ts';
-import { catalogLookupIndex, cleanTaskEntryBoothLookup, formatJoinedBoothCode, taskEntryBoothCandidates } from './task-entry-booth.ts';
+import { catalogLookupIndex, cleanTaskEntryBoothLookup, taskEntryBoothCandidates } from './task-entry-booth.ts';
+import { resolveAiBoothPair } from './tweet-ai-entry-adapters.ts';
 import { rpcAsMember } from './member-operations.ts';
 import type { CopilotBoothCandidate, CopilotBoothMatch, CopilotProposal } from './ai-copilot.ts';
 
@@ -112,19 +113,11 @@ export async function lookupCopilotBoothRealtime(
 function normalizeJoinedResolution(
   index: ReturnType<typeof catalogLookupIndex>, hall: TaskEntryHall, booth: TaskEntryBooth, explicitPartnerId?: string | null,
 ): ResolvedProposalBooth {
-  const jb = booth.joinedBooth;
-  if (jb) {
-    const left = index.byId.get(jb.boothIds[0])?.booth ?? booth;
-    const right = index.byId.get(jb.boothIds[1])?.booth;
-    return { hall, booth: left, joinedPartner: right?.id !== left.id ? right : undefined, resolvedCode: jb.code };
-  }
-  if (explicitPartnerId && explicitPartnerId !== booth.id) {
-    const partner = index.byId.get(explicitPartnerId);
-    if (partner?.hall === hall && partner.booth.cellId === booth.cellId) {
-      return { hall, booth, joinedPartner: partner.booth, resolvedCode: formatJoinedBoothCode(booth, partner.booth) };
-    }
-  }
-  return { hall, booth, resolvedCode: booth.code };
+  const partner = explicitPartnerId ? index.byId.get(explicitPartnerId) : undefined;
+  const pair = resolveAiBoothPair(hall, booth,
+    partner?.hall === hall && partner.booth.cellId === booth.cellId && explicitPartnerId !== booth.id
+      ? partner.booth : undefined);
+  return { hall, booth: pair.booth, joinedPartner: pair.partnerBooth, resolvedCode: pair.code };
 }
 
 function matchesHall(h: TaskEntryHall, hint: string) {
@@ -142,7 +135,7 @@ function matchHalls(index: ReturnType<typeof catalogLookupIndex>, halls: readonl
   const matches = new Map<string, ResolvedProposalBooth>();
   for (const hall of halls) {
     const { joined, match } = taskEntryBoothCandidates(hall.booths, rawCode, hall.numbering);
-    const resolved = joined ? { hall, booth: joined.left, joinedPartner: joined.right, resolvedCode: joined.code }
+    const resolved = joined ? normalizeJoinedResolution(index, hall, joined.left, joined.right.id)
       : match ? normalizeJoinedResolution(index, hall, match) : null;
     if (resolved) matches.set(resolved.booth.id, resolved);
   }

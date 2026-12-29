@@ -42,7 +42,8 @@ import {
   parsePriceMinorInputStrict,
   parseQuantityInputStrict,
   resolveConfirmedBoothNotice,
-  resolveInitialAiLocation,
+  initialAiDraftLocation,
+  refreshAiBoothMatch,
 } from './tweet-ai/autofill-model.ts';
 import type {
   EditableProductRow,
@@ -269,14 +270,8 @@ export function TweetAiConfirmModal({
       mergedSourceImages.map(img => [img.index, img]),
     );
 
-    const { eventDay, hallId, hallName } = resolveInitialAiLocation(
-      boothContextRef.current,
-      result.draft.eventDay,
-      result.draft.hallId,
-      result.draft.hallName,
-      result.boothMatch,
-    );
-    const nextBoothCode = result.draft.boothCode ?? result.boothMatch?.boothCode ?? '';
+    const { eventDay, hallId, hallName, nextBoothCode, serverBoothMatch } = initialAiDraftLocation(boothContextRef.current, result);
+    void boothContextRef.current?.ensureDayLoaded?.(eventDay);
     const nextBoothInfoUrl = result.tweet?.url ?? fallbackBoothInfoUrl ?? '';
 
     const cropController = new AbortController();
@@ -329,7 +324,7 @@ export function TweetAiConfirmModal({
       initialEventDay: eventDay,
       initialHallId: hallId || null,
       initialBoothCode: nextBoothCode.trim() || null,
-      serverBoothMatch: result.boothMatch,
+      serverBoothMatch,
     });
     lastSeedIdRef.current = seed.id;
 
@@ -372,6 +367,7 @@ export function TweetAiConfirmModal({
   const handleDraftDayChange = (nextDayValue: string) => {
     const nextDay = nextDayValue === '__none__' ? null : nextDayValue;
     setDraftEventDay(nextDay);
+    void boothContext?.ensureDayLoaded?.(nextDay);
     setApplyError(null);
     const allHalls = boothContext?.halls ?? [];
     if (allHalls.length === 0) return;
@@ -398,6 +394,7 @@ export function TweetAiConfirmModal({
     setDraftHallName(found?.name ?? null);
     if (draftEventDay === null && found?.day) {
       setDraftEventDay(found.day);
+      void boothContext?.ensureDayLoaded?.(found.day);
     }
   };
 
@@ -700,7 +697,9 @@ export function TweetAiConfirmModal({
     setApplying(true);
     setApplyError(null);
     try {
-      const outcome = await onConfirm(payload);
+      const hydrated = await boothContext?.ensureDayLoaded?.(draftEventDay);
+      if (!mountedRef.current) return;
+      const outcome = await onConfirm(refreshAiBoothMatch(boothContextRef.current, payload, hydrated));
       if (outcome === false) {
         onOpenChange(false);
       }

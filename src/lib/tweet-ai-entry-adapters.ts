@@ -18,7 +18,7 @@ import {
 import { normalizeFieldChatBoothCode } from './field-chat-booths.ts';
 import type { FieldJoinedBooth } from './field-joined-booths.ts';
 import { taskCatalogImages } from './field-task-images.ts';
-import { catalogLookupIndex, hallBoothIndex, taskEntryBoothCandidates } from './task-entry-booth.ts';
+import { catalogLookupIndex, formatJoinedBoothCode, hallBoothIndex, taskEntryBoothCandidates } from './task-entry-booth.ts';
 import type { TaskEntryBooth, TaskEntryHall } from './task-entry.ts';
 import {
   classifyAutofillSourceUrl,
@@ -253,7 +253,7 @@ export function findPortalCatalogSelectedBooth(
   const booth = findPortalCatalogBooth(portalCatalog, boothId);
   if (!booth) return null;
   if (partnerId) {
-    const joined = booth.joinedBooth;
+    const joined = booth.joinedBooth ?? findPortalCatalogBooth(portalCatalog, partnerId)?.joinedBooth;
     if (joined && joined.boothIds.includes(boothId) && joined.boothIds.includes(partnerId)) {
       return {
         boothName: joined.boothName ?? null,
@@ -282,24 +282,39 @@ type MatchedHallBooth = {
   code: string;
 };
 
+/** Resolve physical halves before reading metadata. An inactive record alone doesn't join a single selection. */
+export function resolveAiBoothPair(
+  hall: TaskEntryHall, booth: TaskEntryBooth, partner?: TaskEntryBooth,
+): MatchedHallBooth {
+  const joined = booth.joinedBooth ?? partner?.joinedBooth;
+  if (joined?.boothIds.length === 2 && (joined.hasTasks || partner)) {
+    const { byId } = hallBoothIndex(hall.booths);
+    const left = byId.get(joined.boothIds[0]);
+    const right = byId.get(joined.boothIds[1]);
+    if (left && right) {
+      if (joined.hasTasks) return { hall, booth: left, partnerBooth: right, code: joined.code };
+      booth = left;
+      partner = right;
+    }
+  }
+  if (partner && Boolean(booth.hasIndependentTasks) !== Boolean(partner.hasIndependentTasks)) {
+    booth = booth.hasIndependentTasks ? booth : partner;
+    partner = undefined;
+  }
+  return partner
+    ? { hall, booth, partnerBooth: partner, code: joined?.code ?? formatJoinedBoothCode(booth, partner) }
+    : { hall, booth, code: booth.code };
+}
+
 function matchBoothInHall(hall: TaskEntryHall, boothCode: string): MatchedHallBooth | null {
   const trimmed = boothCode.trim();
   if (!trimmed || !hall.booths.length) return null;
   const candidates = taskEntryBoothCandidates(hall.booths, trimmed, hall.numbering);
   if (candidates.joined) {
-    return {
-      hall,
-      booth: candidates.joined.left,
-      partnerBooth: candidates.joined.right,
-      code: candidates.joined.code,
-    };
+    return resolveAiBoothPair(hall, candidates.joined.left, candidates.joined.right);
   }
   if (candidates.match) {
-    return {
-      hall,
-      booth: candidates.match,
-      code: candidates.match.code,
-    };
+    return resolveAiBoothPair(hall, candidates.match);
   }
   const normalizedTarget = normalizeBoothCodeInput(trimmed);
   if (!normalizedTarget) return null;
@@ -308,7 +323,7 @@ function matchBoothInHall(hall: TaskEntryHall, boothCode: string): MatchedHallBo
   if (!joined) return null;
   const left = index.byId.get(joined.boothIds[0]);
   const right = index.byId.get(joined.boothIds[1]);
-  return left && right ? { hall, booth: left, partnerBooth: right, code: joined.code } : null;
+  return left && right ? resolveAiBoothPair(hall, left, right) : null;
 }
 
 function matchBoothByIds(
@@ -325,14 +340,13 @@ function matchBoothByIds(
     if (joined && owner) {
       const left = byId.get(joined.boothIds[0])?.booth;
       const right = byId.get(joined.boothIds[1])?.booth;
-      if (left && right) return { hall: owner.hall, booth: left, partnerBooth: right, code: joined.code };
+      if (left && right) return resolveAiBoothPair(owner.hall, left, right);
     }
     if (direct && partner && direct.hall === partner.hall && direct.booth.id !== partner.booth.id) {
-      const code = direct.booth.code + '·' + partner.booth.code.replace(/^\D+/u, '');
-      return { ...direct, partnerBooth: partner.booth, code };
+      return resolveAiBoothPair(direct.hall, direct.booth, partner.booth);
     }
   }
-  return direct ? { ...direct, code: direct.booth.code } : null;
+  return direct ? resolveAiBoothPair(direct.hall, direct.booth) : null;
 }
 
 function extractBoothMetaFromMatch(
@@ -352,10 +366,11 @@ function extractBoothMetaFromMatch(
   const { booth, partnerBooth } = matched;
   const isJoined = Boolean(partnerBooth);
   const boothNoteKey = partnerBooth ? `${booth.id}/${partnerBooth.id}` : booth.id;
-  const joinedRecord = partnerBooth && booth.joinedBooth
-    && booth.joinedBooth.boothIds.includes(booth.id)
-    && booth.joinedBooth.boothIds.includes(partnerBooth.id)
-    ? booth.joinedBooth
+  const joined = booth.joinedBooth ?? partnerBooth?.joinedBooth;
+  const joinedRecord = partnerBooth && joined
+    && joined.boothIds.includes(booth.id)
+    && joined.boothIds.includes(partnerBooth.id)
+    ? joined
     : undefined;
   const selected = isJoined ? joinedRecord : booth;
   const portalMeta = findPortalCatalogSelectedBooth(portalCatalog, booth.id, partnerBooth?.id);
@@ -488,6 +503,7 @@ export function resolveEntryTargetLocationFromAi(
       found = codeMatches[0]!;
     } else if (codeMatches.length > 1 && payload.boothMatch?.matched && payload.boothMatch.boothId) {
       found = codeMatches.find(item => item.booth.id === payload.boothMatch!.boothId
+        || item.partnerBooth?.id === payload.boothMatch!.boothId
         || item.booth.joinedBooth?.id === payload.boothMatch!.joinedBoothId) ?? null;
     }
   }
@@ -1222,31 +1238,33 @@ export function resolveFieldTempBoothStateForAi(options: {
     return null;
   }
 
-  for (const joined of options.joinedBooths.values()) {
-    if (sameLooseBoothCode(joined.code, rawCode)) {
-      const meta = options.boothMetaIndex?.get(joined.id);
-      return {
-        matched: true,
-        boothId: joined.halves[0].id,
-        joinedBoothId: joined.id,
-        existingBoothName: meta?.boothName ?? null,
-        existingBoothInfoUrl: meta?.boothInfoUrl ?? null,
-        hasCatalogImages: Boolean(meta?.hasCatalogImages),
-      };
-    }
-  }
-
+  const joinedByHalf = indexJoinedHalves(options.joinedBooths);
   const matchedBooth = fieldUnitByCode(options.booths, rawCode);
-  if (!matchedBooth) return null;
-  const meta = options.boothMetaIndex?.get(matchedBooth.id);
+  const joined = (matchedBooth && joinedByHalf.get(matchedBooth.id))
+    ?? joinedByHalf.get(normalizeBoothCodeInput(rawCode).replace(/-/gu, ''))
+    ?? Array.from(options.joinedBooths.values()).find(pair => sameLooseBoothCode(pair.code, rawCode));
+  const boothId = joined?.halves[0].id ?? matchedBooth?.id;
+  if (!boothId) return null;
+  const meta = options.boothMetaIndex?.get(joined?.id ?? boothId);
   return {
     matched: true,
-    boothId: matchedBooth.id,
-    joinedBoothId: null,
+    boothId,
+    joinedBoothId: joined?.id ?? null,
     existingBoothName: meta?.boothName ?? null,
     existingBoothInfoUrl: meta?.boothInfoUrl ?? null,
     hasCatalogImages: Boolean(meta?.hasCatalogImages),
   };
+}
+
+function indexJoinedHalves(joinedBooths: ReadonlyMap<string, FieldJoinedBooth>) {
+  const joinedByHalf = new Map<string, FieldJoinedBooth>();
+  for (const joined of joinedBooths.values()) {
+    for (const half of joined.halves) {
+      joinedByHalf.set(half.id, joined);
+      joinedByHalf.set(normalizeBoothCodeInput(half.code).replace(/-/gu, ''), joined);
+    }
+  }
+  return joinedByHalf;
 }
 
 export type FieldTempTargetBoothResolution =
@@ -1274,10 +1292,7 @@ export function matchFieldTempTargetBooth(options: {
     return { status: 'mismatch', reason: mismatch };
   }
 
-  const joinedByHalf = new Map<string, FieldJoinedBooth>();
-  for (const joined of options.joinedBooths.values()) {
-    for (const half of joined.halves) joinedByHalf.set(half.id, joined);
-  }
+  const joinedByHalf = indexJoinedHalves(options.joinedBooths);
 
   const rawCode = options.payload.boothCode?.trim() ?? '';
   if (rawCode) {
