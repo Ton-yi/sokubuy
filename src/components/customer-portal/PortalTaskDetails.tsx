@@ -157,31 +157,33 @@ export function TaskDetail({ scene: portalScene, compact, task, existingProducts
         <X size={15} aria-hidden="true" />
       </Button>}
     </header>
-    <h2 className="customer-portal-detail__title">{task.itemName}</h2>
-    {task.boothInfoUrl ? <BoothInfoLink url={task.boothInfoUrl} label={task.boothName || t('addBoothInfoLinkFallback')} />
-      : task.boothName && <p className="customer-portal-detail__circle">{task.boothName}</p>}
-    <p className="customer-portal-detail__location ui-num">
-      {[dayLabel(task.eventDay, portal.days, locale), task.venueName, task.hallName].filter(Boolean).join(' · ')}
-    </p>
+    <div className="customer-portal-detail__identity">
+      <h2 className="customer-portal-detail__title">{task.itemName}</h2>
+      {task.boothInfoUrl ? <BoothInfoLink url={task.boothInfoUrl} label={task.boothName || t('addBoothInfoLinkFallback')} />
+        : task.boothName && <p className="customer-portal-detail__circle">{task.boothName}</p>}
+      <p className="customer-portal-detail__location ui-num">
+        {[dayLabel(task.eventDay, portal.days, locale), task.venueName, task.hallName].filter(Boolean).join(' · ')}
+      </p>
+    </div>
 
+    {/* The price and the quantity are separate spans, so a long amount wraps between them and never inside one. */}
     <section className="customer-portal-detail__compare" aria-label={t('compareAria')}>
       <div>
-        <span>{t('compareOriginalLabel')}</span>
-        <strong className="ui-mono">{money(task.referenceUnitPriceMinor)} × {task.quantityRequested}{unit}</strong>
+        <span className="customer-portal-detail__compare-label">{t('compareOriginalLabel')}</span>
+        <strong className="ui-mono"><span>{money(task.referenceUnitPriceMinor)}</span> <span>× {task.quantityRequested}{unit}</span></strong>
         <small className="ui-num">{task.maxUnitPriceMinor != null ? t('compareMaxPrice', { amount: money(task.maxUnitPriceMinor) }) : t('compareNoMaxPrice')}</small>
       </div>
-      <ChevronRight size={16} aria-hidden="true" className="customer-portal-detail__compare-arrow" />
-      <div>
-        <span>{t('compareResultLabel')}</span>
+      <div data-status={status}>
+        <span className="customer-portal-detail__compare-label">{t('compareResultLabel')}</span>
         {purchase ? <>
-          <strong className="ui-mono">{money(purchase.unitPriceMinor)} × {purchase.quantity}{unit}</strong>
+          <strong className="ui-mono"><span>{money(purchase.unitPriceMinor)}</span> <span>× {purchase.quantity}{unit}</span></strong>
           <small className="ui-num">{t('comparePurchaseMeta', { status: statusLabels[status], amount: money(purchase.amountMinor), time: formatTime(purchase.recordedAt, locale) })}</small>
         </> : status === 'pending_allocation' ? <>
           <strong>{statusLabels.pending_allocation}</strong>
-          <small>{t('comparePendingAllocHint')}</small>
+          <small data-kind="hint">{t('comparePendingAllocHint')}</small>
         </> : <>
           <strong>{task.provisional ? statusLabels[task.provisional] : executionLabels[task.executionStatus]}</strong>
-          <small>{task.provisional ? t('compareProvisionalHint') : t('compareNotRecordedHint')}</small>
+          <small data-kind="hint">{task.provisional ? t('compareProvisionalHint') : t('compareNotRecordedHint')}</small>
         </>}
       </div>
     </section>
@@ -304,14 +306,17 @@ function BoothPrioritySection({ scene: portalScene, task, boothTasks, portal, ca
       : '';
 
   return <section className="customer-portal-detail__section customer-portal-detail__booth-priority" aria-label={t('boothPriorityTitle')}>
-    <h3>{t('boothPriorityTitle')}</h3>
-    <div className="customer-portal-detail__priority-pills" role="group" aria-label={t('boothPriorityGroupAria')}>
+    <div className="customer-portal-detail__priority-head">
+      <h3>{t('boothPriorityTitle')}</h3>
+      {mixed && <span className="customer-portal-detail__priority-mixed" aria-label={t('boothPriorityMixedAria')}>{t('boothPriorityMixed')}</span>}
+    </div>
+    <div className="customer-portal-detail__priority-pills" data-count={allowedPriorities.length} role="group" aria-label={t('boothPriorityGroupAria')}>
       {allowedPriorities.map(tier => {
         const active = currentPriority === tier;
         const loading = busy === tier;
         const resolved = priorityDisplay.resolveTier(tier, { mode: portal.priorityMode, style: portal.priorityDisplayStyle, locale });
         return <button key={tier} type="button" className="customer-portal-detail__priority-pill" data-tier={tier}
-          data-tone={resolved.tone}
+          data-tone={resolved.tone} title={formatPriorityFull(tier)}
           data-active={active || undefined} data-busy={loading || undefined}
           aria-pressed={active} aria-label={t('boothPrioritySetAria', { label: formatPriorityFull(tier) })}
           disabled={!interactive || busy !== null}
@@ -320,7 +325,6 @@ function BoothPrioritySection({ scene: portalScene, task, boothTasks, portal, ca
           {loading && <RotateCw size={12} aria-hidden="true" data-spinning="true" />}
         </button>;
       })}
-      {mixed && <span className="customer-portal-detail__priority-mixed" aria-label={t('boothPriorityMixedAria')}>{t('boothPriorityMixed')}</span>}
     </div>
     {interactive ? <p className="customer-portal-detail__hint">
       {t('boothPriorityHint')}
@@ -371,10 +375,12 @@ export function BoothDetail({ scene: portalScene, compact, task, boothTasks, por
         <X size={15} aria-hidden="true" />
       </Button>}
     </header> : null}
-    <h2 className="customer-portal-detail__title">{task.boothName || t('addCircleUnregistered')}</h2>
-    <BoothInfoLink url={task.boothInfoUrl} label={t('boothOpenInfoLink')} />
-    <p className="customer-portal-detail__location">{[task.venueName, task.hallName].filter(Boolean).join(' · ')}</p>
-    {task.joinedBoothCodes && <p className="customer-portal-detail__hint ui-mono">{t('boothJoinedRange', { codes: task.joinedBoothCodes.join(' ＋ ') })}</p>}
+    <div className="customer-portal-detail__identity">
+      <h2 className="customer-portal-detail__title" data-empty={!task.boothName || undefined}>{task.boothName || t('addCircleUnregistered')}</h2>
+      <BoothInfoLink url={task.boothInfoUrl} label={t('boothOpenInfoLink')} />
+      <p className="customer-portal-detail__location">{[task.venueName, task.hallName].filter(Boolean).join(' · ')}</p>
+      {task.joinedBoothCodes && <p className="customer-portal-detail__hint ui-mono">{t('boothJoinedRange', { codes: task.joinedBoothCodes.join(' ＋ ') })}</p>}
+    </div>
     {priorityFieldVisible && boothTasks.length > 0 && <BoothPrioritySection scene={portalScene} task={task}
       boothTasks={boothTasks} portal={portal} canEdit={canEdit} actions={actions}
       onBoothPriorityUpdated={onBoothPriorityUpdated} />}
@@ -383,9 +389,12 @@ export function BoothDetail({ scene: portalScene, compact, task, boothTasks, por
       <ul className="customer-portal-detail__items">
         {boothTasks.map(item => <li key={item.taskId}>
           <button type="button" className="customer-portal-detail__item-button" onClick={() => onOpenTask(item.taskId)}>
-            <span>{item.itemName}</span>
-            <span className="ui-mono">{money(item.referenceUnitPriceMinor)} × {item.quantityRequested}</span>
-            {item.locked && <Lock size={12} aria-label={t('boothLockedAria')} />}
+            {/* The lock sits next to the name, so locked and unlocked rows keep their amounts on one right edge. */}
+            <span className="customer-portal-detail__item-name">
+              <span>{item.itemName}</span>
+              {item.locked && <Lock size={12} aria-label={t('boothLockedAria')} />}
+            </span>
+            <span className="customer-portal-detail__item-amount ui-mono">{money(item.referenceUnitPriceMinor)} × {item.quantityRequested}</span>
             <ChevronRight size={14} aria-hidden="true" />
           </button>
         </li>)}

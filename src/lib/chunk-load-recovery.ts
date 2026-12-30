@@ -181,7 +181,7 @@ export function pruneExpiredChunkReloadGuard(
 export function shouldShowReturnWorkspace(hash: string): boolean {
   const value = (hash ?? '').trim();
   if (!value || value === '#' || value === '#environment' || value === '#login') return false;
-  if (value.startsWith('#portal=') || value.startsWith('#intake=')) return false;
+  if (value.startsWith('#p/') || value.startsWith('#i/') || value.startsWith('#portal=') || value.startsWith('#intake=')) return false;
   return true;
 }
 

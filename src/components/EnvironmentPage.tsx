@@ -1013,7 +1013,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
 
   const prepareAuthRedirect = useCallback(() => {
     if (!cleanRoute) return;
-    try { savePendingCleanRoute(window.sessionStorage, cleanRoute); } catch { /* Best-effort save before OAuth/signup redirect. */ }
+    const routeToSave: CleanRoute = cleanRoute.lang ? { ...cleanRoute, lang: getLocale() } : cleanRoute;
+    try { savePendingCleanRoute(window.sessionStorage, routeToSave); } catch { /* Best-effort save before OAuth/signup redirect. */ }
   }, [cleanRoute]);
 
   const openFieldForEvent = useCallback(async (

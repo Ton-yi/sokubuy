@@ -24,6 +24,6 @@ export function ImageHdToggle({ scene, pressed, onPressedChange, mode = 'staged'
     aria-pressed={pressed} aria-label={t('hdToggleAria', { px: CATALOG_HD_MAX_LONG_EDGE })}
     title={title}
     disabled={disabled} onClick={() => onPressedChange(!pressed)}>
-    <span className="image-hd-toggle__dot" aria-hidden="true" /><span className="image-hd-toggle__label">HD</span>
+    <span className="image-hd-toggle__dot" aria-hidden="true" /><span className="image-hd-toggle__label">{t('hdToggleLabel')}</span>
   </button>;
 }

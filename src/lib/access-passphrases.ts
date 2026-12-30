@@ -8,7 +8,7 @@ import {
   type DualAspectBannerCrop,
 } from './dual-aspect-crop.ts';
 import { isValidEventBannerPath } from './event-banner.ts';
-import { isValidRouteSlug, normalizeSlugInput } from './clean-routes.ts';
+import { isValidPersistedRouteSlug, isValidRouteSlug, normalizeSlugInput } from './clean-routes.ts';
 import { parseTeamProfileSummary, type TeamProfileSummary } from './team-profile.ts';
 import { normalizeEventOfficialUrl } from './event-official-url.ts';
 import { normalizeEventSearchKeywords } from './event-search-keywords.ts';
@@ -540,7 +540,7 @@ export function parseMyAccessSpaces(data: unknown): MyAccessSpaces {
   const teams = result.teams.map(value => {
     const row = record(value, operation);
     if (!isId(row.id) || !isName(row.name) || !isTeamRole(row.role) || typeof row.isMine !== 'boolean' || typeof row.canManage !== 'boolean' || row.membershipKind !== 'member' ||
-      (row.slug !== undefined && row.slug !== null && !isValidRouteSlug(row.slug))) {
+      (row.slug !== undefined && row.slug !== null && !isValidPersistedRouteSlug(row.slug))) {
       throw new AccessPassphraseError('invalid_response', '团队清单资料无效。', { operation });
     }
     try {
@@ -554,8 +554,8 @@ export function parseMyAccessSpaces(data: unknown): MyAccessSpaces {
     const row = record(value, operation);
     const role = row.activityRole ?? row.role;
     if (!isId(row.id) || !isId(row.teamId) || !isName(row.name) || !isName(row.teamName) || !isEventRole(role) || !isTeamRole(row.teamRole) ||
-      (row.slug !== undefined && row.slug !== null && !isValidRouteSlug(row.slug)) ||
-      (row.teamSlug !== undefined && row.teamSlug !== null && !isValidRouteSlug(row.teamSlug)) ||
+      (row.slug !== undefined && row.slug !== null && !isValidPersistedRouteSlug(row.slug)) ||
+      (row.teamSlug !== undefined && row.teamSlug !== null && !isValidPersistedRouteSlug(row.teamSlug)) ||
       (row.bannerPath != null && !isValidEventBannerPath(row.teamId, row.id, row.bannerPath)) ||
       (row.bannerCrop !== undefined && row.bannerCrop !== null && !isValidDualAspectBannerCrop(row.bannerCrop)) ||
       (row.bannerCrop != null && row.bannerPath == null) ||
@@ -629,7 +629,7 @@ export async function joinByPassphrase(client: SupabaseClient, userId: string, i
     eventName: row.eventName as string | null, membershipKind: row.membershipKind as 'member' | 'event_guest', duplicate: row.duplicate };
 }
 
-const isOptionalSlug = (value: unknown): value is string | null => value === null || isValidRouteSlug(value);
+const isOptionalSlug = (value: unknown): value is string | null => value === null || isValidPersistedRouteSlug(value);
 const isPassphraseScope = (value: unknown): value is PassphraseScope => value === 'team' || value === 'event' || value === 'day';
 
 function normalizeOptionalKey(value: string | null | undefined): string | null {

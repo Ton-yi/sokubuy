@@ -12,7 +12,7 @@ import {
   fieldModeOf, demandPreviewItems,
 } from './portal-model.ts';
 import type { DemandPriority, EventPriorityMode } from '../../domain/priority.ts';
-import { portalFieldLabels, portalPriorityLabel, usePortalMessages } from '../../i18n/portal.ts';
+import { portalFieldLabels, portalPriorityLabel, portalPriorityShortLabel, usePortalMessages } from '../../i18n/portal.ts';
 import { operationId } from '../../lib/id.ts';
 import { Button, SegmentedControl, SegmentedControlItem } from '../../ui/index.ts';
 import { PortalDemandImageField, PortalDemandImages, type DemandImageDraft } from '../PortalDemandImages.tsx';
@@ -141,6 +141,8 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
   const formatPriorityOption = (tier: DemandPriority) => priorityDisplay.style.preset === 'standard'
     ? portalPriorityLabel(tier, locale)
     : priorityDisplay.resolveTier(tier, { mode: priorityMode, locale }).label;
+  // Four or five tiers share one row, so they use the short wording; the full one stays in the title.
+  const shortPriorityLabels = priorityDisplay.style.preset === 'standard' && allowedPriorities.length >= 4;
   const fieldLabels = portalFieldLabels(locale);
   const savedSession = sessions.current.get(task.taskId);
   const [base, setBase] = useState(() => savedSession?.base ?? task);
@@ -448,14 +450,17 @@ export function TaskEditor({ scene: portalScene, task, existingProducts, product
         {fieldLabels.priority}
         {fieldPolicy.priority === 'required' && <span className="customer-portal-detail__req" aria-hidden="true">*</span>}
       </legend>
-      {allowedPriorities.map(value => {
-        const resolved = priorityDisplay.resolveTier(value, { mode: priorityMode, locale });
-        return <label key={value} data-tier={value} data-tone={resolved.tone} data-checked={fields.priority === value || undefined}>
-          <input type="radio" name={`${formId}-priority`} value={value} checked={fields.priority === value}
-            onChange={() => update('priority', value)} />
-          <span>{formatPriorityOption(value)}</span>
-        </label>;
-      })}
+      <div className="customer-portal-detail__radio-options" data-count={allowedPriorities.length}>
+        {allowedPriorities.map(value => {
+          const resolved = priorityDisplay.resolveTier(value, { mode: priorityMode, locale });
+          return <label key={value} title={formatPriorityOption(value)} data-tier={value} data-tone={resolved.tone}
+            data-checked={fields.priority === value || undefined}>
+            <input type="radio" name={`${formId}-priority`} value={value} checked={fields.priority === value}
+              onChange={() => update('priority', value)} />
+            <span>{shortPriorityLabels ? portalPriorityShortLabel(value, locale) : formatPriorityOption(value)}</span>
+          </label>;
+        })}
+      </div>
       {legacyPriority && <p className="customer-portal-detail__hint" role="status">
         {t('legacyPriorityHint', { label: formatPriorityOption(legacyPriority) })}
       </p>}

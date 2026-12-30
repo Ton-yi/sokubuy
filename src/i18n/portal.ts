@@ -58,15 +58,16 @@ export function usePortalMessages() {
   return { locale, setLocale, t };
 }
 
-const SAFE_LANG_HASH_QUERY_RE = /\?lang=[a-zA-Z0-9_-]{2,16}$/;
+const SAFE_LANG_HASH_QUERY_RE = /^\?lang=[a-zA-Z0-9_-]{2,16}$/;
 
 /**
- * Strips a sole `?lang=<locale>` hash query suffix before strict `#portal=` / `#intake=` token parsing,
+ * Strips a sole `?lang=<locale>` hash query suffix before strict short or legacy token parsing,
  * leaving arbitrary query parameters untouched so malformed/injected hashes continue to be rejected.
  */
 export function stripPortalLangQuery(hash: string): string {
   if (typeof hash !== 'string') return '';
-  return hash.replace(SAFE_LANG_HASH_QUERY_RE, '');
+  const query = hash.indexOf('?');
+  return query >= 0 && SAFE_LANG_HASH_QUERY_RE.test(hash.slice(query)) ? hash.slice(0, query) : hash;
 }
 
 const yen = new Intl.NumberFormat('ja-JP', { style: 'currency', currency: 'JPY' });

@@ -167,6 +167,15 @@ test('resolveLocale and stripPortalLangQuery support ?lang= on #portal and #inta
   const portalJaHash = `#portal=${VALID_TOKEN}?lang=ja`;
   const intakeJaHash = `#intake=${VALID_TOKEN}?lang=ja`;
   const portalZhHash = `#portal=${VALID_TOKEN}?lang=zh-CN`;
+  const short = Buffer.from(VALID_TOKEN, 'hex').toString('base64url');
+  const shortPortal = `#p/${short}?lang=ja`;
+  const shortIntake = `#i/${short}?lang=en`;
+  assert.equal(i18n.resolveLocale({ hash: shortPortal }), 'ja');
+  assert.equal(i18n.resolveLocale({ hash: shortIntake }), 'en');
+  assert.equal(parseCustomerPortalHash(portalI18n.stripPortalLangQuery(shortPortal)), VALID_TOKEN);
+  assert.equal(parseCustomerPortalIntakeHash(portalI18n.stripPortalLangQuery(shortIntake)), VALID_TOKEN);
+  const nested = `#p/${short}?x=1?lang=ja`;
+  assert.equal(portalI18n.stripPortalLangQuery(nested), nested);
 
   assert.equal(i18n.resolveLocale({ search: '', hash: portalJaHash, storage: memStorage('zh-CN'), languages: ['zh-CN'] }), 'ja');
   assert.equal(i18n.resolveLocale({ search: '', hash: intakeJaHash, storage: memStorage('zh-CN'), languages: ['zh-CN'] }), 'ja');

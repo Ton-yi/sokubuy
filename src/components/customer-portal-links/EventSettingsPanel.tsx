@@ -49,7 +49,7 @@ function SettingsDisclosure({ id, title, summary, open, onToggle, children }: {
   children: ReactNode;
 }) {
   return (
-    <section className="portal-page__disclosure" data-open={open || undefined}>
+    <section className="portal-page__disclosure" data-open={open ? 'true' : 'false'}>
       <button type="button" className="portal-page__disclosure-trigger" aria-expanded={open} aria-controls={id} onClick={onToggle}>
         <span className="portal-page__disclosure-text">
           <strong>{title}</strong>
@@ -57,8 +57,12 @@ function SettingsDisclosure({ id, title, summary, open, onToggle, children }: {
         </span>
         <ChevronDown size={16} className="portal-page__disclosure-chevron" aria-hidden="true" />
       </button>
-      {/* Hidden rather than unmounted: notice uploads and preset saves keep running while collapsed. */}
-      <div id={id} className="portal-page__disclosure-body" hidden={!open}>{children}</div>
+      {/* Collapsed rather than unmounted: notice uploads and preset saves keep running, and the height animates both ways. */}
+      <div id={id} className="portal-page__disclosure-collapse" aria-hidden={!open} inert={!open}>
+        <div className="portal-page__disclosure-inner">
+          <div className="portal-page__disclosure-body">{children}</div>
+        </div>
+      </div>
     </section>
   );
 }

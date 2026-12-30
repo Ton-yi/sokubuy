@@ -8,7 +8,6 @@
     padding: env(safe-area-inset-top) 12px 0;
   }
   .customer-portal__brand-mark { width: 24px; height: 24px; }
-  .customer-portal__customer { display: none; }
   .customer-portal__topbar-main { order: 0; flex: 1 1 0; gap: 3px; padding: 0; border: 0; }
   .customer-portal__topbar button { min-width: 40px; min-height: 40px; }
   .customer-portal__topbar-actions { margin-left: auto; }
@@ -28,7 +27,7 @@
     border-radius: var(--ui-r-lg);
     box-shadow: var(--ui-card-shadow);
   }
-  .portal-mobile-summary__head, .portal-mobile-summary__metrics {
+  .portal-mobile-summary__head {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -49,6 +48,34 @@
     gap: 4px 6px;
   }
   .portal-mobile-summary__identity strong { max-width: 100%; }
+  .customer-portal__identity-pill, .customer-portal__status-pill {
+    position: relative;
+    gap: 4px;
+    min-height: 32px;
+    padding-inline: 9px;
+    box-shadow: none;
+    font-size: .78rem;
+  }
+  /* Slim to look at, still 44px tall to tap. */
+  .customer-portal__identity-pill::after, .customer-portal__status-pill::after { content: ''; position: absolute; inset: -6px 0; }
+  .customer-portal__identity-pill { min-width: 0; max-width: none; background-color: var(--ui-surface-low); }
+  /* The status keeps its width; the identity pill takes what is left, up to its content. The status wraps only when less than 120px is left. */
+  .portal-mobile-summary__identity[data-slotted] > .customer-portal__identity-pill { flex: 1 1 120px; max-width: max-content; }
+  /* Inside the pill the name gives way first, down to about three characters, then the suffix is cut short. */
+  .customer-portal__identity-pill > .customer-portal__identity-pill-name { flex: 1 0 3.2em; max-width: max-content; }
+  .customer-portal__identity-pill > .customer-portal__suffix-tag { flex: 0 1 auto; min-width: 0; }
+
+  /* Popups opened from the pills: comfortable touch targets. */
+  .customer-portal-popover { font-size: .84rem; }
+  .customer-portal-popover__section > button, .customer-portal-popover__actions > button { min-height: 42px; }
+
+  .customer-portal__welcome-strip { grid-template-columns: auto minmax(0, 1fr) auto; padding: 5px 5px 9px 12px; }
+  .customer-portal__welcome-strip-actions { grid-row: 2; grid-column: 2 / -1; }
+  .customer-portal__welcome-strip button { min-height: 34px; padding-inline: 12px; }
+  .customer-portal__welcome-strip button.customer-portal__welcome-strip-close { grid-row: 1; grid-column: 3; width: 34px; }
+
+  .customer-portal__empty { padding: 40px 18px 44px; }
+  .customer-portal__empty > button, .customer-portal__empty-actions > button { min-height: 44px; }
   /* 36px hit target; the negative margins keep it from making the head row taller. */
   .portal-mobile-summary__toggle {
     display: grid;
@@ -61,34 +88,49 @@
     color: var(--ui-ink-secondary);
   }
   .portal-mobile-summary__toggle:active { background: var(--ui-surface-base); }
-  .portal-mobile-summary__head [aria-expanded=true] svg { transform: rotate(180deg); }
-  /* Each metric draws its dot in the gap on its left. The clip hides it at the start of every line. */
+  .portal-mobile-summary__toggle svg { transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1); }
+  .portal-mobile-summary__toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+  /* Two pairs, filled column by column: count over progress on the left, planned over actual on the right.
+     The amounts get their full width first; a long count wraps inside its own cell. */
   .portal-mobile-summary__metrics {
-    flex-wrap: wrap;
-    gap: 2px 15px;
-    overflow: hidden;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    grid-auto-flow: column;
+    align-items: baseline;
+    gap: 2px 12px;
     color: var(--ui-ink-secondary);
     font-size: .76rem;
     font-variant-numeric: tabular-nums lining-nums;
+    line-height: 1.45;
     overflow-wrap: anywhere;
   }
-  .portal-mobile-summary__metrics > span { position: relative; min-width: 0; }
-  .portal-mobile-summary__metrics > span::before {
-    content: '';
-    position: absolute;
-    top: 50%;
-    left: -9px;
-    width: 3px;
-    height: 3px;
-    margin-top: -1.5px;
-    border-radius: 50%;
-    background: var(--ui-border-strong);
-  }
+  .portal-mobile-summary__metrics > span { min-width: 0; }
+  .portal-mobile-summary__metrics > span:nth-child(odd) { color: var(--ui-ink); font-weight: 600; }
+  .portal-mobile-summary__metrics > span:nth-child(n + 3) { text-align: end; }
   .portal-mobile-summary .customer-portal__kpi-bar { height: 4px; }
-  .portal-mobile-summary .customer-portal__kpi-bar span { background: var(--ui-accent); }
+  .portal-mobile-summary .customer-portal__kpi-bar span {
+    background: var(--ui-accent);
+    transition: width 360ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  /* Height accordion shared by the summary details and the booth cards. */
+  .portal-mobile-collapse {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 0fr;
+    min-width: 0;
+    opacity: 0;
+    transition: grid-template-rows 320ms cubic-bezier(0.32, 0.72, 0, 1), opacity 320ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .portal-mobile-collapse[data-open] { grid-template-rows: 1fr; opacity: 1; }
+  .portal-mobile-collapse__clip { min-width: 0; min-height: 0; overflow: hidden; overflow: clip; }
+  /* Cancels the card gap, so the closed row takes no space; the details bring the same 6px themselves. */
+  .portal-mobile-summary > .portal-mobile-collapse { margin-top: -6px; }
   .portal-mobile-summary__details {
     display: grid;
     gap: 4px;
+    padding-top: 6px;
     color: var(--ui-ink-muted);
     font-variant-numeric: tabular-nums lining-nums;
   }
@@ -99,6 +141,8 @@
     align-items: center;
     gap: 8px;
   }
+  /* One day and one hall: no filter button, so the search box takes the whole row. */
+  .customer-portal__toolbar:not(:has(> .portal-mobile-filter-trigger)) { grid-template-columns: minmax(0, 1fr); }
   .customer-portal__search input { height: 42px; font-size: 16px; border-radius: var(--ui-r-md); }
   .customer-portal__search-clear { right: 0; width: 36px; height: 40px; }
   .portal-mobile-filter-trigger, .portal-mobile-status button {
@@ -109,6 +153,8 @@
     border: 1px solid var(--ui-border-subtle);
     color: var(--ui-ink-secondary);
     background: var(--ui-surface-lowest);
+    transition: background-color 220ms cubic-bezier(0.32, 0.72, 0, 1), border-color 220ms cubic-bezier(0.32, 0.72, 0, 1),
+      color 220ms cubic-bezier(0.32, 0.72, 0, 1), scale 220ms cubic-bezier(0.32, 0.72, 0, 1);
   }
   .portal-mobile-filter-trigger { min-height: 42px; padding: 0 12px; border-radius: var(--ui-r-md); }
   .portal-mobile-filter-trigger b {
@@ -151,11 +197,12 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 8px;
-    margin: 0;
-    padding: 7px 4px;
+    /* Reaches both screen edges, so cards slide under one clean bar. The 12px match the page padding. */
+    margin: 0 -12px;
+    padding: 8px 16px;
     border-bottom: 1px solid var(--ui-border-hairline);
-    background: color-mix(in oklch, var(--ui-canvas) 92%, transparent);
-    backdrop-filter: blur(10px);
+    background: color-mix(in oklch, var(--ui-canvas) 88%, transparent);
+    backdrop-filter: blur(16px);
     font-size: .82rem;
   }
   .portal-mobile-stream__section h2 > span {
@@ -193,7 +240,17 @@
   .portal-mobile-booth__title > span { flex-wrap: wrap; gap: 2px 6px; overflow-wrap: anywhere; }
   .portal-mobile-booth__title strong { padding: 0 5px; border-radius: var(--ui-r-xs); background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
   .portal-mobile-booth__title small { font-size: .72rem; color: var(--ui-ink-muted); }
-  .portal-mobile-booth__actions > * { display: grid; place-items: center; width: 36px; height: 36px; color: var(--ui-ink-secondary); }
+  .portal-mobile-booth__actions > * {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--ui-r-sm);
+    color: var(--ui-ink-secondary);
+    transition: background-color 220ms cubic-bezier(0.32, 0.72, 0, 1), scale 220ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .portal-mobile-booth__actions > :active { background-color: var(--ui-surface-high); }
+  .portal-mobile-booth__actions [aria-expanded] svg { transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1); }
   .portal-mobile-booth__actions [aria-expanded=false] svg { transform: rotate(-90deg); }
   .portal-mobile-product { border-top: 1px solid var(--ui-border-hairline); }
   .portal-mobile-product > button {
@@ -204,6 +261,7 @@
     min-height: 54px;
     padding: 10px 12px;
     text-align: start;
+    transition: background-color 220ms cubic-bezier(0.32, 0.72, 0, 1);
   }
   .portal-mobile-product > button:active, .portal-mobile-product > button[aria-current=true] { background: var(--ui-accent-soft); }
   .portal-mobile-product__heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
@@ -241,11 +299,11 @@
     justify-content: space-between;
     align-items: center;
     gap: 8px;
-    padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--ui-border-subtle);
-    background: color-mix(in oklch, var(--ui-surface-lowest) 94%, transparent);
-    box-shadow: 0 -4px 16px oklch(0 0 0 / 0.06);
-    backdrop-filter: blur(14px);
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--ui-border-hairline);
+    background: color-mix(in oklch, var(--ui-surface-lowest) 90%, transparent);
+    box-shadow: 0 -4px 16px var(--ui-shadow-color);
+    backdrop-filter: blur(18px);
   }
   /* With tabs, the actions move to a second row as soon as the labels no longer fit beside them.
      The 999:1 grow ratio gives spare width to the tabs on one row, and still lets wrapped actions fill theirs. */
@@ -260,6 +318,8 @@
     padding: 0 4px;
     gap: 3px;
     line-height: 1.2;
+    transition: background-color 220ms cubic-bezier(0.32, 0.72, 0, 1), color 220ms cubic-bezier(0.32, 0.72, 0, 1),
+      box-shadow 220ms cubic-bezier(0.32, 0.72, 0, 1), scale 220ms cubic-bezier(0.32, 0.72, 0, 1);
   }
   .portal-mobile-thumb__actions { display: flex; align-items: center; gap: 8px; flex: none; }
   .portal-mobile-thumb > button,
@@ -269,6 +329,8 @@
     padding-inline: 14px;
     border-radius: var(--ui-r-cta);
     white-space: nowrap;
+    transition: background-color 220ms cubic-bezier(0.32, 0.72, 0, 1), border-color 220ms cubic-bezier(0.32, 0.72, 0, 1),
+      color 220ms cubic-bezier(0.32, 0.72, 0, 1), scale 220ms cubic-bezier(0.32, 0.72, 0, 1);
   }
   .portal-mobile-thumb__actions > .portal-mobile-thumb__ai { padding-inline: 12px; }
   .portal-mobile-thumb > .customer-portal__view-tabs + .portal-mobile-thumb__actions { flex: 1 0 auto; max-width: 100%; }
@@ -277,9 +339,30 @@
     flex: 1 1 auto;
     min-width: 0;
     color: var(--ui-ink-secondary);
-    font-size: .82rem;
+    font-size: .78rem;
     font-variant-numeric: tabular-nums lining-nums;
-    line-height: 1.3;
+    line-height: 1.35;
+  }
+
+  /* Press feedback. `scale` overrides the smaller default of the shared Button. */
+  @media (prefers-reduced-motion: no-preference) {
+    .portal-mobile-thumb button:active:not(:disabled),
+    .portal-mobile-filter-trigger:active,
+    .portal-mobile-status button:active { scale: .97; }
+    .portal-mobile-booth__actions > :active { scale: .92; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .portal-mobile-collapse,
+    .portal-mobile-summary__toggle svg,
+    .portal-mobile-summary .customer-portal__kpi-bar span,
+    .portal-mobile-filter-trigger,
+    .portal-mobile-status button,
+    .portal-mobile-booth__actions > *,
+    .portal-mobile-booth__actions [aria-expanded] svg,
+    .portal-mobile-product > button,
+    .portal-mobile-thumb .customer-portal__view-tab,
+    .portal-mobile-thumb > button,
+    .portal-mobile-thumb__actions > button { transition: none; }
   }
 }
 
@@ -304,6 +387,12 @@
 
 /* Portal details open in MobileBottomSheet (`.mobile-sheet`); `.customer-portal-sheet` is the dialog variant. */
 :is(.mobile-sheet, .customer-portal-sheet) .customer-portal-detail__booth-actions > button { min-height: 44px; }
+
+.mobile-sheet .customer-portal-detail__form { gap: 14px; }
+
+/* Cancel, submit and "submit and continue" share one row from 375px up in all three languages;
+   on narrower phones the last one still wraps to a full-width row. */
+.mobile-sheet .customer-portal-detail__add-actions > button { padding-inline: 10px; font-size: .8rem; }
 
 /* Compact on desktop, but still comfortable to tap inside a sheet. */
 .mobile-sheet .customer-portal-detail__form .customer-portal-detail__fieldset .customer-portal-detail__booth-fill .customer-portal-detail__field > input {

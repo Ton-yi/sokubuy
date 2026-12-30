@@ -50,9 +50,12 @@ export function PopoverContent({
             cn(
               'ui-popup-surface rounded-ui-lg p-3.5 text-ink outline-none',
               'max-w-[calc(100vw-24px)] origin-[var(--transform-origin)]',
-              'transition-[opacity,transform] duration-[var(--ui-dur-fast)] ease-ui-spring',
-              'data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0',
-              'data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0',
+              // Tailwind v4 writes the individual `scale` / `translate` properties, so both must be listed here.
+              'transition-[opacity,scale,translate,transform] duration-[220ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none',
+              'data-[starting-style]:scale-[0.96] data-[starting-style]:-translate-y-1 data-[starting-style]:opacity-0',
+              'data-[ending-style]:scale-[0.96] data-[ending-style]:-translate-y-0.5 data-[ending-style]:opacity-0',
+              // Above the trigger the popup moves the other way, still out of the trigger.
+              'data-[side=top]:data-[starting-style]:translate-y-1 data-[side=top]:data-[ending-style]:translate-y-0.5',
             ),
             className,
           )}

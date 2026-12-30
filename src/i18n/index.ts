@@ -16,6 +16,7 @@ export type MessageOverrides<C extends MessageCatalog> = Partial<Record<keyof C,
 export type MessageParams = Readonly<Record<string, string | number>>;
 
 export type ResolveLocaleInput = {
+  pathname?: string;
   search?: string;
   hash?: string;
   storage?: Pick<Storage, 'getItem'> | null;
@@ -30,6 +31,36 @@ export function normalizeLocale(raw: unknown): SupportedLocale | null {
   if (tag === 'en' || tag.startsWith('en-')) return 'en';
   if (tag === 'zh' || tag.startsWith('zh-')) return 'zh-CN';
   return null;
+}
+
+export function localeToPathPrefix(locale: SupportedLocale): '/zh' | '/ja' | '/en' {
+  return locale === 'zh-CN' ? '/zh' : `/${locale}`;
+}
+
+export function extractPathLocale(pathname: string): { locale: SupportedLocale; prefix: string; rest: string } | null {
+  const match = /^\/(ja|en|zh-cn|zh)(?=\/|$)/i.exec(pathname);
+  if (!match) return null;
+  const prefix = match[0];
+  const tag = match[1].toLowerCase();
+  const locale = tag === 'ja' || tag === 'en' ? tag : 'zh-CN';
+  return { locale, prefix, rest: pathname.slice(prefix.length) };
+}
+
+export function readPathnameLocale(pathname: string): SupportedLocale | null {
+  return extractPathLocale(pathname)?.locale ?? null;
+}
+
+/** Language switches preserve unprefixed URLs, including the OAuth callback root. */
+export function replacePathLocalePrefix(pathname: string, next: SupportedLocale): string {
+  const path = extractPathLocale(pathname);
+  return path ? localeToPathPrefix(next) + path.rest : pathname;
+}
+
+/** Explicitly localized share links can also add a missing prefix. */
+export function withPathLocalePrefix(pathname: string, locale: SupportedLocale): string {
+  const path = pathname.startsWith('/') ? pathname : `/${pathname}`;
+  const rest = extractPathLocale(path)?.rest ?? path;
+  return localeToPathPrefix(locale) + (rest === '/' ? '' : rest);
 }
 
 function readLangParam(queryString: string): SupportedLocale | null {
@@ -88,16 +119,18 @@ function getNavigatorLanguages(): readonly string[] {
 
 /**
  * Resolves the active locale in strict precedence:
- * 1. `?lang=` URL parameter (search query, then hash query)
- * 2. `localStorage` saved preference
- * 3. `navigator.languages` detection
- * 4. Default `'zh-CN'`
+ * 1. Leading language path segment
+ * 2. `?lang=` URL parameter (search query, then hash query)
+ * 3. `localStorage` saved preference
+ * 4. `navigator.languages` detection
+ * 5. Default `'zh-CN'`
  */
 export function resolveLocale(input: ResolveLocaleInput = {}): SupportedLocale {
+  const pathname = input.pathname ?? (typeof window !== 'undefined' ? window.location?.pathname ?? '' : '');
   const search = input.search ?? (typeof window !== 'undefined' ? window.location?.search ?? '' : '');
   const hash = input.hash ?? (typeof window !== 'undefined' ? window.location?.hash ?? '' : '');
 
-  const fromUrl = readLangParam(search) ?? readHashLangParam(hash);
+  const fromUrl = readPathnameLocale(pathname) ?? readLangParam(search) ?? readHashLangParam(hash);
   if (fromUrl) return fromUrl;
 
   const fromStorage = readStoredLocale(input.storage);
@@ -183,11 +216,16 @@ function commitLocale(next: SupportedLocale, notify: boolean): SupportedLocale {
   return next;
 }
 
-function syncUrlLangParam(next: SupportedLocale): void {
+function syncUrlLocale(next: SupportedLocale): void {
   if (typeof window === 'undefined' || typeof window.history?.replaceState !== 'function' || !window.location?.href) return;
   try {
     const url = new URL(window.location.href);
     let mutated = false;
+    const nextPathname = replacePathLocalePrefix(url.pathname, next);
+    if (nextPathname !== url.pathname) {
+      url.pathname = nextPathname;
+      mutated = true;
+    }
     if (url.searchParams.has('lang')) {
       url.searchParams.set('lang', next);
       mutated = true;
@@ -220,7 +258,7 @@ export function getLocale(): SupportedLocale {
 export function setLocale(next: SupportedLocale): SupportedLocale {
   const normalized = normalizeLocale(next) ?? DEFAULT_LOCALE;
   writeStoredLocale(normalized);
-  syncUrlLangParam(normalized);
+  syncUrlLocale(normalized);
   return commitLocale(normalized, true);
 }
 
@@ -235,7 +273,8 @@ export function initLocale(): () => void {
     commitLocale(resolveLocale(), true);
   };
   const onLocationChange = () => {
-    const fromUrl = readLangParam(window.location?.search ?? '') ?? readHashLangParam(window.location?.hash ?? '');
+    const fromUrl = readPathnameLocale(window.location?.pathname ?? '')
+      ?? readLangParam(window.location?.search ?? '') ?? readHashLangParam(window.location?.hash ?? '');
     if (fromUrl) commitLocale(fromUrl, true);
   };
 

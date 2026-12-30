@@ -90,61 +90,358 @@
   white-space: nowrap;
 }
 
-.customer-portal__customer {
-  overflow: hidden;
-  color: var(--ui-ink-muted);
-  font-size: 0.76rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.customer-portal__customer > span {
-  color: var(--ui-ink-secondary);
-  font-weight: 600;
-}
-
-.customer-portal__mode-pill {
+/* Identity and link status pills. Same triggers in the desktop topbar and in the phone summary card. */
+.customer-portal__identity-pill,
+.customer-portal__status-pill {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border: 1px solid var(--ui-info-border);
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-pill);
-  background-color: var(--ui-info-bg);
-  color: var(--ui-info-fg);
-  font-size: 0.72rem;
+  background-color: var(--ui-surface-lowest);
+  box-shadow: 0 1px 2px var(--ui-shadow-color);
+  color: var(--ui-ink-secondary);
+  font-family: inherit;
+  font-size: 0.78rem;
   font-weight: 600;
+  line-height: 1.2;
   white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.customer-portal__mode-pill[data-mode='editable'] {
+.customer-portal__identity-pill {
+  flex: 0 1 auto;
+  min-width: 76px;
+  max-width: 230px;
+  color: var(--ui-ink);
+}
+
+.customer-portal__identity-pill > svg,
+.customer-portal__status-pill > .customer-portal__pill-chevron {
+  flex: none;
+  color: var(--ui-ink-muted);
+}
+
+.customer-portal__identity-pill-name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.customer-portal__status-pill[data-mode='read_only'] {
+  background-color: var(--ui-surface-base);
+}
+
+.customer-portal__status-pill[data-mode='editable'] {
   border-color: var(--ui-accent-soft-border);
   background-color: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg);
 }
 
-.customer-portal__live-pill {
+.customer-portal__status-pill[data-mode='editable'] > .customer-portal__pill-chevron {
+  color: inherit;
+  opacity: 0.7;
+}
+
+.customer-portal__identity-pill:is(:hover, [aria-expanded='true']) {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-surface-low);
+}
+
+.customer-portal__status-pill[data-mode='read_only']:is(:hover, [aria-expanded='true']) {
+  border-color: var(--ui-border-strong);
+  background-color: var(--ui-surface-high);
+}
+
+.customer-portal__status-pill[data-mode='editable']:is(:hover, [aria-expanded='true']) {
+  background-color: var(--ui-accent-soft-hover);
+}
+
+.customer-portal__identity-pill[aria-expanded='true'],
+.customer-portal__status-pill[aria-expanded='true'] {
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ui-accent-ring) 45%, transparent);
+}
+
+.customer-portal__identity-pill:focus-visible,
+.customer-portal__status-pill:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+.customer-portal__pill-chevron {
+  transition: transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+[aria-expanded='true'] > .customer-portal__pill-chevron {
+  transform: rotate(180deg);
+}
+
+.customer-portal__suffix-tag {
+  flex: none;
+  overflow: hidden;
+  max-width: 96px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background-color: var(--ui-surface-high);
+  color: var(--ui-ink-muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Status dots: mid-tone centres with a faint halo, so they read on both light and dark pills. */
+.customer-portal__live-dot,
+.customer-portal__expiry-dot {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+}
+
+.customer-portal__live-dot {
+  background-color: color-mix(in oklch, var(--ui-ok-fg) 62%, var(--ui-ok-border));
+  box-shadow: 0 0 0 2.5px color-mix(in oklch, var(--ui-ok-border) 42%, transparent);
+}
+
+.customer-portal__expiry-dot {
+  background-color: color-mix(in oklch, var(--ui-warn-fg) 55%, var(--ui-warn-border));
+  box-shadow: 0 0 0 2.5px color-mix(in oklch, var(--ui-warn-border) 46%, transparent);
+}
+
+/* The popups are portalled out of `.customer-portal`, so nothing below may depend on that ancestor. */
+.customer-portal-popover {
+  width: min(296px, calc(100vw - 24px));
+  max-height: var(--available-height, 80dvh);
+  padding: 0;
+  overflow: hidden auto;
+  font-family: var(--ui-font-sans);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.customer-portal-popover[data-kind='status'] {
+  width: min(304px, calc(100vw - 24px));
+}
+
+.customer-portal-popover__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.customer-portal-popover__body p {
+  margin: 0;
+  line-height: 1.55;
+}
+
+.customer-portal-popover__head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 14px 16px 12px;
+}
+
+.customer-portal-popover__head > div {
+  display: grid;
+  min-width: 0;
+}
+
+.customer-portal-popover__head small {
+  color: var(--ui-ink-muted);
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+.customer-portal-popover__head strong {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  color: var(--ui-ink);
+  font-size: 0.94rem;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.customer-portal-popover__avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: 999px;
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.customer-portal-popover__note {
+  display: grid;
+  gap: 2px;
+  margin: 0 16px 14px;
+  padding: 8px 11px;
+  border: 1px solid color-mix(in oklch, var(--ui-info-border) 55%, transparent);
+  border-radius: var(--ui-r-sm);
+  background-color: color-mix(in oklch, var(--ui-info-bg) 65%, var(--ui-surface-lowest));
+  color: var(--ui-info-fg);
+  font-size: 0.75rem;
+}
+
+.customer-portal-popover__section,
+.customer-portal-popover__actions,
+.customer-portal-popover__facts > div {
+  display: grid;
+  gap: 7px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+.customer-portal-popover__section:first-child {
+  gap: 5px;
+  padding-block: 14px 12px;
+  border-top: 0;
+}
+
+.customer-portal-popover__section > button {
+  justify-self: start;
+}
+
+.customer-portal-popover__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+.customer-portal-popover__label,
+.customer-portal-popover__mode,
+.customer-portal-popover__facts dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ui-ink-secondary);
+  font-weight: 600;
+}
+
+.customer-portal-popover__label > svg,
+.customer-portal-popover__facts dt > svg {
+  flex: none;
+  color: var(--ui-ink-muted);
+}
+
+.customer-portal-popover__mode {
+  color: var(--ui-ink);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.customer-portal-popover__mode[data-mode='editable'] > svg {
+  color: var(--ui-accent);
+}
+
+.customer-portal-popover__hint {
+  color: var(--ui-ink-muted);
+  font-size: 0.75rem;
+}
+
+.customer-portal-popover__badge {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 6px;
-  padding: 3px 9px;
-  border: 1px solid var(--ui-ok-border);
+  padding: 1px 8px;
+  border: 1px solid var(--ui-border-hairline);
   border-radius: 999px;
-  background-color: var(--ui-ok-bg);
-  color: var(--ui-ok-fg);
-  font-size: 0.72rem;
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-secondary);
+  font-size: 0.7rem;
   font-weight: 600;
+  line-height: 1.6;
   white-space: nowrap;
 }
 
-.customer-portal__live-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background-color: var(--ui-ok-fg);
+.customer-portal-popover__badge[data-tone='ok'] {
+  border-color: var(--ui-ok-border);
+  background-color: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+}
+
+.customer-portal-popover__badge[data-tone='warn'] {
+  border-color: var(--ui-warn-border);
+  background-color: var(--ui-warn-bg);
+  color: var(--ui-warn-fg);
+}
+
+.customer-portal-popover__facts {
+  display: grid;
+  margin: 0;
+}
+
+.customer-portal-popover__facts > div {
+  gap: 4px;
+  padding-block: 10px;
+}
+
+.customer-portal-popover__facts > div:last-child {
+  padding-bottom: 14px;
+}
+
+.customer-portal-popover__facts dt {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+}
+
+.customer-portal-popover__facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: 0.82rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.customer-portal-popover__facts dd small {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
+.customer-portal-popover__scope {
+  min-width: 0;
+  padding: 3px 9px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-xs);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.customer-portal-popover__actions {
+  padding-bottom: 14px;
+}
+
+.customer-portal-popover__actions > button {
+  width: 100%;
+}
+
+.customer-portal-popover__error {
+  color: var(--ui-danger-fg);
+  font-size: 0.75rem;
 }
 
 .customer-portal__topbar-actions {
@@ -175,31 +472,6 @@
   border-color: var(--ui-accent-soft-border);
   background-color: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg);
-}
-
-/* Read-only link expiry shown in the notice slot when no 填写须知 exists. */
-.customer-portal__expiry-pill {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--ui-border-hairline);
-  border-radius: var(--ui-r-pill);
-  background-color: var(--ui-surface-low);
-  color: var(--ui-ink-secondary);
-  font-size: 0.76rem;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: default;
-  user-select: text;
-}
-
-.customer-portal__expiry-pill svg {
-  flex: none;
-  color: var(--ui-ink-muted);
 }
 
 /* --------------------------------------------------------------------------
@@ -252,6 +524,66 @@
   border-color: var(--ui-ok-border);
   background-color: var(--ui-ok-bg);
   color: var(--ui-ok-fg);
+}
+
+/* One quiet line after claiming a personal link. On phones the two actions wrap under the text. */
+.customer-portal__welcome-strip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 9px;
+  min-height: 38px;
+  padding: 4px 5px 4px 12px;
+  border: 1px solid color-mix(in oklch, var(--ui-accent-soft-border) 70%, transparent);
+  border-radius: var(--ui-r-md);
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 52%, var(--ui-surface-lowest));
+  color: var(--ui-ink-secondary);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.customer-portal__welcome-strip > svg {
+  color: var(--ui-accent);
+}
+
+.customer-portal__welcome-strip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.customer-portal__welcome-strip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-xs);
+  background-color: transparent;
+  color: var(--ui-accent-soft-fg);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.customer-portal__welcome-strip-actions > button {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-surface-lowest);
+}
+
+.customer-portal__welcome-strip button:hover {
+  background-color: var(--ui-accent-soft-hover);
+}
+
+.customer-portal__welcome-strip button.customer-portal__welcome-strip-close {
+  width: 28px;
+  padding: 0;
+  color: var(--ui-ink-muted);
 }
 
 /* --------------------------------------------------------------------------
@@ -754,33 +1086,72 @@
   display: none;
 }
 
-.customer-portal__detail-placeholder {
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 40px 24px;
-  color: var(--ui-ink-muted);
-  text-align: center;
-}
-
-.customer-portal__detail-placeholder strong {
-  color: var(--ui-ink);
-  font-size: 0.92rem;
-}
-
-.customer-portal__detail-placeholder p {
-  max-width: 280px;
-  font-size: 0.8rem;
-}
-
+.customer-portal__detail-placeholder,
 .customer-portal__empty {
   display: grid;
   justify-items: center;
-  gap: 10px;
-  padding: 48px 24px;
+  gap: 7px;
+  padding: 44px 24px 46px;
   color: var(--ui-ink-muted);
   text-align: center;
-  font-size: 0.84rem;
+}
+
+.customer-portal__empty {
+  padding-block: 56px 60px;
+}
+
+.customer-portal__empty-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 7px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: 16px;
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 72%, var(--ui-surface-lowest));
+  box-shadow: 0 0 0 6px color-mix(in oklch, var(--ui-accent-soft) 38%, transparent);
+  color: var(--ui-accent-soft-fg);
+}
+
+/* Neutral when there is nothing to start, only a filter to clear or a task to pick. */
+.customer-portal__empty[data-kind='filtered'] .customer-portal__empty-icon,
+.customer-portal__detail-placeholder .customer-portal__empty-icon {
+  border-color: var(--ui-border-hairline);
+  background-color: var(--ui-surface-base);
+  box-shadow: 0 0 0 6px color-mix(in oklch, var(--ui-surface-base) 45%, transparent);
+  color: var(--ui-ink-muted);
+}
+
+.customer-portal__detail-placeholder strong,
+.customer-portal__empty strong {
+  color: var(--ui-ink);
+  font-size: 0.94rem;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.customer-portal__detail-placeholder p,
+.customer-portal__empty p {
+  max-width: 290px;
+  font-size: 0.8rem;
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
+.customer-portal__empty p {
+  max-width: 380px;
+}
+
+.customer-portal__empty > button {
+  margin-top: 6px;
+}
+
+.customer-portal__empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 /* --------------------------------------------------------------------------
@@ -1296,7 +1667,8 @@
 
 .customer-portal-detail {
   display: grid;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
   min-width: 0;
   padding: 16px 18px 20px;
   color: var(--ui-ink);
@@ -1345,28 +1717,61 @@
   margin: -4px -6px 0 0;
 }
 
+.customer-portal-detail__badges > :is(.customer-portal__status, .customer-portal__priority) {
+  min-height: 24px;
+}
+
+.customer-portal-detail__badges > .customer-portal__priority {
+  padding-inline: 7px;
+  font-size: 0.7rem;
+}
+
 .customer-portal-detail__booth-pill,
 .customer-portal-detail__booth-code {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 26px;
-  padding: 2px 8px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 2px 9px;
   border: 1px solid var(--ui-border-strong);
   border-radius: var(--ui-r-xs);
   background-color: var(--ui-surface-lowest);
   color: var(--ui-ink);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .customer-portal-detail__booth-pill {
+  padding-right: 6px;
   cursor: pointer;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.customer-portal-detail__booth-pill > svg {
+  flex: none;
+  color: var(--ui-ink-subtle);
+  transition: translate var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .customer-portal-detail__booth-pill:hover {
-  background-color: var(--ui-surface-high);
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.customer-portal-detail__booth-pill:hover > svg {
+  color: inherit;
+  translate: 2px 0;
+}
+
+.mobile-sheet .customer-portal-detail__booth-pill {
+  min-height: 36px;
 }
 
 .customer-portal-detail__booth-pill:focus-visible {
@@ -1375,6 +1780,7 @@
 }
 
 .customer-portal-detail__tag {
+  flex: none;
   padding: 0 6px;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-xs);
@@ -1383,6 +1789,20 @@
   font-size: 0.66rem;
   font-weight: 600;
   line-height: 1.6;
+  white-space: nowrap;
+}
+
+/* Name, circle and location read as one block, tighter than the gap between sections. */
+.customer-portal-detail__identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+}
+
+.customer-portal-detail__title[data-empty] {
+  color: var(--ui-ink-muted);
+  font-weight: 600;
 }
 
 .customer-portal-detail__title {
@@ -1396,8 +1816,10 @@
 }
 
 .customer-portal-detail__circle {
+  margin: 0;
   color: var(--ui-ink-secondary);
   font-weight: 600;
+  line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1407,15 +1829,27 @@
   align-items: center;
   gap: 5px;
   justify-self: start;
+  min-width: 0;
   max-width: 100%;
   color: var(--ui-accent);
   font-weight: 600;
+  line-height: 1.5;
   text-decoration: none;
   overflow-wrap: anywhere;
 }
 
+.customer-portal-detail__circle-link > span {
+  min-width: 0;
+}
+
+.customer-portal-detail__circle-link > svg {
+  flex: none;
+  opacity: 0.75;
+}
+
 .customer-portal-detail__circle-link:hover {
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .customer-portal-detail__circle-link:focus-visible {
@@ -1426,16 +1860,18 @@
 
 .customer-portal-detail__location,
 .customer-portal-detail__hint {
+  margin: 0;
   color: var(--ui-ink-muted);
   font-size: 0.76rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
+/* Two ledger rows: labels on the left, amounts on one shared right edge, so requested and actual line up. */
 .customer-portal-detail__compare {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
-  gap: 10px;
-  padding: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-md);
   background-color: var(--ui-surface-low);
@@ -1443,52 +1879,110 @@
 
 .customer-portal-detail__compare > div {
   display: grid;
-  gap: 2px;
+  grid-template-columns: fit-content(45%) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 3px 12px;
   min-width: 0;
+  padding: 10px 12px;
 }
 
-.customer-portal-detail__compare span {
+.customer-portal-detail__compare > div + div {
+  border-top: 1px solid var(--ui-border-hairline);
+  background-color: var(--ui-surface-lowest);
+}
+
+.customer-portal-detail__compare-label {
   color: var(--ui-ink-muted);
-  font-size: 0.7rem;
+  font-size: 0.74rem;
   font-weight: 600;
+  line-height: 1.5;
 }
 
 .customer-portal-detail__compare strong {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 0.45em;
+  min-width: 0;
   color: var(--ui-ink);
-  font-size: 0.92rem;
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums lining-nums;
   font-weight: 700;
+  line-height: 1.4;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.customer-portal-detail__compare strong > span {
+  min-width: 0;
+}
+
+.customer-portal-detail__compare strong > span:first-child {
   white-space: nowrap;
 }
 
 .customer-portal-detail__compare small {
+  grid-column: 1 / -1;
   color: var(--ui-ink-muted);
-  font-size: 0.7rem;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.5;
+  text-align: end;
+  overflow-wrap: anywhere;
 }
 
-.customer-portal-detail__compare-arrow {
-  color: var(--ui-ink-subtle);
+/* Explanations are sentences, not figures, so they keep the reading edge. */
+.customer-portal-detail__compare small[data-kind='hint'] {
+  text-align: start;
+}
+
+.customer-portal-detail__compare > [data-status='purchased'] > strong {
+  color: var(--ui-ok-fg);
+}
+
+.customer-portal-detail__compare > :is([data-status='partial'], [data-status='pending_allocation']) > strong {
+  color: var(--ui-warn-fg);
+}
+
+.customer-portal-detail__compare > [data-status='unavailable'] > strong {
+  color: var(--ui-danger-fg);
+}
+
+.customer-portal-detail__compare > :is([data-status='pending'], [data-status='cancelled']) > strong {
+  color: var(--ui-ink-secondary);
 }
 
 .customer-portal-detail__lock {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-r-md);
-  background-color: var(--ui-surface-high);
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-sm);
+  background-color: var(--ui-surface-low);
   color: var(--ui-ink-secondary);
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.5;
 }
 
-.customer-portal-detail__lock svg {
-  margin-top: 2px;
+.customer-portal-detail__lock > svg {
+  flex: none;
+  margin-top: 0.2em;
+  color: var(--ui-ink-muted);
+}
+
+.customer-portal-detail__lock > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .customer-portal-detail__section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  min-width: 0;
 }
 
 .customer-portal-detail__section h3,
@@ -1500,10 +1994,13 @@
 }
 
 .customer-portal-detail__note {
+  margin: 0;
   padding: 10px 12px;
+  border: 1px solid var(--ui-border-hairline);
   border-radius: var(--ui-r-sm);
   background-color: var(--ui-surface-low);
   color: var(--ui-ink);
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1521,6 +2018,8 @@
   border: 1px solid var(--ui-border-hairline);
   border-radius: var(--ui-r-sm);
   background-color: var(--ui-surface-base);
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .customer-portal-detail__image img {
@@ -1530,6 +2029,11 @@
   object-fit: cover;
 }
 
+.customer-portal-detail__image:hover {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--ui-accent-ring) 60%, transparent);
+}
+
 .customer-portal-detail__image:focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
@@ -1537,7 +2041,8 @@
 
 .customer-portal-detail__items {
   display: grid;
-  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1545,40 +2050,70 @@
 
 .customer-portal-detail__item-button {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  min-height: 40px;
-  padding: 6px 10px;
-  border: 1px solid var(--ui-border-hairline);
+  min-height: 42px;
+  padding: 7px 8px 7px 12px;
+  border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-sm);
   background-color: var(--ui-surface-lowest);
   color: var(--ui-ink);
   font-size: 0.82rem;
   text-align: start;
   cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.customer-portal-detail__item-button > span:first-child {
-  overflow: hidden;
+.customer-portal-detail__item-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.45;
 }
 
-.customer-portal-detail__item-button > span.ui-mono {
-  color: var(--ui-ink-muted);
-  font-size: 0.74rem;
+.customer-portal-detail__item-name > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.customer-portal-detail__item-amount {
+  color: var(--ui-ink-secondary);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums lining-nums;
+  text-align: end;
   white-space: nowrap;
 }
 
 .customer-portal-detail__item-button svg {
+  flex: none;
   color: var(--ui-ink-subtle);
 }
 
+.customer-portal-detail__item-button > svg {
+  transition: translate var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
 .customer-portal-detail__item-button:hover {
+  border-color: var(--ui-border-strong);
   background-color: var(--ui-surface-low);
+}
+
+.customer-portal-detail__item-button:hover > svg {
+  color: var(--ui-accent);
+  translate: 2px 0;
+}
+
+.customer-portal-detail__item-button:active {
+  background-color: var(--ui-surface-base);
+}
+
+.mobile-sheet .customer-portal-detail__item-button {
+  min-height: 48px;
 }
 
 .customer-portal-detail__item-button:focus-visible {
@@ -1587,22 +2122,27 @@
 }
 
 /* Forms ------------------------------------------------------------------ */
+@keyframes customer-portal-detail-reveal {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+
 .customer-portal-detail__form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
 }
 
-.mobile-sheet :is(.customer-portal-detail, .customer-portal-detail__form) {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .customer-portal-detail > .customer-portal-detail__form {
-  padding-top: 12px;
+  padding-top: 14px;
   border-top: 1px solid var(--ui-border-hairline);
 }
 
 .customer-portal-detail--add > .customer-portal-detail__form {
+  gap: 16px;
   padding-top: 0;
   border-top: 0;
 }
@@ -1611,14 +2151,137 @@
   min-width: 0;
 }
 
-/* Optional booth metadata: kept quieter than the product cards below it. */
-.customer-portal-detail__booth-fill {
+/* Optional booth metadata: one quiet line until opened, and still quieter than the products below it. */
+.customer-portal-detail__booth-meta {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-sm);
+  transition: background-color 320ms cubic-bezier(0.32, 0.72, 0, 1),
+    border-color 320ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.customer-portal-detail__booth-meta[data-open] {
+  border-color: var(--ui-border-hairline);
+  background-color: var(--ui-surface-low);
+}
+
+.customer-portal-detail__booth-fill-toggle {
+  display: flex;
+  align-items: center;
   gap: 6px;
-  padding: 8px 10px;
-  border: 1px dashed var(--ui-border-subtle);
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 0;
   border-radius: var(--ui-r-sm);
   background-color: transparent;
+  color: var(--ui-ink-muted);
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.customer-portal-detail__booth-fill-toggle > span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.customer-portal-detail__booth-fill-toggle > small {
+  flex: none;
+  font-size: 0.72rem;
+}
+
+.customer-portal-detail__booth-fill-toggle > small[data-tone='pending'] {
+  padding: 0 7px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-weight: 600;
+}
+
+.customer-portal-detail__booth-fill-toggle > svg {
+  flex: none;
+}
+
+.customer-portal-detail__booth-fill-toggle > svg:last-child {
+  transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.customer-portal-detail__booth-fill-toggle[aria-expanded='true'] > svg:last-child {
+  transform: rotate(180deg);
+}
+
+/* The plus shrinks away while open; the negative margin takes up the flex gap, so the label glides left. */
+.customer-portal-detail__booth-fill-toggle > svg:first-child {
+  transition: width 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    margin 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 280ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.customer-portal-detail__booth-fill-toggle[aria-expanded='true'] > svg:first-child {
+  width: 0;
+  margin-inline-end: -6px;
+  opacity: 0;
+}
+
+.customer-portal-detail__booth-fill-toggle:not(:disabled):hover {
+  background-color: var(--ui-surface-base);
+  color: var(--ui-ink-secondary);
+}
+
+.customer-portal-detail__booth-fill-toggle:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
+
+.mobile-sheet .customer-portal-detail__booth-fill-toggle {
+  min-height: 44px;
+}
+
+/* Always mounted, so opening and closing both animate; `inert` keeps the closed fields out of reach. */
+.customer-portal-detail__booth-fill-collapse {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  min-width: 0;
+  opacity: 0;
+  transition: grid-template-rows 320ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 320ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.customer-portal-detail__booth-fill-collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+/* The clip sits outside the padded block: its own padding would keep the closed row from reaching zero. */
+.customer-portal-detail__booth-fill-clip {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  overflow: clip;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .customer-portal-detail__booth-meta,
+  .customer-portal-detail__booth-fill-toggle > svg,
+  .customer-portal-detail__booth-fill-collapse { transition: none; }
+}
+
+.customer-portal-detail__booth-fill {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 10px 10px;
 }
 
 .customer-portal-detail__booth-fill .customer-portal-detail__field > span {
@@ -1635,17 +2298,11 @@
   font-size: 0.81rem;
 }
 
-.customer-portal-detail__fieldset > .customer-portal-detail__hint {
-  margin: 0;
-  color: var(--ui-ink-subtle, var(--ui-ink-muted));
-  font-size: 0.71rem;
-  line-height: 1.4;
-  opacity: 0.88;
-}
-
 .customer-portal-detail__catalog-stage {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  min-width: 0;
 }
 
 .customer-portal-detail__catalog-head {
@@ -1694,23 +2351,47 @@
   right: 2px;
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--ui-border-strong);
   border-radius: 50%;
-  background: oklch(0.14 0.01 150 / 0.76);
-  color: oklch(0.98 0 0);
+  background-color: var(--ui-surface-lowest);
+  box-shadow: 0 1px 3px var(--ui-shadow-color-deep);
+  color: var(--ui-ink);
   cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+/* Fills the corner of the 56px tile, which clips anything larger. */
+.customer-portal-detail__local-thumbs button::after {
+  content: '';
+  position: absolute;
+  inset: -3px -3px -9px -9px;
+}
+
+.customer-portal-detail__local-thumbs button:not(:disabled):hover {
+  border-color: var(--ui-danger-border);
+  background-color: var(--ui-danger-bg);
+  color: var(--ui-danger-fg);
+}
+
+.customer-portal-detail__local-thumbs button:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 0;
 }
 
 .customer-portal-detail__cropped-row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
 
 .customer-portal-detail__fieldset {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
   margin: 0;
@@ -1728,16 +2409,20 @@
 
 .customer-portal-detail__field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   min-width: 0;
 }
 
+/* `display: block` undoes the global column layout of labels, which put the required mark on its own line. */
 .customer-portal-detail__field > span,
 .customer-portal-detail__field > label,
 .customer-portal-detail__field-head > label {
+  display: block;
   color: var(--ui-ink-muted);
   font-size: 0.72rem;
   font-weight: 600;
+  line-height: 1.45;
 }
 
 .customer-portal-detail__field-head {
@@ -1769,6 +2454,18 @@
   transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy), box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
+/* One control height per form: compact beside the list, a full touch target inside a sheet.
+   `:where()` keeps the sheet rule from outranking the compact booth fields. */
+.customer-portal-detail__form input:not([type='radio']):not([type='checkbox']),
+.customer-portal-detail__form select {
+  height: 38px;
+}
+
+:where(.mobile-sheet) .customer-portal-detail__form input:not([type='radio']):not([type='checkbox']),
+:where(.mobile-sheet) .customer-portal-detail__form select {
+  height: 44px;
+}
+
 .customer-portal-detail__form textarea {
   min-height: 72px;
   resize: vertical;
@@ -1784,25 +2481,46 @@
   display: block;
   box-sizing: border-box;
   width: 100%;
-  min-height: 88px;
-  padding: 8px 10px 36px;
+  min-height: 92px;
+  padding: 8px 10px 42px;
   resize: vertical;
 }
 
 .customer-portal-detail__note-upload {
   position: absolute;
-  right: 12px;
-  bottom: 6px;
+  right: 14px;
+  bottom: 7px;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-xs);
-  background-color: color-mix(in oklch, var(--ui-surface-lowest) 88%, transparent);
+  background-color: var(--ui-surface-lowest);
   color: var(--ui-ink-secondary);
   cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.mobile-sheet .customer-portal-detail__note-upload {
+  width: 38px;
+  height: 38px;
+}
+
+.mobile-sheet .customer-portal-detail__note-input textarea {
+  padding-bottom: 50px;
+}
+
+/* HD switch and image count on one line; wraps when the count label is long. */
+.customer-portal-detail__image-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
 }
 
 .customer-portal-detail__image-dropzone {
@@ -1812,16 +2530,24 @@
   box-sizing: border-box;
   min-width: 0;
   min-height: 56px;
-  padding: 10px 44px 10px 12px;
+  padding: 10px 52px 10px 12px;
   border: 1px dashed var(--ui-border-strong);
   border-radius: var(--ui-r-sm);
   background-color: var(--ui-surface-low);
   color: var(--ui-ink-secondary);
   cursor: pointer;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.mobile-sheet .customer-portal-detail__image-dropzone {
+  padding-right: 60px;
 }
 
 .customer-portal-detail__image-dropzone-text {
   font-size: 0.8rem;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
@@ -1848,6 +2574,7 @@
 .customer-portal-detail__form input::placeholder,
 .customer-portal-detail__form textarea::placeholder {
   color: var(--ui-ink-subtle);
+  font-family: var(--ui-font-sans);
 }
 
 .customer-portal-detail__form input:not([type='radio']):not([type='checkbox']):focus-visible,
@@ -1857,18 +2584,33 @@
   box-shadow: 0 0 0 3px var(--ui-accent-ring);
 }
 
-.customer-portal-detail__form input[aria-invalid='true'] {
+/* Images are being dragged over the note box or the drop area. */
+.customer-portal-detail__note-input[data-drag-over] textarea,
+.customer-portal-detail__image-dropzone[data-drag-over] {
+  border-color: var(--ui-accent);
+  background-color: color-mix(in oklch, var(--ui-accent-soft) 55%, var(--ui-surface-lowest));
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.customer-portal-detail__note-input[data-drag-over] .customer-portal-detail__note-upload {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+/* These repeat the two `:not()` parts of the base rule; without them its `font` and `border` would win. */
+.customer-portal-detail__form input:not([type='radio']):not([type='checkbox'])[aria-invalid='true'] {
   border-color: var(--ui-warn-border);
 }
 
-.customer-portal-detail__form input:disabled,
+.customer-portal-detail__form input:not([type='radio']):not([type='checkbox']):disabled,
 .customer-portal-detail__form select:disabled {
   background-color: var(--ui-surface-base);
   color: var(--ui-ink-muted);
   cursor: not-allowed;
 }
 
-.customer-portal-detail__form input[inputmode='numeric'] {
+.customer-portal-detail__form input:not([type='radio']):not([type='checkbox'])[inputmode='numeric'] {
   font-family: var(--ui-font-mono);
   font-variant-numeric: tabular-nums lining-nums;
 }
@@ -1898,19 +2640,27 @@
   font-weight: 700;
 }
 
-/* Product pricing block — 50/50 ref (with embedded + toggle) + quantity,
-   expandable max-price row that reveals via grid-template-rows 0fr → 1fr. */
+/* Product pricing block: a wide price (with the embedded + toggle) beside a narrow quantity, and a
+   max-price row that opens via grid-template-rows 0fr → 1fr. The open row brings its own top spacing,
+   so the closed row leaves no gap behind. */
 .customer-portal-detail__pricing {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+/* Aligned to the bottom, so both inputs stay on one line when only one label wraps. */
+.customer-portal-detail__pricing-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(88px, 0.55fr);
+  align-items: end;
   gap: 8px;
   min-width: 0;
 }
 
-.customer-portal-detail__pricing-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px;
-  min-width: 0;
+/* Quantity only: a full-width box would look like a text field. */
+.customer-portal-detail__pricing-row:has(> :only-child) {
+  grid-template-columns: minmax(0, 148px);
 }
 
 .customer-portal-detail__price-input {
@@ -1922,13 +2672,17 @@
 
 .customer-portal-detail__price-input > input {
   width: 100%;
-  padding-right: 36px;
+}
+
+/* Long amounts stop before the toggle. */
+.customer-portal-detail__pricing-row .customer-portal-detail__price-input:has(> .customer-portal-detail__cap-toggle) > input {
+  padding-right: 38px;
 }
 
 .customer-portal-detail__cap-toggle {
   position: absolute;
   top: 50%;
-  right: 4px;
+  right: 5px;
   transform: translateY(-50%);
   display: grid;
   place-items: center;
@@ -1936,30 +2690,56 @@
   height: 28px;
   padding: 0;
   border: 0;
-  border-radius: var(--ui-r-pill);
-  background: var(--ui-surface-base);
-  color: var(--ui-ink-secondary);
+  border-radius: var(--ui-r-xs);
+  background-color: transparent;
+  color: var(--ui-ink-muted);
   cursor: pointer;
   transition:
-    transform var(--ui-dur-fast) var(--ui-ease-snappy),
+    scale var(--ui-dur-fast) var(--ui-ease-snappy),
     background-color var(--ui-dur-fast) var(--ui-ease-snappy),
     color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
-.customer-portal-detail__cap-toggle:hover {
-  background: var(--ui-surface-high);
-  color: var(--ui-ink);
+/* The hit area covers the full height of the input. */
+.customer-portal-detail__cap-toggle::before {
+  content: '';
+  position: absolute;
+  inset: -5px -5px -5px -4px;
+}
+
+.customer-portal-detail__cap-toggle > svg {
+  transition: transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+
+@media (hover: hover) {
+  .customer-portal-detail__cap-toggle:not(:disabled):hover {
+    background-color: var(--ui-accent-soft);
+    color: var(--ui-accent-soft-fg);
+  }
+
+  .customer-portal-detail__cap-toggle:not(:disabled, [data-open]):hover > svg {
+    transform: rotate(90deg);
+  }
 }
 
 .customer-portal-detail__cap-toggle[data-open] {
-  background: var(--ui-accent-soft);
+  background-color: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg);
-  transform: translateY(-50%) rotate(45deg);
+}
+
+.customer-portal-detail__cap-toggle[data-open] > svg {
+  transform: rotate(45deg);
+}
+
+.customer-portal-detail__cap-toggle:not(:disabled):active {
+  scale: 0.9;
+  background-color: var(--ui-accent-soft-hover);
+  color: var(--ui-accent-soft-fg);
 }
 
 .customer-portal-detail__cap-toggle:focus-visible {
   outline: 2px solid var(--ui-accent);
-  outline-offset: 2px;
+  outline-offset: 0;
 }
 
 .customer-portal-detail__cap-toggle:disabled {
@@ -1967,12 +2747,22 @@
   cursor: not-allowed;
 }
 
+.mobile-sheet .customer-portal-detail__cap-toggle {
+  width: 34px;
+  height: 34px;
+}
+
+.mobile-sheet .customer-portal-detail__pricing-row .customer-portal-detail__price-input:has(> .customer-portal-detail__cap-toggle) > input {
+  padding-right: 44px;
+}
+
 .customer-portal-detail__pricing-expand {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
   transition:
-    grid-template-rows var(--ui-dur-base, 220ms) var(--ui-ease-spring, cubic-bezier(0.22, 1, 0.36, 1)),
-    opacity var(--ui-dur-fast, 160ms) var(--ui-ease-snappy, ease-out);
+    grid-template-rows var(--ui-dur-base) var(--ui-ease-snappy),
+    opacity var(--ui-dur-base) var(--ui-ease-snappy);
   opacity: 0;
 }
 
@@ -1981,24 +2771,40 @@
   opacity: 1;
 }
 
-.customer-portal-detail__pricing-expand > div {
+/* Same columns as the row above, so the max price sits right under the reference price. The 4px on each
+   side keep the focus ring out of the clipped edge. */
+.customer-portal-detail__pricing > .customer-portal-detail__pricing-expand > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(88px, 0.55fr);
+  gap: 8px;
   min-height: 0;
+  max-width: none;
+  margin-inline: -4px;
+  padding-inline: 4px;
   overflow: hidden;
+}
+
+.customer-portal-detail__pricing-expand > div > .customer-portal-detail__field {
+  padding-block: 8px 4px;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .customer-portal-detail__cap-toggle,
+  .customer-portal-detail__cap-toggle > svg,
   .customer-portal-detail__pricing-expand { transition: none; }
 }
 
+/* Query container: the tier pills below follow the panel width, not the viewport. */
 .customer-portal-detail__radio-group {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  width: 100%;
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
+  container: portal-priority / inline-size;
 }
 
 .customer-portal-detail__radio-group > legend {
@@ -2010,124 +2816,228 @@
   font-weight: 600;
 }
 
-.customer-portal-detail__radio-group > label {
+/* Segmented rail shared by the radio groups and the booth pills: one row at every width, equal columns. */
+.customer-portal-detail__radio-options,
+.customer-portal-detail__priority-pills {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 3px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-low);
+}
+
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='1'] {
+  justify-self: start;
+}
+
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='2'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='3'] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='4'] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+/* Unselected pills lie flush on the rail. The radius is the rail radius minus its padding and border. */
+.customer-portal-detail__radio-options > label,
+.customer-portal-detail__priority-pill {
   position: relative;
   display: inline-flex;
   flex-direction: row;
   align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 4px 12px;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-r-pill);
-  background-color: var(--ui-surface-lowest);
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--ui-r-pill) - 4px);
+  background-color: transparent;
   color: var(--ui-ink-secondary);
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: center;
   cursor: pointer;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+  transition: background-color 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    border-color 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    color 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    box-shadow 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    scale 220ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-.customer-portal-detail__radio-group > label:hover {
-  background-color: var(--ui-surface-low);
+/* The hit area reaches past the rail edge, so the small pills stay easy to tap. */
+.customer-portal-detail__radio-options > label::before,
+.customer-portal-detail__priority-pill::before {
+  content: '';
+  position: absolute;
+  inset: -6px -2px;
 }
 
-.customer-portal-detail__radio-group > label[data-checked='true'] {
+/* A label never wraps. A long custom one is cut short, and its title holds the full text. */
+.customer-portal-detail__radio-options > label > span,
+.customer-portal-detail__priority-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Five equal columns are narrow, and the labels are centered, so the side padding is only a minimum inset. */
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] > :nth-child(n) {
+  padding-inline: 2px;
+  font-size: 0.72rem;
+}
+
+:is(.mobile-sheet, [data-ui-scene='expressive']) .customer-portal-detail__radio-options > label,
+:is(.mobile-sheet, [data-ui-scene='expressive']) .customer-portal-detail__priority-pill {
+  min-height: 32px;
+  padding: 3px 4px;
+  font-size: 0.74rem;
+}
+
+:is(.mobile-sheet, [data-ui-scene='expressive']) :is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] > :nth-child(n) {
+  padding-inline: 2px;
+  font-size: 0.7rem;
+}
+
+/* 320px phones. The prefix matches the weight of the rule above. */
+@container portal-priority (max-width: 300px) {
+  :is(.mobile-sheet, [data-ui-scene]) :is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] > :nth-child(n) {
+    padding-inline: 0;
+    letter-spacing: -0.02em;
+  }
+}
+
+@media (hover: hover) {
+  .customer-portal-detail__radio-options > label:hover:not([data-checked], :has(input:disabled)),
+  .customer-portal-detail__priority-pill:hover:not(:disabled, [data-active]) {
+    background-color: var(--ui-surface-base);
+    color: var(--ui-ink);
+  }
+}
+
+/* The selected pill is raised; its tier colors follow below. */
+.customer-portal-detail__radio-options > label[data-checked='true'],
+.customer-portal-detail__priority-pill[data-active='true'] {
+  font-weight: 600;
+  box-shadow: var(--ui-card-shadow);
+}
+
+/* The expressive scene has no card shadow. */
+[data-ui-scene='expressive'] .customer-portal-detail__radio-options > label[data-checked='true'],
+[data-ui-scene='expressive'] .customer-portal-detail__priority-pill[data-active='true'] {
+  box-shadow: 0 1px 3px var(--ui-shadow-color);
+}
+
+.customer-portal-detail__radio-options > label[data-checked='true'] {
   border-color: var(--ui-accent-soft-border);
   background-color: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg);
 }
 
-.customer-portal-detail__radio-group input[type='radio'] {
-  flex: none;
-  width: 14px;
-  height: 14px;
+/* Still a native radio for keyboard and screen readers (1px avoids iOS VoiceOver skipping 0x0 inputs). */
+.customer-portal-detail__radio-options input[type='radio'] {
+  position: absolute;
+  width: 1px;
+  min-width: 0;
+  height: 1px;
+  min-height: 0;
   margin: 0;
   padding: 0;
   border: 0;
-  background: transparent;
-  accent-color: var(--ui-accent);
+  overflow: hidden;
+  clip-path: inset(50%);
+  opacity: 0;
+  pointer-events: none;
 }
 
-.customer-portal-detail__radio-group > label:has(input:focus-visible) {
+.customer-portal-detail__radio-options > label:has(input:disabled) {
+  cursor: not-allowed;
+}
+
+.customer-portal-detail__radio-options > label:has(input:disabled):not([data-checked]) {
+  opacity: 0.6;
+}
+
+.customer-portal-detail__radio-options > label:has(input:focus-visible) {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
 }
 
-.customer-portal-detail__radio-group > label[data-tier='must'][data-checked='true'] {
+.customer-portal-detail__radio-options > label[data-tier='must'][data-checked='true'] {
   border-color: var(--ui-danger-border);
   background-color: var(--ui-danger-bg);
   color: var(--ui-danger-fg);
   font-weight: 700;
 }
 
-.customer-portal-detail__radio-group > label[data-tier='high'][data-checked='true'] {
+.customer-portal-detail__radio-options > label[data-tier='high'][data-checked='true'] {
   border-color: var(--ui-warn-border);
   background-color: var(--ui-warn-bg);
   color: var(--ui-warn-fg);
 }
 
-.customer-portal-detail__radio-group > label[data-tier='normal'][data-checked='true'] {
+.customer-portal-detail__radio-options > label[data-tier='normal'][data-checked='true'] {
   border-color: var(--ui-border-strong);
   background-color: var(--ui-surface-high);
-  color: var(--ui-ink-primary);
+  color: var(--ui-ink);
 }
 
-.customer-portal-detail__radio-group > label[data-tier='low'][data-checked='true'] {
+.customer-portal-detail__radio-options > label[data-tier='low'][data-checked='true'] {
   border-color: var(--ui-info-border);
   background-color: var(--ui-info-bg);
   color: var(--ui-info-fg);
 }
 
-.customer-portal-detail__radio-group > label[data-tier='casual'] {
+.customer-portal-detail__radio-options > label[data-tier='casual'][data-checked='true'] {
   border-style: dashed;
-}
-
-.customer-portal-detail__radio-group > label[data-tier='casual'][data-checked='true'] {
   border-color: var(--ui-border-strong);
-  background-color: var(--ui-surface-mid);
+  background-color: var(--ui-surface-high);
   color: var(--ui-ink-secondary);
-}
-
-[data-ui-scene='expressive'] .customer-portal-detail__radio-group > label {
-  min-height: 40px;
-  padding: 6px 14px;
-  font-size: 0.85rem;
 }
 
 .customer-portal-detail__booth-priority {
   display: grid;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
+  container: portal-priority / inline-size;
 }
 
-.customer-portal-detail__priority-pills {
+.customer-portal-detail__priority-head {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
   align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
 }
 
-.customer-portal-detail__priority-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 32px;
-  padding: 4px 12px;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-r-pill);
-  background-color: var(--ui-surface-lowest);
-  color: var(--ui-ink-secondary);
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    color var(--ui-dur-fast) var(--ui-ease-snappy);
+/* The badge comes and goes with the choice below, so it must not change the row height. */
+.customer-portal-detail__priority-head > .customer-portal-detail__priority-mixed {
+  margin-block: -3px;
 }
 
-.customer-portal-detail__priority-pill:hover:not(:disabled) {
-  background-color: var(--ui-surface-low);
+/* The spinner lies over the faded label, so a busy pill keeps its text and width. */
+.customer-portal-detail__priority-pill > svg {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+
+.customer-portal-detail__priority-pill[data-busy='true'] > span {
+  opacity: 0.35;
 }
 
 .customer-portal-detail__priority-pill:focus-visible {
@@ -2144,8 +3054,9 @@
   opacity: 0.85;
 }
 
-.customer-portal-detail__priority-pill[data-tier='casual'] {
-  border-style: dashed;
+/* Read-only: the current choice stays fully readable, only the other options fade. */
+.customer-portal-detail__priority-pill[data-active='true']:disabled {
+  opacity: 1;
 }
 
 .customer-portal-detail__priority-pill[data-tier='must'][data-active='true'] {
@@ -2164,7 +3075,7 @@
 .customer-portal-detail__priority-pill[data-tier='normal'][data-active='true'] {
   border-color: var(--ui-border-strong);
   background-color: var(--ui-surface-high);
-  color: var(--ui-ink-primary);
+  color: var(--ui-ink);
 }
 
 .customer-portal-detail__priority-pill[data-tier='low'][data-active='true'] {
@@ -2174,8 +3085,9 @@
 }
 
 .customer-portal-detail__priority-pill[data-tier='casual'][data-active='true'] {
+  border-style: dashed;
   border-color: var(--ui-border-strong);
-  background-color: var(--ui-surface-mid);
+  background-color: var(--ui-surface-high);
   color: var(--ui-ink-secondary);
 }
 
@@ -2191,14 +3103,48 @@
   font-weight: 600;
 }
 
-[data-ui-scene='expressive'] .customer-portal-detail__priority-pill {
-  min-height: 40px;
-  padding: 8px 16px;
-  font-size: 0.88rem;
+@media (prefers-reduced-motion: no-preference) {
+  .customer-portal-detail__radio-options > label:active:not(:has(input:disabled)),
+  .customer-portal-detail__priority-pill:active:not(:disabled) {
+    scale: 0.96;
+  }
 }
 
-.customer-portal-detail__booth-input .task-entry-combo input {
+@media (prefers-reduced-motion: reduce) {
+  .customer-portal-detail__radio-options > label,
+  .customer-portal-detail__priority-pill { transition: none; }
+}
+
+.customer-portal-detail__form .customer-portal-detail__booth-input .task-entry-combo input {
   font-family: var(--ui-font-mono);
+}
+
+/* Room for the list arrow, which the base input padding would otherwise overrule. */
+.customer-portal-detail__form .customer-portal-detail__booth-input .task-entry-combo-input:not([data-options-hidden]) input {
+  padding-right: 42px;
+}
+
+.customer-portal-detail__booth-input .task-entry-combo-heading > label {
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.customer-portal-detail__booth-input .task-entry-combo-arrow {
+  top: 50%;
+  translate: 0 -50%;
+}
+
+/* The only possible day and hall, shown in place of their selectors. Wraps under the label when long. */
+.customer-portal-detail__location-inline {
+  flex: 1 1 8rem;
+  min-width: 0;
+  color: var(--ui-ink-muted);
+  font-size: 0.72rem;
+  font-weight: 400;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .customer-portal-detail__booth-info {
@@ -2212,6 +3158,12 @@
   background-color: var(--ui-surface-low);
   color: var(--ui-ink-secondary);
   font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.customer-portal-detail__booth-info > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .customer-portal-detail__booth-info > .ui-mono {
@@ -2225,7 +3177,8 @@
 
 .customer-portal-detail__products {
   display: grid;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2233,30 +3186,80 @@
 
 .customer-portal-detail__product {
   display: grid;
-  gap: 8px;
-  padding: 10px 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 12px 12px;
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-md);
   background-color: var(--ui-surface-lowest);
-  box-shadow: 0 1px 2px var(--ui-border-hairline);
+  box-shadow: 0 1px 2px var(--ui-shadow-color);
+}
+
+/* A single product is simply the form itself; the card appears with the second one. */
+.customer-portal-detail__product[data-single] {
+  padding: 0;
+  border-width: 0;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.customer-portal-detail__product + .customer-portal-detail__product {
+  animation: customer-portal-detail-reveal var(--ui-dur-base) var(--ui-ease-snappy);
 }
 
 .customer-portal-detail__product-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   min-height: 28px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ui-border-hairline);
   color: var(--ui-ink-secondary);
   font-size: 0.76rem;
 }
 
-.customer-portal-detail__warn {
-  color: var(--ui-warn-fg);
-  font-size: 0.74rem;
+/* Optical alignment: the ghost button's own padding ends on the card's content edge. */
+.customer-portal-detail__product-head > button {
+  margin-right: -6px;
+}
+
+.mobile-sheet .customer-portal-detail__product-head > button {
+  min-height: 40px;
+}
+
+.customer-portal-detail__fieldset > .customer-portal-detail__add-product {
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  border: 1px dashed var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+  color: var(--ui-ink-secondary);
   font-weight: 600;
 }
 
+.customer-portal-detail__fieldset > .customer-portal-detail__add-product:not(:disabled):hover {
+  border-color: var(--ui-accent-soft-border);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+
+.mobile-sheet .customer-portal-detail__fieldset > .customer-portal-detail__add-product {
+  min-height: 44px;
+}
+
+.customer-portal-detail__warn {
+  margin: 0;
+  color: var(--ui-warn-fg);
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
 .customer-portal-detail__error {
+  margin: 0;
+  line-height: 1.5;
   overflow-wrap: anywhere;
   padding: 8px 10px;
   border: 1px solid var(--ui-danger-border);
@@ -2274,8 +3277,36 @@
   gap: 8px;
 }
 
+.customer-portal-detail__add-actions,
+.customer-portal-detail__booth-actions {
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
 /* Booth detail: AI and manual entry share the row; a label too long to fit wraps to a full-width row. */
 .customer-portal-detail__booth-actions > button {
+  flex: 1 1 auto;
+}
+
+/* Add form: submit is the widest, "submit and continue" fills what is left or takes its own row, cancel stays small. */
+.customer-portal-detail__add-actions > button[type='submit'] {
+  flex: 2 1 auto;
+}
+
+.customer-portal-detail__add-actions > button[value='continue'] {
+  flex: 1 1 auto;
+}
+
+/* Inside a sheet the row sticks to the bottom edge: full touch height and a soft edge over the scrolled form. */
+.mobile-sheet .customer-portal-detail__actions {
+  box-shadow: 0 -8px 16px -12px var(--ui-shadow-color-deep);
+}
+
+.mobile-sheet .customer-portal-detail__actions > button {
+  min-height: 44px;
+}
+
+.mobile-sheet .customer-portal-detail__actions:not(.customer-portal-detail__add-actions) > button[type='submit'] {
   flex: 1 1 auto;
 }
 
@@ -2284,20 +3315,38 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding-top: 12px;
-  border-top: 1px solid var(--ui-border-hairline);
+  gap: 10px 12px;
+  padding: 12px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background-color: var(--ui-surface-low);
+}
+
+.customer-portal-detail__withdraw > div {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.customer-portal-detail__withdraw > button {
+  flex: none;
+}
+
+.mobile-sheet .customer-portal-detail__withdraw > button {
+  min-height: 40px;
 }
 
 .customer-portal-detail__withdraw strong {
   display: block;
   color: var(--ui-ink);
   font-size: 0.8rem;
+  line-height: 1.5;
 }
 
 .customer-portal-detail__withdraw p {
+  margin: 0;
   color: var(--ui-ink-muted);
   font-size: 0.74rem;
+  line-height: 1.5;
 }
 
 /* PT409 conflict recovery ------------------------------------------------- */
@@ -2330,7 +3379,9 @@
 }
 
 .customer-portal-detail__conflict-head p {
+  margin: 0;
   font-size: 0.76rem;
+  line-height: 1.5;
 }
 
 .customer-portal-detail__conflict-actions {
@@ -2442,7 +3493,9 @@
 }
 
 .customer-portal-detail__guard p {
+  margin: 0;
   font-size: 0.76rem;
+  line-height: 1.5;
 }
 
 .customer-portal-detail__guard-actions {
@@ -2624,7 +3677,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .customer-portal *,
-  .customer-portal-detail * {
+  .customer-portal-detail *,
+  .customer-portal-popover,
+  .customer-portal-popover * {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
@@ -2637,6 +3692,11 @@
 @media (max-width: 1200px) {
   .customer-portal__layout {
     grid-template-columns: minmax(0, 1fr) 340px;
+  }
+
+  /* Leaves room for the event title next to the pills and the language switcher. */
+  .customer-portal__topbar .customer-portal__identity-pill {
+    max-width: 170px;
   }
 }
 
@@ -2718,15 +3778,6 @@
   .customer-portal-detail__grid[data-columns='3'] > .customer-portal-detail__field:first-child {
     grid-column: 1 / -1;
   }
-
-  .customer-portal-detail__compare {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .customer-portal-detail__compare-arrow {
-    transform: rotate(90deg);
-    justify-self: start;
-  }
 }
 
 @media (max-width: 480px) {
@@ -2738,11 +3789,6 @@
     gap: 4px;
     padding-inline: 8px;
     font-size: 0.72rem;
-  }
-
-  /* Drop the clock so `YYYY-MM-DD HH:MM` stays legible on narrow phones. */
-  .customer-portal__expiry-pill svg {
-    display: none;
   }
 
   .customer-portal__main {
@@ -2797,12 +3843,6 @@
 }
 
 @media (max-width: 859px) {
-  .customer-portal__expiry-pill {
-    gap: 4px;
-    min-height: 28px;
-    padding: 2px 8px;
-    font-size: 0.7rem;
-  }
   div:has(> .customer-portal-sheet) {
     align-items: flex-end;
     padding: 0;

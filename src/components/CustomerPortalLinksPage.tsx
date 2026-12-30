@@ -70,14 +70,20 @@ function PortalDrawer({ open, title, feedback, onClose, children }: {
   children: ReactNode;
 }) {
   const { t } = useTasksMessages();
+  // The closing sheet keeps the feedback it last showed, so its content does not jump while it slides away.
+  const [heldFeedback, setHeldFeedback] = useState(feedback);
+  if (open && heldFeedback !== feedback) setHeldFeedback(feedback);
+  const shownFeedback = open ? feedback : heldFeedback;
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent size="lg" scene="crisp" scrollable showClose closeLabel={t('cplCloseDrawerBtn')}
-        className="portal-page__drawer-content">
+        className="portal-page__drawer-content"
+        viewportClassName="portal-page__drawer-viewport"
+        backdropClassName="portal-page__drawer-backdrop">
         <DialogCompactHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogCompactHeader>
-        {open && feedback && <div className="portal-page__drawer-feedback">{feedback}</div>}
+        {shownFeedback && <div className="portal-page__drawer-feedback">{shownFeedback}</div>}
         <DialogScrollBody>{children}</DialogScrollBody>
       </DialogContent>
     </Dialog>
@@ -144,6 +150,14 @@ export default function CustomerPortalLinksPage({
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const codeRefs = useRef<Map<string, HTMLElement>>(new Map());
   const bannerCodeRef = useRef<HTMLElement>(null);
+  // A closing drawer briefly shows a second copy of the banner; its unmount must not clear the page's node.
+  const attachBannerCode = useCallback((node: HTMLElement | null) => {
+    if (!node) return undefined;
+    bannerCodeRef.current = node;
+    return () => {
+      if (bannerCodeRef.current === node) bannerCodeRef.current = null;
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
     listRequest.current?.abort();
@@ -621,7 +635,7 @@ export default function CustomerPortalLinksPage({
             <span className="portal-page__banner-text">{banner.message}</span>
             {banner.copyUrl && banner.copyKey && copyFailure?.key === banner.copyKey && (
               <div className="portal-page__banner-fallback">
-                <code ref={bannerCodeRef} className="portal-page__url-code ui-mono" tabIndex={0}>
+                <code ref={attachBannerCode} className="portal-page__url-code ui-mono" tabIndex={0}>
                   {banner.copyUrl}
                 </code>
                 <small className="portal-page__hint">

@@ -5,6 +5,8 @@ import {
   type EventPriorityMode,
   type ResolvedPriorityDisplayStyle,
 } from '../domain/priority.ts';
+import { ANY_CASE_HEX_TOKEN_RE, LOWER_HEX_TOKEN_RE, TEXT_CONTROLS_RE, decodePortalTokenBase64url, encodePortalTokenBase64url } from './customer-portal/codec.ts';
+import { buildPortalShareUrl, type PortalUrlOptions } from './customer-portal/format.ts';
 
 export type CustomerPortalIntakeVerificationMode = 'none' | 'passcode' | 'qa';
 export type CustomerPortalIntakeStatus = 'active' | 'full' | 'visit_limit_reached' | 'expired' | 'revoked';
@@ -193,12 +195,8 @@ export type RememberedIntakeClaim = {
   claimedAt: string;
 };
 
-const ANY_CASE_HEX_TOKEN_RE = /^[0-9a-fA-F]{64}$/;
-const LOWER_HEX_TOKEN_RE = /^[0-9a-f]{64}$/;
 const INTAKE_HASH_RE = /^#intake=([0-9a-fA-F]{64})$/;
 const SIX_DIGIT_PIN_RE = /^[0-9]{6}$/;
-const TEXT_CONTROLS_RE = /[\u0000-\u001F\u007F-\u009F\uD800-\uDFFF]/u;
-const PATHNAME_INVALID_RE = /[\s?#\\\u0000-\u001F\u007F-\u009F\uD800-\uDFFF]/u;
 
 export const INTAKE_VISITOR_STORAGE_PREFIX = 'sokubuy.intake-visitor.v1:';
 export const INTAKE_CLAIMED_STORAGE_PREFIX = 'sokubuy.intake-claimed.v1:';
@@ -213,6 +211,7 @@ export const VISIT_LIMIT_PRESETS: readonly { value: number; label: string; recom
 
 export function parseCustomerPortalIntakeHash(hash: string): string | null {
   if (typeof hash !== 'string') return null;
+  if (hash.startsWith('#i/')) return decodePortalTokenBase64url(hash.slice(3));
   const match = INTAKE_HASH_RE.exec(hash);
   return match ? match[1].toLowerCase() : null;
 }
@@ -221,36 +220,11 @@ export function formatCustomerPortalIntakeHash(token: string): string {
   if (typeof token !== 'string' || !ANY_CASE_HEX_TOKEN_RE.test(token)) {
     throw new Error('公开招单链接令牌格式无效。');
   }
-  return `#intake=${token.toLowerCase()}`;
+  return `#i/${encodePortalTokenBase64url(token)}`;
 }
 
-export function buildCustomerPortalIntakeUrl(origin: string, pathname: string, token: string): string {
-  if (typeof origin !== 'string' || !origin || TEXT_CONTROLS_RE.test(origin) || /[\s\\]/u.test(origin)) {
-    throw new Error('分享链接域名格式无效。');
-  }
-  if (typeof pathname !== 'string' || PATHNAME_INVALID_RE.test(pathname) || pathname.startsWith('//')) {
-    throw new Error('分享链接路径格式无效。');
-  }
-  let base: URL;
-  try {
-    base = new URL(origin);
-  } catch {
-    throw new Error('分享链接域名格式无效。');
-  }
-  if ((base.protocol !== 'https:' && base.protocol !== 'http:')
-    || !base.hostname || base.origin === 'null'
-    || base.username || base.password
-    || base.search || base.hash || base.pathname !== '/') {
-    throw new Error('分享链接域名格式无效。');
-  }
-  const hash = formatCustomerPortalIntakeHash(token);
-  const url = new URL(base.origin);
-  url.pathname = pathname ? (pathname.startsWith('/') ? pathname : `/${pathname}`) : '/';
-  url.hash = hash;
-  if (url.origin !== base.origin) {
-    throw new Error('分享链接域名格式无效。');
-  }
-  return url.toString();
+export function buildCustomerPortalIntakeUrl(origin: string, pathname: string, token: string, options?: PortalUrlOptions): string {
+  return buildPortalShareUrl(origin, pathname, formatCustomerPortalIntakeHash(token), options);
 }
 
 export function isValidSixDigitPin(pin: string): boolean {
@@ -326,7 +300,7 @@ export function validateIntakeDefaultsInput(
   if (input.verificationMode === 'passcode') {
     const passcode = input.passcode.trim();
     if (!passcode || [...passcode].length > 80 || TEXT_CONTROLS_RE.test(passcode)) {
-      return { ok: false, error: '口令须为 1 至 80 个字符，且不包含控制字符。' };
+      return { ok: false, error: '暗号须为 1 至 80 个字符，且不包含控制字符。' };
     }
     return {
       ok: true,
@@ -569,12 +543,12 @@ export function decodeIntakeSnapshot(value: unknown): CustomerPortalIntakeSnapsh
 }
 
 export function summarizeIntakeVerification(defaults: Pick<CustomerPortalIntakeDefaults, 'verificationMode' | 'answers'>): string {
-  if (defaults.verificationMode === 'passcode') return '需口令验证';
+  if (defaults.verificationMode === 'passcode') return '需暗号验证';
   if (defaults.verificationMode === 'qa') {
     const count = defaults.answers.length;
     return count > 0 ? `安全问答（${count} 个答案）` : '安全问答';
   }
-  return '免口令直领';
+  return '免暗号直领';
 }
 
 export function getIntakeQuotaProgress(claimCount: number, maxClaims: number): {

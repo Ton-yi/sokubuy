@@ -4,7 +4,8 @@ import type { TaskEntryCatalog, TaskEntryHall, TaskEntryBooth, TaskEntryJoinedBo
 import type { ManagedTask } from '../task-management.ts';
 import type { CustomerPortalLockReason, CustomerPortalAuditEvent, CustomerPortalTask, CustomerPortalCatalog, CustomerPortalAuthorizedChatRoom, CustomerPortalTaskSummary, CustomerPortalChatPermissionGrant, CustomerPortalChatRoomOption, CustomerPortalActiveNotice } from './types.ts';
 import { CUSTOMER_PORTAL_NOTICE_ACK_PREFIX } from './constants.ts';
-import { PORTAL_HASH_RE, ANY_CASE_HEX_TOKEN_RE, TEXT_CONTROLS_RE, PATHNAME_INVALID_RE, isCalendarDay, isUuid, isNoticeAck } from './codec.ts';
+import { normalizeLocale, withPathLocalePrefix, type SupportedLocale } from '../../i18n/index.ts';
+import { PORTAL_HASH_RE, decodePortalTokenBase64url, encodePortalTokenBase64url, TEXT_CONTROLS_RE, PATHNAME_INVALID_RE, isCalendarDay, isUuid, isNoticeAck } from './codec.ts';
 
 export const LOCK_REASON_LABELS: Record<CustomerPortalLockReason, string> = {
   event_closed: '活动已结束或归档，暂不可修改',
@@ -39,23 +40,26 @@ export const EVENT_KIND_LABELS: Record<CustomerPortalAuditEvent['eventKind'], st
   booth_metadata_filled: '客户补全摊位资料',
 };
 
-/** Extracts and lowercases a 64-hex token from an exact `#portal=<token>` hash. */
+/** Both link generations resolve to the same lowercase hex token for the RPC. */
 export function parseCustomerPortalHash(hash: string): string | null {
   if (typeof hash !== 'string') return null;
+  if (hash.startsWith('#p/')) return decodePortalTokenBase64url(hash.slice(3));
   const match = PORTAL_HASH_RE.exec(hash);
   return match ? match[1].toLowerCase() : null;
 }
 
-/** Formats a validated 64-hex token into the canonical `#portal=<token>` fragment. */
 export function formatCustomerPortalHash(token: string): string {
-  if (typeof token !== 'string' || !ANY_CASE_HEX_TOKEN_RE.test(token)) {
-    throw new Error('分享链接令牌格式无效。');
-  }
-  return `#portal=${token.toLowerCase()}`;
+  return `#p/${encodePortalTokenBase64url(token)}`;
 }
 
-/** Builds a safe absolute share URL for a customer portal token without leaking into query params. */
-export function buildCustomerPortalUrl(origin: string, pathname: string, token: string): string {
+export type PortalUrlOptions = { locale?: SupportedLocale | null };
+
+export function buildCustomerPortalUrl(origin: string, pathname: string, token: string, options?: PortalUrlOptions): string {
+  return buildPortalShareUrl(origin, pathname, formatCustomerPortalHash(token), options);
+}
+
+/** Portal and intake links keep the token in the fragment and validate the same origin and path. */
+export function buildPortalShareUrl(origin: string, pathname: string, hash: string, options?: PortalUrlOptions): string {
   if (typeof origin !== 'string' || !origin || TEXT_CONTROLS_RE.test(origin) || /[\s\\]/u.test(origin)) {
     throw new Error('分享链接域名格式无效。');
   }
@@ -74,9 +78,13 @@ export function buildCustomerPortalUrl(origin: string, pathname: string, token: 
     || base.search || base.hash || base.pathname !== '/') {
     throw new Error('分享链接域名格式无效。');
   }
-  const hash = formatCustomerPortalHash(token);
   const url = new URL(base.origin);
-  url.pathname = pathname ? (pathname.startsWith('/') ? pathname : `/${pathname}`) : '/';
+  url.pathname = pathname || '/';
+  if (options?.locale != null) {
+    const resolvedLocale = normalizeLocale(options.locale);
+    if (!resolvedLocale) throw new Error('分享链接语言参数无效。');
+    url.pathname = withPathLocalePrefix(url.pathname, resolvedLocale);
+  }
   url.hash = hash;
   if (url.origin !== base.origin) {
     throw new Error('分享链接域名格式无效。');

@@ -11,7 +11,7 @@ import {
   type AccessPassphraseSlot,
 } from '../lib/access-passphrases.ts';
 import { generateReadablePassphrase, resolveDefaultJoinDisplayName } from '../lib/access-passphrase-ux.ts';
-import { buildDirectJoinUrl } from '../lib/clean-routes.ts';
+import { buildDirectJoinUrl, resolveRouteKey } from '../lib/clean-routes.ts';
 import { operationId } from '../lib/id.ts';
 import { getLocale } from '../i18n/index.ts';
 import {
@@ -208,8 +208,8 @@ function DayInviteRow({
   const directJoinUrl = livePassphrase && activeSlot
     ? buildDirectJoinUrl({
       scope: 'day',
-      teamKey: activeSlot.teamSlug || teamId,
-      eventKey: activeSlot.eventSlug || eventId,
+      teamKey: resolveRouteKey(activeSlot.teamSlug, teamId),
+      eventKey: resolveRouteKey(activeSlot.eventSlug, eventId),
       dayKey,
       code: livePassphrase,
       siteUrl: currentSiteUrl(),

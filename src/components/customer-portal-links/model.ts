@@ -1,5 +1,7 @@
 import type { EventPriorityMode } from '../../domain/priority.ts';
 import type { SupportedLocale } from '../../i18n/index.ts';
+import { stripPortalLangQuery } from '../../i18n/portal.ts';
+import { parseCustomerPortalHash } from '../../lib/customer-portal/format.ts';
 import { getTasksTranslator, type TasksMessageKey } from '../../i18n/tasks.ts';
 import { type CustomerPortalLinkSummary, type CustomerPortalCustomerRow, type CustomerPortalNoticeConfig, type CustomerPortalEventSettings, DEFAULT_CUSTOMER_PORTAL_FIELD_POLICY, type CustomerPortalAccessMode, type CustomerPortalFieldMode, type CustomerPortalConfigurableFieldKey, type CustomerPortalLinksResponse, buildCustomerPortalUrl, CustomerPortalAccessError, CustomerPortalConflictError, CustomerPortalLockedError, type CustomerPortalFieldPolicy, cloneCustomerPortalFieldPolicy, type CustomerPortalNoticeInput, type CustomerPortalAuditEvent, type CustomerPortalChatPermission, type CustomerPortalChatRoomOption } from '../../lib/customer-portal.ts';
 import type { ExpiryDaysChoice } from '../../lib/customer-portal-settings.ts';
@@ -448,14 +450,23 @@ export function normalizeHintQuery(rawQuery: string): string {
 }
 
 export function matchesPortalRow(row: PortalListRow, rawQuery: string): boolean {
-  const trimmed = rawQuery.trim().toLowerCase();
+  const trimmed = rawQuery.trim();
   if (!trimmed) return true;
-  const hintQuery = normalizeHintQuery(rawQuery);
+  // Handle short links before case folding. Invalid fragments must never fall through to suffix matching.
+  const hashIndex = trimmed.indexOf('#');
+  const hash = hashIndex >= 0 ? stripPortalLangQuery(trimmed.slice(hashIndex)) : '';
+  const masked = /^#p\/····([0-9a-fA-F]{4})$/.exec(hash);
+  if (masked) return row.link?.tokenHint.toLowerCase() === masked[1].toLowerCase();
+  if (/^#p\//i.test(hash) || /^[A-Za-z0-9_-]{43}$/.test(trimmed)) {
+    const token = parseCustomerPortalHash(hash || `#p/${trimmed}`);
+    return token !== null && row.variant === 'hasToken' && row.token.toLowerCase() === token;
+  }
+  const hintQuery = normalizeHintQuery(hash || trimmed);
   if (FULL_HEX_TOKEN_RE.test(hintQuery)) {
     return row.variant === 'hasToken' && row.token.toLowerCase() === hintQuery;
   }
   const customerName = (row.variant === 'orphan' ? row.link.customerName : row.customer.customerName).toLowerCase();
-  if (customerName.includes(trimmed)) return true;
+  if (customerName.includes(trimmed.toLowerCase())) return true;
   if (row.link && hintQuery) {
     if (row.link.tokenHint.toLowerCase().includes(hintQuery)) return true;
     if (hintQuery.length >= 4 && row.link.tokenHint.toLowerCase() === hintQuery.slice(-4)) return true;

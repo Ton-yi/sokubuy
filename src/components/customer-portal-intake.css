@@ -104,10 +104,30 @@
   -webkit-backdrop-filter: blur(12px);
 }
 
+/* The one card of the claim page: event header, notice, form and footer switch. */
+.cpi-card--unified {
+  gap: 22px;
+  padding: clamp(20px, 5.5vw, 28px);
+  background: var(--ui-surface-lowest);
+  box-shadow: 0 1px 2px var(--ui-shadow-color), 0 14px 32px -18px var(--ui-shadow-color);
+}
+
 .cpi-card--resume {
+  gap: 10px;
+  padding: 14px 16px 10px;
   background: var(--ui-accent-soft);
   color: var(--ui-accent-soft-fg);
   border-color: var(--ui-accent-soft-border);
+}
+
+.cpi-card--resume .cpi-card__actions > .cpi-btn {
+  flex: 1 1 auto;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+.cpi-card--resume > .cpi-link-button {
+  align-self: center;
 }
 
 .cpi-card--invalid {
@@ -123,6 +143,34 @@
   color: inherit;
   margin: 0;
   line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cpi-card--unified .cpi-card__title {
+  font-size: clamp(20px, 5.6vw, 23px);
+  line-height: 1.35;
+}
+
+/* Compact heading below the card title (recover view, resume banner). */
+.cpi-card__heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.5;
+}
+
+.cpi-card__heading > svg {
+  flex: none;
+  margin-top: calc((1.5em - 16px) / 2);
+}
+
+.cpi-card__heading > span {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -155,16 +203,11 @@
 }
 
 .cpi-event__team {
-  align-self: flex-start;
-  max-width: 100%;
-  padding: 2px 10px;
-  border-radius: var(--ui-r-pill);
-  font-size: 12px;
-  font-weight: 600;
+  margin-bottom: -4px;
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1.5;
-  color: var(--ui-ink-secondary);
-  background: var(--ui-surface-high);
-  border: 1px solid var(--ui-border-hairline);
+  color: var(--ui-ink-muted);
   overflow-wrap: anywhere;
 }
 
@@ -172,6 +215,36 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* Link names can be long, so these pills wrap instead of pushing past the card. */
+.cpi-event__pills > .cpi-pill {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Which event days / halls this link accepts. Rendered only when restricted. */
+.cpi-scope-caption {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+}
+
+.cpi-scope-caption > svg {
+  flex: none;
+  margin-top: calc((1.55em - 13px) / 2);
+}
+
+.cpi-scope-caption > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .cpi-pill {
@@ -218,32 +291,32 @@
   color: var(--ui-ink-muted);
 }
 
-/* Notice callout */
+/* Organizer notice: a quiet inset, so the form below stays the main thing on the card. */
 .cpi-notice {
-  background: var(--ui-info-bg);
-  color: var(--ui-info-fg);
-  border: 1px solid var(--ui-info-border);
+  background: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  border: 1px solid var(--ui-border-hairline);
   border-radius: var(--ui-r-md);
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .cpi-notice__label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  color: var(--ui-ink-muted);
   font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  opacity: 0.85;
+  font-weight: 500;
 }
 
 .cpi-notice__title {
-  font-size: 15px;
+  color: var(--ui-ink);
+  font-size: 14px;
   font-weight: 600;
+  letter-spacing: 0.01em;
   margin: 0;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -258,7 +331,7 @@
   color: inherit;
 }
 
-/* Markdown notice body: inherits the tinted callout typography. */
+/* Markdown notice body: links, quotes and code keep the neutral `safe-markdown` styling. */
 .cpi-notice__markdown {
   font-size: 13px;
   line-height: 1.7;
@@ -266,37 +339,11 @@
   overflow-wrap: anywhere;
 }
 
-.cpi-notice__markdown a {
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.cpi-notice__markdown blockquote {
-  border-left-color: var(--ui-info-border);
-  color: inherit;
-}
-
-.cpi-notice__markdown code,
-.cpi-notice__markdown pre {
-  border-color: var(--ui-info-border);
-}
-
-.cpi-notice__markdown hr {
-  border: 0;
-  border-top: 1px solid var(--ui-info-border);
-}
-
-/* Tabs */
-.cpi-tabs {
-  width: 100%;
-}
-
 /* Form */
 .cpi-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
 }
 
 .cpi-field {
@@ -476,6 +523,13 @@
   border: 1px solid var(--ui-ok-border);
 }
 
+/* Neutral status line, e.g. "new claims are closed" above the recover form. */
+.cpi-alert--quiet {
+  background: var(--ui-surface-low);
+  color: var(--ui-ink-secondary);
+  border: 1px solid var(--ui-border-hairline);
+}
+
 .cpi-alert__icon {
   flex-shrink: 0;
   margin-top: 1px;
@@ -604,34 +658,14 @@
 
 /* Handoff / confirmation */
 .cpi-handoff {
-  background: var(--ui-surface-base);
-  border: 1px solid var(--ui-accent-soft-border);
+  background: var(--ui-surface-lowest);
+  border: 1px solid var(--ui-border-hairline);
   border-radius: var(--ui-r-lg);
-  padding: clamp(16px, 4vw, 20px);
+  padding: clamp(20px, 5.5vw, 28px);
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  box-shadow: 0 2px 8px var(--ui-shadow-color);
-  position: relative;
-  overflow: hidden;
-}
-
-.cpi-handoff::before {
-  content: '';
-  position: absolute;
-  top: -40px;
-  right: -40px;
-  width: 160px;
-  height: 160px;
-  background: var(--ui-accent-soft);
-  border-radius: var(--ui-r-pill);
-  opacity: 0.4;
-  pointer-events: none;
-  filter: blur(40px);
-}
-
-.cpi-handoff > * {
-  position: relative;
+  gap: 20px;
+  box-shadow: 0 1px 2px var(--ui-shadow-color), 0 14px 32px -18px var(--ui-shadow-color);
 }
 
 .cpi-handoff__header {
@@ -645,8 +679,8 @@
   width: 36px;
   height: 36px;
   border-radius: var(--ui-r-pill);
-  background: var(--ui-accent);
-  color: var(--ui-accent-fg);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -664,53 +698,227 @@
 .cpi-handoff__identity {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-  background: var(--ui-surface-low);
-  border: 1px solid var(--ui-border-hairline);
-  border-radius: var(--ui-r-md);
+  gap: 3px;
+  min-width: 0;
 }
 
-.cpi-handoff__identity-label {
+.cpi-handoff__identity-label,
+.cpi-handoff__identity-note {
   font-size: 12px;
   color: var(--ui-ink-muted);
-  letter-spacing: 0.02em;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.cpi-handoff__identity-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
 }
 
 .cpi-handoff__identity-name {
-  font-size: 18px;
+  min-width: 0;
+  font-size: 20px;
   font-weight: 600;
   color: var(--ui-ink);
   overflow-wrap: anywhere;
   line-height: 1.4;
 }
 
-/* PIN section inside handoff */
-.cpi-pin-inline {
+.cpi-handoff__suffix {
+  padding: 2px 8px;
+  font-family: var(--ui-font-mono);
+  font-weight: 600;
+}
+
+/* Enter button and link copy bar: what a client needs right after claiming. */
+.cpi-handoff__focal {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px;
+  min-width: 0;
+}
+
+.cpi-handoff__cta {
+  min-height: 48px;
+}
+
+.cpi-link-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 3px 3px 3px 14px;
   background: var(--ui-surface-low);
-  border: 1px dashed var(--ui-border-subtle);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-sm);
+}
+
+.cpi-link-bar__url {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-ink-secondary);
+  font-family: var(--ui-font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: all;
+}
+
+.cpi-link-bar__copy {
+  flex: none;
+  min-height: 40px;
+  background: var(--ui-surface-lowest);
+  color: var(--ui-ink);
+  border-color: var(--ui-border-subtle);
+  border-radius: max(4px, calc(var(--ui-r-sm) - 3px));
+}
+
+.cpi-link-bar__copy:hover:not(:disabled) {
+  background: var(--ui-surface-high);
+}
+
+.cpi-link-bar__copy[data-copied='true'],
+.cpi-link-bar__copy[data-copied='true']:hover:not(:disabled) {
+  background: var(--ui-ok-bg);
+  color: var(--ui-ok-fg);
+  border-color: var(--ui-ok-border);
+}
+
+.cpi-link-bar__hint {
+  margin: 0;
+  color: var(--ui-ink-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+/* Optional recovery code: one line until opened. The panel stays mounted and its grid row animates between
+   0fr and 1fr, so it folds away as smoothly as it opens. */
+.cpi-pin-disclosure {
+  --cpi-pin-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --cpi-pin-time: 320ms;
+  background: var(--ui-surface-low);
+  border: 1px solid var(--ui-border-hairline);
   border-radius: var(--ui-r-md);
 }
 
-.cpi-pin-inline__heading {
-  display: inline-flex;
+.cpi-pin-disclosure__trigger {
+  display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
-  font-weight: 600;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  border: none;
+  border-radius: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--ui-dur-fast) var(--ui-ease-spring);
+}
+
+.cpi-pin-disclosure__trigger:hover {
   color: var(--ui-ink);
 }
 
-.cpi-pin-inline__copy {
-  font-size: 12px;
-  color: var(--ui-ink-secondary);
-  line-height: 1.6;
-  margin: 0;
+.cpi-pin-disclosure__trigger:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ui-accent-ring);
+}
+
+.cpi-pin-disclosure__trigger > svg {
+  flex: none;
+  color: var(--ui-ink-muted);
+}
+
+.cpi-pin-disclosure__label {
+  flex: 1;
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.cpi-pin-disclosure__chevron {
+  transition: transform var(--cpi-pin-time) var(--cpi-pin-ease);
+}
+
+.cpi-pin-disclosure__trigger[aria-expanded='true'] .cpi-pin-disclosure__chevron {
+  transform: rotate(180deg);
+}
+
+.cpi-pin-disclosure__collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  grid-template-columns: minmax(0, 1fr);
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--cpi-pin-time) var(--cpi-pin-ease),
+    opacity var(--cpi-pin-time) var(--cpi-pin-ease),
+    visibility 0s linear var(--cpi-pin-time);
+}
+
+.cpi-pin-disclosure[data-open='true'] > .cpi-pin-disclosure__collapse {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  opacity: 1;
+  transition-delay: 0s;
+}
+
+.cpi-pin-disclosure__inner {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.cpi-pin-disclosure__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 14px 14px;
+  transform: translateY(-6px);
+  transition: transform var(--cpi-pin-time) var(--cpi-pin-ease);
+}
+
+.cpi-pin-disclosure[data-open='true'] .cpi-pin-disclosure__panel {
+  transform: none;
+}
+
+.cpi-pin-disclosure__desc {
+  margin: 0;
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.cpi-pin-disclosure__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cpi-pin-disclosure__save {
+  flex: 1 1 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cpi-pin-disclosure__collapse,
+  .cpi-pin-disclosure__panel,
+  .cpi-pin-disclosure__chevron {
+    transition: none;
+  }
 }
 
 /* Centered content states (loading / invalid) */
@@ -903,6 +1111,23 @@
   box-shadow: 0 0 0 2px var(--ui-accent-ring);
 }
 
+/* Quiet strip at the bottom of the unified card: switches between claim and recover. */
+.cpi-card__footer {
+  display: flex;
+  justify-content: center;
+  margin-bottom: -10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+
+.cpi-card__switch {
+  min-height: 44px;
+  padding: 6px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  text-decoration-color: var(--ui-border-strong);
+}
+
 .cpi-divider {
   height: 1px;
   background: var(--ui-border-hairline);
@@ -917,6 +1142,76 @@
   overflow-wrap: anywhere;
 }
 
+/* iOS Safari zooms the page when a focused field is set below 16px. */
+@media (max-width: 640px) {
+  .cpi-input,
+  .cpi-input-group__input,
+  .cpi-input-group__prefix {
+    font-size: 16px;
+  }
+
+  .cpi-input--pin {
+    font-size: 18px;
+  }
+}
+
+@media (max-width: 480px) {
+  .cpi-root {
+    --ui-topbar-height: 52px;
+  }
+
+  .cpi-topbar {
+    padding-inline: 16px;
+  }
+
+  .cpi-main {
+    padding: 14px 14px 32px;
+  }
+
+  .cpi-column {
+    gap: 14px;
+  }
+
+  .cpi-footer {
+    padding: 16px 16px calc(24px + env(safe-area-inset-bottom));
+  }
+
+  .cpi-card--unified,
+  .cpi-handoff {
+    gap: 20px;
+    padding: 20px 18px;
+  }
+
+  .cpi-handoff__cta {
+    min-height: 50px;
+  }
+
+  /* Wide enough for both the zh and en labels, so copying does not shift the link; the longer ja
+     confirmation still widens the button. */
+  .cpi-link-bar {
+    gap: 6px;
+    padding-inline-start: 12px;
+  }
+
+  .cpi-link-bar__copy {
+    min-width: 84px;
+    padding-inline: 10px;
+  }
+
+  .cpi-pin-disclosure__trigger {
+    min-height: 48px;
+  }
+
+  .cpi-root :is(.cpi-btn, .cpi-pin-disclosure__trigger) {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .cpi-root .cpi-btn:active:not(:disabled) {
+    transform: scale(0.975);
+  }
+}
+
 @media (max-width: 400px) {
   .cpi-card__title {
     font-size: 17px;
@@ -924,109 +1219,10 @@
   .cpi-handoff__title {
     font-size: 17px;
   }
-  .cpi-input,
-  .cpi-input-group__input {
-    font-size: 14px;
-  }
 }
 
-/* Open scope: which event days / halls this link accepts. Rendered only when restricted. */
-.cpi-scope {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-  padding: 14px 16px;
-  background: color-mix(in oklch, var(--ui-accent-soft) 40%, var(--ui-surface-base));
-  color: var(--ui-ink);
-  border: 1px solid var(--ui-accent-soft-border);
-  border-radius: var(--ui-r-md);
-}
-
-.cpi-scope__title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.cpi-scope__title > svg {
-  flex: none;
-  color: var(--ui-accent-soft-fg);
-}
-
-.cpi-scope__rows {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-  margin: 0;
-}
-
-.cpi-scope__row {
-  display: grid;
-  grid-template-columns: minmax(56px, max-content) minmax(0, 1fr);
-  align-items: baseline;
-  gap: 6px 12px;
-}
-
-.cpi-scope__label {
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.5;
-  color: var(--ui-ink-secondary);
-}
-
-.cpi-scope__pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-  margin: 0;
-}
-
-/* Hall names can be long, so these pills wrap instead of staying on one line like `.cpi-pill`. */
-.cpi-scope__pill {
-  max-width: 100%;
-  padding: 3px 10px;
-  background: var(--ui-surface-base);
-  color: var(--ui-accent-soft-fg);
-  border: 1px solid var(--ui-accent-soft-border);
-  border-radius: var(--ui-r-md);
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.cpi-scope__pill--muted {
-  background: transparent;
-  color: var(--ui-ink-secondary);
-  border-color: var(--ui-border-subtle);
-  font-weight: 500;
-}
-
-.cpi-scope__hint {
-  margin: 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--ui-border-hairline);
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--ui-ink-secondary);
-  overflow-wrap: anywhere;
-}
-
-/* Phones: label above its pills, so long hall names get the full width. */
-@media (max-width: 480px) {
-  .cpi-scope {
-    padding: 12px 14px;
-  }
-
-  .cpi-scope__row {
-    grid-template-columns: minmax(0, 1fr);
+@media (prefers-reduced-motion: reduce) {
+  .cpi-root .cpi-btn:active:not(:disabled) {
+    transform: none;
   }
 }

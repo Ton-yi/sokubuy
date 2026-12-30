@@ -120,8 +120,8 @@ test('1. slug validation matches SQL regex and rejects every reserved word', asy
   assert.ok(reservedMatch, 'expected reserved word list in Phase 1 SQL migration');
   const sqlReservedWords = [...reservedMatch[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
   assert.deepEqual([...RESERVED_WORDS].sort(), [...sqlReservedWords].sort(), 'RESERVED_WORDS must match SQL exactly');
-  assert.deepEqual([...routes.RESERVED_ROUTE_SLUGS].sort(), [...sqlReservedWords].sort(), 'RESERVED_ROUTE_SLUGS must match SQL exactly');
-  for (const word of RESERVED_WORDS) {
+  assert.deepEqual([...routes.RESERVED_ROUTE_SLUGS].sort(), [...sqlReservedWords, 'zh-cn'].sort(), 'Only zh-cn is reserved by the frontend alone');
+  for (const word of [...RESERVED_WORDS, 'zh-cn']) {
     assert.equal(routes.isValidRouteSlug(word), false, `reserved word must be rejected: ${word}`);
     assert.equal(routes.inspectSlugInput(word).status, 'reserved', `expected reserved status for: ${word}`);
     assert.equal(routes.inspectSlugInput(word.toUpperCase()).status, 'reserved');
@@ -304,8 +304,11 @@ test('3. clean workspace routes parse/build cleanly while preserving 100% legacy
     assert.equal(routes.parseCleanRoute(ignored, ''), null, `must not match workspace route: ${ignored}`);
   }
 
-  // Legacy hash routes on root stay untouched by captureInitialCleanRoute
-  for (const hash of ['#portal=' + 'a'.repeat(64), '#intake=' + 'b'.repeat(64), '#ux-lab', '#field', `#team/${TEAM_ID}`, `#event/${TEAM_ID}/${EVENT_ID}`, '#join=' + 'c'.repeat(64)]) {
+  // Short and legacy hash routes on root stay untouched by captureInitialCleanRoute
+  for (const hash of [
+    '#p/' + 'A'.repeat(43), '#i/' + 'E'.repeat(43), '#portal=' + 'a'.repeat(64), '#intake=' + 'b'.repeat(64),
+    '#ux-lab', '#field', `#team/${TEAM_ID}`, `#event/${TEAM_ID}/${EVENT_ID}`, '#join=' + 'c'.repeat(64),
+  ]) {
     const storage = memoryStorage();
     let replacedUrl: string | null = null;
     const captured = routes.captureInitialCleanRoute({
@@ -322,6 +325,25 @@ test('3. clean workspace routes parse/build cleanly while preserving 100% legacy
 // ============================================================================
 // 4. OAuth Root-URL Redirect Recovery (sessionStorage + TTL + PKCE safety)
 // ============================================================================
+
+test('localized joins scrub sensitive parameters and respect an explicit locale on OAuth return', async () => {
+  const routes = await server.ssrLoadModule('/src/lib/clean-routes.ts');
+  const sessionStorage = memoryStorage();
+  const replacements: string[] = [];
+  const history = { state: null, replaceState(_state: unknown, _title: string, url: string) { replacements.push(url); } };
+  const join = routes.captureInitialCleanRoute({
+    location: { pathname: '/ZH-CN/join/team/matsu-team', search: '?lang=en&code=abc&role=owner&redirect=field', hash: '' },
+    history, sessionStorage,
+  });
+  assert.equal(join.lang, 'zh-CN');
+  assert.equal(join.code, 'abc');
+  const restored = routes.captureInitialCleanRoute({
+    location: { pathname: '/ja/', search: '', hash: '#type=recovery' },
+    history, sessionStorage,
+  });
+  assert.deepEqual(restored, { ...join, lang: 'ja' });
+  assert.deepEqual(replacements, ['/zh/join/team/matsu-team?redirect=field']);
+});
 
 test('4. OAuth root-URL redirect recovery saves/restores clean routes, expires TTL, and scrubs join ?code= before PKCE', async () => {
   const routes = await server.ssrLoadModule('/src/lib/clean-routes.ts');

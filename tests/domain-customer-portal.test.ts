@@ -318,27 +318,29 @@ test('token validation, hash parsing, hash formatting, and URL building handle e
     assert.equal(parseCustomerPortalHash(invalidHash), null, `expected null for hash ${invalidHash}`);
   }
 
-  assert.equal(formatCustomerPortalHash(VALID_TOKEN), `#portal=${VALID_TOKEN}`);
-  assert.equal(formatCustomerPortalHash(UPPER_TOKEN), `#portal=${VALID_TOKEN}`);
+  const shortHash = `#p/${Buffer.from(VALID_TOKEN, 'hex').toString('base64url')}`;
+  assert.equal(formatCustomerPortalHash(VALID_TOKEN), shortHash);
+  assert.equal(formatCustomerPortalHash(UPPER_TOKEN), shortHash);
+  assert.equal(parseCustomerPortalHash(shortHash), VALID_TOKEN);
   for (const badToken of ['', 'abc', VALID_TOKEN.slice(0, 63), `${VALID_TOKEN}a`, '<img src=x onerror=alert(1)>']) {
     assert.throws(() => formatCustomerPortalHash(badToken));
   }
 
   assert.equal(
     buildCustomerPortalUrl('https://s.bbeday.cc', '/', VALID_TOKEN),
-    `https://s.bbeday.cc/#portal=${VALID_TOKEN}`,
+    `https://s.bbeday.cc/${shortHash}`,
   );
   assert.equal(
     buildCustomerPortalUrl('https://s.bbeday.cc/', '', UPPER_TOKEN),
-    `https://s.bbeday.cc/#portal=${VALID_TOKEN}`,
+    `https://s.bbeday.cc/${shortHash}`,
   );
   assert.equal(
     buildCustomerPortalUrl('https://s.bbeday.cc', '/event/portal', VALID_TOKEN),
-    `https://s.bbeday.cc/event/portal#portal=${VALID_TOKEN}`,
+    `https://s.bbeday.cc/event/portal${shortHash}`,
   );
   assert.equal(
     buildCustomerPortalUrl('http://127.0.0.1:5173', '/', VALID_TOKEN),
-    `http://127.0.0.1:5173/#portal=${VALID_TOKEN}`,
+    `http://127.0.0.1:5173/${shortHash}`,
   );
 
   for (const [origin, pathname, token] of [

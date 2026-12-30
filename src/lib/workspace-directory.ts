@@ -22,7 +22,7 @@ import {
 import { isValidEventBannerPath } from './event-banner.ts';
 import { normalizeEventOfficialUrl } from './event-official-url.ts';
 import { normalizeEventSearchKeywords } from './event-search-keywords.ts';
-import { isValidRouteSlug } from './clean-routes.ts';
+import { isValidPersistedRouteSlug } from './clean-routes.ts';
 import { MemberRpcFailure, rpcAsMember } from './member-operations.ts';
 import { isAccountId } from './team-members.ts';
 import { eventRoleLabels, isEventManager, isEventRole, teamRoleLabels, type EventRole, type EventRow, type TeamRole, type TeamRow } from './workspace-selection.ts';
@@ -196,14 +196,14 @@ export function parseTeamActivityDirectory(value: unknown, teamId: string): Team
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid();
   const row = value as Record<string, unknown>;
   if (row.teamId !== teamId || !isAccountId(teamId) || !nonempty(row.teamName) ||
-    (row.teamSlug !== undefined && row.teamSlug !== null && !isValidRouteSlug(row.teamSlug)) ||
+    (row.teamSlug !== undefined && row.teamSlug !== null && !isValidPersistedRouteSlug(row.teamSlug)) ||
     !roles.has(row.teamRole as TeamRole) || typeof row.canManage !== 'boolean' ||
     row.canManage !== (row.teamRole === 'owner' || row.teamRole === 'admin') || !Array.isArray(row.events)) throw invalid();
   const seen = new Set<string>();
   const events: TeamActivityEntry[] = [];
   for (const entry of row.events) {
     if (!entry || !isAccountId(entry.id) || seen.has(entry.id) || !nonempty(entry.name) || !statuses.has(entry.status) ||
-      (entry.slug !== undefined && entry.slug !== null && !isValidRouteSlug(entry.slug)) ||
+      (entry.slug !== undefined && entry.slug !== null && !isValidPersistedRouteSlug(entry.slug)) ||
       (entry.bannerPath != null && !isValidEventBannerPath(teamId, entry.id, entry.bannerPath)) ||
       (entry.bannerCrop !== undefined && entry.bannerCrop !== null && !isValidDualAspectBannerCrop(entry.bannerCrop)) ||
       (entry.bannerCrop != null && entry.bannerPath == null) ||

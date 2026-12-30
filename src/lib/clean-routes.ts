@@ -7,6 +7,7 @@
  * - OAuth / email redirect URLs always stay strictly at `window.location.origin + '/'`.
  */
 
+import { extractPathLocale, localeToPathPrefix, normalizeLocale, readPathnameLocale, type SupportedLocale } from '../i18n/index.ts';
 import { DEFAULT_SITE_URL, resolveInviteSiteUrl } from './access-passphrase-ux.ts';
 
 export const SLUG_MIN_LENGTH = 3;
@@ -17,12 +18,18 @@ const ISO_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 const DAY_INDEX_PATTERN = /^[1-9][0-9]{0,9}$/u;
 const MAX_PG_INT = 2_147_483_647;
 
-/** Exact parity with `private.valid_route_slug(text)` in Wave 8 SQL migration. */
-export const RESERVED_ROUTE_SLUGS: ReadonlySet<string> = new Set([
+/** Wave 8 SQL reservations enforced by database constraints. */
+export const SQL_RESERVED_ROUTE_SLUGS: ReadonlySet<string> = new Set([
   'join', 'portal', 'intake', 'field', 'fixture', 'ux-lab', 'login', 'overview', 'model', 'roadmap',
   'api', 'admin', 'assets', 'maps', 'team-maps', 'map-editor', 'import', 'lab', 'environment',
   'rehearsal-tasks', 'tasks', 'settings', 'auth', 'oauth', 'callback', 'public', 'static', 'health',
   'status', 'robots', 'favicon', 'manifest', 'sw', 'service-worker', 'day', 'event', 'team', 'teams', 'events',
+]);
+
+/** Wave 8 SQL reservations plus the frontend language alias (two-letter prefixes are already too short). */
+export const RESERVED_ROUTE_SLUGS: ReadonlySet<string> = new Set([
+  ...SQL_RESERVED_ROUTE_SLUGS,
+  'zh-cn',
 ]);
 
 export type SlugInputStatus = 'empty' | 'too_short' | 'too_long' | 'invalid_format' | 'reserved' | 'valid';
@@ -34,6 +41,16 @@ export function normalizeSlugInput(raw?: string | null): string {
 
 export function isValidRouteSlug(value: unknown): value is string {
   return typeof value === 'string' && SLUG_PATTERN.test(value) && !RESERVED_ROUTE_SLUGS.has(value);
+}
+
+/** Validates slugs already persisted in the database without breaking legacy rows on newly added frontend aliases. */
+export function isValidPersistedRouteSlug(value: unknown): value is string {
+  return typeof value === 'string' && SLUG_PATTERN.test(value) && !SQL_RESERVED_ROUTE_SLUGS.has(value);
+}
+
+/** Uses a clean slug only when it is routable under current frontend reservations; otherwise falls back to the UUID. */
+export function resolveRouteKey(slug: string | null | undefined, id: string): string {
+  return isValidRouteSlug(slug) ? slug : id;
 }
 
 export function isUuidKey(value: unknown): value is string {
@@ -72,7 +89,7 @@ export function inspectSlugInput(raw?: string | null): SlugInspection {
   return { normalized, status: 'valid' };
 }
 
-export type CleanRouteLocale = 'zh-CN' | 'ja' | 'en';
+export type CleanRouteLocale = SupportedLocale;
 export type CleanRouteRedirect = 'field';
 
 export type CleanJoinRoute = {
@@ -97,13 +114,9 @@ export type CleanWorkspaceRoute = {
 
 export type CleanRoute = CleanJoinRoute | CleanWorkspaceRoute;
 
-function parseCleanLocale(raw: string | null): CleanRouteLocale | undefined {
-  if (!raw) return undefined;
-  const tag = raw.trim().replace(/_/g, '-').toLowerCase();
-  if (tag === 'ja' || tag.startsWith('ja-')) return 'ja';
-  if (tag === 'en' || tag.startsWith('en-')) return 'en';
-  if (tag === 'zh' || tag.startsWith('zh-')) return 'zh-CN';
-  return undefined;
+export function resolveClearedCleanPathname(pathname: string): string {
+  const locale = readPathnameLocale(pathname);
+  return locale ? localeToPathPrefix(locale) : '/';
 }
 
 function parseCleanRedirect(raw: string | null): CleanRouteRedirect | undefined {
@@ -146,11 +159,12 @@ function readCodeFromHash(hash: string): string {
  * accepts legacy `?code=...` query strings for compatibility; always drops privilege params (`?role=`).
  */
 export function parseCleanRoute(pathname: string, search = '', hash = ''): CleanRoute | null {
-  const segments = decodePathSegments(pathname);
+  const path = extractPathLocale(pathname);
+  const segments = decodePathSegments(path?.rest ?? pathname);
   if (!segments || segments.length === 0) return null;
 
   const query = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
-  const lang = parseCleanLocale(query.get('lang'));
+  const lang = path?.locale ?? normalizeLocale(query.get('lang'));
 
   if (segments[0].toLowerCase() === 'join') {
     const scope = segments[1]?.toLowerCase();
@@ -333,7 +347,7 @@ function sanitizeRouteCandidate(value: unknown): CleanRoute | null {
       : null;
     if (scope === 'day' && !dayKey) return null;
     const code = typeof candidate.code === 'string' ? candidate.code : '';
-    const lang = parseCleanLocale(typeof candidate.lang === 'string' ? candidate.lang : null);
+    const lang = normalizeLocale(candidate.lang);
     const redirect = parseCleanRedirect(typeof candidate.redirect === 'string' ? candidate.redirect : null);
     return {
       kind: 'join',
@@ -356,7 +370,7 @@ function sanitizeRouteCandidate(value: unknown): CleanRoute | null {
       : (typeof candidate.eventKey === 'string' ? normalizeRouteKeySegment(candidate.eventKey) : null);
     if (scope === 'event' && !eventKey) return null;
     const openField = scope === 'event' && candidate.openField === true;
-    const lang = parseCleanLocale(typeof candidate.lang === 'string' ? candidate.lang : null);
+    const lang = normalizeLocale(candidate.lang);
     return {
       kind: 'workspace',
       scope,
@@ -438,7 +452,9 @@ type BrowserCaptureTarget = {
 
 export function isStandaloneHashRoute(hash: string): boolean {
   return (
-    hash.startsWith('#portal=')
+    hash.startsWith('#p/')
+    || hash.startsWith('#i/')
+    || hash.startsWith('#portal=')
     || hash.startsWith('#intake=')
     || hash === '#ux-lab'
     || hash.startsWith('#ux-lab?')
@@ -464,17 +480,18 @@ function sameJoinTarget(a: Extract<CleanRoute, { kind: 'join' }>, b: Extract<Cle
 
 /**
  * Captures an incoming clean route before Supabase auth initializes:
- * - Never hijacks standalone hash routes (`#portal=`, `#intake=`, `#ux-lab`, `#glossary`, `#promo`) or explicit workspace/field hashes (`#field`, `#team/...`, `#event/...`).
+ * - Never hijacks standalone hash routes or explicit workspace/field hashes on the root.
  * - For `/join/...`, restores an unexpired pending code when reloading a scrubbed URL (or under React StrictMode),
  *   saves the sanitized route to `sessionStorage`, and scrubs `#code=` / `?code=` / `?role=` from the address bar
  *   so Supabase PKCE `detectSessionInUrl` never treats a passphrase as an OAuth code.
- * - On `/` with neutral/OAuth-return hash, leaves the URL untouched and peeks any saved route.
+ * - On the root or a locale root with neutral/OAuth-return hash, peeks any saved route.
  */
 export function captureInitialCleanRoute(target?: BrowserCaptureTarget): CleanRoute | null {
   const win = target ?? (typeof window !== 'undefined' ? window : null);
   if (!win) return null;
   if (isStandaloneHashRoute(win.location.hash)) return null;
 
+  const path = extractPathLocale(win.location.pathname);
   let parsed = parseCleanRoute(win.location.pathname, win.location.search, win.location.hash);
   if (parsed) {
     if (parsed.kind === 'join' && !parsed.code) {
@@ -498,7 +515,9 @@ export function captureInitialCleanRoute(target?: BrowserCaptureTarget): CleanRo
       // Keep the parsed route in memory even when sessionStorage is unavailable.
     }
     if (parsed.kind === 'join') {
-      const scrubbed = serializeCleanRoute(parsed, { omitCode: true });
+      const scrubbed = path
+        ? localeToPathPrefix(path.locale) + serializeCleanRoute({ ...parsed, lang: undefined }, { omitCode: true })
+        : serializeCleanRoute(parsed, { omitCode: true });
       if (win.location.pathname + win.location.search + win.location.hash !== scrubbed) {
         try {
           win.history.replaceState(win.history.state, '', scrubbed);
@@ -512,12 +531,14 @@ export function captureInitialCleanRoute(target?: BrowserCaptureTarget): CleanRo
 
   // Only restore a pending clean route on neutral root entries or genuine OAuth return URLs.
   // Explicit legacy hashes (`#field/...`, `#team/...`, `#event/...`, `#tasks/...`, etc.) take precedence.
-  if (win.location.pathname !== '/' || !isRestorableRootHash(win.location.hash)) {
+  const isRoot = win.location.pathname === '/' || path?.rest === '' || path?.rest === '/';
+  if (!isRoot || !isRestorableRootHash(win.location.hash)) {
     return null;
   }
 
   try {
-    return peekPendingCleanRoute(win.sessionStorage);
+    const pending = peekPendingCleanRoute(win.sessionStorage);
+    return path && pending?.lang ? { ...pending, lang: path.locale } : pending;
   } catch {
     return null;
   }
