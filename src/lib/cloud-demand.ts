@@ -28,8 +28,50 @@ export type CloudDemandPreviewRow = Omit<CloudDemandMatch, 'eventBoothId'> & {
   unitLabel: string;
   maxUnitPriceMinor: number | null;
   status: 'ready' | 'duplicate' | 'unmatched' | 'ambiguous' | 'conflict';
+  conflictReason?: string;
   eventBoothId: string | null;
   candidates: CloudDemandMatch[];
+};
+
+export type CloudDemandBoothRewrite = {
+  boothCode: string;
+  match: CloudDemandMatch;
+  syncLocation?: boolean;
+};
+
+export type OccupiedHalfConflictInfo =
+  | {
+      direction: 'joined_to_single';
+      importingBoothCode: string;
+      occupiedHalves: CloudDemandMatch[];
+      uniqueTarget: CloudDemandMatch | null;
+    }
+  | {
+      direction: 'single_to_joined';
+      importingBoothCode: string;
+      existingJoined: CloudDemandMatch | null;
+      collidesInBatch: boolean;
+      uniqueTarget: CloudDemandMatch | null;
+    };
+
+export type OccupiedHalfAlignmentAction =
+  | {
+      kind: 'override_half';
+      boothRef: string;
+      target: CloudDemandMatch;
+    }
+  | {
+      kind: 'rewrite_joined_code';
+      boothRef: string;
+      boothCode: string;
+      target: CloudDemandMatch;
+    };
+
+export type OccupiedHalfAlignmentPlan = {
+  byExternalRequestId: ReadonlyMap<string, OccupiedHalfConflictInfo>;
+  actionsByBoothRef: ReadonlyMap<string, OccupiedHalfAlignmentAction>;
+  alignableBoothCount: number;
+  hasUnresolvedInLoadedTasks: boolean;
 };
 
 export type CloudDemandPreview = {
@@ -87,6 +129,281 @@ export type CloudDemandTask = CloudDemandMatch & {
   executionStatus: 'assigned' | 'en_route' | 'queuing' | 'buying' | 'done';
   resultStatus: 'not_recorded' | 'purchased' | 'partial' | 'unavailable' | 'cancelled';
 };
+
+export function serializeCloudDemandOverrides(
+  overrides: ReadonlyMap<string, CloudDemandMatch>,
+): Record<string, string | { eventBoothId: string; joinedBoothBId: string }> {
+  return Object.fromEntries(
+    [...overrides].map(([ref, { eventBoothId, joinedBoothBId }]) => [
+      ref,
+      joinedBoothBId ? { eventBoothId, joinedBoothBId } : eventBoothId,
+    ]),
+  );
+}
+
+export function buildOccupiedHalfAlignmentPlan(
+  rows: readonly CloudDemandPreviewRow[],
+  existingTasks: readonly CloudDemandTask[],
+): OccupiedHalfAlignmentPlan {
+  const singleByBoothId = new Map<string, CloudDemandTask>();
+  const joinedByHalfId = new Map<string, Map<string, CloudDemandTask>>();
+
+  for (const task of existingTasks) {
+    if (Array.isArray(task.joinedBoothIds) && task.joinedBoothIds.length === 2) {
+      const pairKey = `${task.joinedBoothIds[0]}:${task.joinedBoothIds[1]}`;
+      for (const halfId of task.joinedBoothIds) {
+        let pairs = joinedByHalfId.get(halfId);
+        if (!pairs) {
+          pairs = new Map();
+          joinedByHalfId.set(halfId, pairs);
+        }
+        if (!pairs.has(pairKey)) pairs.set(pairKey, task);
+      }
+      continue;
+    }
+    if (task.boothIsMapped !== false && !singleByBoothId.has(task.eventBoothId)) {
+      singleByBoothId.set(task.eventBoothId, task);
+    }
+  }
+
+  const boothRefsByHalfId = new Map<string, Set<string>>();
+  for (const row of rows) {
+    for (const halfId of [row.eventBoothId, row.joinedBoothBId]) {
+      if (!halfId) continue;
+      let refs = boothRefsByHalfId.get(halfId);
+      if (!refs) {
+        refs = new Set();
+        boothRefsByHalfId.set(halfId, refs);
+      }
+      refs.add(row.boothRef);
+    }
+  }
+
+  const byExternalRequestId = new Map<string, OccupiedHalfConflictInfo>();
+  const actionsByBoothRef = new Map<string, OccupiedHalfAlignmentAction>();
+  let hasUnresolvedInLoadedTasks = false;
+
+  for (const row of rows) {
+    if (row.status !== 'conflict' || row.conflictReason !== 'occupied_half') continue;
+    const matchedCandidate = row.candidates?.find(
+      candidate => candidate.eventBoothId === row.eventBoothId
+        && (candidate.joinedBoothBId ?? null) === (row.joinedBoothBId ?? null),
+    );
+    const importingBoothCode = matchedCandidate?.boothCode || row.boothCode;
+
+    if (row.joinedBoothBId) {
+      const occupiedHalves: CloudDemandMatch[] = [];
+      const seenIds = new Set<string>();
+      for (const halfId of [row.eventBoothId, row.joinedBoothBId]) {
+        if (!halfId || seenIds.has(halfId)) continue;
+        seenIds.add(halfId);
+        const task = singleByBoothId.get(halfId);
+        if (!task) continue;
+        occupiedHalves.push({
+          eventBoothId: task.eventBoothId,
+          day: row.day,
+          eventDay: task.eventDay ?? row.eventDay,
+          venueName: task.venueName || row.venueName,
+          hallName: task.hallName || row.hallName,
+          boothCode: task.boothCode,
+        });
+      }
+      if (occupiedHalves.length === 0) hasUnresolvedInLoadedTasks = true;
+      const uniqueTarget = occupiedHalves.length === 1 ? occupiedHalves[0]! : null;
+      byExternalRequestId.set(row.externalRequestId, {
+        direction: 'joined_to_single',
+        importingBoothCode,
+        occupiedHalves,
+        uniqueTarget,
+      });
+      if (uniqueTarget && !actionsByBoothRef.has(row.boothRef)) {
+        actionsByBoothRef.set(row.boothRef, {
+          kind: 'override_half',
+          boothRef: row.boothRef,
+          target: uniqueTarget,
+        });
+      }
+    } else {
+      const joinedMap = row.eventBoothId ? joinedByHalfId.get(row.eventBoothId) : undefined;
+      const joinedMatches = joinedMap ? [...joinedMap.values()] : [];
+      if (joinedMatches.length === 1) {
+        const task = joinedMatches[0]!;
+        const joinedIds = task.joinedBoothIds!;
+        const existingJoined: CloudDemandMatch = {
+          eventBoothId: joinedIds[0],
+          joinedBoothBId: joinedIds[1],
+          day: row.day,
+          eventDay: task.eventDay ?? row.eventDay,
+          venueName: task.venueName || row.venueName,
+          hallName: task.hallName || row.hallName,
+          boothCode: task.boothCode,
+        };
+        const collidesInBatch = joinedIds.some(halfId => {
+          const refs = boothRefsByHalfId.get(halfId);
+          if (!refs) return false;
+          for (const ref of refs) {
+            if (ref !== row.boothRef) return true;
+          }
+          return false;
+        });
+        const validCode = task.boothCode.trim().length > 0 && [...task.boothCode].length <= 80;
+        const uniqueTarget = !collidesInBatch && validCode ? existingJoined : null;
+        byExternalRequestId.set(row.externalRequestId, {
+          direction: 'single_to_joined',
+          importingBoothCode,
+          existingJoined,
+          collidesInBatch,
+          uniqueTarget,
+        });
+        if (uniqueTarget && !actionsByBoothRef.has(row.boothRef)) {
+          actionsByBoothRef.set(row.boothRef, {
+            kind: 'rewrite_joined_code',
+            boothRef: row.boothRef,
+            boothCode: uniqueTarget.boothCode,
+            target: uniqueTarget,
+          });
+        }
+      } else {
+        if (joinedMatches.length === 0) hasUnresolvedInLoadedTasks = true;
+        byExternalRequestId.set(row.externalRequestId, {
+          direction: 'single_to_joined',
+          importingBoothCode,
+          existingJoined: null,
+          collidesInBatch: false,
+          uniqueTarget: null,
+        });
+      }
+    }
+  }
+
+  return {
+    byExternalRequestId,
+    actionsByBoothRef,
+    alignableBoothCount: actionsByBoothRef.size,
+    hasUnresolvedInLoadedTasks,
+  };
+}
+
+export function applyOccupiedHalfAlignmentAction(
+  action: OccupiedHalfAlignmentAction,
+  currentOverrides: ReadonlyMap<string, CloudDemandMatch>,
+  currentRewrites: ReadonlyMap<string, CloudDemandBoothRewrite>,
+): { overrides: Map<string, CloudDemandMatch>; rewrites: Map<string, CloudDemandBoothRewrite> } {
+  const overrides = new Map(currentOverrides);
+  const rewrites = new Map(currentRewrites);
+  if (action.kind === 'override_half') {
+    overrides.set(action.boothRef, action.target);
+    rewrites.delete(action.boothRef);
+  } else {
+    const syncLocation = overrides.has(action.boothRef) || Boolean(rewrites.get(action.boothRef)?.syncLocation);
+    overrides.delete(action.boothRef);
+    rewrites.set(action.boothRef, {
+      boothCode: action.boothCode,
+      match: action.target,
+      syncLocation,
+    });
+  }
+  return { overrides, rewrites };
+}
+
+function isBoothRefDivergedFromAction(
+  action: OccupiedHalfAlignmentAction,
+  reviewedOverrides: ReadonlyMap<string, CloudDemandMatch>,
+  reviewedRewrites: ReadonlyMap<string, CloudDemandBoothRewrite>,
+  currentOverrides: ReadonlyMap<string, CloudDemandMatch>,
+  currentRewrites: ReadonlyMap<string, CloudDemandBoothRewrite>,
+): boolean {
+  const ref = action.boothRef;
+  const currentOverride = currentOverrides.get(ref);
+  const currentRewrite = currentRewrites.get(ref);
+  if (currentOverride === reviewedOverrides.get(ref) && currentRewrite === reviewedRewrites.get(ref)) {
+    return false;
+  }
+  if (action.kind === 'override_half') {
+    return currentOverride?.eventBoothId !== action.target.eventBoothId
+      || Boolean(currentOverride?.joinedBoothBId)
+      || currentRewrite !== undefined;
+  }
+  return currentRewrite?.boothCode !== action.boothCode || currentOverride !== undefined;
+}
+
+export function filterPendingOccupiedHalfPlan(
+  plan: OccupiedHalfAlignmentPlan,
+  reviewedOverrides: ReadonlyMap<string, CloudDemandMatch>,
+  reviewedRewrites: ReadonlyMap<string, CloudDemandBoothRewrite>,
+  currentOverrides: ReadonlyMap<string, CloudDemandMatch>,
+  currentRewrites: ReadonlyMap<string, CloudDemandBoothRewrite>,
+): OccupiedHalfAlignmentPlan {
+  const actionsByBoothRef = new Map<string, OccupiedHalfAlignmentAction>();
+  for (const [ref, action] of plan.actionsByBoothRef) {
+    if (!isBoothRefDivergedFromAction(action, reviewedOverrides, reviewedRewrites, currentOverrides, currentRewrites)) {
+      actionsByBoothRef.set(ref, action);
+    }
+  }
+  return {
+    ...plan,
+    actionsByBoothRef,
+    alignableBoothCount: actionsByBoothRef.size,
+  };
+}
+
+export function applyAllOccupiedHalfAlignments(
+  plan: OccupiedHalfAlignmentPlan,
+  currentOverrides: ReadonlyMap<string, CloudDemandMatch>,
+  currentRewrites: ReadonlyMap<string, CloudDemandBoothRewrite>,
+): { overrides: Map<string, CloudDemandMatch>; rewrites: Map<string, CloudDemandBoothRewrite> } {
+  let overrides = new Map(currentOverrides);
+  let rewrites = new Map(currentRewrites);
+  for (const action of plan.actionsByBoothRef.values()) {
+    const next = applyOccupiedHalfAlignmentAction(action, overrides, rewrites);
+    overrides = next.overrides;
+    rewrites = next.rewrites;
+  }
+  return { overrides, rewrites };
+}
+
+export function buildCloudDemandPreviewDocument(
+  document: CloudDemandFile,
+  options?: {
+    legacyDayNumber?: number;
+    rewrites?: ReadonlyMap<string, CloudDemandBoothRewrite>;
+    preservedBoothRefs?: ReadonlySet<string>;
+  },
+): CloudDemandFile {
+  const legacyDayNumber = options?.legacyDayNumber;
+  const rewrites = options?.rewrites;
+  const hasRewrites = Boolean(rewrites && rewrites.size > 0);
+  const needsLegacy = legacyDayNumber !== undefined
+    && document.booths.some(booth => booth.day === undefined && booth.eventDay === undefined);
+  if (!needsLegacy && !hasRewrites) return document;
+
+  const referencedBoothRefs = hasRewrites ? new Set<string>([
+    ...document.requests.map(request => request.boothRef),
+    ...document.boothCustomerNotes.map(note => note.boothRef),
+    ...(options?.preservedBoothRefs ?? []),
+  ]) : null;
+  const sourceBooths = referencedBoothRefs
+    ? document.booths.filter(booth => referencedBoothRefs.has(booth.boothRef))
+    : document.booths;
+
+  return {
+    ...document,
+    booths: sourceBooths.map(booth => {
+      const fillDay = legacyDayNumber !== undefined && booth.day === undefined && booth.eventDay === undefined;
+      const rewrite = rewrites?.get(booth.boothRef);
+      if (!fillDay && !rewrite) return booth;
+      return {
+        ...booth,
+        ...(fillDay ? { day: legacyDayNumber } : {}),
+        ...(rewrite ? {
+          boothCode: rewrite.boothCode,
+          ...(rewrite.syncLocation && rewrite.match.venueName ? { venueName: rewrite.match.venueName } : {}),
+          ...(rewrite.syncLocation && rewrite.match.hallName ? { hallName: rewrite.match.hallName } : {}),
+        } : {}),
+      };
+    }),
+  };
+}
 
 export async function previewCloudDemand(
   client: SupabaseClient, teamId: string, eventId: string, document: CloudDemandFile,
