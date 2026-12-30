@@ -798,8 +798,11 @@
   overflow-wrap: anywhere;
 }
 
-/* Optional recovery code: one line until opened */
+/* Optional recovery code: one line until opened. The panel stays mounted and its grid row animates between
+   0fr and 1fr, so it folds away as smoothly as it opens. */
 .cpi-pin-disclosure {
+  --cpi-pin-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --cpi-pin-time: 320ms;
   background: var(--ui-surface-low);
   border: 1px solid var(--ui-border-hairline);
   border-radius: var(--ui-r-md);
@@ -846,11 +849,36 @@
 }
 
 .cpi-pin-disclosure__chevron {
-  transition: transform var(--ui-dur-base) var(--ui-ease-spring);
+  transition: transform var(--cpi-pin-time) var(--cpi-pin-ease);
 }
 
 .cpi-pin-disclosure__trigger[aria-expanded='true'] .cpi-pin-disclosure__chevron {
   transform: rotate(180deg);
+}
+
+.cpi-pin-disclosure__collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  grid-template-columns: minmax(0, 1fr);
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--cpi-pin-time) var(--cpi-pin-ease),
+    opacity var(--cpi-pin-time) var(--cpi-pin-ease),
+    visibility 0s linear var(--cpi-pin-time);
+}
+
+.cpi-pin-disclosure[data-open='true'] > .cpi-pin-disclosure__collapse {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  opacity: 1;
+  transition-delay: 0s;
+}
+
+.cpi-pin-disclosure__inner {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .cpi-pin-disclosure__panel {
@@ -858,12 +886,12 @@
   flex-direction: column;
   gap: 14px;
   padding: 4px 14px 14px;
-  animation: cpi-panel-in var(--ui-dur-base) var(--ui-ease-spring);
+  transform: translateY(-6px);
+  transition: transform var(--cpi-pin-time) var(--cpi-pin-ease);
 }
 
-@keyframes cpi-panel-in {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: none; }
+.cpi-pin-disclosure[data-open='true'] .cpi-pin-disclosure__panel {
+  transform: none;
 }
 
 .cpi-pin-disclosure__desc {
@@ -886,10 +914,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cpi-pin-disclosure__panel {
-    animation: none;
-  }
-
+  .cpi-pin-disclosure__collapse,
+  .cpi-pin-disclosure__panel,
   .cpi-pin-disclosure__chevron {
     transition: none;
   }
@@ -1116,6 +1142,76 @@
   overflow-wrap: anywhere;
 }
 
+/* iOS Safari zooms the page when a focused field is set below 16px. */
+@media (max-width: 640px) {
+  .cpi-input,
+  .cpi-input-group__input,
+  .cpi-input-group__prefix {
+    font-size: 16px;
+  }
+
+  .cpi-input--pin {
+    font-size: 18px;
+  }
+}
+
+@media (max-width: 480px) {
+  .cpi-root {
+    --ui-topbar-height: 52px;
+  }
+
+  .cpi-topbar {
+    padding-inline: 16px;
+  }
+
+  .cpi-main {
+    padding: 14px 14px 32px;
+  }
+
+  .cpi-column {
+    gap: 14px;
+  }
+
+  .cpi-footer {
+    padding: 16px 16px calc(24px + env(safe-area-inset-bottom));
+  }
+
+  .cpi-card--unified,
+  .cpi-handoff {
+    gap: 20px;
+    padding: 20px 18px;
+  }
+
+  .cpi-handoff__cta {
+    min-height: 50px;
+  }
+
+  /* Wide enough for both the zh and en labels, so copying does not shift the link; the longer ja
+     confirmation still widens the button. */
+  .cpi-link-bar {
+    gap: 6px;
+    padding-inline-start: 12px;
+  }
+
+  .cpi-link-bar__copy {
+    min-width: 84px;
+    padding-inline: 10px;
+  }
+
+  .cpi-pin-disclosure__trigger {
+    min-height: 48px;
+  }
+
+  .cpi-root :is(.cpi-btn, .cpi-pin-disclosure__trigger) {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .cpi-root .cpi-btn:active:not(:disabled) {
+    transform: scale(0.975);
+  }
+}
+
 @media (max-width: 400px) {
   .cpi-card__title {
     font-size: 17px;
@@ -1123,8 +1219,10 @@
   .cpi-handoff__title {
     font-size: 17px;
   }
-  .cpi-input,
-  .cpi-input-group__input {
-    font-size: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cpi-root .cpi-btn:active:not(:disabled) {
+    transform: none;
   }
 }

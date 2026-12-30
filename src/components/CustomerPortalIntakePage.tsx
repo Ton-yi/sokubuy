@@ -713,7 +713,7 @@ export function CustomerPortalIntakePage({
                 <p className="cpi-link-bar__hint">{t('intakeLinkHint')}</p>
               </div>
 
-              <div className="cpi-pin-disclosure">
+              <div className="cpi-pin-disclosure" data-open={pinExpanded ? 'true' : 'false'}>
                 <button
                   ref={pinTriggerRef}
                   type="button"
@@ -732,68 +732,77 @@ export function CustomerPortalIntakePage({
                   ) : null}
                   <ChevronDown size={15} aria-hidden="true" className="cpi-pin-disclosure__chevron" />
                 </button>
-                {pinExpanded ? (
-                  <div id="cpi-handoff-pin-panel" className="cpi-pin-disclosure__panel">
-                    {handoffPinSaved ? (
-                      <div className="cpi-alert cpi-alert--ok" role="status">
-                        <Check size={16} aria-hidden="true" className="cpi-alert__icon" />
-                        <div className="cpi-alert__body">{t('intakePinSavedNote')}</div>
-                      </div>
-                    ) : (
-                      <>
-                        <p className="cpi-pin-disclosure__desc">{t('intakePinOptionalDesc')}</p>
-                        <div className="cpi-field">
-                          <label htmlFor="cpi-handoff-pin" className="cpi-field__label">{t('intakePinFieldLabel')}</label>
-                          <input
-                            id="cpi-handoff-pin"
-                            className="cpi-input cpi-input--pin"
-                            type="text"
-                            inputMode="numeric"
-                            autoComplete="one-time-code"
-                            maxLength={6}
-                            pattern="[0-9]{6}"
-                            value={handoffPin}
-                            onChange={e => setHandoffPin(sanitizeDigits(e.currentTarget.value, 6))}
-                            placeholder="••••••"
-                            aria-describedby="cpi-handoff-pin-hint"
-                          />
-                          <span id="cpi-handoff-pin-hint" className="cpi-field__hint">{t('intakePinHint')}</span>
+                {/* Collapsed rather than unmounted, so the height animates both ways. */}
+                <div
+                  id="cpi-handoff-pin-panel"
+                  className="cpi-pin-disclosure__collapse"
+                  aria-hidden={!pinExpanded}
+                  inert={!pinExpanded}
+                >
+                  <div className="cpi-pin-disclosure__inner">
+                    <div className="cpi-pin-disclosure__panel">
+                      {handoffPinSaved ? (
+                        <div className="cpi-alert cpi-alert--ok" role="status">
+                          <Check size={16} aria-hidden="true" className="cpi-alert__icon" />
+                          <div className="cpi-alert__body">{t('intakePinSavedNote')}</div>
                         </div>
-                        {handoffPinError ? (
-                          <div className="cpi-alert cpi-alert--danger" role="alert">
-                            <AlertTriangle size={16} aria-hidden="true" className="cpi-alert__icon" />
-                            <div className="cpi-alert__body">{handoffPinError}</div>
+                      ) : (
+                        <>
+                          <p className="cpi-pin-disclosure__desc">{t('intakePinOptionalDesc')}</p>
+                          <div className="cpi-field">
+                            <label htmlFor="cpi-handoff-pin" className="cpi-field__label">{t('intakePinFieldLabel')}</label>
+                            <input
+                              /* Addressable only while reachable; the folded-PIN test looks for this id. */
+                              id={pinExpanded ? 'cpi-handoff-pin' : undefined}
+                              className="cpi-input cpi-input--pin"
+                              type="text"
+                              inputMode="numeric"
+                              autoComplete="one-time-code"
+                              maxLength={6}
+                              pattern="[0-9]{6}"
+                              value={handoffPin}
+                              onChange={e => setHandoffPin(sanitizeDigits(e.currentTarget.value, 6))}
+                              placeholder="••••••"
+                              aria-describedby="cpi-handoff-pin-hint"
+                            />
+                            <span id="cpi-handoff-pin-hint" className="cpi-field__hint">{t('intakePinHint')}</span>
                           </div>
-                        ) : null}
-                      </>
-                    )}
-                    <div className="cpi-pin-disclosure__actions">
-                      {handoffPinSaved ? null : (
-                        <button
-                          type="button"
-                          className="cpi-btn cpi-btn--secondary cpi-pin-disclosure__save"
-                          disabled={handoffPinSaving || handoffPin.length !== 6}
-                          onClick={handleHandoffPinSave}
-                        >
-                          {handoffPinSaving ? (
-                            <>
-                              <Loader2 size={16} aria-hidden="true" className="cpi-state__spinner" />
-                              {t('intakeSaving')}
-                            </>
-                          ) : (
-                            <>
-                              <ShieldCheck size={16} aria-hidden="true" />
-                              {t('intakeSavePinBtn')}
-                            </>
-                          )}
-                        </button>
+                          {handoffPinError ? (
+                            <div className="cpi-alert cpi-alert--danger" role="alert">
+                              <AlertTriangle size={16} aria-hidden="true" className="cpi-alert__icon" />
+                              <div className="cpi-alert__body">{handoffPinError}</div>
+                            </div>
+                          ) : null}
+                        </>
                       )}
-                      <button type="button" className="cpi-btn cpi-btn--ghost" onClick={handlePinCollapse}>
-                        {t('intakePinCollapseBtn')}
-                      </button>
+                      <div className="cpi-pin-disclosure__actions">
+                        {handoffPinSaved ? null : (
+                          <button
+                            type="button"
+                            className="cpi-btn cpi-btn--secondary cpi-pin-disclosure__save"
+                            disabled={handoffPinSaving || handoffPin.length !== 6}
+                            onClick={handleHandoffPinSave}
+                          >
+                            {handoffPinSaving ? (
+                              <>
+                                <Loader2 size={16} aria-hidden="true" className="cpi-state__spinner" />
+                                {t('intakeSaving')}
+                              </>
+                            ) : (
+                              <>
+                                <ShieldCheck size={16} aria-hidden="true" />
+                                {t('intakeSavePinBtn')}
+                              </>
+                            )}
+                          </button>
+                        )}
+                        <button type="button" className="cpi-btn cpi-btn--ghost" onClick={handlePinCollapse}>
+                          {t('intakePinCollapseBtn')}
+                        </button>
+                      </div>
                     </div>
                   </div>
-                ) : null}
+                </div>
               </div>
             </section>
           </div>

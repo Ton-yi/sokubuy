@@ -2158,8 +2158,8 @@
   min-width: 0;
   border: 1px solid transparent;
   border-radius: var(--ui-r-sm);
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    border-color var(--ui-dur-fast) var(--ui-ease-snappy);
+  transition: background-color 320ms cubic-bezier(0.32, 0.72, 0, 1),
+    border-color 320ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .customer-portal-detail__booth-meta[data-open] {
@@ -2212,11 +2212,24 @@
 }
 
 .customer-portal-detail__booth-fill-toggle > svg:last-child {
-  transition: transform var(--ui-dur-base) var(--ui-ease-snappy);
+  transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .customer-portal-detail__booth-fill-toggle[aria-expanded='true'] > svg:last-child {
   transform: rotate(180deg);
+}
+
+/* The plus shrinks away while open; the negative margin takes up the flex gap, so the label glides left. */
+.customer-portal-detail__booth-fill-toggle > svg:first-child {
+  transition: width 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    margin 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 280ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.customer-portal-detail__booth-fill-toggle[aria-expanded='true'] > svg:first-child {
+  width: 0;
+  margin-inline-end: -6px;
+  opacity: 0;
 }
 
 .customer-portal-detail__booth-fill-toggle:not(:disabled):hover {
@@ -2233,13 +2246,42 @@
   min-height: 44px;
 }
 
+/* Always mounted, so opening and closing both animate; `inert` keeps the closed fields out of reach. */
+.customer-portal-detail__booth-fill-collapse {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  min-width: 0;
+  opacity: 0;
+  transition: grid-template-rows 320ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 320ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.customer-portal-detail__booth-fill-collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+/* The clip sits outside the padded block: its own padding would keep the closed row from reaching zero. */
+.customer-portal-detail__booth-fill-clip {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  overflow: clip;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .customer-portal-detail__booth-meta,
+  .customer-portal-detail__booth-fill-toggle > svg,
+  .customer-portal-detail__booth-fill-collapse { transition: none; }
+}
+
 .customer-portal-detail__booth-fill {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
   padding: 4px 10px 10px;
-  animation: customer-portal-detail-reveal var(--ui-dur-base) var(--ui-ease-snappy);
 }
 
 .customer-portal-detail__booth-fill .customer-portal-detail__field > span {
@@ -2752,7 +2794,7 @@
   .customer-portal-detail__pricing-expand { transition: none; }
 }
 
-/* Query container: the tier layout below follows the panel width, not the viewport. */
+/* Query container: the tier pills below follow the panel width, not the viewport. */
 .customer-portal-detail__radio-group {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2774,52 +2816,129 @@
   font-weight: 600;
 }
 
-.customer-portal-detail__radio-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+/* Segmented rail shared by the radio groups and the booth pills: one row at every width, equal columns. */
+.customer-portal-detail__radio-options,
+.customer-portal-detail__priority-pills {
+  display: grid;
+  gap: 3px;
   min-width: 0;
+  padding: 3px;
+  border: 1px solid var(--ui-border-hairline);
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-surface-low);
 }
 
-.customer-portal-detail__radio-options > label {
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='1'] {
+  justify-self: start;
+}
+
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='2'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='3'] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='4'] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+/* Unselected pills lie flush on the rail. The radius is the rail radius minus its padding and border. */
+.customer-portal-detail__radio-options > label,
+.customer-portal-detail__priority-pill {
   position: relative;
   display: inline-flex;
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
-  min-height: 32px;
-  padding: 4px 12px;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-r-pill);
-  background-color: var(--ui-surface-lowest);
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--ui-r-pill) - 4px);
+  background-color: transparent;
   color: var(--ui-ink-secondary);
-  font-size: 0.8rem;
-  font-weight: 600;
-  line-height: 1.25;
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.4;
   text-align: center;
   cursor: pointer;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    scale var(--ui-dur-fast) var(--ui-ease-snappy);
+  transition: background-color 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    border-color 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    color 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    box-shadow 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    scale 220ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-.mobile-sheet .customer-portal-detail__radio-options > label {
-  min-height: 40px;
+/* The hit area reaches past the rail edge, so the small pills stay easy to tap. */
+.customer-portal-detail__radio-options > label::before,
+.customer-portal-detail__priority-pill::before {
+  content: '';
+  position: absolute;
+  inset: -6px -2px;
 }
 
-/* One line whenever it fits; an over-long custom label wraps into even lines instead of overflowing. */
+/* A label never wraps. A long custom one is cut short, and its title holds the full text. */
 .customer-portal-detail__radio-options > label > span,
 .customer-portal-detail__priority-pill > span {
   min-width: 0;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.customer-portal-detail__radio-options > label:hover {
-  border-color: var(--ui-border-strong);
-  background-color: var(--ui-surface-low);
+/* Five equal columns are narrow, and the labels are centered, so the side padding is only a minimum inset. */
+:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] > :nth-child(n) {
+  padding-inline: 2px;
+  font-size: 0.72rem;
+}
+
+:is(.mobile-sheet, [data-ui-scene='expressive']) .customer-portal-detail__radio-options > label,
+:is(.mobile-sheet, [data-ui-scene='expressive']) .customer-portal-detail__priority-pill {
+  min-height: 32px;
+  padding: 3px 4px;
+  font-size: 0.74rem;
+}
+
+:is(.mobile-sheet, [data-ui-scene='expressive']) :is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] > :nth-child(n) {
+  padding-inline: 2px;
+  font-size: 0.7rem;
+}
+
+/* 320px phones. The prefix matches the weight of the rule above. */
+@container portal-priority (max-width: 300px) {
+  :is(.mobile-sheet, [data-ui-scene]) :is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] > :nth-child(n) {
+    padding-inline: 0;
+    letter-spacing: -0.02em;
+  }
+}
+
+@media (hover: hover) {
+  .customer-portal-detail__radio-options > label:hover:not([data-checked], :has(input:disabled)),
+  .customer-portal-detail__priority-pill:hover:not(:disabled, [data-active]) {
+    background-color: var(--ui-surface-base);
+    color: var(--ui-ink);
+  }
+}
+
+/* The selected pill is raised; its tier colors follow below. */
+.customer-portal-detail__radio-options > label[data-checked='true'],
+.customer-portal-detail__priority-pill[data-active='true'] {
+  font-weight: 600;
+  box-shadow: var(--ui-card-shadow);
+}
+
+/* The expressive scene has no card shadow. */
+[data-ui-scene='expressive'] .customer-portal-detail__radio-options > label[data-checked='true'],
+[data-ui-scene='expressive'] .customer-portal-detail__priority-pill[data-active='true'] {
+  box-shadow: 0 1px 3px var(--ui-shadow-color);
 }
 
 .customer-portal-detail__radio-options > label[data-checked='true'] {
@@ -2828,15 +2947,28 @@
   color: var(--ui-accent-soft-fg);
 }
 
-.customer-portal-detail__radio-group input[type='radio'] {
-  flex: none;
-  width: 14px;
-  height: 14px;
+/* Still a native radio for keyboard and screen readers (1px avoids iOS VoiceOver skipping 0x0 inputs). */
+.customer-portal-detail__radio-options input[type='radio'] {
+  position: absolute;
+  width: 1px;
+  min-width: 0;
+  height: 1px;
+  min-height: 0;
   margin: 0;
   padding: 0;
   border: 0;
-  background: transparent;
-  accent-color: var(--ui-accent);
+  overflow: hidden;
+  clip-path: inset(50%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.customer-portal-detail__radio-options > label:has(input:disabled) {
+  cursor: not-allowed;
+}
+
+.customer-portal-detail__radio-options > label:has(input:disabled):not([data-checked]) {
+  opacity: 0.6;
 }
 
 .customer-portal-detail__radio-options > label:has(input:focus-visible) {
@@ -2869,20 +3001,11 @@
   color: var(--ui-info-fg);
 }
 
-.customer-portal-detail__radio-options > label[data-tier='casual'] {
-  border-style: dashed;
-}
-
 .customer-portal-detail__radio-options > label[data-tier='casual'][data-checked='true'] {
+  border-style: dashed;
   border-color: var(--ui-border-strong);
   background-color: var(--ui-surface-high);
   color: var(--ui-ink-secondary);
-}
-
-[data-ui-scene='expressive'] .customer-portal-detail__radio-options > label {
-  min-height: 40px;
-  padding: 6px 14px;
-  font-size: 0.85rem;
 }
 
 .customer-portal-detail__booth-priority {
@@ -2906,50 +3029,15 @@
   margin-block: -3px;
 }
 
-.customer-portal-detail__priority-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.customer-portal-detail__priority-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 0;
-  min-height: 32px;
-  padding: 4px 12px;
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-r-pill);
-  background-color: var(--ui-surface-lowest);
-  color: var(--ui-ink-secondary);
-  font-size: 0.8rem;
-  font-weight: 600;
-  line-height: 1.25;
-  text-align: center;
-  cursor: pointer;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    color var(--ui-dur-fast) var(--ui-ease-snappy),
-    scale var(--ui-dur-fast) var(--ui-ease-snappy);
-}
-
+/* The spinner lies over the faded label, so a busy pill keeps its text and width. */
 .customer-portal-detail__priority-pill > svg {
-  flex: none;
+  position: absolute;
+  inset: 0;
+  margin: auto;
 }
 
-.mobile-sheet .customer-portal-detail__priority-pill {
-  min-height: 40px;
-}
-
-/* The active pill keeps its tone color on hover. */
-.customer-portal-detail__priority-pill:hover:not(:disabled, [data-active]) {
-  border-color: var(--ui-border-strong);
-  background-color: var(--ui-surface-low);
-  color: var(--ui-ink);
+.customer-portal-detail__priority-pill[data-busy='true'] > span {
+  opacity: 0.35;
 }
 
 .customer-portal-detail__priority-pill:focus-visible {
@@ -2969,10 +3057,6 @@
 /* Read-only: the current choice stays fully readable, only the other options fade. */
 .customer-portal-detail__priority-pill[data-active='true']:disabled {
   opacity: 1;
-}
-
-.customer-portal-detail__priority-pill[data-tier='casual'] {
-  border-style: dashed;
 }
 
 .customer-portal-detail__priority-pill[data-tier='must'][data-active='true'] {
@@ -3001,6 +3085,7 @@
 }
 
 .customer-portal-detail__priority-pill[data-tier='casual'][data-active='true'] {
+  border-style: dashed;
   border-color: var(--ui-border-strong);
   background-color: var(--ui-surface-high);
   color: var(--ui-ink-secondary);
@@ -3018,75 +3103,16 @@
   font-weight: 600;
 }
 
-[data-ui-scene='expressive'] .customer-portal-detail__priority-pill {
-  min-height: 40px;
-  padding: 8px 16px;
-  font-size: 0.88rem;
-}
-
-/* Tier layout by option count, shared by the radio groups and the booth pills.
-   A single option keeps its natural size; 2 to 5 always fill the row with no orphan pill. */
-:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills):is([data-count='2'], [data-count='4']) {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='3'] {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-/* 3 + 2 on six tracks, so both rows end on the same edges. */
-:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-}
-
-:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] > :nth-child(-n + 3) {
-  grid-column: span 2;
-}
-
-:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='5'] > :nth-child(n + 4) {
-  grid-column: span 3;
-}
-
-/* Labels are centered in equal columns, so the side padding is only a minimum inset. */
-:is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills):not([data-count='1']) > :nth-child(n) {
-  padding-inline: 6px;
-}
-
-@container portal-priority (min-width: 440px) {
-  :is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='4'] {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-  }
-
-  :is(.customer-portal-detail__radio-options, .customer-portal-detail__priority-pills)[data-count='4'] > :nth-child(n) {
-    gap: 4px;
-    padding-inline: 4px;
-  }
-}
-
-/* Japanese radio groups stay on 3 + 2: 余裕があれば next to a radio dot needs about 565px for five equal columns,
-   more than any portal panel offers. */
-@container portal-priority (min-width: 480px) {
-  :is(.customer-portal-detail__radio-options:not(:lang(ja)), .customer-portal-detail__priority-pills)[data-count='5'] {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 4px;
-  }
-
-  :is(.customer-portal-detail__radio-options:not(:lang(ja)), .customer-portal-detail__priority-pills)[data-count='5'] > :nth-child(n) {
-    grid-column: auto;
-    gap: 4px;
-    padding-inline: 4px;
-  }
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .customer-portal-detail__radio-options > label:active:not(:has(input:disabled)),
   .customer-portal-detail__priority-pill:active:not(:disabled) {
-    scale: 0.98;
+    scale: 0.96;
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .customer-portal-detail__radio-options > label,
+  .customer-portal-detail__priority-pill { transition: none; }
 }
 
 .customer-portal-detail__form .customer-portal-detail__booth-input .task-entry-combo input {

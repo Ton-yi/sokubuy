@@ -61,7 +61,7 @@ function rowWidth(items: ArrayLike<Element>, gap: number): number {
 /** Only reads widths that are the same in both layouts, so the answer cannot flip back and forth. */
 function measureTrayLayout(hub: Element, control: Element, tray: Element): TrayLayout {
   const actions = control.parentElement;
-  const list = tray.firstElementChild;
+  const list = tray.querySelector('.portal-intake-hub__multi-list');
   const titleRow = hub.querySelector('.portal-intake-hub__title-row');
   if (!actions || !list || !titleRow) return 'stack';
   const { paddingLeft, paddingRight } = getComputedStyle(hub);
@@ -254,35 +254,38 @@ function MultiCopyControl({ items, isCopied, onCopy }: {
         aria-label={t('cplIntakeHubCopyTrayAria')}
         aria-hidden={!open}
       >
-        <div className="portal-intake-hub__multi-list">
-          {items.map(({ link, url, label, detail }) => {
-            const chipCopied = isCopied(link.intakeId);
-            const chipCapped = isCapped(link);
-            const accessibleLabel = detail ? `${label} · ${detail}` : label;
-            return (
-              <button
-                key={link.intakeId}
-                type="button"
-                className="portal-intake-hub__copy-chip"
-                data-copied={chipCopied ? 'true' : undefined}
-                data-capped={chipCapped ? 'true' : undefined}
-                tabIndex={open ? 0 : -1}
-                title={accessibleLabel}
-                aria-label={[
-                  t('cplIntakeHubCopyChipAria', { label: accessibleLabel }),
-                  chipCapped && t('cplIntakeHubCapped'),
-                  chipCopied && t('commonCopied'),
-                ].filter(Boolean).join(' · ')}
-                onClick={() => onCopy(link, url)}
-              >
-                {chipCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-                <span className="portal-intake-hub__copy-chip-label">{label}</span>
-                {chipCapped && (
-                  <span className="portal-intake-hub__copy-chip-dot" title={t('cplIntakeHubCapped')} aria-hidden="true" />
-                )}
-              </button>
-            );
-          })}
+        {/* On phones this layer does the clipping, so the list can carry a border and padding and still fold to nothing. */}
+        <div className="portal-intake-hub__multi-clip">
+          <div className="portal-intake-hub__multi-list">
+            {items.map(({ link, url, label, detail }) => {
+              const chipCopied = isCopied(link.intakeId);
+              const chipCapped = isCapped(link);
+              const accessibleLabel = detail ? `${label} · ${detail}` : label;
+              return (
+                <button
+                  key={link.intakeId}
+                  type="button"
+                  className="portal-intake-hub__copy-chip"
+                  data-copied={chipCopied ? 'true' : undefined}
+                  data-capped={chipCapped ? 'true' : undefined}
+                  tabIndex={open ? 0 : -1}
+                  title={accessibleLabel}
+                  aria-label={[
+                    t('cplIntakeHubCopyChipAria', { label: accessibleLabel }),
+                    chipCapped && t('cplIntakeHubCapped'),
+                    chipCopied && t('commonCopied'),
+                  ].filter(Boolean).join(' · ')}
+                  onClick={() => onCopy(link, url)}
+                >
+                  {chipCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                  <span className="portal-intake-hub__copy-chip-label">{label}</span>
+                  {chipCapped && (
+                    <span className="portal-intake-hub__copy-chip-dot" title={t('cplIntakeHubCapped')} aria-hidden="true" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>

@@ -24,7 +24,7 @@ import { PortalPricingBlock } from './PortalDemandEditor.tsx';
 import { BoothInfoLink } from './PortalTaskDetails.tsx';
 import { useAddDemandDraft } from './useAddDemandDraft.ts';
 import { applyPortalDemandAi, directSubmitPortalDemandAi, submitPortalDemand } from './add-demand-actions.ts';
-import { portalPriorityLabel, usePortalMessages } from '../../i18n/portal.ts';
+import { portalPriorityLabel, portalPriorityShortLabel, usePortalMessages } from '../../i18n/portal.ts';
 import { usePriorityDisplayStyle } from '../../lib/priority-display-style.ts';
 
 type LocationHall = { id: string; name: string; venueName: string };
@@ -127,6 +127,9 @@ export function AddDemandForm(props: AddDemandFormProps) {
   }, [boothFillKey, hasPendingBoothMeta]);
 
   const singleProduct = products.length === 1;
+  // Four or five tiers share one row, so they use the short wording; the full one stays in the title.
+  const standardPriority = priorityDisplay.style.preset === 'standard';
+  const shortPriorityLabels = standardPriority && allowedPriorities.length >= 4;
   const catalogInputEvents = imageInputEvents(addPendingCatalogFiles, formLocked || !fillState.canFillCatalogImages);
   const aiTrigger = aiScope && usableHalls.length > 0 && (
     <TweetAiHeaderTrigger expanded={aiExpanded} hasDraft={aiHasDraft} disabled={formLocked}
@@ -227,15 +230,17 @@ export function AddDemandForm(props: AddDemandFormProps) {
         </div>}
         {field.booth && !field.locationError && hasFillableBoothMeta && <div className="customer-portal-detail__booth-meta" data-open={boothFillExpanded || undefined}>
           <button type="button" className="customer-portal-detail__booth-fill-toggle" aria-expanded={boothFillExpanded}
-            aria-controls={boothFillExpanded ? `${formId}-booth-fill` : undefined}
+            aria-controls={`${formId}-booth-fill`}
             onClick={() => setBoothFillExpanded(previous => !previous)}>
-            {!boothFillExpanded && <Plus size={13} aria-hidden="true" />}
+            <Plus size={13} aria-hidden="true" />
             <span>{boothFillLabel}</span>
             {boothFillExpanded ? <small>{t('boothFillCollapseBtn')}</small>
               : hasPendingBoothMeta && <small data-tone="pending">{t('boothFillPendingTag')}</small>}
             <ChevronDown size={14} aria-hidden="true" />
           </button>
-          {boothFillExpanded && <div id={`${formId}-booth-fill`} className="customer-portal-detail__booth-fill">
+          <div id={`${formId}-booth-fill`} className="customer-portal-detail__booth-fill-collapse"
+            data-open={boothFillExpanded ? 'true' : 'false'} aria-hidden={!boothFillExpanded} inert={!boothFillExpanded}>
+            <div className="customer-portal-detail__booth-fill-clip"><div className="customer-portal-detail__booth-fill">
             {fillState.canFillBoothName && (
               <label className="customer-portal-detail__field">
                 <span>{t('addFillCircleLabel')}</span>
@@ -345,7 +350,8 @@ export function AddDemandForm(props: AddDemandFormProps) {
                 )}
               </div>
             )}
-          </div>}
+            </div></div>
+          </div>
         </div>}
       </fieldset>
 
@@ -440,10 +446,9 @@ export function AddDemandForm(props: AddDemandFormProps) {
         <div className="customer-portal-detail__radio-options" data-count={allowedPriorities.length}>
           {allowedPriorities.map(value => {
             const tierDisplay = priorityDisplay.resolveTier(value, { locale });
-            const labelText = priorityDisplay.style.preset === 'standard'
-              ? portalPriorityLabel(value, locale)
-              : tierDisplay.label;
-            return <label key={value} data-tier={value} data-tone={tierDisplay.tone} data-checked={priority === value || undefined}>
+            const fullLabel = standardPriority ? portalPriorityLabel(value, locale) : tierDisplay.label;
+            const labelText = shortPriorityLabels ? portalPriorityShortLabel(value, locale) : fullLabel;
+            return <label key={value} title={fullLabel} data-tier={value} data-tone={tierDisplay.tone} data-checked={priority === value || undefined}>
               <input type="radio" name={`${formId}-priority`} value={value} checked={priority === value} onChange={() => { setPriority(value); setError(''); }} />
               <span>{labelText}</span>
             </label>;

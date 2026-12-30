@@ -346,6 +346,11 @@
   pointer-events: none;
 }
 
+/* Only the phone layout gives this layer a box; elsewhere the list lays out as a direct child of the tray. */
+.portal-intake-hub__multi-clip {
+  display: contents;
+}
+
 .portal-intake-hub__multi-list {
   display: flex;
   flex-wrap: wrap;
@@ -2973,7 +2978,7 @@ label.portal-page__radio {
 /* --------------------------------------------------------------------------
    I. Drawers, Settings Layout, Responsive Breakpoints & Reduced Motion
    -------------------------------------------------------------------------- */
-/* Drawers (settings / intake / audit): near-fullscreen sheet on phones, right-hand panel from 860px.
+/* Drawers (settings / intake / audit): full-width bottom sheet below 860px, right-hand panel from there.
    The whole sheet travels in from its own edge. The popup animates the `translate` property, so the
    transition has to name it; the dialog default only covers `transform`. */
 .portal-page__drawer-viewport {
@@ -2993,7 +2998,6 @@ label.portal-page__radio {
 }
 
 .portal-page__drawer-content {
-  height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
   max-height: none;
   overflow-wrap: anywhere;
   transition:
@@ -3004,7 +3008,6 @@ label.portal-page__radio {
 .portal-page__drawer-content[data-starting-style],
 .portal-page__drawer-content[data-ending-style] {
   scale: 1;
-  translate: 0 calc(100% + 24px);
   opacity: 0;
 }
 
@@ -3026,9 +3029,63 @@ label.portal-page__radio {
   padding-bottom: 0;
 }
 
-@media (min-width: 640px) {
+/* Bottom sheet: the exact complement of the desktop block below, so neither has to undo the other. It
+   stays opaque and only slides, flush with the sides and the bottom edge of the screen. */
+@media not all and (min-width: 860px) {
+  .portal-page__drawer-viewport {
+    justify-content: center;
+    padding: 0;
+  }
+
   .portal-page__drawer-content {
-    height: calc(100dvh - 48px);
+    width: 100%;
+    max-width: 100%;
+    height: min(92dvh, calc(100dvh - env(safe-area-inset-top) - 12px));
+    /* Keeps the text clear of the notch when the phone is turned sideways. */
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    border-bottom: 0;
+    border-radius: 20px 20px 0 0;
+  }
+
+  .portal-page__drawer-content[data-starting-style],
+  .portal-page__drawer-content[data-ending-style] {
+    translate: 0 100%;
+    opacity: 1;
+  }
+
+  /* Grab handle; the header below leaves room for it and the close button lines up with the title. */
+  .portal-page__drawer-content::before {
+    position: absolute;
+    top: 7px;
+    left: calc(50% - 18px);
+    z-index: 1;
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background-color: var(--ui-border-strong);
+    content: '';
+    pointer-events: none;
+  }
+
+  .portal-page__drawer-content > div:first-of-type {
+    padding-block: 20px 12px;
+  }
+
+  .portal-page__drawer-content > button {
+    top: 14px;
+    right: calc(10px + env(safe-area-inset-right));
+    width: 36px;
+    height: 36px;
+  }
+
+  /* `:where()` keeps this weaker than the settings rule above, whose sticky footer brings its own inset. */
+  .portal-page__drawer-content > div:where(:last-of-type) {
+    padding-bottom: calc(20px + env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+  }
+
+  .portal-page__drawer-content .portal-page__drawer-settings .portal-page__settings-footer {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
   }
 }
 
@@ -3322,7 +3379,64 @@ label.portal-page__radio {
   }
 
   .portal-page__disclosure-body {
-    padding: 12px 10px;
+    padding: 14px 14px 16px;
+  }
+
+  /* Settings drawer: thumb-sized rows and cards. */
+  .portal-page__drawer-settings .portal-page__disclosure-trigger {
+    min-height: 54px;
+    padding: 10px 14px;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .portal-page__drawer-settings .portal-page__scenario-card {
+    min-height: 64px;
+    padding: 12px 14px;
+    touch-action: manipulation;
+    transition:
+      background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+      border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+      box-shadow var(--ui-dur-fast) var(--ui-ease-snappy),
+      transform 200ms cubic-bezier(0.32, 0.72, 0, 1);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .portal-page__drawer-settings .portal-page__scenario-card:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+
+  /* Intake drawer: headings and their buttons stack, and the copy button takes the spare width. */
+  .portal-page__drawer-content :is(.portal-intake-section__head, .portal-intake-card__head) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .portal-page__drawer-content :is(.portal-intake-section__actions, .portal-intake-card__tools) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    width: 100%;
+    margin-inline: 0;
+  }
+
+  .portal-page__drawer-content :is(.portal-intake-section__actions, .portal-intake-card__tools) > button {
+    min-width: 40px;
+    min-height: 38px;
+  }
+
+  .portal-page__drawer-content .portal-intake-section__actions > button,
+  .portal-page__drawer-content .portal-intake-card__tools > button:first-child {
+    flex: 1 1 auto;
+  }
+
+  .portal-page__drawer-content .portal-intake-card {
+    padding: 14px;
+  }
+
+  .portal-page__drawer-content .portal-intake-card__danger-actions > button {
+    min-height: 38px;
   }
 }
 
@@ -3342,19 +3456,69 @@ label.portal-page__radio {
     min-height: 36px;
   }
 
-  .portal-intake-hub__actions {
-    width: 100%;
+  /* Icon beside the title and badges only; the summary and the buttons use the full card width. */
+  .portal-intake-hub {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr);
+    gap: 8px 10px;
+    padding: 12px;
   }
 
+  .portal-intake-hub__icon {
+    width: 30px;
+    height: 30px;
+  }
+
+  .portal-intake-hub__icon > svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .portal-intake-hub__main {
+    display: contents;
+  }
+
+  .portal-intake-hub__title-row {
+    gap: 4px 6px;
+  }
+
+  /* With two or more badges the title takes its own line, so no single badge wraps on its own. */
+  .portal-intake-hub__title-row > h2:nth-last-child(n + 3) {
+    flex: 1 0 100%;
+  }
+
+  .portal-intake-hub__summary {
+    grid-column: 1 / -1;
+    gap: 2px 8px;
+  }
+
+  .portal-intake-hub__actions {
+    grid-column: 1 / -1;
+    gap: 8px;
+    width: 100%;
+    margin-block-start: 4px;
+    margin-inline-start: 0;
+  }
+
+  /* Equal halves; a longer label takes what it needs from its neighbour before the row wraps. */
   .portal-intake-hub__actions > button,
   .portal-intake-hub__multi-copy > button {
-    flex: 1 1 auto;
-    min-height: 36px;
+    flex: 1 1 0;
+    min-height: 38px;
   }
 
-  /* Cancels the row gap above the collapsed tray; the open list pads the same 6px back. */
+  /* Cancels the row gap above the collapsed tray; the open list adds the same 8px back below itself. */
   .portal-intake-hub__actions[data-multi='true'] {
-    margin-block-end: -6px;
+    margin-block-end: -8px;
+  }
+
+  .portal-intake-hub__multi-copy {
+    --hub-tray-time: 340ms;
+  }
+
+  .portal-intake-hub__multi-copy[data-open='false'] {
+    --hub-tray-time: 240ms;
+    --hub-tray-hide-delay: 240ms;
   }
 
   /* The trigger shares its row with the manage button; the tray unfolds in flow on a full row below,
@@ -3370,17 +3534,67 @@ label.portal-page__radio {
     grid-template-rows: 0fr;
   }
 
+  .portal-intake-hub__multi-clip {
+    display: block;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* Recessed bed for the chips. The clip layer above folds it away whole, border and margin included. */
   .portal-intake-hub__multi-list {
-    padding: 2px 0 6px;
+    margin-block-end: 8px;
+    padding: 6px;
+    border: 1px solid var(--ui-border-hairline);
+    border-radius: var(--ui-r-md);
+    background-color: var(--ui-surface-low);
+    overflow: visible;
+    transform-origin: center top;
   }
 
   .portal-intake-hub__multi-copy[data-open='false'] .portal-intake-hub__multi-list {
-    padding-block: 0;
+    transform: translateY(-6px) scale(0.98);
   }
 
+  /* Short names pair up as two halves, a long one takes the whole row. The reveal uses `translate`,
+     which leaves `transform` to the press feedback. */
   .portal-intake-hub__copy-chip {
+    flex: 1 1 auto;
+    min-width: calc(50% - 4px);
     max-width: 100%;
     min-height: 36px;
+    padding-inline: 12px;
+    touch-action: manipulation;
+    transition:
+      background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+      border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+      color var(--ui-dur-fast) var(--ui-ease-snappy),
+      opacity var(--hub-tray-time) var(--hub-tray-ease) var(--hub-chip-delay, 0s),
+      translate var(--hub-tray-time) var(--hub-tray-ease) var(--hub-chip-delay, 0s),
+      transform 180ms var(--hub-tray-ease);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .portal-intake-hub__copy-chip:active {
+    transform: scale(0.97);
+  }
+
+  .portal-intake-hub__multi-copy[data-open='false'] .portal-intake-hub__copy-chip {
+    translate: 0 -4px;
+    opacity: 0;
+  }
+
+  /* Opening only: the chips settle one after another, and all leave together. */
+  .portal-intake-hub__multi-copy[data-open='true'] .portal-intake-hub__copy-chip:nth-child(2) {
+    --hub-chip-delay: 25ms;
+  }
+
+  .portal-intake-hub__multi-copy[data-open='true'] .portal-intake-hub__copy-chip:nth-child(3) {
+    --hub-chip-delay: 50ms;
+  }
+
+  .portal-intake-hub__multi-copy[data-open='true'] .portal-intake-hub__copy-chip:nth-child(n + 4) {
+    --hub-chip-delay: 75ms;
   }
 
   .portal-page__row-compact {

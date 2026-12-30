@@ -530,7 +530,8 @@ test('AddDemandForm collapses optional booth fill by default, auto-expands with 
   const collapsedHtml = renderAddForm({ target: { day: DAY1, hallId: EAST_ID, boothId: BOOTH_BLANK_ID } });
   assert.match(collapsedHtml, /customer-portal-detail__booth-fill-toggle"[^>]*aria-expanded="false"/);
   assert.ok(collapsedHtml.includes('补充社团名、链接或品书图（选填）'));
-  assert.equal(collapsedHtml.includes('class="customer-portal-detail__booth-fill"'), false);
+  assert.match(collapsedHtml, /customer-portal-detail__booth-fill-collapse"[^>]*data-open="false"[^>]*aria-hidden="true"/);
+  assert.match(collapsedHtml, /customer-portal-detail__booth-fill-collapse"[^>]*inert/);
   assert.equal(collapsedHtml.includes(portalZh.addBoothMetaHint), false);
   assert.match(collapsedHtml, /customer-portal-detail__product"[^>]*data-single="true"/);
   assert.equal(collapsedHtml.includes('customer-portal-detail__product-head'), false);
@@ -566,6 +567,7 @@ test('AddDemandForm collapses optional booth fill by default, auto-expands with 
     target: { day: DAY1, hallId: EAST_ID, boothId: BOOTH_BLANK_ID },
   });
   assert.match(expandedHtml, /customer-portal-detail__booth-fill-toggle"[^>]*aria-expanded="true"/);
+  assert.match(expandedHtml, /customer-portal-detail__booth-fill-collapse"[^>]*data-open="true"/);
   assert.match(expandedHtml, /class="customer-portal-detail__booth-fill"/);
   assert.ok(expandedHtml.includes('AI 识别社团'));
   assert.equal(expandedHtml.includes('data-single="true"'), false);
@@ -757,13 +759,15 @@ test('TaskDetail, BoothDetail, and trilingual Wave N portal catalogs stay comple
   }
 });
 
-test('portal priority selectors adapt layout dynamically for 3-tier and 5-tier groups across add, edit, and booth detail', () => {
+test('portal priority selectors render compact single-row segmented rails for 3-tier and 5-tier groups and animate mobile disclosures', () => {
   i18nMod.setLocale('zh-CN');
   const threeHtml = renderAddForm({ allowedPriorities: ['high', 'normal', 'low'] });
   assert.match(threeHtml, /customer-portal-detail__radio-options"[^>]*data-count="3"/);
+  assert.ok(threeHtml.includes('>高优先<'), '3-tier keeps full label');
 
   const fiveHtml = renderAddForm({ allowedPriorities: ['must', 'high', 'normal', 'low', 'casual'] });
   assert.match(fiveHtml, /customer-portal-detail__radio-options"[^>]*data-count="5"/);
+  assert.ok(fiveHtml.includes('>必得<') && fiveHtml.includes('>高<') && fiveHtml.includes('>随缘<'), '5-tier uses concise short labels on single row');
 
   const editorSrc = readFileSync(new URL('../src/components/customer-portal/PortalDemandEditor.tsx', import.meta.url), 'utf8');
   assert.match(editorSrc, /customer-portal-detail__radio-options" data-count=\{allowedPriorities\.length\}/);
@@ -775,6 +779,11 @@ test('portal priority selectors adapt layout dynamically for 3-tier and 5-tier g
   const portalCss = readFileSync(new URL('../src/components/customer-portal.css', import.meta.url), 'utf8');
   assert.match(portalCss, /container:\s*portal-priority\s*\/\s*inline-size/);
   assert.match(portalCss, /\[data-count='3'\]\s*\{[\s\S]*?grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(portalCss, /\[data-count='5'\]\s*\{[\s\S]*?grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(portalCss, /@container\s+portal-priority\s*\(min-width:\s*480px\)[\s\S]*?grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(portalCss, /\[data-count='5'\]\s*\{[\s\S]*?grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/);
+
+  const popoverSrc = readFileSync(new URL('../src/ui/Popover.tsx', import.meta.url), 'utf8');
+  assert.match(popoverSrc, /transition-\[opacity,scale,translate,transform\]/, 'Popover animates Tailwind v4 scale/translate');
+
+  const mobileShellSrc = readFileSync(new URL('../src/components/CustomerPortalMobileShell.tsx', import.meta.url), 'utf8');
+  assert.match(mobileShellSrc, /className="portal-mobile-collapse"[\s\S]*?inert=\{!open\}/, 'MobilePortalSummary and MobileBoothCard keep collapsed DOM inert for smooth animation');
 });

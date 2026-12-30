@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Check, ChevronDown, Clock, Copy, ExternalLink, KeyRound, Lock, MapPin, Pencil, Plus, SlidersHorizontal, Sparkles, User,
 } from 'lucide-react';
@@ -260,6 +260,13 @@ function representativeBoothPriority(tasks: readonly ManagedTask[]): { priority:
   return { priority: top, mixed: priorities.size > 1 };
 }
 
+/** Height accordion. The content stays mounted so closing animates too; while closed it is inert. */
+function MobileCollapse({ id, open, children }: { id: string; open: boolean; children: ReactNode }) {
+  return <div id={id} className="portal-mobile-collapse" data-open={open || undefined} aria-hidden={!open} inert={!open}>
+    <div className="portal-mobile-collapse__clip">{children}</div>
+  </div>;
+}
+
 export function MobilePortalSummary({ customer, badges, summary, identitySlot }: {
   customer: string; badges: ReactNode; summary: CustomerPortalTaskSummary;
   /** Replaces the plain customer name, e.g. with the identity pill. */
@@ -267,6 +274,7 @@ export function MobilePortalSummary({ customer, badges, summary, identitySlot }:
 }) {
   const { locale, t } = usePortalMessages();
   const [expanded, setExpanded] = useState(false);
+  const detailsId = useId();
   const metrics = portalCompactSummary(summary, locale);
   return <section className="portal-mobile-summary" aria-label={t('summaryAria')}>
     <div className="portal-mobile-summary__head">
@@ -274,7 +282,7 @@ export function MobilePortalSummary({ customer, badges, summary, identitySlot }:
         {identitySlot ?? <strong title={customer}>{customer}</strong>}{badges}
       </div>
       <button type="button" className="portal-mobile-summary__toggle" aria-label={t('summaryDetailsAria')} aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}>
+        aria-controls={detailsId} onClick={() => setExpanded(!expanded)}>
         <ChevronDown size={16} aria-hidden="true" />
       </button>
     </div>
@@ -283,7 +291,7 @@ export function MobilePortalSummary({ customer, badges, summary, identitySlot }:
       <span>{metrics.planned}</span><span>{metrics.actual}</span>
     </div>
     <div className="customer-portal__kpi-bar" aria-hidden="true"><span style={{ width: `${metrics.progress}%` }} /></div>
-    {expanded && <div className="portal-mobile-summary__details">
+    <MobileCollapse id={detailsId} open={expanded}><div className="portal-mobile-summary__details">
       <div className="customer-portal__kpi-chips ui-num">
         <span>{t('kpiChipPending', { count: summary.pending })}</span><span data-tone="ok">{t('kpiChipPurchased', { count: summary.purchased })}</span>
         {summary.pendingAllocation > 0 && <span data-tone="info">{t('kpiChipPendingAllocation', { count: summary.pendingAllocation })}</span>}
@@ -292,7 +300,7 @@ export function MobilePortalSummary({ customer, badges, summary, identitySlot }:
       </div>
       {summary.plannedUnknown > 0 && <small className="ui-num">{t('kpiPlannedUnknown', { count: summary.plannedUnknown })}</small>}
       {summary.actualUnknown > 0 && <small className="ui-num">{t('kpiActualUnknown', { count: summary.actualUnknown })}</small>}
-    </div>}
+    </div></MobileCollapse>
   </section>;
 }
 
@@ -335,6 +343,7 @@ function MobileBoothCard({ booth, priorityMode, activeTaskId, onOpenBooth, onAdd
   const { locale, t } = usePortalMessages();
   const priorityDisplay = usePriorityDisplayStyle();
   const [collapsed, setCollapsed] = useState(false);
+  const tasksId = useId();
   const expanded = !collapsed || booth.tasks.some(task => task.row.taskId === activeTaskId);
   const label = booth.code || t('unmatchedBooth');
   const infoUrl = booth.infoUrl;
@@ -364,10 +373,12 @@ function MobileBoothCard({ booth, priorityMode, activeTaskId, onOpenBooth, onAdd
           aria-label={t('mobileBoothInfoAria', { code: label })}><ExternalLink size={16} /></a>}
         {onAdd && <button type="button" aria-label={t('mobileBoothAddAria', { code: label })} onClick={onAdd}><Plus size={18} /></button>}
         <button type="button" aria-expanded={expanded} aria-label={expanded ? t('mobileBoothCollapseAria', { code: label }) : t('mobileBoothExpandAria', { code: label })}
-          onClick={() => setCollapsed(expanded)}><ChevronDown size={17} /></button>
+          aria-controls={tasksId} onClick={() => setCollapsed(expanded)}><ChevronDown size={17} /></button>
       </div>
     </header>
-    {expanded && booth.tasks.map(task => <Fragment key={task.row.taskId}>{renderProduct(task)}</Fragment>)}
+    <MobileCollapse id={tasksId} open={expanded}>
+      {booth.tasks.map(task => <Fragment key={task.row.taskId}>{renderProduct(task)}</Fragment>)}
+    </MobileCollapse>
   </article>;
 }
 

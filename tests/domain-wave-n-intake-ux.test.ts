@@ -321,8 +321,15 @@ test('PortalIntakeHubCard source & CSS enforce iOS horizontal inline/stack expan
   assert.match(linksPageSrc, /viewportClassName="portal-page__drawer-viewport"/, 'PortalDrawer uses dedicated drawer viewport');
   assert.match(linksPageSrc, /backdropClassName="portal-page__drawer-backdrop"/, 'PortalDrawer uses dedicated drawer backdrop');
   assert.match(cssSrc, /\.portal-page__drawer-content\[data-starting-style\][\s\S]*?translate:\s*calc\(100%\s*\+\s*24px\)\s+0/, 'desktop drawer slides fully from right edge');
+  assert.match(hubSrc, /portal-intake-hub__multi-clip/, 'multi-copy tray wraps recessed mobile bed in clip wrapper');
+  assert.match(cssSrc, /\.portal-page__drawer-content\s*\{[\s\S]*?border-radius:\s*20px\s+20px\s+0\s+0/, 'mobile drawer renders as full-width bottom sheet');
   assert.match(settingsSrc, /portal-page__disclosure-collapse[\s\S]*?inert=\{!open\}/, 'SettingsDisclosure animates height while keeping collapsed fields inert');
   assert.match(cssSrc, /\.portal-page__disclosure-collapse[\s\S]*?grid-template-rows:\s*0fr/, 'disclosure uses grid-template-rows collapse animation');
+  const intakePageSrc = readSource('src/components/CustomerPortalIntakePage.tsx');
+  const intakeCssSrc = stripCssComments(readSource('src/components/customer-portal-intake.css'));
+  assert.match(intakePageSrc, /cpi-pin-disclosure__collapse[\s\S]*?inert=\{!pinExpanded\}/, 'Handoff PIN disclosure animates smoothly both ways with inert');
+  assert.match(intakeCssSrc, /\.cpi-pin-disclosure__collapse[\s\S]*?grid-template-rows:\s*0fr/, 'PIN disclosure uses grid-template-rows collapse');
+  assert.match(intakeCssSrc, /@media\s*\(max-width:\s*640px\)[\s\S]*?font-size:\s*16px/, 'mobile #intake inputs stay >= 16px to prevent iOS Safari zoom');
   assert.doesNotMatch(hubSrc, COLOR_LITERAL_RE, 'PortalIntakeHubCard.tsx has zero color literals');
   assert.doesNotMatch(cssSrc, COLOR_LITERAL_RE, 'customer-portal-links.css has zero color literals');
 });

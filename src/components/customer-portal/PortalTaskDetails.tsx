@@ -316,7 +316,7 @@ function BoothPrioritySection({ scene: portalScene, task, boothTasks, portal, ca
         const loading = busy === tier;
         const resolved = priorityDisplay.resolveTier(tier, { mode: portal.priorityMode, style: portal.priorityDisplayStyle, locale });
         return <button key={tier} type="button" className="customer-portal-detail__priority-pill" data-tier={tier}
-          data-tone={resolved.tone}
+          data-tone={resolved.tone} title={formatPriorityFull(tier)}
           data-active={active || undefined} data-busy={loading || undefined}
           aria-pressed={active} aria-label={t('boothPrioritySetAria', { label: formatPriorityFull(tier) })}
           disabled={!interactive || busy !== null}
