@@ -535,6 +535,7 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
           tasksSynced = true;
         } catch {
           if (signal.aborted) return;
+          if (taskReadSeq.current === seq) setTaskLoading(false);
           tasksSynced = false;
         }
       }
