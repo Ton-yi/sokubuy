@@ -135,6 +135,7 @@ function optimisticReplies(
   const now = new Date().toISOString();
   return (answer.proposals.length ? answer.proposals : [null]).map((proposal, i) => ({
     id: `optimistic:${sourceMessageId}:b${batchIndex}:p${i}`, threadId, sourceMessageId,
+    replyIndex: batchIndex * 8 + i, // Same per-source slot as ai_copilot_append_reply_batch.
     sourceAttachments: [...sourceAttachments], attachments: [], role: 'assistant',
     content: i === 0 ? answer.reply : '', navActions: i === 0 ? answer.navActions : [],
     proposal, proposalStatus: proposal ? 'pending' : null, executedResult: null, createdAt: now, updatedAt: now,

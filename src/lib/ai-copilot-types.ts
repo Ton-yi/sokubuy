@@ -74,6 +74,7 @@ export type CopilotMessage = {
   content: string;
   attachments: CopilotAttachment[];
   sourceMessageId?: string;
+  replyIndex?: number;
   sourceAttachments?: CopilotAttachment[];
   navActions: CopilotNavAction[];
   proposal: CopilotProposal | null;

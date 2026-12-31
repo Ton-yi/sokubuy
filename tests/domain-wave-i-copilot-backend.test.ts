@@ -435,3 +435,38 @@ test('continuation batch strips processed tweet URLs and adds slice-only guard e
   assert.doesNotMatch(seenMessages[0]!, /x\.com/);
   assert.match(seenMessages[0]!, /Continuation batch.*Draft ONLY booths\/items visible/i);
 });
+
+test('a failed linked reply save must not append an orphan draft if an error mentions the RPC', async () => {
+  const { appendCopilotReplyBatchCompat } = await import('../src/components/copilot/copilot-drawer-helpers.ts');
+  for (const code of ['42501', '57014', 'RPC_ERROR']) {
+    const calls: string[] = [];
+    const client = {
+      auth,
+      rpc(name: string) {
+        calls.push(name);
+        return { setHeader: () => name === 'ai_copilot_append_message' ? { data: { id: 'orphan' }, error: null }
+          : { data: null, error: { code, message: 'request to ai_copilot_append_reply_batch failed' } } };
+      },
+    } as unknown as SupabaseClient;
+    await assert.rejects(appendCopilotReplyBatchCompat(client, userId, 'thread', 'question', 1, 2, answer), /COPILOT_APPEND_FAILED/);
+    assert.deepEqual(calls, ['ai_copilot_append_reply_batch']);
+  }
+});
+
+test('sync keeps retries for an identical proposal in another batch and recognizes the saved slot after edits', async () => {
+  const { matchPersistedRows, mergeSyncedRows } = await import('../src/components/copilot/copilot-drawer-helpers.ts');
+  const { listCopilotMessages } = await import('../src/lib/ai-copilot.ts');
+  const chunks: CopilotBatchChunkEvent[] = [];
+  await runCopilotBatchedInference(turn({ onBatchChunk: chunk => { chunks.push(chunk); } }));
+  const first = chunks[0].optimisticMessages[0], second = chunks[1].optimisticMessages[0];
+  const messages = [{ ...second, id: 'saved', replyIndex: 8 }];
+  const client = { auth, rpc: () => ({ setHeader: () => ({ data: { messages }, error: null }) }) } as unknown as SupabaseClient;
+  const synced = await listCopilotMessages(client, userId, first.threadId);
+  assert.deepEqual([...matchPersistedRows([first, second], synced, new Set())], [second.id]);
+  assert.deepEqual(mergeSyncedRows(synced, [first, second], first.threadId, false, new Set([first.id]))
+    .map(row => row.id), ['saved', first.id]);
+  assert.deepEqual(mergeSyncedRows(synced, [first, second], first.threadId, false, new Set())
+    .map(row => row.id), ['saved', first.id]);
+  synced[0].proposal = { ...proposal, boothCode: 'C-52' };
+  assert.deepEqual([...matchPersistedRows([first, second], synced, new Set())], [second.id]);
+});
