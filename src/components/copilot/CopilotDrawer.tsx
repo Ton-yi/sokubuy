@@ -134,8 +134,7 @@ function CopilotDrawerBody({
     return () => loadRef.current?.abort();
   }, [open, client]);
   useEffect(() => () => {
-    const id = pendingHandoffRef.current?.id;
-    if (id && peekAiBulkHandoff()?.id === id) clearAiBulkHandoff();
+    // Field → Tasks unmounts this drawer before the destination can consume its files.
     objectUrlsRef.current.forEach(url => URL.revokeObjectURL(url));
   }, []);
 
@@ -236,6 +235,7 @@ function CopilotDrawerBody({
     if (id && peekAiBulkHandoff()?.id === id) clearAiBulkHandoff();
     pendingHandoffRef.current = null;
   }
+  useEffect(() => { dropPendingHandoff(); }, [text, images, importedChat]);
   useEffect(() => subscribeAiBulkHandoffConsumed(consumed => {
     lastConsumedHandoffIdRef.current = consumed.id;
     const pending = pendingHandoffRef.current;
@@ -250,15 +250,15 @@ function CopilotDrawerBody({
 
   function handleBulkHandoff() {
     if (sendingRef.current || locked) return;
-    const useActive = Boolean(activeTeamId && activeEventId);
-    const fallback = useActive ? undefined : events.find(item => item.joined !== false && item.canManage !== false);
-    const targetTeamId = useActive ? activeTeamId : fallback?.teamId ?? null;
-    const targetEventId = useActive ? activeEventId : fallback?.id ?? null;
+    const target = !effectivePreviewEventId && events.find(item => item.joined !== false && item.canManage
+      && (!activeTeamId || item.teamId === activeTeamId) && (!activeEventId || item.id === activeEventId));
+    if (!target) { dropPendingHandoff(); setBanner({ text: t(effectivePreviewEventId ? 'copilotJoinRequired' : 'copilotProposalErrNoPermission') }); return; }
+    const { teamId, id: eventId } = target;
     const urls = images.map(item => item.url);
     const staged = stageAiBulkHandoff({
-      userId, source: 'copilot_drawer', reason: bulkHandoffNeed.reason ?? 'manual', teamId: targetTeamId, eventId: targetEventId,
+      userId, source: 'copilot_drawer', reason: bulkHandoffNeed.reason ?? 'manual', teamId, eventId,
       text, files: images.map(item => item.file), importedChat, overrideCustomerName: importedChat?.overrideCustomerName ?? null,
-    });
+    }, client.auth);
     if (lastConsumedHandoffIdRef.current === staged.id) {
       pendingHandoffRef.current = null;
       urls.forEach(releaseUrl);
@@ -267,10 +267,7 @@ function CopilotDrawerBody({
     } else {
       pendingHandoffRef.current = { id: staged.id, text, urls };
     }
-    onNavigate?.({
-      label: t('copilotBulkHandoffNavLabel'), route: 'tasks',
-      ...(targetTeamId ? { teamId: targetTeamId } : {}), ...(targetEventId ? { eventId: targetEventId } : {}),
-    });
+    onNavigate?.({ label: t('copilotBulkHandoffNavLabel'), route: 'tasks', teamId, eventId });
   }
 
   function submitComposer() {

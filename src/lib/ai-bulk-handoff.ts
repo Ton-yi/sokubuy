@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ParsedChatImport } from './copilot-chat-import.ts';
 import { COPILOT_MAX_IMAGES } from './copilot-images.ts';
 import { isTabularPasteText, TASK_BULK_AI_MAX_IMAGES } from './task-ai-bulk-parse.ts';
@@ -31,6 +32,7 @@ export type AiBulkHandoffNeed = {
 };
 
 let pendingPayload: AiBulkHandoffPayload | null = null;
+let releasePending: (() => void) | undefined;
 let sequence = 0;
 type HandoffListener = (payload: AiBulkHandoffPayload) => void;
 const stagedListeners = new Set<HandoffListener>();
@@ -95,6 +97,7 @@ export function detectBulkHandoffNeed(input: {
 
 export function stageAiBulkHandoff(
   input: Omit<AiBulkHandoffPayload, 'id' | 'createdAt'>,
+  auth?: Pick<SupabaseClient['auth'], 'onAuthStateChange'>,
 ): AiBulkHandoffPayload {
   const overrideCustomerName = typeof input.overrideCustomerName === 'string' && input.overrideCustomerName.trim()
     ? input.overrideCustomerName.trim().slice(0, 80)
@@ -106,7 +109,18 @@ export function stageAiBulkHandoff(
     id: `handoff-${Date.now()}-${++sequence}`,
     createdAt: Date.now(),
   };
+  clearAiBulkHandoff();
   pendingPayload = payload;
+  if (auth && payload.userId) {
+    // Keep files across a route change, but release them on account changes or abandoned navigation.
+    const { id, userId } = payload;
+    const discard = () => { if (pendingPayload?.id === id) clearAiBulkHandoff(); };
+    const { data: { subscription } } = auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT' || session?.user.id !== userId) discard();
+    });
+    const timeout = setTimeout(discard, 120_000);
+    releasePending = () => { clearTimeout(timeout); subscription.unsubscribe(); };
+  }
   emitHandoff(stagedListeners, payload);
   return payload;
 }
@@ -119,11 +133,13 @@ export function consumeAiBulkHandoff(expectedId?: string): AiBulkHandoffPayload 
   if (!pendingPayload) return null;
   if (expectedId !== undefined && pendingPayload.id !== expectedId) return null;
   const current = pendingPayload;
-  pendingPayload = null;
+  clearAiBulkHandoff();
   emitHandoff(consumedListeners, current);
   return current;
 }
 
 export function clearAiBulkHandoff(): void {
   pendingPayload = null;
+  releasePending?.();
+  releasePending = undefined;
 }

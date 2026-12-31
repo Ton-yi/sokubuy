@@ -82,6 +82,7 @@ function aiScopeNotice(
 async function resolvePortalAiTarget(props: AddDemandFormProps, state: AddDemandDraft, payload: TweetAiApplyPayload) {
   const { field, hall, day } = state;
   const preserve = !payload.boothCode?.trim() && !payload.boothMatch?.matched
+    && isAiLocationAllowed(payload, props) && !props.frozenDays.includes(payload.eventDay)
     && Boolean(field.booth && !field.locationError && hall);
   const target = preserve && hall
     ? { ...payload, eventDay: day, hallId: hall.id, hallName: hall.name, boothCode: field.code, boothMatch: null }
@@ -118,6 +119,12 @@ export async function applyPortalDemandAi(
   const scopeMismatch = !preserve && !resolved.matched && !resolved.lockedDayBlocked
     ? findAiScopeMismatch(scope, state, payload, resolved, portalCatalog.halls) : null;
   if (scopeMismatch) notices.push(aiScopeNotice(scopeMismatch, scope, props.days, locale));
+  if (scopeMismatch?.kind === 'day_out_of_scope' || scopeMismatch?.kind === 'hall_out_of_scope' || resolved.lockedDayBlocked) {
+    // Keep the existing draft intact. Merging just the items would silently target the previous booth.
+    state.setFeedbackTone('warn');
+    setFeedback(resolved.lockedDayBlocked ? t('aiLockedDayNotice') : notices.join(' '));
+    return;
+  }
   state.setFeedbackTone(scopeMismatch ? 'warn' : 'info');
 
   let targetExistingName: string | null = fillState.existingBoothName;
@@ -144,9 +151,7 @@ export async function applyPortalDemandAi(
     targetExistingUrl = resolved.existingBoothInfoUrl;
     targetHasCatalogImages = resolved.hasCatalogImages;
   } else if (!preserve) {
-    if (resolved.lockedDayBlocked) {
-      notices.push(t('aiLockedDayNotice'));
-    } else if (resolved.hallId) {
+    if (resolved.hallId) {
       targetChanged = resolved.hallId !== hallId || resolved.day !== day || Boolean(field.booth);
       setDay(resolved.day);
       setHallId(resolved.hallId);

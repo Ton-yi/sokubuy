@@ -1517,6 +1517,20 @@ test('Portal rejects switches on direct submit and preserves intervening edits o
     });
   }
   assert.equal(sends, 0);
+  // #196: if the portal already has a valid selection, never mix a different day's AI result into it.
+  await act(async () => state.field.reset('A-01a'));
+  assert.equal(state.field.booth?.id, BOOTH_E123_A1);
+  const restricted = { ...props, allowedEventDays: [DAY1] };
+  for (const boothCode of ['A-01a', null]) {
+    const otherDay = makePayload({ eventDay: DAY2, boothCode, products: [reviewProduct] });
+    await act(async () => { await applyPortalDemandAi(restricted, state, otherDay); });
+    assert.equal(state.feedbackTone, 'warn');
+    assert.equal(state.day, DAY1);
+    assert.equal(state.products[0].name, '', 'a scope warning cannot leave a valid order with another day’s products');
+    assert.equal(state.draftBoothName, '');
+    await act(async () => { await assert.rejects(directSubmitPortalDemandAi(restricted, state, otherDay)); });
+    assert.equal(sends, 0);
+  }
   pause = true;
   let pending!: Promise<void>;
   await act(async () => {
@@ -1550,6 +1564,7 @@ test('Task entry keeps customer, product and note edits during preheat and names
   function Probe() {
     controls = reviewElements(TaskEntryPanel({
       catalog, scope, initialDay: DAY1, initialHallId: HALL_EAST_123, onSave: async () => {}, onClose() {},
+      initialBoothId: BOOTH_E123_A1, lockedDays: [DAY3],
       onEnsureDayLoaded: async day => {
         if (day !== DAY2) return catalog;
         waiting = true;
@@ -1561,6 +1576,10 @@ test('Task entry keeps customer, product and note edits during preheat and names
   await act(async () => env.root.render(createElement(Probe)));
   const ai = controls.find(p => p.boothContext && p.onApply)!;
   assert.equal(ai.boothContext.halls.find((h: TaskEntryHall) => h.day === DAY2).boothsLoaded, false);
+  for (const boothCode of ['A-01a', null]) {
+    await act(async () => ai.onApply(makePayload({ boothCode, eventDay: DAY3, products: [reviewProduct] })));
+    assert.equal(controls.find(p => p.onUpdateProduct)!.product.name, '', 'settled day must not populate the previously selected booth');
+  }
   let pending!: Promise<void>;
   await act(async () => { pending = ai.onApply(makePayload({ boothCode: 'Z-09a', products: [reviewProduct] })); });
   assert.equal(waiting, true);
@@ -1684,4 +1703,155 @@ test('resolveEntryTargetLocationFromAi preserves same-day ambiguity instead of j
   );
   assert.equal(result.matched, false, 'must not jump to DAY2 when DAY1 has ambiguous matches');
   assert.notEqual(result.day, DAY2, 'must stay on requested DAY1 rather than moving to DAY2');
+});
+
+test('Field AI resolves a joined code only to the sole occupied half and never submits an unrelated prior selection', async t => {
+  const { default: FieldTemporaryOrder } = await vite.ssrLoadModule('/src/components/FieldTemporaryOrder.tsx') as typeof import('../src/components/FieldTemporaryOrder.tsx');
+  const env = installReactActGlobals();
+  t.after(() => env.cleanup());
+  const units = [
+    { id: 'original', code: 'A-01a', prefix: 'A', number: 1, suffix: 'a', cellId: 'old' },
+    ...['a', 'b'].map(suffix => ({ id: suffix, code: 'ア-53' + suffix, prefix: 'ア', number: 53, suffix, cellId: 'pair' })),
+  ];
+  const activity = { eventDay: DAY1, hallName: '東123', map: { id: 'first', units } } as unknown as FieldActivity;
+  const saved: string[] = [];
+  let tree!: ReturnType<typeof reviewElements>;
+  function Probe({ occupied }: { occupied: string[] }) {
+    tree = reviewElements(FieldTemporaryOrder({
+      client: {} as SupabaseClient, userId: 'u', teamId: 't', eventId: 'e', busy: false,
+      activity, hallId: HALL_EAST_123, boothCode: 'A-01a', joinedBooths: new Map(),
+      authoritativeBoothIds: new Set(occupied),
+      boothMetaIndex: new Map([['b', { boothName: '既有社團', boothInfoUrl: null, hasCatalogImages: true }]]),
+      onSave: async cmd => { saved.push(cmd.boothId); return true; },
+    }));
+    return null;
+  }
+  const ai = () => tree.find(n => n.props.boothContext && n.props.onApply)!.props;
+  const selected = () => tree.find(n => 'units' in n.props && 'onChange' in n.props && 'value' in n.props)!.props.value;
+  const submit = () => tree.find(n => n.type === 'form')!.props.onSubmit({ preventDefault() {} });
+  const payload = makePayload({ boothCode: 'ア-53ab', products: [reviewProduct] });
+  await act(async () => env.root.render(createElement(Probe, { occupied: ['b'] })));
+  assert.equal(selected(), 'original');
+  const preview = ai().boothContext.resolveBoothState(payload);
+  assert.equal(preview?.boothId, 'b');
+  assert.equal(preview?.hasCatalogImages, true);
+  assert.equal(preview?.existingBoothName, '既有社團');
+  await act(async () => ai().onApply(payload));
+  assert.equal(selected(), 'b');
+  await act(async () => env.root.render(createElement(Probe, { occupied: ['a', 'b'] })));
+  await act(async () => ai().onApply(payload));
+  assert.equal(selected(), '', 'ambiguous pair cannot inherit the prior selection');
+  await act(async () => { await submit(); });
+  assert.deepEqual(saved, []);
+  await act(async () => env.root.render(createElement(Probe, { occupied: ['a'] })));
+  await act(async () => ai().onApply({ ...payload, products: [] }));
+  assert.equal(selected(), 'a');
+  await act(async () => ai().onApply(makePayload({ boothCode: 'Z-99b' })));
+  assert.equal(selected(), '', 'unknown booth requires an explicit selection');
+});
+
+test('Field confirmation cannot rewrite an inaccessible day to the current day even if the booth code exists', async t => {
+  const { default: FieldTemporaryOrder } = await vite.ssrLoadModule('/src/components/FieldTemporaryOrder.tsx') as typeof import('../src/components/FieldTemporaryOrder.tsx');
+  const { resolveInitialAiLocation } = await vite.ssrLoadModule('/src/components/tweet-ai/autofill-model.ts');
+  const env = installReactActGlobals();
+  t.after(() => env.cleanup());
+  const activity = {
+    eventDay: DAY1, hallName: '東123', map: { id: 'first', units: [{ id: BOOTH_E123_A1, code: 'A-01a' }] },
+  } as unknown as FieldActivity;
+  let tree!: ReturnType<typeof reviewElements>;
+  function Probe() {
+    tree = reviewElements(FieldTemporaryOrder({
+      client: {} as SupabaseClient, userId: 'u', teamId: 't', eventId: 'e', busy: false,
+      activity, hallId: HALL_EAST_123, boothCode: 'A-01a', joinedBooths: new Map(), onSave: async () => true,
+    }));
+    return null;
+  }
+  await act(async () => env.root.render(createElement(Probe)));
+  const ai = tree.find(n => n.props.boothContext && n.props.onApply)!.props;
+  const location = resolveInitialAiLocation(ai.boothContext, DAY2, HALL_EAST_123, '東123', null);
+  assert.equal(location.eventDay, DAY2);
+  await act(async () => ai.onApply(makePayload({ ...location, products: [reviewProduct] })));
+  assert.equal(tree.find(n => 'units' in n.props && 'onChange' in n.props && 'value' in n.props)!.props.value, '');
+});
+
+test('An explicit hall or day outside a restricted AI context survives recognition even without a booth code', async () => {
+  const { initialAiDraftLocation } = await vite.ssrLoadModule('/src/components/tweet-ai/autofill-model.ts');
+  const context = {
+    strictScope: true, days: [DAY1], halls: [{ id: HALL_EAST_123, name: '東123', day: DAY1 }],
+    defaultLocation: { eventDay: DAY1, hallId: HALL_EAST_123, hallName: '東123', boothCode: 'A-01a' },
+  };
+  const outOfDay = initialAiDraftLocation(context, { draft: { eventDay: DAY2, boothCode: null }, boothMatch: null });
+  assert.equal(outOfDay.eventDay, DAY2);
+  assert.equal(outOfDay.nextBoothCode, '');
+  const settledTask = initialAiDraftLocation({ ...context, strictScope: false, crossDay: { lockedDays: [DAY2] } },
+    { draft: { eventDay: DAY2, boothCode: null }, boothMatch: null });
+  assert.equal(settledTask.eventDay, DAY2, 'a settled task date cannot inherit the current selection');
+  const outOfHall = initialAiDraftLocation(context, {
+    draft: { eventDay: DAY1, hallName: '西12', boothCode: 'A-01a' },
+    boothMatch: { matched: true, ...context.defaultLocation, boothId: BOOTH_E123_A1 },
+  });
+  assert.equal(outOfHall.hallName, '西12');
+  assert.equal(outOfHall.serverBoothMatch, null, 'matching code in the wrong hall cannot restore direct submit');
+});
+
+test('Copilot field handoff survives switching routes, revokes old previews and never targets another event or account', async t => {
+  const { default: CopilotDrawer } = await vite.ssrLoadModule('/src/components/copilot/CopilotDrawer.tsx');
+  const handoff = await vite.ssrLoadModule('/src/lib/ai-bulk-handoff.ts') as typeof import('../src/lib/ai-bulk-handoff.ts');
+  const env = installReactActGlobals();
+  Object.assign(document, { body: { nodeType: 1 } });
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'HTMLElement');
+  Object.assign(globalThis, { HTMLElement: class {} });
+  t.after(async () => {
+    await env.cleanup();
+    handoff.clearAiBulkHandoff();
+    if (previous) Object.defineProperty(globalThis, 'HTMLElement', previous);
+    else Reflect.deleteProperty(globalThis, 'HTMLElement');
+  });
+  const revoked: string[] = [];
+  t.mock.method(URL, 'revokeObjectURL', (url: string) => revoked.push(url));
+  const navigation: string[] = [];
+  let signIn: ((event: string, session: { user: { id: string } }) => void) | undefined;
+  const client = { auth: { onAuthStateChange(callback: typeof signIn) {
+    signIn = callback;
+    return { data: { subscription: { unsubscribe() { signIn = undefined; } } } };
+  } } };
+  const joined = { teamId: 'team', id: 'other', name: 'Other', joined: true, canManage: true };
+  let composer!: Record<string, any>;
+  function Probe({ preview, canManage = true }: { preview?: boolean; canManage?: boolean }) {
+    const body = CopilotDrawer({
+      client, userId: 'user', open: false, onClose() {}, activeTeamId: 'team', desktopEntryMode: 'floating',
+      activeEventId: preview ? null : 'target', previewEventId: preview ? 'target' : null,
+      events: preview ? [joined] : [joined, { ...joined, id: 'target', canManage }],
+      onNavigate: (action: {eventId: string}) => navigation.push(action.eventId),
+    });
+    const content = body.type(body.props);
+    composer = reviewElements(content.children).find(el => el.props.onAttachFiles)!.props;
+    return null;
+  }
+  const trigger = () => composer.topSlot.props.onTriggerBulkHandoff();
+  const files = Array.from({ length: 20 }, (_, i) => makeFile(i + '.webp'));
+  await act(async () => env.root.render(createElement(Probe, { preview: true })));
+  await act(async () => { composer.onChange('my order'); composer.onAttachFiles(files); });
+  await act(async () => trigger());
+  assert.deepEqual(navigation, [], 'an unjoined preview cannot fall back to the first managed event');
+  assert.equal(handoff.peekAiBulkHandoff(), null);
+  await act(async () => env.root.render(createElement(Probe, { canManage: false })));
+  await act(async () => trigger());
+  assert.equal(handoff.peekAiBulkHandoff(), null);
+  assert.equal(composer.pendingImages.length, 20);
+  await act(async () => env.root.render(createElement(Probe, {})));
+  await act(async () => trigger());
+  assert.deepEqual(navigation, ['target']);
+  const id = handoff.peekAiBulkHandoff()?.id;
+  assert.ok(id);
+  await act(async () => env.root.render(null));
+  assert.equal(new Set(revoked).size, 20);
+  const pending = handoff.peekAiBulkHandoff();
+  assert.equal(pending?.id, id, 'field drawer unmount must not destroy the pending files before Tasks loads');
+  assert.deepEqual(pending?.files, files);
+  assert.equal(pending?.text, 'my order');
+  assert.equal(handoff.matchesBulkHandoffScope(pending!, { userId: 'other', teamId: 'team', eventId: 'target' }), false);
+  signIn?.('SIGNED_IN', { user: { id: 'other' } });
+  assert.equal(handoff.consumeAiBulkHandoff(id), null);
+  assert.equal(signIn, undefined);
 });

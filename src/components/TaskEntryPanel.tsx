@@ -493,7 +493,8 @@ export default function TaskEntryPanel({
     setError('');
     setAiNotice('');
     const notices: string[] = [];
-    const preserve = !payload.boothCode?.trim() && !payload.boothMatch?.matched && boothValid;
+    const preserve = !payload.boothCode?.trim() && !payload.boothMatch?.matched && boothValid
+      && !(payload.eventDay && lockedDays?.includes(payload.eventDay));
     const { activeCatalog, resolved } = preserve ? { activeCatalog: catalog, resolved: null }
       : await resolveAiEntryWithDayLoading(payload, {
         targetDay: payload.eventDay ?? day, lockedDays, ensureDayLoaded: onEnsureDayLoaded,
@@ -529,7 +530,8 @@ export default function TaskEntryPanel({
       targetCatalogUploadCount = resolved.existingCatalogUploadCount;
       targetSupportsUrl = resolved.supportsBoothInfoUrl;
     } else if (resolved?.lockedDayBlocked) {
-      notices.push(t('teAiDaySettledWarn'));
+      setAiNotice(t('teAiDaySettledWarn'));
+      return;
     } else if (resolved?.hallId) {
       setDay(resolved.day);
       setHallId(resolved.hallId);

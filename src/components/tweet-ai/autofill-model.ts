@@ -60,7 +60,7 @@ export type TweetAiBoothContext = {
   lockLocation?: boolean;
   lockedLocationLabel?: string;
   lockedHasCatalogImages?: boolean;
-  /** When true (restricted public-intake portal), preserve out-of-scope AI day/hall instead of remapping onto a single open slot. */
+  /** When true (restricted Portal or field map), preserve out-of-scope AI day/hall instead of remapping onto a single open slot. */
   strictScope?: boolean;
 };
 
@@ -68,8 +68,9 @@ type AiLocation = Pick<TweetAiBoothMatch, 'eventDay' | 'hallId' | 'hallName'>;
 type AiBoothLocation = AiLocation & Pick<TweetAiBoothMatch, 'boothCode'>;
 
 export function inAiScope(context: TweetAiBoothContext | undefined, location: Partial<AiLocation>) {
-  if (!context?.strictScope) return true;
   const { eventDay, hallId, hallName } = location;
+  if (eventDay && context?.crossDay?.lockedDays?.includes(eventDay)) return false;
+  if (!context?.strictScope) return true;
   if (eventDay && context.days?.length && !context.days.includes(eventDay)) return false;
   if (!context.halls) return true;
   const halls = eventDay ? context.halls.filter(h => h.day === eventDay) : context.halls;
@@ -128,7 +129,7 @@ export function reconcileAiLocation(context: TweetAiBoothContext | undefined, dr
   const halls = context?.halls;
   if (!halls?.length || context?.lockLocation) return draft;
   const { eventDay, hallId, hallName } = draft;
-  if (!inAiScope(context, { eventDay })) return { eventDay, hallId: null, hallName };
+  if (!inAiScope(context, draft)) return draft;
   const choices = eventDay === null ? halls : halls.filter(h => h.day === eventDay);
   const byId = choices.filter(h => h.id === hallId);
   if (eventDay === null && byId.length > 1) return draft;
@@ -144,6 +145,11 @@ export function initialAiDraftLocation(
   context: TweetAiBoothContext | undefined,
   { draft, boothMatch }: Extract<TweetAiParseResult, { status: 'ok' }>,
 ) {
+  // A default booth or an in-scope hit with the same code cannot override an explicit restricted location.
+  if (!inAiScope(context, draft)) {
+    return { eventDay: draft.eventDay, hallId: draft.hallId ?? '', hallName: draft.hallName,
+      nextBoothCode: draft.boothCode?.trim() ?? '', serverBoothMatch: null };
+  }
   const code = draft.boothCode?.trim() || boothMatch?.boothCode?.trim();
   const selected = !code && context?.defaultLocation;
   if (selected) {
