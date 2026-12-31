@@ -221,7 +221,7 @@ export function createBoothCatalogFinderHandler({
       const groundingAllowed = groundingConfig.enabled
         && allowedModels.includes(groundingConfig.modelId)
         && groundingConfig.routes.length > 0;
-      const budgetSignal = AbortSignal.timeout(TOTAL_BUDGET_MS);
+      const budgetSignal = AbortSignal.any([request.signal, AbortSignal.timeout(TOTAL_BUDGET_MS)]);
       const queryCtx = { eventName, searchKeywords, eventDay, hallName, boothCode, boothName, boothInfoUrl, existingItems };
       const waterfall = createCatalogWaterfall(queryCtx, {
         env, fetchImpl, resolveDns, signal: budgetSignal,
@@ -232,6 +232,7 @@ export function createBoothCatalogFinderHandler({
         throw new HttpError(503, 'search_unavailable', 'No search source is configured. Provide a direct catalog link.');
       }
 
+      request.signal.throwIfAborted();
       const { data: resv, error: resvErr } = await safeRpc(service, 'tweet_ai_reserve_quota', {
         p_actor_kind: 'member',
         p_actor_user_id: user.id,
@@ -305,6 +306,7 @@ export function createBoothCatalogFinderHandler({
         }
       }
 
+      request.signal.throwIfAborted();
       const state = waterfall.getState();
 
       if (!matchedVerdict) {
@@ -370,6 +372,7 @@ export function createBoothCatalogFinderHandler({
       });
     } catch (err) {
       if (reservationId && service && !await refundReservation(service, reservationId)) return refundUnconfirmed();
+      if (request.signal.aborted) return reply({ error: 'request_aborted', message: 'Request was cancelled.' }, 499);
       if (err instanceof HttpError) {
         return reply({ error: err.code, message: err.message }, err.status);
       }

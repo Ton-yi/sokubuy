@@ -12,6 +12,7 @@ import {
   extractOpenAiContentText,
   isOpenAiReasoningModel,
   normalizePlatformAiSettings,
+  queueModelFallback,
   readAllowlistedUpstreamErrorCode,
   resolvePlatformFeatureConfig,
   shouldSendTemperature,
@@ -510,7 +511,7 @@ export function createSokubuyCopilotHandler({
       }
 
       // Scrape embedded tweet URL if present in message (only after AI policy passes, under budget, SSRF-safe)
-      const budgetSignal = AbortSignal.timeout(TOTAL_BUDGET_MS);
+      const budgetSignal = AbortSignal.any([request.signal, AbortSignal.timeout(TOTAL_BUDGET_MS)]);
       let scrapedTweetContext = '';
       let scrapedTweetUrl: string | null = null;
       const activeImages: InlineImage[] = [...images];
@@ -556,6 +557,7 @@ export function createSokubuyCopilotHandler({
       if (!allowsCopilot(ctxData, vision, featureConfig.modelId)) {
         throw new HttpError(403, 'policy_disabled', 'AI Copilot is disabled by team or platform policy.');
       }
+      request.signal.throwIfAborted();
       const { data: resv, error: resvErr } = await safeRpc(service, 'tweet_ai_reserve_quota', {
         ...billing, p_model_id: featureConfig.modelId, p_include_vision: vision,
       });
@@ -605,6 +607,7 @@ export function createSokubuyCopilotHandler({
       let result: ReturnType<typeof sanitizeCopilotResponse> | null = null;
       let lastErr = 'Copilot AI upstream failed.';
       for (const [routeIndex, route] of routes.entries()) {
+        if (budgetSignal.aborted) break;
         const isNonGeminiReasoning = route.format !== 'gemini_rest' && (featureConfig.modelId === 'kimi'
           || (featureConfig.modelId === 'openai' && isOpenAiReasoningModel(route.model)));
         const applyLightweightProfile = isLightweight && !isNonGeminiReasoning;
@@ -631,7 +634,7 @@ export function createSokubuyCopilotHandler({
             const thinkingConfig = buildGeminiThinkingConfig(route.model, { thinkingBudget });
             if (thinkingConfig) generationConfig.thinkingConfig = thinkingConfig;
             res = await fetchImpl(endpoint, {
-              method: 'POST',
+              method: 'POST', redirect: 'error',
               headers,
               body: JSON.stringify({
                 systemInstruction: { parts: [{ text: systemText }] },
@@ -669,7 +672,7 @@ export function createSokubuyCopilotHandler({
               requestBody.temperature = 0.2;
             }
             res = await fetchImpl(endpoint, {
-              method: 'POST',
+              method: 'POST', redirect: 'error',
               headers: { 'content-type': 'application/json', authorization: `Bearer ${route.apiKey}` },
               body: JSON.stringify(requestBody),
               signal: attemptSignal,
@@ -678,6 +681,7 @@ export function createSokubuyCopilotHandler({
 
           if (!res.ok) {
             const errCode = await readAllowlistedUpstreamErrorCode(res);
+            queueModelFallback(routes, route, res.status, errCode);
             lastErr = `Upstream HTTP ${res.status} (${route.channel}${errCode ? `/${errCode}` : ''})`;
             console.error('[sokubuy-copilot] route_http_error', {
               slot: featureConfig.modelId, channel: route.channel, model: route.model, status: res.status, errorCode: errCode ?? null,
@@ -726,6 +730,7 @@ export function createSokubuyCopilotHandler({
       await Promise.all(proposals.map(proposal => alignBooth(service, member.p_actor_user_id, proposal,
         !hallEventId || hallEventId === proposal.eventId ? halls : [])));
 
+      request.signal.throwIfAborted();
       const fin = await safeRpc(service, 'tweet_ai_finalize_quota', { p_reservation_id: reservationId });
       if (fin.error || !isRecord(fin.data) || fin.data.status !== 'committed' || fin.data.reservationId !== reservationId) {
         throw new HttpError(503, 'unavailable', 'Unable to finalize AI quota.');
@@ -747,6 +752,7 @@ export function createSokubuyCopilotHandler({
           return reply({ error: 'quota_refund_pending', message: 'AI quota refund could not be confirmed.' }, 503);
         }
       }
+      if (request.signal.aborted) return reply({ error: 'request_aborted', message: 'Request was cancelled.' }, 499);
       if (err instanceof HttpError) return reply({ error: err.code, message: err.message }, err.status);
       return reply({ error: 'copilot_failed', message: err instanceof Error ? err.message : 'Copilot request failed.' }, 502);
     }

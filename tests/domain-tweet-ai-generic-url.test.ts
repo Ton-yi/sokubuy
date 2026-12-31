@@ -166,10 +166,10 @@ function makeHandlerHarness(options: {
         });
       }
       if (name === 'tweet_ai_finalize_quota') {
-        return Promise.resolve({ data: { committed: true }, error: null });
+        return Promise.resolve({ data: { reservationId: RESERVATION_ID, status: 'committed' }, error: null });
       }
       if (name === 'tweet_ai_refund_quota') {
-        return Promise.resolve({ data: { refunded: true }, error: null });
+        return Promise.resolve({ data: { reservationId: RESERVATION_ID, status: 'refunded' }, error: null });
       }
       if (name === 'tweet_ai_get_platform_settings') {
         return Promise.resolve({ data: null, error: { code: 'PGRST202', message: 'not migrated in unit fixture' } });

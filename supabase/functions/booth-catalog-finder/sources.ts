@@ -11,7 +11,7 @@ import {
   type FetchedTweetImage,
   type PublicDnsResolver,
 } from '../tweet-ai-autofill/scraper.ts';
-import { buildGeminiThinkingConfig, encodeGeminiModelPath } from '../tweet-ai-autofill/providers.ts';
+import { buildGeminiThinkingConfig, encodeGeminiModelPath, isUnavailableModel, readAllowlistedUpstreamErrorCode } from '../tweet-ai-autofill/providers.ts';
 
 export type CatalogSourceTier = 'booth_url' | 'x_profile' | 'x_search' | 'pixiv' | 'public_web';
 
@@ -197,7 +197,7 @@ export async function searchUrlsViaGeminiGrounding(
 
   try {
     const res = await deps.fetchImpl(url, {
-      method: 'POST',
+      method: 'POST', redirect: 'error',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
         contents: [{
@@ -211,11 +211,18 @@ export async function searchUrlsViaGeminiGrounding(
       }),
       signal: timeoutSignal,
     });
-    if (!res.ok) return { urls: [], grounded: false, failed: true };
+    if (!res.ok) {
+      if (model !== DEFAULT_GROUNDING_MODEL && isUnavailableModel(res.status, await readAllowlistedUpstreamErrorCode(res))) {
+        return searchUrlsViaGeminiGrounding(query, { ...deps, groundingModel: DEFAULT_GROUNDING_MODEL, signal: timeoutSignal });
+      }
+      return { urls: [], grounded: false, failed: true };
+    }
     const data = await res.json();
     const directUrls = new Set<string>();
     const redirectUrls = new Set<string>();
-    const candidates = Array.isArray(data?.candidates) ? data.candidates : [];
+    const candidates = data?.candidates;
+    if (!Array.isArray(candidates) || !candidates.some(cand => Array.isArray(cand?.content?.parts)
+        || Array.isArray(cand?.groundingMetadata?.groundingChunks))) return { urls: [], grounded: false, failed: true };
     for (const cand of candidates) {
       const parts = cand?.content?.parts;
       if (Array.isArray(parts)) {
@@ -276,7 +283,7 @@ export async function searchXApiV2Recent(
   let payload: unknown;
   try {
     const res = await deps.fetchImpl(`https://api.twitter.com/2/tweets/search/recent?${params.toString()}`, {
-      method: 'GET',
+      method: 'GET', redirect: 'error',
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
       signal: timeoutSignal,
     });

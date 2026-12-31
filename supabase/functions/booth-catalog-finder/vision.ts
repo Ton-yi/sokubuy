@@ -5,6 +5,7 @@ import {
   extractJsonFromLlmText,
   extractOpenAiContentText,
   isOpenAiReasoningModel,
+  queueModelFallback,
   readAllowlistedUpstreamErrorCode,
   resolvePlatformFeatureConfig,
   shouldSendTemperature,
@@ -99,7 +100,10 @@ function buildJudgePrompt(
 
 function parseJudgeResponse(rawText: string, candidates: readonly CatalogCandidateImage[], ctx: FinderQueryContext): VisionJudgeResult {
   const parsed = extractJsonFromLlmText(rawText);
-  if (!isRecord(parsed)) throw new Error('Invalid JSON judge response.');
+  if (!isRecord(parsed) || !Array.isArray(parsed.selectedIndices)
+      || (parsed.confidence !== 'high' && parsed.confidence !== 'medium' && parsed.confidence !== 'none')) {
+    throw new Error('Invalid JSON judge response.');
+  }
 
   const detectedEventLabel = typeof parsed.detectedEventLabel === 'string'
     ? parsed.detectedEventLabel.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, 80) || null
@@ -111,15 +115,10 @@ function parseJudgeResponse(rawText: string, candidates: readonly CatalogCandida
     || Boolean(expected.comitia && observed.comitia && expected.comitia !== observed.comitia);
   const boothCodeVerified = parsed.boothCodeVerified === true;
   const circleVerified = parsed.circleVerified === true;
-  let confidence: CatalogVerificationConfidence =
-    parsed.confidence === 'high' || parsed.confidence === 'medium' || parsed.confidence === 'none'
-      ? parsed.confidence
-      : 'none';
-
-  const rawIndices = Array.isArray(parsed.selectedIndices) ? parsed.selectedIndices : [];
+  let confidence: CatalogVerificationConfidence = parsed.confidence;
   const seen = new Set<number>();
   const selectedIndices: number[] = [];
-  for (const idx of rawIndices) {
+  for (const idx of parsed.selectedIndices) {
     if (typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < candidates.length && !seen.has(idx)) {
       seen.add(idx);
       selectedIndices.push(idx);
@@ -172,7 +171,8 @@ export async function verifyCandidatesWithGeminiVision(
   }
 
   let lastError = 'Catalog vision verification failed.';
-  for (const route of routes) {
+  const attempts = [...routes];
+  for (const route of attempts) {
     const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(22_000)]);
     try {
       let res: Response;
@@ -192,7 +192,7 @@ export async function verifyCandidatesWithGeminiVision(
         const thinkingConfig = buildGeminiThinkingConfig(route.model);
         if (thinkingConfig) generationConfig.thinkingConfig = thinkingConfig;
         res = await fetchImpl(endpoint, {
-          method: 'POST',
+          method: 'POST', redirect: 'error',
           headers,
           body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig }),
           signal: attemptSignal,
@@ -220,7 +220,7 @@ export async function verifyCandidatesWithGeminiVision(
           requestBody.temperature = 0.1;
         }
         res = await fetchImpl(endpoint, {
-          method: 'POST',
+          method: 'POST', redirect: 'error',
           headers: { 'content-type': 'application/json', authorization: `Bearer ${route.apiKey}` },
           body: JSON.stringify(requestBody),
           signal: attemptSignal,
@@ -229,6 +229,7 @@ export async function verifyCandidatesWithGeminiVision(
 
       if (!res.ok) {
         const errCode = await readAllowlistedUpstreamErrorCode(res);
+        queueModelFallback(attempts, route, res.status, errCode);
         lastError = `Vision upstream HTTP ${res.status} (${route.channel}${errCode ? `/${errCode}` : ''}).`;
         console.error('[booth-catalog-finder] vision_http_error', {
           slot: modelId, channel: route.channel, model: route.model, status: res.status, errorCode: errCode ?? null,

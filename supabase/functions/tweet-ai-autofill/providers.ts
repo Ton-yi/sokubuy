@@ -137,6 +137,7 @@ export type ResolvedTweetAiProviderRoute = {
   format: 'openai_compat' | 'gemini_rest';
   baseUrl: string;
   model: string;
+  fallbackModel?: string;
   apiKey: string;
   authMode: 'bearer' | 'x-goog-api-key' | 'gemini_and_bearer';
 };
@@ -212,6 +213,7 @@ export const DEFAULT_PLATFORM_AI_SETTINGS: PlatformAiSettings = Object.freeze({
 });
 
 export type CallTweetAiProviderOptions = {
+  onFallback?: () => void;
   modelId: TweetAiModelId;
   env: TweetAiProviderEnv;
   eventName?: string | null;
@@ -465,7 +467,7 @@ export function normalizePlatformAiSettings(raw: unknown): PlatformAiSettings {
   if (rec && isRecord(rec.featureOverrides)) {
     for (const fid of PLATFORM_AI_FEATURES) {
       const featRaw = rec.featureOverrides[fid];
-      if (!isRecord(featRaw)) continue;
+      if (!isRecord(featRaw) || (featRaw.modelId != null && !isTweetAiModelId(featRaw.modelId))) continue;
       const entry: PlatformAiFeatureOverride = {};
       if (isTweetAiModelId(featRaw.modelId)) {
         if ((fid !== 'catalog_finder_grounding' && fid !== 'map_ai_draft') || featRaw.modelId === 'gemini') {
@@ -612,7 +614,28 @@ function resolveFeatureSlotRoutes(
     channelOrder: effectiveChannelOrder,
     platformSettings: mergedSettings,
   });
+  // Keep the configured channel order. If a model is retired, only the
+  // default of this same enabled slot and channel can replace it.
+  const defaults = featureModelDefaults(featureId, modelId, env);
+  for (const route of routes) {
+    const model = route.channel === 'direct'
+      ? defaults.directModel ?? sanitizePlatformModelOverrideName(env.get(spec.modelEnv)) ?? spec.defaultModel
+      : defaults.tokenRouterModel ?? (spec.tokenRouter && (sanitizePlatformModelOverrideName(env.get(spec.tokenRouter.modelEnv)) ?? spec.tokenRouter.defaultModel));
+    if (model && model !== route.model) route.fallbackModel = model;
+  }
   return { effectiveChannelOrder, routes };
+}
+
+export function isUnavailableModel(status?: number, errorCode?: string): boolean {
+  return status === 404 || status === 410 || (status === 400 && !!errorCode?.split('/').includes('model_not_found'));
+}
+
+export function queueModelFallback(
+  routes: ResolvedTweetAiProviderRoute[], route: ResolvedTweetAiProviderRoute, status?: number, errorCode?: string,
+) {
+  if (route.fallbackModel && isUnavailableModel(status, errorCode)) {
+    routes.push({ ...route, model: route.fallbackModel, fallbackModel: undefined });
+  }
 }
 
 export function resolveTweetAiAutofillRoutes(
@@ -1003,6 +1026,9 @@ function extractBooth(raw: string | null, fromCircle = false) {
       const before = raw.slice(0, starts[i]).replace(/[\s“"「『(（【\[〈《/／|｜@＠:：・·-]+$/gu, '');
       const after = raw.slice(ends[j]).replace(/^[\s”"」』)）】\]〉》/／|｜@＠:：・·-]+/gu, '');
       const { cleanedCode, hallHint, strippedCode, dayOrdinal } = cleanBoothLookupText(fragment);
+      // Bare numbered names (A-1, AK47, Project D51) need stronger location
+      // evidence than an optional hyphen followed by digits.
+      if (fromCircle && !hallHint && !dayOrdinal && /^[a-z]+(?:-\d|\d+)$/iu.test(cleanedCode)) continue;
       // A hall number cannot belong to a letter prefix. A bare direction may be
       // part of a real prefix, so keep it until the map's prefix set is available.
       const code = hallHint && /\d$/.test(hallHint) && strippedCode ? strippedCode : cleanedCode;
@@ -1821,6 +1847,7 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
         );
       }
 
+      if (i > 0) options.onFallback?.();
       return normalizeParsedDraft(parsedJson, {
         imageCount: activeImages.length,
         hasUserPurchaseNote: Boolean(options.userPurchaseNote?.trim()),
@@ -1831,6 +1858,7 @@ export async function callTweetAiProvider(options: CallTweetAiProviderOptions): 
     } catch (error) {
       const diag = classifyRouteError(route.channel, error, options.signal);
       diagnostics.push(diag);
+      queueModelFallback(routes, route, diag.httpStatus, diag.errorCode);
       if (options.signal?.aborted || i === routes.length - 1) {
         const safeMessage = error instanceof TweetAiProviderError
           ? error.message
