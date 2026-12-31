@@ -145,16 +145,12 @@ export function initialAiDraftLocation(
   context: TweetAiBoothContext | undefined,
   { draft, boothMatch }: Extract<TweetAiParseResult, { status: 'ok' }>,
 ) {
-  // A default booth or an in-scope hit with the same code cannot override an explicit restricted location.
-  if (!inAiScope(context, draft)) {
-    return { eventDay: draft.eventDay, hallId: draft.hallId ?? '', hallName: draft.hallName,
-      nextBoothCode: draft.boothCode?.trim() ?? '', serverBoothMatch: null };
-  }
   const code = draft.boothCode?.trim() || boothMatch?.boothCode?.trim();
-  const selected = !code && context?.defaultLocation;
+  // A default booth or same-code hit cannot override an explicit restricted location.
+  const selected = inAiScope(context, draft) ? !code && context?.defaultLocation : draft;
   if (selected) {
     return { eventDay: selected.eventDay, hallId: selected.hallId ?? '', hallName: selected.hallName ?? null,
-      nextBoothCode: selected.boothCode ?? '', serverBoothMatch: null };
+      nextBoothCode: selected.boothCode?.trim() ?? '', serverBoothMatch: null };
   }
   return {
     ...resolveInitialAiLocation(context, draft.eventDay, draft.hallId, draft.hallName, boothMatch),
