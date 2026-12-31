@@ -6,7 +6,26 @@ import { getTasksTranslator, useTasksMessages } from '../i18n/tasks.ts';
 import { normalizeBoothText } from '../domain/booths.ts';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { loadBuiltInCloudDemandFile, readCloudDemandFile, type CloudDemandFile } from '../lib/cloud-demand-file.ts';
-import { commitCloudDemand, loadCloudDemandTasks, previewCloudDemand, type FieldDemandImage, type CloudDemandMatch, type CloudDemandPreview, type CloudDemandPreviewRow, type CloudDemandTask } from '../lib/cloud-demand.ts';
+import {
+  applyAllOccupiedHalfAlignments,
+  applyOccupiedHalfAlignmentAction,
+  buildCloudDemandPreviewDocument,
+  buildOccupiedHalfAlignmentPlan,
+  commitCloudDemand,
+  filterPendingOccupiedHalfPlan,
+  loadCloudDemandTasks,
+  previewCloudDemand,
+  serializeCloudDemandOverrides,
+  type CloudDemandBoothRewrite,
+  type CloudDemandMatch,
+  type CloudDemandPreview,
+  type CloudDemandPreviewRow,
+  type CloudDemandTask,
+  type FieldDemandImage,
+  type OccupiedHalfAlignmentAction,
+  type OccupiedHalfAlignmentPlan,
+  type OccupiedHalfConflictInfo,
+} from '../lib/cloud-demand.ts';
 import { loadEventBooths, loadEventMaps, type EventBoothRow, type EventMapRow } from '../lib/event-maps.ts';
 import { taskBoothPhoto, taskCatalogImages, taskProductImages } from '../lib/field-task-images.ts';
 import type { FieldTaskLocationScope } from '../lib/field-task-location.ts';
@@ -34,7 +53,8 @@ interface Props extends ActivityProps {
 
 type Draft = { name: string; document: CloudDemandFile };
 type Overrides = ReadonlyMap<string, CloudDemandMatch>;
-type Review = { result: CloudDemandPreview; overrides: Overrides };
+type Rewrites = ReadonlyMap<string, CloudDemandBoothRewrite>;
+type Review = { result: CloudDemandPreview; overrides: Overrides; rewrites: Rewrites; tasksSynced?: boolean };
 type ReadState = { rows: CloudDemandTask[]; error?: string };
 
 const STATUS_KEYS = {
@@ -248,15 +268,157 @@ export function SharedDemandTasks({ rows, scope }: { rows: readonly CloudDemandT
   </>;
 }
 
+function formatOccupiedHalfHint(
+  info: OccupiedHalfConflictInfo,
+  locale: SupportedLocale,
+  t: ReturnType<typeof useTasksMessages>['t'],
+) {
+  if (info.direction === 'joined_to_single') {
+    if (info.occupiedHalves.length === 1) {
+      return t('cdiConflictOccupiedHalfToSingle', {
+        existingCode: info.occupiedHalves[0]!.boothCode,
+        importCode: info.importingBoothCode,
+      });
+    }
+    if (info.occupiedHalves.length > 1) {
+      return t('cdiConflictOccupiedBothHalves', {
+        existingCodes: info.occupiedHalves.map(half => half.boothCode).join(locale === 'en' ? ', ' : '、'),
+        importCode: info.importingBoothCode,
+      });
+    }
+    return t('cdiConflictOccupiedHalfUnknownSingle', { importCode: info.importingBoothCode });
+  }
+  if (info.existingJoined) {
+    if (info.collidesInBatch) {
+      return t('cdiConflictOccupiedHalfBatchCollision', {
+        existingCode: info.existingJoined.boothCode,
+        importCode: info.importingBoothCode,
+      });
+    }
+    return t('cdiConflictOccupiedHalfToJoined', {
+      existingCode: info.existingJoined.boothCode,
+      importCode: info.importingBoothCode,
+    });
+  }
+  return t('cdiConflictOccupiedHalfUnknownJoined', { importCode: info.importingBoothCode });
+}
+
+export interface CloudDemandPreviewReviewProps extends ActivityProps {
+  review: Review;
+  draftDocument?: CloudDemandFile;
+  existingTasks: readonly CloudDemandTask[];
+  overrides: Overrides;
+  rewrites: Rewrites;
+  picker?: string;
+  controlsDisabled: boolean;
+  onSelectBooth: (boothRef: string, booth: CloudDemandMatch) => void;
+  onClearAdjustment: (boothRef: string) => void;
+  onApplyOccupiedHalfAction: (action: OccupiedHalfAlignmentAction) => void;
+  onAlignAllOccupiedHalf: (plan: OccupiedHalfAlignmentPlan) => void;
+  onTogglePicker: (externalRequestId: string) => void;
+  onConfirm: () => void;
+}
+
+export function CloudDemandPreviewReview({
+  client, teamId, eventId, review, draftDocument, existingTasks, overrides, rewrites,
+  picker, controlsDisabled, onSelectBooth, onClearAdjustment, onApplyOccupiedHalfAction,
+  onAlignAllOccupiedHalf, onTogglePicker, onConfirm,
+}: CloudDemandPreviewReviewProps) {
+  const { locale, t } = useTasksMessages();
+  const rows = review.result.rows;
+  const readyCount = rows.filter(row => row.status === 'ready').length;
+  const duplicateCount = rows.filter(row => row.status === 'duplicate').length;
+  const choiceChanged = review.overrides !== overrides || review.rewrites !== rewrites;
+  const occupiedHalfPlan = useMemo(
+    () => buildOccupiedHalfAlignmentPlan(rows, review.tasksSynced === false ? [] : existingTasks),
+    [rows, existingTasks, review.tasksSynced],
+  );
+  const bulkOccupiedHalfPlan = useMemo(
+    () => filterPendingOccupiedHalfPlan(occupiedHalfPlan, review.overrides, review.rewrites, overrides, rewrites),
+    [occupiedHalfPlan, review.overrides, review.rewrites, overrides, rewrites],
+  );
+  const originalBoothCodeByRef = useMemo(
+    () => new Map(draftDocument?.booths.map(booth => [booth.boothRef, booth.boothCode]) ?? []),
+    [draftDocument],
+  );
+
+  return <div className="cloud-demand-review">
+    <h3>{t('cdiPreviewHeading')}</h3>
+    <p role="status">{t('cdiPreviewSummary', { total: rows.length, importable: readyCount, imported: duplicateCount, attention: rows.length - readyCount - duplicateCount })}</p>
+    {bulkOccupiedHalfPlan.alignableBoothCount > 0 && <div className="cloud-demand-actions">
+      <button
+        type="button"
+        className="primary"
+        disabled={controlsDisabled}
+        onClick={() => onAlignAllOccupiedHalf(bulkOccupiedHalfPlan)}
+      >
+        {t('cdiAlignAllOccupiedHalfBtn', { count: bulkOccupiedHalfPlan.alignableBoothCount })}
+      </button>
+    </div>}
+    <ol className="cloud-demand-rows" aria-label={t('cdiRowPreviewAria')}>
+      {rows.map(row => {
+        const selected = overrides.get(row.boothRef);
+        const rewritten = rewrites.get(row.boothRef);
+        const effectiveSelected = selected ?? rewritten?.match;
+        const needsChoice = row.status === 'unmatched' || row.status === 'ambiguous';
+        const occupiedHalfInfo = occupiedHalfPlan.byExternalRequestId.get(row.externalRequestId);
+        const isOccupiedHalf = Boolean(occupiedHalfInfo);
+        const alignAction = isOccupiedHalf ? occupiedHalfPlan.actionsByBoothRef.get(row.boothRef) : undefined;
+        const originalBoothCode = rewritten ? originalBoothCodeByRef.get(row.boothRef) : undefined;
+        const displayRow = originalBoothCode ? { ...row, boothCode: originalBoothCode } : row;
+        return <li key={row.externalRequestId} className="cloud-demand-row">
+          <div className="cloud-demand-row-head"><span>{row.customerName} · {row.externalRequestId}</span><small data-status={row.status}>{t(STATUS_KEYS[row.status])}</small></div>
+          <strong>{row.itemName}</strong>
+          <p>{t('cdiQtyAndMaxPrice', { qty: row.quantityRequested, max: budget(row.maxUnitPriceMinor, locale) })}</p>
+          <DemandPreviewLocations row={displayRow} selected={effectiveSelected} />
+          {occupiedHalfInfo
+            ? <p className="cloud-demand-error">{formatOccupiedHalfHint(occupiedHalfInfo, locale, t)}</p>
+            : row.status === 'conflict' && <p className="cloud-demand-error">{t('cdiConflictHint')}</p>}
+          {needsChoice && (row.candidates?.length ?? 0) > 0 && <div className="cloud-demand-candidates">
+            {row.candidates.map(candidate => <button key={candidate.eventBoothId} className="secondary" type="button" disabled={controlsDisabled} onClick={() => onSelectBooth(row.boothRef, { ...candidate, day: row.day })}>
+              {locationLabel({ ...candidate, day: row.day }, locale)}
+            </button>)}
+          </div>}
+          {(needsChoice || isOccupiedHalf || effectiveSelected) && <div className="cloud-demand-actions">
+            {alignAction && <button
+              className="secondary"
+              type="button"
+              disabled={controlsDisabled}
+              onClick={() => onApplyOccupiedHalfAction(alignAction)}
+            >
+              {alignAction.kind === 'override_half'
+                ? t('cdiAlignUseExistingHalf', { boothCode: alignAction.target.boothCode })
+                : t('cdiAlignUseExistingJoined', { boothCode: alignAction.boothCode })}
+            </button>}
+            <button className="text-button" type="button" disabled={controlsDisabled} aria-expanded={picker === row.externalRequestId}
+              onClick={() => onTogglePicker(row.externalRequestId)}>{t('cdiManualPickBooth')}</button>
+            {effectiveSelected && <button className="text-button" type="button" disabled={controlsDisabled} onClick={() => onClearAdjustment(row.boothRef)}>
+              {t('cdiCancelManualPick')}
+            </button>}
+          </div>}
+          {!controlsDisabled && picker === row.externalRequestId && <BoothPicker client={client} teamId={teamId} eventId={eventId}
+            day={row.eventDay} dayNumber={row.day} onChoose={match => onSelectBooth(row.boothRef, match)} />}
+        </li>;
+      })}
+    </ol>
+    {choiceChanged && <p>{t('cdiBoothSelectionDirtyHint')}</p>}
+    {rows.length > 0 && duplicateCount === rows.length && !choiceChanged && <p>{t('cdiAllAlreadyImported')}</p>}
+    {readyCount > 0 && <button type="button" className="primary" disabled={controlsDisabled || !review.result.canCommit || choiceChanged} onClick={onConfirm}>
+      {t('cdiConfirmImportBtn', { count: readyCount })}
+    </button>}
+  </div>;
+}
+
 export default function CloudDemandImport({ client, teamId, eventId, userId, eventName, day, dayNumber, dayCount = 0,
   canManage, disabled, onBusyChange, onDraftChange }: Props) {
-  const { locale, t } = useTasksMessages();
+  const { t } = useTasksMessages();
   const tRef = useRef(t);
   tRef.current = t;
   const heading = useId();
   const [draft, setDraft] = useState<Draft>();
   const [review, setReview] = useState<Review>();
   const [overrides, setOverrides] = useState<Overrides>(new Map());
+  const [rewrites, setRewrites] = useState<Rewrites>(new Map());
   const [picker, setPicker] = useState<string>();
   const [assignLegacyDay, setAssignLegacyDay] = useState(false);
   const [busy, setBusy] = useState('');
@@ -266,18 +428,20 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
   const [taskLoading, setTaskLoading] = useState(true);
   const [reload, setReload] = useState(0);
   const action = useRef<AbortController | undefined>(undefined);
+  const taskReadSeq = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const callbacks = useRef({ onBusyChange, onDraftChange });
   callbacks.current = { onBusyChange, onDraftChange };
   const hasDraft = Boolean(draft);
   const controlsDisabled = Boolean(busy || disabled);
   const needsLegacyDay = dayCount > 1 && Boolean(draft?.document.booths.some(booth => booth.day === undefined && booth.eventDay === undefined));
-  const clearDraft = () => { setDraft(undefined); setReview(undefined); setOverrides(new Map()); setPicker(undefined); setAssignLegacyDay(false); };
+  const clearDraft = () => { setDraft(undefined); setReview(undefined); setOverrides(new Map()); setRewrites(new Map()); setPicker(undefined); setAssignLegacyDay(false); };
   const refreshTasks = () => setReload(value => value + 1);
 
   useEffect(() => {
     setReview(undefined);
     setOverrides(new Map());
+    setRewrites(new Map());
     setPicker(undefined);
     setAssignLegacyDay(false);
     setError('');
@@ -286,13 +450,19 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
 
   useEffect(() => {
     const request = new AbortController();
+    const seq = ++taskReadSeq.current;
     setTaskLoading(true);
     void loadCloudDemandTasks(client, teamId, eventId, request.signal, userId).then(rows => {
-      if (!request.signal.aborted) setTaskState({ rows });
+      if (!request.signal.aborted && taskReadSeq.current === seq) {
+        setTaskState({ rows });
+        setReview(current => current && current.tasksSynced === false ? { ...current, tasksSynced: true } : current);
+      }
     }).catch(cause => {
-      if (!request.signal.aborted) setTaskState({ rows: [], error: errorMessage(cause, tRef.current('cdiLoadTodosError')) });
+      if (!request.signal.aborted && taskReadSeq.current === seq) {
+        setTaskState({ rows: [], error: errorMessage(cause, tRef.current('cdiLoadTodosError')) });
+      }
     }).finally(() => {
-      if (!request.signal.aborted) setTaskLoading(false);
+      if (!request.signal.aborted && taskReadSeq.current === seq) setTaskLoading(false);
     });
     return () => request.abort();
   }, [client, teamId, eventId, userId, reload]);
@@ -335,26 +505,47 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
     await run(t('cdiReadingFile'), async signal => {
       const document = await load(signal);
       if (signal.aborted) return;
-      setDraft({ name, document }); setReview(undefined); setOverrides(new Map()); setPicker(undefined); setAssignLegacyDay(false);
+      setDraft({ name, document }); setReview(undefined); setOverrides(new Map()); setRewrites(new Map()); setPicker(undefined); setAssignLegacyDay(false);
     });
   }
 
-  function preview() {
+  function preview(selected: Overrides = overrides, selectedRewrites: Rewrites = rewrites) {
     if (!draft || !canManage || (needsLegacyDay && (!assignLegacyDay || dayNumber === undefined))) return;
-    const selected = overrides;
-    const document = needsLegacyDay ? { ...draft.document, booths: draft.document.booths.map(booth =>
-      booth.day === undefined && booth.eventDay === undefined ? { ...booth, day: dayNumber } : booth) } : draft.document;
+    const document = buildCloudDemandPreviewDocument(draft.document, {
+      legacyDayNumber: needsLegacyDay ? dayNumber : undefined,
+      rewrites: selectedRewrites,
+      preservedBoothRefs: selected.size > 0 ? new Set(selected.keys()) : undefined,
+    });
     void run(t('cdiCheckingBooths'), async signal => {
-      const result = await previewCloudDemand(client, teamId, eventId, document,
-        Object.fromEntries([...selected].map(([ref, { eventBoothId, joinedBoothBId }]) =>
-          [ref, joinedBoothBId ? { eventBoothId, joinedBoothBId } : eventBoothId])), signal);
+      const result = await previewCloudDemand(
+        client, teamId, eventId, document, serializeCloudDemandOverrides(selected), signal,
+      );
       if (signal.aborted) return;
-      setReview({ result, overrides: selected }); setPicker(undefined);
+      const hasOccupiedHalf = result.rows.some(row => row.status === 'conflict' && row.conflictReason === 'occupied_half');
+      let tasksSynced = !hasOccupiedHalf;
+      if (hasOccupiedHalf) {
+        const seq = ++taskReadSeq.current;
+        try {
+          const freshTasks = await loadCloudDemandTasks(client, teamId, eventId, signal, userId);
+          if (signal.aborted) return;
+          if (taskReadSeq.current === seq) {
+            setTaskState({ rows: freshTasks });
+            setTaskLoading(false);
+          }
+          tasksSynced = true;
+        } catch {
+          if (signal.aborted) return;
+          if (taskReadSeq.current === seq) setTaskLoading(false);
+          tasksSynced = false;
+        }
+      }
+      setReview({ result, overrides: selected, rewrites: selectedRewrites, tasksSynced });
+      setPicker(undefined);
     });
   }
 
   function confirm() {
-    if (!review?.result.canCommit || review.overrides !== overrides || !canManage) return;
+    if (!review?.result.canCommit || review.overrides !== overrides || review.rewrites !== rewrites || !canManage) return;
     void run(t('cdiWritingCloud'), async signal => {
       const result = await commitCloudDemand(client, teamId, eventId, review.result.batchId, signal);
       if (signal.aborted) return;
@@ -366,13 +557,47 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
 
   function selectBooth(ref: string, booth: CloudDemandMatch) {
     setOverrides(current => new Map(current).set(ref, booth));
+    setRewrites(current => {
+      if (!current.has(ref)) return current;
+      const next = new Map(current);
+      next.delete(ref);
+      return next;
+    });
     setPicker(undefined);
   }
 
-  const rows = review?.result.rows ?? [];
-  const readyCount = rows.filter(row => row.status === 'ready').length;
-  const duplicateCount = rows.filter(row => row.status === 'duplicate').length;
-  const choiceChanged = Boolean(review && review.overrides !== overrides);
+  function clearBoothAdjustment(ref: string) {
+    setOverrides(current => {
+      if (!current.has(ref)) return current;
+      const next = new Map(current);
+      next.delete(ref);
+      return next;
+    });
+    setRewrites(current => {
+      if (!current.has(ref)) return current;
+      const next = new Map(current);
+      next.delete(ref);
+      return next;
+    });
+  }
+
+  function applySingleOccupiedHalfAction(alignAction: OccupiedHalfAlignmentAction) {
+    const next = applyOccupiedHalfAlignmentAction(alignAction, overrides, rewrites);
+    setOverrides(next.overrides);
+    setRewrites(next.rewrites);
+    setPicker(undefined);
+  }
+
+  function alignAllOccupiedHalfAndPreview(plan: OccupiedHalfAlignmentPlan) {
+    if (action.current || !draft || !canManage || (needsLegacyDay && (!assignLegacyDay || dayNumber === undefined))) return;
+    const next = applyAllOccupiedHalfAlignments(plan, overrides, rewrites);
+    setOverrides(next.overrides);
+    setRewrites(next.rewrites);
+    setPicker(undefined);
+    preview(next.overrides, next.rewrites);
+  }
+
+  const choiceChanged = Boolean(review && (review.overrides !== overrides || review.rewrites !== rewrites));
   const visibleTasks = taskState?.rows.filter(row => day === undefined || (row.eventDay ?? null) === day) ?? [];
   const dayLabel = dayNumber === undefined
     ? ''
@@ -413,10 +638,10 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
         {needsLegacyDay && (dayNumber === undefined
           ? <p className="cloud-demand-error" role="alert">{t('cdiNeedDayOrFileDay')}</p>
           : <label><input type="checkbox" checked={assignLegacyDay} disabled={controlsDisabled} onChange={event => {
-            setAssignLegacyDay(event.currentTarget.checked); setReview(undefined); setOverrides(new Map()); setPicker(undefined);
+            setAssignLegacyDay(event.currentTarget.checked); setReview(undefined); setOverrides(new Map()); setRewrites(new Map()); setPicker(undefined);
           }} />{t('cdiFillMissingDayHint', { dayNumber })}</label>)}
         <div className="cloud-demand-actions">
-          <button className="primary" type="button" disabled={controlsDisabled || (needsLegacyDay && !assignLegacyDay)} onClick={preview}><ScanLine size={15} aria-hidden="true" />
+          <button className="primary" type="button" disabled={controlsDisabled || (needsLegacyDay && !assignLegacyDay)} onClick={() => preview()}><ScanLine size={15} aria-hidden="true" />
             {t(choiceChanged ? 'cdiApplyAndRePreview' : review ? 'cdiRePreview' : 'cdiCheckAndPreview')}
           </button>
           <button className="text-button" type="button" disabled={controlsDisabled} onClick={() => { clearDraft(); setError(''); }}>{t('cdiClearCurrentList')}</button>
@@ -425,42 +650,24 @@ export default function CloudDemandImport({ client, teamId, eventId, userId, eve
       {busy && <p role="status" className="cloud-demand-feedback">{busy}</p>}
       {error && <p role="alert" className="cloud-demand-error">{error}</p>}
       {notice && <p role="status" className="cloud-demand-success">{notice}</p>}
-      {review && <div className="cloud-demand-review">
-        <h3>{t('cdiPreviewHeading')}</h3>
-        <p role="status">{t('cdiPreviewSummary', { total: rows.length, importable: readyCount, imported: duplicateCount, attention: rows.length - readyCount - duplicateCount })}</p>
-        <ol className="cloud-demand-rows" aria-label={t('cdiRowPreviewAria')}>
-          {rows.map(row => {
-            const selected = overrides.get(row.boothRef);
-            const needsChoice = row.status === 'unmatched' || row.status === 'ambiguous';
-            return <li key={row.externalRequestId} className="cloud-demand-row">
-              <div className="cloud-demand-row-head"><span>{row.customerName} · {row.externalRequestId}</span><small data-status={row.status}>{t(STATUS_KEYS[row.status])}</small></div>
-              <strong>{row.itemName}</strong>
-              <p>{t('cdiQtyAndMaxPrice', { qty: row.quantityRequested, max: budget(row.maxUnitPriceMinor, locale) })}</p>
-              <DemandPreviewLocations row={row} selected={selected} />
-              {row.status === 'conflict' && <p className="cloud-demand-error">{t('cdiConflictHint')}</p>}
-              {needsChoice && (row.candidates?.length ?? 0) > 0 && <div className="cloud-demand-candidates">
-                {row.candidates.map(candidate => <button key={candidate.eventBoothId} className="secondary" type="button" disabled={controlsDisabled} onClick={() => selectBooth(row.boothRef, { ...candidate, day: row.day })}>
-                  {locationLabel({ ...candidate, day: row.day }, locale)}
-                </button>)}
-              </div>}
-              {(needsChoice || selected) && <div className="cloud-demand-actions">
-                <button className="text-button" type="button" disabled={controlsDisabled} aria-expanded={picker === row.externalRequestId}
-                  onClick={() => setPicker(value => value === row.externalRequestId ? undefined : row.externalRequestId)}>{t('cdiManualPickBooth')}</button>
-                {selected && <button className="text-button" type="button" disabled={controlsDisabled} onClick={() => setOverrides(current => {
-                  const next = new Map(current); next.delete(row.boothRef); return next;
-                })}>{t('cdiCancelManualPick')}</button>}
-              </div>}
-              {!controlsDisabled && picker === row.externalRequestId && <BoothPicker client={client} teamId={teamId} eventId={eventId}
-                day={row.eventDay} dayNumber={row.day} onChoose={match => selectBooth(row.boothRef, match)} />}
-            </li>;
-          })}
-        </ol>
-        {choiceChanged && <p>{t('cdiBoothSelectionDirtyHint')}</p>}
-        {rows.length > 0 && duplicateCount === rows.length && !choiceChanged && <p>{t('cdiAllAlreadyImported')}</p>}
-        {readyCount > 0 && <button type="button" className="primary" disabled={controlsDisabled || !review.result.canCommit || choiceChanged} onClick={confirm}>
-          {t('cdiConfirmImportBtn', { count: readyCount })}
-        </button>}
-      </div>}
+      {review && <CloudDemandPreviewReview
+        client={client}
+        teamId={teamId}
+        eventId={eventId}
+        review={review}
+        draftDocument={draft?.document}
+        existingTasks={taskState?.rows ?? []}
+        overrides={overrides}
+        rewrites={rewrites}
+        picker={picker}
+        controlsDisabled={controlsDisabled}
+        onSelectBooth={selectBooth}
+        onClearAdjustment={clearBoothAdjustment}
+        onApplyOccupiedHalfAction={applySingleOccupiedHalfAction}
+        onAlignAllOccupiedHalf={alignAllOccupiedHalfAndPreview}
+        onTogglePicker={externalRequestId => setPicker(value => value === externalRequestId ? undefined : externalRequestId)}
+        onConfirm={confirm}
+      />}
     </div>}
     <div className="cloud-demand-tasks">
       <div className="cloud-demand-tasks-heading">
