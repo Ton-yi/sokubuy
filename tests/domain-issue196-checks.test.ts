@@ -9,6 +9,7 @@ test('CI schedules the portal benchmark, J1 database checks and tweet AI contrac
   const tasks = runner.split('\n').filter(line => line.includes('args:'));
   for (const [entry, snapshot, weight] of [
     ['scripts/check-portal-intake-scope.mjs', true, 'threadBudget'],
+    ['domain-comiket-30k-frontend-perf.test.ts', false, 'threadBudget'],
     ['domain-wave-j1-acceptance.test.ts', true, '1'],
     ['scripts/check-tweet-ai-autofill.mjs', false, '1'],
     ['scripts/check-booth-info-url.mjs', false, '1'],

@@ -8,7 +8,9 @@ import { FULL_SNAPSHOT_ENV } from './pglite-snapshot.mjs';
 const serial = process.argv.includes('--serial');
 const tscEntry = join(projectRoot, 'node_modules', 'typescript', 'bin', 'tsc');
 // These suites have named CI jobs below. Keep npm test's full glob unchanged.
-const standaloneSuites = new Set(['domain-wave-j1-acceptance.test.ts', 'domain-booth-info-url.test.ts']);
+const standaloneSuites = new Set([
+  'domain-wave-j1-acceptance.test.ts', 'domain-booth-info-url.test.ts', 'domain-comiket-30k-frontend-perf.test.ts',
+]);
 const domainTestFiles = readdirSync(join(projectRoot, 'tests'))
   .filter(file => file.startsWith('domain') && file.endsWith('.test.ts') && !standaloneSuites.has(file))
   .sort()
@@ -72,7 +74,8 @@ const CHECKS = [
   { name: 'test:field:operations', args: ['scripts/check-field-operations.mjs'], needsSnapshot: false, weight: 1 },
   { name: 'test:field:presence', args: ['scripts/check-field-presence.mjs'], needsSnapshot: false, weight: 1 },
   { name: 'test:field:deferrals', args: ['scripts/check-field-deferrals.mjs'], needsSnapshot: false, weight: 1 },
-  // Keep the 15 ms wall-clock assertion isolated from CPU-heavy test workers.
+  // Run the two 30k fixtures separately so CPU-heavy test workers cannot skew their wall-clock budgets.
+  { name: 'check-comiket-30k-frontend-perf', args: ['--experimental-strip-types', '--test', 'tests/domain-comiket-30k-frontend-perf.test.ts'], needsSnapshot: false, weight: threadBudget },
   { name: 'check-portal-intake-scope', args: ['scripts/check-portal-intake-scope.mjs'], needsSnapshot: true, weight: threadBudget },
 ];
 
