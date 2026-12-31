@@ -16,6 +16,23 @@ export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export const LOWER_HEX_TOKEN_RE = /^[0-9a-f]{64}$/;
 export const ANY_CASE_HEX_TOKEN_RE = /^[0-9a-fA-F]{64}$/;
 export const PORTAL_HASH_RE = /^#portal=([0-9a-fA-F]{64})$/;
+/** Only strip known sharing decorations from a complete token, never a nested fragment. */
+export function stripPortalLinkSuffix(hash: string): string {
+  if (typeof hash !== 'string') return '';
+  const match = /^(#(?:[pi]\/[A-Za-z0-9_-]{43}|(?:portal|intake)=[a-fA-F0-9]{64}))\/?(?:[?&]([^?#]+))?$/.exec(hash);
+  if (!match) return hash;
+  if (match[2]) {
+    const keys = new Set<string>();
+    for (const part of match[2].split('&')) {
+      if (!/^(?:lang=[a-zA-Z0-9_-]{2,16}|(?:from|s|t|isappinstalled|utm_source|utm_medium|utm_campaign|utm_term|utm_content)=[a-zA-Z0-9._~%+-]+)$/.test(part)) return hash;
+      const key = part.slice(0, part.indexOf('='));
+      if (keys.has(key)) return hash;
+      keys.add(key);
+    }
+  }
+  return match[1];
+}
+
 const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
 /** Encode the 32 token bytes without padding. The final four bits occupy the high bits of sextet 43. */

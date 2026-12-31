@@ -705,3 +705,23 @@ test('9. legacy persisted zh-cn slugs decode cleanly while new registration reje
   assert.equal(parsed.teams.length, 1);
   assert.equal(parsed.teams[0]?.slug, 'zh-cn');
 });
+
+test('portal and intake tolerate one trailing slash and known sharing parameters without accepting injected hashes', async () => {
+  const { stripPortalLangQuery } = await server.ssrLoadModule('/src/i18n/portal.ts');
+  for (const [parse, base] of [
+    [parseCustomerPortalHash, formatCustomerPortalHash(SAMPLE_HEX)],
+    [parseCustomerPortalIntakeHash, formatCustomerPortalIntakeHash(SAMPLE_HEX)],
+    [parseCustomerPortalHash, '#portal=' + SAMPLE_HEX],
+    [parseCustomerPortalIntakeHash, '#intake=' + SAMPLE_HEX],
+  ] as const) {
+    for (const suffix of ['/', '?from=groupmessage', '&s=46', '/?lang=ja&from=timeline&s=46',
+      '?from=singlemessage&lang=zh', '?lang=en&utm_source=share&utm_medium=social']) {
+      assert.equal(parse(base + suffix), SAMPLE_HEX, suffix);
+      assert.equal(parse(stripPortalLangQuery(base + suffix)), SAMPLE_HEX, suffix);
+    }
+    for (const suffix of ['//', '/extra', '?from=foo#portal=bad', '?from=foo?lang=ja',
+      '?from=foo&code=bad', '?lang=en&lang=ja', '?from=foo&role=owner', '&s=46&&from=x']) {
+      assert.equal(parse(stripPortalLangQuery(base + suffix)), null, suffix);
+    }
+  }
+});

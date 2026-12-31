@@ -5,7 +5,7 @@ import type { ManagedTask } from '../task-management.ts';
 import type { CustomerPortalLockReason, CustomerPortalAuditEvent, CustomerPortalTask, CustomerPortalCatalog, CustomerPortalAuthorizedChatRoom, CustomerPortalTaskSummary, CustomerPortalChatPermissionGrant, CustomerPortalChatRoomOption, CustomerPortalActiveNotice } from './types.ts';
 import { CUSTOMER_PORTAL_NOTICE_ACK_PREFIX } from './constants.ts';
 import { normalizeLocale, withPathLocalePrefix, type SupportedLocale } from '../../i18n/index.ts';
-import { PORTAL_HASH_RE, decodePortalTokenBase64url, encodePortalTokenBase64url, TEXT_CONTROLS_RE, PATHNAME_INVALID_RE, isCalendarDay, isUuid, isNoticeAck } from './codec.ts';
+import { PORTAL_HASH_RE, decodePortalTokenBase64url, encodePortalTokenBase64url, stripPortalLinkSuffix, TEXT_CONTROLS_RE, PATHNAME_INVALID_RE, isCalendarDay, isUuid, isNoticeAck } from './codec.ts';
 
 export const LOCK_REASON_LABELS: Record<CustomerPortalLockReason, string> = {
   event_closed: '活动已结束或归档，暂不可修改',
@@ -42,7 +42,7 @@ export const EVENT_KIND_LABELS: Record<CustomerPortalAuditEvent['eventKind'], st
 
 /** Both link generations resolve to the same lowercase hex token for the RPC. */
 export function parseCustomerPortalHash(hash: string): string | null {
-  if (typeof hash !== 'string') return null;
+  hash = stripPortalLinkSuffix(hash);
   if (hash.startsWith('#p/')) return decodePortalTokenBase64url(hash.slice(3));
   const match = PORTAL_HASH_RE.exec(hash);
   return match ? match[1].toLowerCase() : null;

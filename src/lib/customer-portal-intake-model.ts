@@ -5,7 +5,7 @@ import {
   type EventPriorityMode,
   type ResolvedPriorityDisplayStyle,
 } from '../domain/priority.ts';
-import { ANY_CASE_HEX_TOKEN_RE, LOWER_HEX_TOKEN_RE, TEXT_CONTROLS_RE, decodePortalTokenBase64url, encodePortalTokenBase64url } from './customer-portal/codec.ts';
+import { ANY_CASE_HEX_TOKEN_RE, LOWER_HEX_TOKEN_RE, TEXT_CONTROLS_RE, decodePortalTokenBase64url, encodePortalTokenBase64url, stripPortalLinkSuffix } from './customer-portal/codec.ts';
 import { buildPortalShareUrl, type PortalUrlOptions } from './customer-portal/format.ts';
 
 export type CustomerPortalIntakeVerificationMode = 'none' | 'passcode' | 'qa';
@@ -210,7 +210,7 @@ export const VISIT_LIMIT_PRESETS: readonly { value: number; label: string; recom
 ];
 
 export function parseCustomerPortalIntakeHash(hash: string): string | null {
-  if (typeof hash !== 'string') return null;
+  hash = stripPortalLinkSuffix(hash);
   if (hash.startsWith('#i/')) return decodePortalTokenBase64url(hash.slice(3));
   const match = INTAKE_HASH_RE.exec(hash);
   return match ? match[1].toLowerCase() : null;
