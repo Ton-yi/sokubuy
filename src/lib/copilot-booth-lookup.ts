@@ -5,7 +5,7 @@ import {
   type TaskEntryBooth, type TaskEntryCatalog, type TaskEntryHall,
 } from './task-entry.ts';
 import { catalogLookupIndex, cleanTaskEntryBoothLookup, taskEntryBoothCandidates } from './task-entry-booth.ts';
-import { resolveAiBoothPair } from './tweet-ai-entry-adapters.ts';
+import { matchActivityHallByName, resolveAiBoothPair } from './tweet-ai-entry-adapters.ts';
 import { rpcAsMember } from './member-operations.ts';
 import type { CopilotBoothCandidate, CopilotBoothMatch, CopilotProposal } from './ai-copilot.ts';
 
@@ -120,15 +120,15 @@ function normalizeJoinedResolution(
   return { hall, booth: pair.booth, joinedPartner: pair.partnerBooth, resolvedCode: pair.code };
 }
 
-function matchesHall(h: TaskEntryHall, hint: string) {
+function hintedHalls(halls: readonly TaskEntryHall[], hint: string) {
+  // Numeric hints need whole-hall matching (東1, 東123 and 東10 are distinct).
+  const exact = matchActivityHallByName(halls, hint);
+  if (exact.length || /\d/u.test(hint.normalize('NFKC'))) return exact;
   const key = (s: string) => s.normalize('NFKC').toLowerCase().replace(/东/g, '東').replace(/ホール|[館馆\s]/gu, '');
   const target = key(hint);
-  if (!target) return false;
-  const name = key(h.name);
-  if (name.includes(target)) return true;
-  if (/^[東西南][1-8]$/u.test(target) && name.includes(target[0]) && name.includes(target[1])) return true;
-  // 東京ビッグサイト is shared by west and south halls as well.
-  return !/^[東西南]\d?$/u.test(target) && key(h.venueName).includes(target);
+  // Keep broad directional hints such as 東 or East, excluding the shared venue 東京ビッグサイト.
+  return halls.filter(h => target && (key(h.name).includes(target)
+    || (!/^[東西南]$/u.test(target) && key(h.venueName).includes(target))));
 }
 
 function matchHalls(index: ReturnType<typeof catalogLookupIndex>, halls: readonly TaskEntryHall[], rawCode: string) {
@@ -147,28 +147,30 @@ export function findCatalogBoothForProposal(
 ): ResolvedProposalBooth | null {
   const index = catalogLookupIndex(catalog);
   const requestedDay = proposal.eventDay?.trim() || null;
-  const found = proposal.boothMatch?.boothId && index.byId.get(proposal.boothMatch.boothId);
-  if (found && (!requestedDay || found.hall.day === requestedDay)) {
-    return normalizeJoinedResolution(index, found.hall, found.booth, proposal.boothMatch?.joinedBoothId);
-  }
   const rawCode = proposal.boothCode?.trim() ?? '';
   if (!rawCode) return null;
   const lookup = cleanTaskEntryBoothLookup(rawCode);
   let targetDay = requestedDay;
-  if (!targetDay && lookup.dayOrdinal !== null) {
-    const days = [...new Set(catalog.halls.map(h => h.day).filter((d): d is string => Boolean(d)))].sort();
-    targetDay = days[lookup.dayOrdinal - 1] ?? '__UNRESOLVED_DAY__';
+  if (lookup.dayOrdinal !== null) {
+    // A map-scoped catalog still carries the event's full list of dates.
+    const days = catalog.days.filter((d): d is string => Boolean(d)).sort();
+    targetDay = days[lookup.dayOrdinal - 1] ?? null;
+    if (!targetDay || (requestedDay && requestedDay !== targetDay)) return null;
   }
   const explicitHall = proposal.hallName?.trim() || null;
-  const hallHint = lookup.hallHint || explicitHall;
   const eligibleHalls = catalog.halls.filter(h => h.boothsLoaded !== false && h.booths.length && (!targetDay || h.day === targetDay));
-  const preferred = hallHint ? eligibleHalls.filter(h => matchesHall(h, hallHint)) : [];
+  const selected = explicitHall ? hintedHalls(eligibleHalls, explicitHall) : eligibleHalls;
+  const preferred = lookup.hallHint ? hintedHalls(selected, lookup.hallHint) : selected;
   for (const code of new Set([rawCode, lookup.cleanedCode, lookup.strippedCode])) {
     if (!code) continue;
-    const strictHall = Boolean(explicitHall || code === lookup.strippedCode || (lookup.hallHint && /\d$/.test(lookup.hallHint)));
-    const scope = strictHall ? preferred : eligibleHalls;
+    const strictHall = code === lookup.strippedCode || /\d$/.test(lookup.hallHint ?? '');
+    const scope = strictHall ? preferred : selected;
     const matches = matchHalls(index, scope, code);
     if (!matches.size) continue;
+    // A previous verification can disambiguate current hits, never bypass a code or scope change.
+    const proof = proposal.boothMatch;
+    const verified = proof?.matched && proof.boothId && matches.get(proof.boothId);
+    if (verified && (!proof.hallId || proof.hallId === verified.hall.id)) return verified;
     const hits = [...matches.values()];
     if (hits.length === 1) return hits[0];
     const narrowed = hits.filter(hit => preferred.includes(hit.hall));
@@ -186,7 +188,7 @@ export async function resolveProposalCatalogBooth(
     if (meta?.mapId) {
       const catalog = await loadTaskEntryCatalog(scope, signal, { activeDay: meta.day ?? undefined, mapIds: new Set([meta.mapId]), loadAllDays: false });
       const resolved = findCatalogBoothForProposal(catalog, { ...proposal, eventDay: proposal.eventDay ?? meta.day });
-      if (resolved) return { catalog, resolved };
+      if (resolved?.booth.id === proposal.boothMatch.boothId || resolved?.joinedPartner?.id === proposal.boothMatch.boothId) return { catalog, resolved };
     }
   }
   const key = JSON.stringify([scope.teamId, scope.eventId, resolvedDay]);
@@ -202,20 +204,8 @@ export async function resolveProposalCatalogBooth(
   const rawCode = proposal.boothCode?.trim() ?? '';
   const lookup = cleanTaskEntryBoothLookup(rawCode);
   const hint = proposal.hallName?.trim() || lookup.hallHint;
-  const hintHalls = hint ? catalog.halls.filter(h => matchesHall(h, hint)) : [];
-  await hydrate(hintHalls);
-  if (hint && hintHalls.length) {
-    const halls = catalog.halls.filter(h => h.boothsLoaded !== false && h.booths.length && matchesHall(h, hint));
-    for (const code of new Set([rawCode, lookup.cleanedCode])) {
-      const matches = matchHalls(catalogLookupIndex(catalog), halls, code);
-      if (matches.size) return { catalog, resolved: matches.size === 1 ? [...matches.values()][0] : null };
-    }
-    // A numbered hall cannot be a literal booth prefix. Bare 東/西/南 can.
-    if (lookup.strippedCode && /\d$/.test(lookup.hallHint ?? '')) {
-      const matches = matchHalls(catalogLookupIndex(catalog), halls, lookup.strippedCode);
-      return { catalog, resolved: matches.size === 1 ? [...matches.values()][0] : null };
-    }
-  }
-  await hydrate(catalog.halls);
+  // Only explicit or numbered halls are strict. Bare 東/西/南 can be literal booth prefixes.
+  const strict = proposal.hallName?.trim() || /\d$/.test(lookup.hallHint ?? '');
+  await hydrate(strict && hint ? hintedHalls(catalog.halls, hint) : catalog.halls);
   return { catalog, resolved: findCatalogBoothForProposal(catalog, proposal) };
 }

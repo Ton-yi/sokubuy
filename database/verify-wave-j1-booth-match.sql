@@ -195,6 +195,7 @@ begin
   perform public.save_map_draft(
     v_team, null, v_tpl_e123, 0,
     '{"format":"stallrun.map-template.v1","name":"East 123","numbering":{"format":"hyphenated","numberWidth":2},"cells":[
+      {"id":"e123-q10","prefix":"Q","number":10,"split":"double","splitDirection":"vertical","geometry":{"x":0.5,"y":0.1,"width":0.1,"height":0.1}},
       {"id":"e123-a49","prefix":"ア","number":49,"split":"double","splitDirection":"vertical","geometry":{"x":0.1,"y":0.1,"width":0.1,"height":0.1}},
       {"id":"e123-si12","prefix":"シ","number":12,"split":"double","splitDirection":"vertical","geometry":{"x":0.3,"y":0.1,"width":0.1,"height":0.1}}
     ]}'::jsonb,
@@ -207,6 +208,7 @@ begin
   perform public.save_map_draft(
     v_team, null, v_tpl_e7, 0,
     '{"format":"stallrun.map-template.v1","name":"East 7","numbering":{"format":"hyphenated","numberWidth":2},"cells":[
+      {"id":"e7-q10","prefix":"Q","number":10,"split":"double","splitDirection":"vertical","geometry":{"x":0.5,"y":0.1,"width":0.1,"height":0.1}},
       {"id":"e7-a04","prefix":"A","number":4,"split":"double","splitDirection":"vertical","geometry":{"x":0.1,"y":0.1,"width":0.1,"height":0.1}},
       {"id":"e7-b01","prefix":"B","number":1,"split":"double","splitDirection":"vertical","geometry":{"x":0.3,"y":0.1,"width":0.1,"height":0.1}}
     ]}'::jsonb,
@@ -242,6 +244,7 @@ begin
   perform public.save_map_draft(
     v_team, null, v_tpl_d2, 0,
     '{"format":"stallrun.map-template.v1","name":"East 7 Day2","numbering":{"format":"hyphenated","numberWidth":2},"cells":[
+      {"id":"d2-q10","prefix":"Q","number":10,"split":"double","splitDirection":"vertical","geometry":{"x":0.5,"y":0.1,"width":0.1,"height":0.1}},
       {"id":"d2-c09","prefix":"C","number":9,"split":"single","geometry":{"x":0.1,"y":0.1,"width":0.1,"height":0.1}}
     ]}'::jsonb,
     jsonb_build_object('venueId', v_venue, 'venueName', '東京ビッグサイト', 'hallId', v_hall_e7, 'hallName', '東7'),
@@ -269,6 +272,10 @@ begin
   insert into private.activity_booth_circles(team_id, event_id, event_booth_id, joined_booth_id, booth_name) values
     (v_team, v_ev, v_booth_upper_a, null, '70年式悠久機関'),
     (v_team, v_ev, v_booth_day2_c, null, '二日目限定サークル');
+
+  insert into private.activity_booth_circles(team_id, event_id, event_booth_id, joined_booth_id, booth_name)
+    select v_team, v_ev, id, null, 'Common Circle' from public.event_booths
+    where event_map_id in (v_map_e7, v_map_d2) and normalized_booth_code = 'Q-10a';
 
   -- 3A. service_role checks via public.tweet_ai_match_booth
   set local role service_role;
@@ -441,6 +448,37 @@ begin
       or pg_temp.has_candidate(v_res, v_booth_upper_a, 'A-04a', '東7'),
     'ai_copilot_lookup_booth circle reverse lookup finds 70年式悠久機関 -> A-04a'
   );
+
+  -- Duplicate codes in two halls on one day and namesakes on different days are candidates only.
+  foreach v_code in array array['Ｑ－１０Ａ', 'Q-10b', 'Q10A/B'] loop
+    v_res := public.ai_copilot_lookup_booth(v_team, v_ev, v_day1, null, v_code, null);
+    perform pg_temp.check_j1(v_res->>'matched' = 'false' and jsonb_array_length(v_res->'candidates') = 2
+      and (select count(distinct c->>'hallId') = 2 and bool_and(c->>'eventDay' = v_day1::text)
+        from jsonb_array_elements(v_res->'candidates') c), 'Ambiguous day-one booth ' || v_code);
+  end loop;
+  v_res := public.ai_copilot_lookup_booth(v_team, v_ev, null, null, null, 'Common Circle');
+  perform pg_temp.check_j1(v_res->>'matched' = 'false' and
+    (select count(distinct c->>'eventDay') = 2 from jsonb_array_elements(v_res->'candidates') c),
+    'Namesake circles on separate days must not be auto-bound');
+  v_res := public.ai_copilot_lookup_booth(v_team, v_ev, v_day1, '東7', 'Q-10ab', null);
+  perform pg_temp.check_j1(v_res#>>'{match,hallId}' = v_hall_e7::text and v_res#>>'{match,joinedBoothId}' is not null,
+    'Explicit hall and day disambiguate a joined booth');
+
+  -- Verify-bar edits can carry an old selected day or hall alongside a newly pasted booth code.
+  v_res := public.ai_copilot_lookup_booth(v_team, v_ev, v_day1, '東7', '2日目 Q-10a', null);
+  perform pg_temp.check_j1(v_res->>'matched' = 'false', 'Conflicting day tag must not silently select day one');
+  v_res := public.ai_copilot_lookup_booth(v_team, v_ev, v_day1, '東123', '東7 Q-10a', null);
+  perform pg_temp.check_j1(v_res->>'matched' = 'false', 'Conflicting hall tag must not silently select 東123');
+
+  v_res := public.ai_copilot_lookup_booth(v_team, v_ev, v_day1, '東123', '1日目 東2 Q-10a', null);
+  perform pg_temp.check_j1(v_res#>>'{match,hallId}' = v_hall_e123::text, 'Combined hall accepts 東2 for 東123');
+
+  -- A multi-digit hall is not a combined hall like 東123 or 西12.
+  reset role;
+  update public.halls set name = '東10' where id = v_hall_e7;
+  set local role authenticated;
+  v_res := public.ai_copilot_lookup_booth(v_team, v_ev, v_day2, '東1', 'C-09', null);
+  perform pg_temp.check_j1(v_res->>'matched' = 'false', '東1 must not bind a booth in 東10');
 
   -- Day-member isolation: v_day_runner cannot see day 2 booths or circles
   perform pg_temp.actor_j1(v_day_runner);

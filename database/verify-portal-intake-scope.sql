@@ -151,8 +151,26 @@ begin
     );
   end loop;
 
-  -- Public RPC security metadata & least-privilege role grants
+  -- Every live SECURITY DEFINER from PRs 186–191, plus portal upload and recovery entry points.
   for f in select * from (values
+    ('public.ai_copilot_append_reply(uuid,uuid,text,jsonb,jsonb)', true, false, true, false),
+    ('public.ai_copilot_list_messages(uuid,integer)', true, false, true, false),
+    ('public.ai_copilot_read_workspace_summary(uuid,uuid,boolean)', true, false, true, false),
+    ('public.ai_copilot_append_reply_batch(uuid,uuid,integer,text,jsonb,jsonb)', true, false, true, false),
+    ('public.ai_copilot_claim_proposal_execution(uuid,uuid,integer,uuid,uuid)', true, false, true, false),
+    ('public.ai_copilot_update_proposal_status(uuid,text,jsonb)', true, false, true, false),
+    ('public.ai_copilot_commit_batch(jsonb)', true, false, true, false),
+    ('public.ai_copilot_lookup_booth(uuid,uuid,date,text,text,text)', true, false, true, false),
+    ('private.ai_copilot_reconcile_receipt(private.ai_copilot_messages,uuid,uuid,uuid)', true, false, false, false),
+    ('private.ai_copilot_lock_message(uuid,uuid)', true, false, false, false),
+    ('private.task_entry_add(uuid,uuid,uuid,jsonb)', true, false, true, false),
+    ('private.list_customer_portal_links(uuid,uuid)', true, false, true, false),
+    ('private.save_customer_portal_profile(uuid,uuid,uuid,uuid,integer,jsonb)', true, false, true, false),
+    ('public.customer_portal_intake_claim(text,uuid,text,text,text)', true, true, true, false),
+    ('public.customer_portal_intake_recover_link(text,text,text,text,text)', true, true, true, false),
+    ('public.customer_portal_prepare_demand_image_upload(text,text,text,integer,uuid,uuid)', true, false, false, true),
+    ('public.portal_catalog_image_prepare_upload(text,text,integer,uuid,uuid)', true, false, false, true),
+    ('public.customer_portal_finalize_demand_image_upload(text,uuid)', true, false, false, true),
     ('public.tweet_ai_resolve_context(text,uuid,uuid,uuid,text)', true, false, false, true),
     ('public.tweet_ai_match_booth(uuid,uuid,uuid,date,text,text,uuid,text,uuid)', true, false, false, true),
     ('public.platform_admin_update_ai_settings(integer,text[],text[],text[],jsonb,jsonb,jsonb)', true, false, true, false),
@@ -230,6 +248,9 @@ begin
   -- Non-super-admin must be rejected 42501
   set local role authenticated;
   perform pg_temp.set_actor(v_norm);
+  perform pg_temp.expect_k('select public.platform_admin_get_ai_settings()', '42501');
+  perform pg_temp.expect_k('select public.tweet_ai_get_platform_settings()', '42501');
+  perform pg_temp.expect_k('select feature_overrides from private.platform_ai_settings', '42501');
   perform pg_temp.expect_k(
     $q$select public.platform_admin_update_ai_settings(1, array['agnes','gemini','openai','kimi'], array['gemini'], array['direct'], '{}'::jsonb, '{}'::jsonb, '{"tweet_ai_autofill":{"modelId":"gemini"}}'::jsonb)$q$,
     '42501'
@@ -595,6 +616,12 @@ declare
 
   v_child_token text;
   v_child_link_id uuid;
+  v_second_mother text;
+  v_second_intake_id uuid;
+  v_second_child text;
+  v_pending_catalog uuid;
+  v_pending_demand uuid;
+  v_pending_unbound uuid;
   v_child_customer_id uuid;
   v_child_rev integer;
   v_rotated_token text;
@@ -964,6 +991,12 @@ begin
     'Unrestricted mother link must default allowedEventDays/allowedHallIds to null'
   );
 
+  v_res := public.create_customer_portal_intake_link(v_team, v_ev, gen_random_uuid(), jsonb_build_object(
+    'accessMode', 'editable', 'childExpiryMode', 'never',
+    'allowedEventDays', jsonb_build_array(v_day2), 'allowedHallIds', jsonb_build_array(v_hall2)));
+  v_second_mother := v_res->>'token';
+  v_second_intake_id := (v_res#>>'{intakeLink,intakeId}')::uuid;
+
   -- Manual link (control) & extra links for invalid-link negative tests on tweet_ai_match_booth
   v_res := public.create_customer_portal_link(v_team, v_ev, gen_random_uuid(), null, 'Manual Control', 'editable');
   v_manual_token := v_res->>'token';
@@ -1060,9 +1093,15 @@ begin
     'All 3 tasks must be unlocked prior to narrowing mother scope'
   );
 
-  -- Record unrestricted AI context & contextHash
+  -- Upload reservations made before narrowing must still be rechecked at finalize.
   reset role;
   set local role service_role;
+  v_pending_catalog := (public.portal_catalog_image_prepare_upload(
+    v_child_token, 'image/png', 8, v_b_d2h1_ja, v_b_d2h1_jb)->>'uploadId')::uuid;
+  v_pending_demand := (public.customer_portal_prepare_demand_image_upload(
+    v_child_token, 'edit', 'image/png', 8, v_task_out_hall)->>'uploadId')::uuid;
+
+  -- Record unrestricted AI context & contextHash
   v_ctx := public.tweet_ai_resolve_context('customer_portal', p_portal_token => v_child_token);
   v_hash_unrestricted := v_ctx->>'contextHash';
   perform pg_temp.check_k(
@@ -1193,6 +1232,11 @@ begin
     from jsonb_array_elements(v_snap->'tasks') t where t->>'taskId' = v_task_out_day::text;
   select t->>'taskVersion' into strict v_task_out_hall_ver
     from jsonb_array_elements(v_snap->'tasks') t where t->>'taskId' = v_task_out_hall::text;
+
+  -- Portal edits cannot move a task by smuggling in location fields.
+  perform pg_temp.expect_k(format('select public.customer_portal_edit_task(%L,gen_random_uuid(),%L::jsonb)',
+    v_child_token, jsonb_build_object('taskId', v_task_in_scope, 'expectedVersion', v_task_in_ver,
+      'boothId', v_b_d2h2_uniq, 'eventDay', v_day2, 'hallId', v_hall2, 'itemName', 'Moved')), '22023');
 
   -- Editing (content or priority) or deleting out-of-scope tasks MUST fail with 23514
   perform pg_temp.expect_k(
@@ -1412,6 +1456,17 @@ begin
     'Defense 4 resolve_context scope filtering or contextHash failed: ' || v_ctx::text
   );
 
+  perform pg_temp.expect_k(format('select public.portal_catalog_image_prepare_upload(%L,''image/png'',8,%L,%L)',
+    v_child_token, v_b_d1h2_ja, v_b_d1h2_jb), '23514');
+  perform pg_temp.expect_k(format('select public.customer_portal_prepare_demand_image_upload(%L,''add'',''image/png'',8,null,%L)',
+    v_child_token, v_b_d2h1_uniq), '23514');
+  perform pg_temp.expect_k(format('select public.customer_portal_prepare_demand_image_upload(%L,''edit'',''image/png'',8,%L)',
+    v_child_token, v_task_out_hall), '23514');
+  perform pg_temp.expect_k(format('select public.customer_portal_finalize_demand_image_upload(%L,%L)',
+    v_child_token, v_pending_catalog), '23514');
+  perform pg_temp.expect_k(format('select public.customer_portal_finalize_demand_image_upload(%L,%L)',
+    v_child_token, v_pending_demand), '23514');
+
   -- In-scope unique match
   v_match := public.tweet_ai_match_booth(
     v_team, v_ev, null, null, 'K-01',
@@ -1483,15 +1538,56 @@ begin
     );
   end loop;
 
-  -- Legacy 8-arg call (p_portal_link_id omitted) remains backward compatible
+  -- A legacy portal call still parses, but cannot authorize a cross-scope match without its link.
   v_match := public.tweet_ai_match_booth(v_team, v_ev, v_hall2, v_day1, 'W-01', 'customer_portal', null, null);
   perform pg_temp.check_k(
-    v_match->>'matched' = 'true' and v_match->>'boothId' = v_b_d1h2_uniq::text,
-    'Backward-compatible call without p_portal_link_id failed'
+    v_match->>'matched' = 'false' and v_match->'candidates' = '[]'::jsonb,
+    'Portal match without p_portal_link_id must fail closed'
   );
   reset role;
 
   -- --------------------------------------------------------------------------
+  -- Claims and PIN recovery are isolated by mother even for an identical customer name.
+  perform pg_temp.set_actor(null);
+  set local role anon;
+  v_second_child := public.customer_portal_intake_claim(
+    v_second_mother, gen_random_uuid(), 'Scope Customer', null, 'scope-visitor')->>'token';
+  perform pg_temp.check_k(v_second_child <> v_child_token, 'Namesakes on two mothers must have distinct links');
+  perform public.customer_portal_set_recovery_pin(v_child_token, gen_random_uuid(), '123456');
+  perform public.customer_portal_set_recovery_pin(v_second_child, gen_random_uuid(), '654321');
+  perform pg_temp.check_k(
+    public.customer_portal_intake_recover_link(v_second_mother, 'Scope Customer', '123456')->>'ok' = 'false'
+    and public.customer_portal_intake_recover_link(v_second_mother, 'Scope Customer', '654321')->>'token' = v_second_child
+    and public.customer_portal_intake_recover_link(v_mother_token, 'Scope Customer', '123456')->>'token' = v_child_token,
+    'Recovery must never return a namesake from another mother');
+  v_snap := public.customer_portal_snapshot(v_second_child, 'sparse');
+  perform pg_temp.check_k(v_snap->'tasks' = '[]'::jsonb and v_snap#>>'{catalog,halls,0,id}' = v_hall2::text
+    and v_snap#>'{catalog,days}' = jsonb_build_array(v_day2), 'Second child must inherit only its own scope');
+  v_snap := public.customer_portal_snapshot(v_child_token, 'sparse');
+  perform pg_temp.check_k(exists(select from jsonb_array_elements(v_snap->'tasks') t
+    where t->>'taskId' = v_task_in_scope::text and t->>'locked' = 'false')
+    and v_snap#>'{catalog,days}' = jsonb_build_array(v_day1)
+    and v_snap#>>'{catalog,halls,0,id}' = v_hall1::text, 'Original scope and editable tasks survive another claim');
+  reset role;
+
+  -- Unbound add drafts are possible before choosing a booth, only when an allowed map is open.
+  set local role service_role;
+  v_pending_unbound := (public.customer_portal_prepare_demand_image_upload(
+    v_second_child, 'add', 'image/png', 8)->>'uploadId')::uuid;
+  reset role;
+  perform pg_temp.set_actor(v_owner);
+  set local role authenticated;
+  perform public.update_customer_portal_intake_link(v_team, v_ev, gen_random_uuid(), v_second_intake_id, 1,
+    jsonb_build_object('allowedHallIds', jsonb_build_array(v_hall3_unmapped)));
+  reset role;
+  perform pg_temp.set_actor(null);
+  set local role service_role;
+  perform pg_temp.expect_k(format('select public.customer_portal_prepare_demand_image_upload(%L,''add'',''image/png'',8)',
+    v_second_child), '23514');
+  perform pg_temp.expect_k(format('select public.customer_portal_finalize_demand_image_upload(%L,%L)',
+    v_second_child, v_pending_unbound), '23514');
+  reset role;
+
   -- 4H. Day-only / Hall-only scopes, child rotation inheritance, and clearing back to unrestricted
   -- --------------------------------------------------------------------------
   perform pg_temp.set_actor(v_owner);
