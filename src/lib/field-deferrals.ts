@@ -31,6 +31,9 @@ export type FieldDeferralInput = {
   messageTemplate: string;
   signingNote?: string;
   expectedRevision?: string | null;
+  expectedSourceKind?: FieldDeferralKind;
+  expectedSourceRevision?: string | number;
+  preserveRecipient?: boolean;
   audience?: FieldDeferralAudience;
 };
 type BoothTask = Pick<CloudDemandTask, 'eventBoothId' | 'eventDay' | 'taskId'>;
@@ -151,7 +154,7 @@ export function fieldDeferralSummaries(
   return summaries;
 }
 
-export type FieldDeferral = BoothDeferralIdentity & Omit<Required<FieldDeferralInput>, 'expectedRevision'> & {
+export type FieldDeferral = BoothDeferralIdentity & Omit<Required<FieldDeferralInput>, 'expectedRevision' | 'expectedSourceKind' | 'expectedSourceRevision' | 'preserveRecipient'> & {
   taskId: string;
   recipientId: string;
   recipientName: string;
@@ -360,7 +363,23 @@ async function bearer(client: SupabaseClient, userId: string, signal?: AbortSign
 
 type Command =
   | { kind: 'schedule'; startsAt: string; endsAt: string; revision: string }
-  | { kind: 'save'; deferralKind?: FieldDeferralKind; taskId: string; boothId: string; eventDay: string | null; legacyTaskId?: string; dueAt: string; leadMinutes: number; messageTemplate: string; signingNote: string; revision: string | null; audience: FieldDeferralAudience }
+  | {
+    kind: 'save';
+    deferralKind?: FieldDeferralKind;
+    taskId: string;
+    boothId: string;
+    eventDay: string | null;
+    legacyTaskId?: string;
+    dueAt: string;
+    leadMinutes: number;
+    messageTemplate: string;
+    signingNote: string;
+    revision: string | null;
+    expectedSourceKind?: FieldDeferralKind;
+    expectedSourceRevision?: string | number;
+    preserveRecipient?: boolean;
+    audience: FieldDeferralAudience;
+  }
   | ({ deferralKind?: FieldDeferralKind; taskId: string; boothId: string; eventDay: string | null; legacyTaskId?: string; revision: string } & (
     { kind: 'resolve'; resolution: FieldDeferralResolution } |
     { kind: 'resolve_complete'; resolution: 'signed'; taskVersions: Record<string, string> }));
@@ -615,10 +634,23 @@ export function useFieldDeferrals(
       const deferralKind = input.deferralKind ?? 'general';
       const existing = fieldBoothDeferralIndex(snapshot.rows, [task], deferralKind).get(task.taskId);
       const revision = input.expectedRevision === undefined ? existing?.revision ?? null : input.expectedRevision;
-      const updated = await mutate({ kind: 'save', deferralKind, taskId: task.taskId, boothId: task.eventBoothId, eventDay: task.eventDay ?? null,
-        legacyTaskId: existing?.legacy ? existing.taskId : undefined, dueAt: input.dueAt, leadMinutes: input.leadMinutes,
-        messageTemplate: input.messageTemplate.trim(), signingNote: input.signingNote?.trim() ?? '', revision,
-        audience: input.audience ?? { kind: 'self' } }, JSON.stringify([task.eventBoothId, deferralKind]));
+      const updated = await mutate({
+        kind: 'save',
+        deferralKind,
+        taskId: task.taskId,
+        boothId: task.eventBoothId,
+        eventDay: task.eventDay ?? null,
+        legacyTaskId: existing?.legacy ? existing.taskId : undefined,
+        dueAt: input.dueAt,
+        leadMinutes: input.leadMinutes,
+        messageTemplate: input.messageTemplate.trim(),
+        signingNote: input.signingNote?.trim() ?? '',
+        revision,
+        ...(input.expectedSourceKind !== undefined ? { expectedSourceKind: input.expectedSourceKind } : {}),
+        ...(input.expectedSourceRevision !== undefined ? { expectedSourceRevision: input.expectedSourceRevision } : {}),
+        ...(input.preserveRecipient !== undefined ? { preserveRecipient: input.preserveRecipient } : {}),
+        audience: input.audience ?? { kind: 'self' },
+      }, JSON.stringify([task.eventBoothId, deferralKind]));
       return fieldBoothDeferralIndex(updated.rows, [task], deferralKind).get(task.taskId);
     },
     resolveBooth: async (task: BoothTask, resolution: FieldDeferralResolution, expectedRevision?: string, taskVersions?: Record<string, string>, deferralKind: FieldDeferralKind = 'general') => {

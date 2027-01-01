@@ -3067,6 +3067,9 @@ export function createRehearsalSupabaseClient(options?: {
               messageTemplate: string;
               signingNote: string;
               revision: string | null;
+              expectedSourceKind?: FieldDeferralKind;
+              expectedSourceRevision?: string | number;
+              preserveRecipient?: boolean;
               audience: FieldDeferralAudience;
             }
           | {
@@ -3107,19 +3110,59 @@ export function createRehearsalSupabaseClient(options?: {
             (deferralKind !== 'general' && 'legacyTaskId' in command && command.legacyTaskId != null)) {
           return { data: null, error: { code: '22023', message: 'Invalid deferral kind.' } };
         }
-        if (command.kind === 'save' && !isBuiltinDeferralListId(deferralKind) &&
-            (state.eventPreferences?.deferralMode !== 'multi' || !state.eventPreferences.deferralLists.some(list => list.id === deferralKind))) {
-          return { data: null, error: { code: '22023', message: 'Unknown deferral list.' } };
+        const rawSourceKind = command.kind === 'save' ? command.expectedSourceKind : undefined;
+        const rawSourceRev = command.kind === 'save' ? command.expectedSourceRevision : undefined;
+        const hasSourceKind = rawSourceKind !== undefined && rawSourceKind !== null;
+        const hasSourceRev = rawSourceRev !== undefined && rawSourceRev !== null;
+        const rawPreserve = command.kind === 'save' ? command.preserveRecipient : undefined;
+        const hasPreserve = rawPreserve !== undefined && rawPreserve !== null;
+        if (hasSourceKind !== hasSourceRev) {
+          return { data: null, error: { code: '22023', message: 'Expected both source kind and source revision.' } };
         }
+        let expectedSourceKind: FieldDeferralKind | null = null;
+        let expectedSourceRevision: string | null = null;
+        if (hasSourceKind) {
+          if (!isValidDeferralListId(rawSourceKind)) {
+            return { data: null, error: { code: '22023', message: 'Invalid source deferral kind.' } };
+          }
+          const normalizedRev = typeof rawSourceRev === 'number'
+            ? (Number.isSafeInteger(rawSourceRev) && rawSourceRev > 0 ? String(rawSourceRev) : '')
+            : typeof rawSourceRev === 'string' && /^[1-9]\d*$/.test(rawSourceRev)
+              ? rawSourceRev
+              : '';
+          if (!normalizedRev) {
+            return { data: null, error: { code: '22023', message: 'Invalid source deferral revision.' } };
+          }
+          expectedSourceKind = rawSourceKind;
+          expectedSourceRevision = normalizedRev;
+        }
+        if (hasPreserve && typeof rawPreserve !== 'boolean') {
+          return { data: null, error: { code: '22023', message: 'Invalid preserveRecipient flag.' } };
+        }
+        const preserveRecipient = rawPreserve === true;
         type Slot = { boothId?: string; eventDay?: string | null; deferralKind?: FieldDeferralKind };
         const sameBooth = (row: Slot) => row.boothId === command.boothId;
         const sameSlot = (row: Slot) => sameBooth(row) && (row.deferralKind ?? 'general') === deferralKind;
         const existing = state.deferrals.find(sameSlot);
+        if (command.kind === 'save' && !isBuiltinDeferralListId(deferralKind) && !existing &&
+            (state.eventPreferences?.deferralMode !== 'multi' || !state.eventPreferences.deferralLists.some(list => list.id === deferralKind))) {
+          return { data: null, error: { code: '22023', message: 'Unknown deferral list.' } };
+        }
         if ((existing?.revision ?? null) !== (command.revision ?? null) || (!existing && command.kind !== 'save')) {
           return { data: null, error: { code: 'PT409', message: 'Deferral revision changed.' } };
         }
 
         if (command.kind === 'save') {
+          let sourceRow: FieldDeferral | undefined;
+          if (expectedSourceKind !== null) {
+            sourceRow = state.deferrals.find(row =>
+              sameBooth(row) && (row.deferralKind ?? 'general') === expectedSourceKind && row.revision === expectedSourceRevision);
+            if (!sourceRow) {
+              return { data: null, error: { code: 'PT409', message: 'Source deferral changed.' } };
+            }
+          } else if (preserveRecipient) {
+            sourceRow = existing ?? state.deferrals.find(sameBooth);
+          }
           const task = state.tasks.find(t => t.taskId === command.taskId);
           const prior = state.deferralOutcomes.find(sameSlot);
           const oppositeSlot = (row: Slot) => sameBooth(row) && (row.deferralKind ?? 'general') !== deferralKind;
@@ -3141,14 +3184,26 @@ export function createRehearsalSupabaseClient(options?: {
           const existingIdx = state.deferrals.findIndex(sameSlot);
           const prevRev = existing?.revision ?? prior?.revision ?? '0';
           const audience = command.audience ?? { kind: 'self' as const };
+          const recipientId = preserveRecipient
+            ? (sourceRow?.recipientId ?? existing?.recipientId ?? meta.userId)
+            : audience.kind === 'self'
+              ? meta.userId
+              : audience.kind === 'person'
+                ? audience.userId
+                : (existing?.recipientId ?? meta.userId);
+          const recipientName = rosterById.get(recipientId)?.displayName
+            ?? (sourceRow?.recipientId === recipientId ? sourceRow.recipientName : undefined)
+            ?? (existing?.recipientId === recipientId ? existing.recipientName : undefined)
+            ?? selfMember.displayName;
           const audienceLabel = audience.kind === 'all'
             ? '提醒全员'
             : audience.kind === 'person'
               ? `提醒 ${rosterById.get(audience.userId)?.displayName ?? '队友'}`
               : audience.kind === 'venue'
                 ? `提醒 ${meta.venueName}`
-                : '仅提醒自己';
-          const recipientId = audience.kind === 'person' ? audience.userId : meta.userId;
+                : recipientId === meta.userId
+                  ? '仅提醒自己'
+                  : recipientName;
           const row: FieldDeferral = {
             deferralKind,
             deferralId: existing?.deferralId ?? prior?.deferralId ?? generateUuid(),
@@ -3161,9 +3216,10 @@ export function createRehearsalSupabaseClient(options?: {
             signingNote: command.signingNote,
             audience,
             recipientId,
-            recipientName: rosterById.get(recipientId)?.displayName ?? selfMember.displayName,
+            recipientName,
             audienceLabel,
-            notifyMe: audience.kind === 'self' || audience.kind === 'all' || recipientId === meta.userId,
+            notifyMe: audience.kind === 'all'
+              || (audience.kind === 'person' ? audience.userId === meta.userId : audience.kind === 'venue' ? true : recipientId === meta.userId),
             boothCode: task?.boothCode ?? 'A-01a',
             itemName: task?.itemName ?? '演练商品',
             revision: nextRevisionString(prevRev),

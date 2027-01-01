@@ -260,6 +260,77 @@ begin
     reset role;
     assert pg_temp.map_state(team, ev) = baseline, 'Separator rewrote stored map, booth, draft or route data';
   end loop;
+
+  -- Verify P1/P2 Round 1 hardening: source revision guard, preserveRecipient on manager move,
+  -- and residual active custom-list deferral updates after downgrading from multi mode.
+  set local role authenticated;
+  perform pg_temp.login(runner);
+  snap := public.write_field_booth_deferral(team, ev, gen_random_uuid(), cmd || jsonb_build_object(
+    'deferralKind','general',
+    'revision',moved.revision::text,
+    'audience',jsonb_build_object('kind','self'),
+    'signingNote','Runner self note'));
+  assert snap#>>'{rows,0,recipientId}' = runner::text;
+
+  -- Partial or malformed source guard rejected with 22023.
+  perform pg_temp.login(manager);
+  begin
+    perform public.write_field_booth_deferral(team, ev, gen_random_uuid(), cmd || jsonb_build_object(
+      'deferralKind','urgent',
+      'expectedSourceKind','general'));
+    raise exception 'Partial source guard accepted';
+  exception when sqlstate '22023' then null;
+  end;
+
+  -- Stale expectedSourceRevision rejected with PT409 under booth lock.
+  begin
+    perform public.write_field_booth_deferral(team, ev, gen_random_uuid(), cmd || jsonb_build_object(
+      'deferralKind','urgent',
+      'expectedSourceKind','general',
+      'expectedSourceRevision',999999,
+      'preserveRecipient',true,
+      'audience',jsonb_build_object('kind','self')));
+    raise exception 'Stale expectedSourceRevision accepted';
+  exception when sqlstate 'PT409' then null;
+  end;
+
+  -- Manager moving runner's self reminder with matching source guard + preserveRecipient keeps runner as recipient.
+  snap := public.write_field_booth_deferral(team, ev, gen_random_uuid(), cmd || jsonb_build_object(
+    'deferralKind','urgent',
+    'expectedSourceKind','general',
+    'expectedSourceRevision',(snap#>>'{rows,0,revision}')::int,
+    'preserveRecipient',true,
+    'audience',jsonb_build_object('kind','self'),
+    'signingNote','Moved by manager'));
+  assert jsonb_array_length(snap->'rows') = 1
+    and snap#>>'{rows,0,deferralKind}' = 'urgent'
+    and snap#>>'{rows,0,recipientId}' = runner::text,
+    'preserveRecipient must keep original runner recipient_id';
+
+  -- Downgrade from multi to dual: updating the active residual custom-list deferral succeeds,
+  -- while creating a brand-new custom-list deferral after resolving it is rejected with 22023.
+  perform public.update_event_preferences(team, ev, '{"deferralMode":"dual"}');
+  snap := public.write_field_booth_deferral(team, ev, gen_random_uuid(), cmd || jsonb_build_object(
+    'deferralKind','urgent',
+    'revision',snap#>>'{rows,0,revision}',
+    'preserveRecipient',true,
+    'audience',jsonb_build_object('kind','self'),
+    'signingNote','Updated while downgraded'));
+  assert snap#>>'{rows,0,deferralKind}' = 'urgent'
+    and snap#>>'{rows,0,signingNote}' = 'Updated while downgraded'
+    and snap#>>'{rows,0,recipientId}' = runner::text;
+
+  snap := public.write_field_booth_deferral(team, ev, gen_random_uuid(), jsonb_build_object(
+    'kind','resolve','deferralKind','urgent','boothId',booth,'taskId',task,'eventDay',day,
+    'revision',snap#>>'{rows,0,revision}','resolution','cancelled'));
+  assert jsonb_array_length(snap->'rows') = 0;
+
+  begin
+    perform public.write_field_booth_deferral(team, ev, gen_random_uuid(), cmd || '{"deferralKind":"urgent"}');
+    raise exception 'New custom-list deferral accepted in dual mode';
+  exception when sqlstate '22023' then null;
+  end;
+  reset role;
 end $verify$;
 
 set constraints all immediate;

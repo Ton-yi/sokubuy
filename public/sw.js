@@ -295,6 +295,7 @@ self.addEventListener('fetch', event => {
 });
 
 const pushId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const deferralKindId = /^[a-z][a-z0-9_-]{1,31}$/;
 async function pushMetadata(path) {
   const cache = await caches.open(pushCache);
   const response = await cache.match(new URL(path, self.location.origin).href);
@@ -316,7 +317,9 @@ function pushDestination(data) {
   if (data.kind !== 'deferral' && data.kind !== 'chat') return null;
   const params = new URLSearchParams({ view: data.kind === 'deferral' ? 'deferred' : 'chat' });
   if (data.kind === 'deferral' && pushId.test(data.taskId)) params.set('task', data.taskId);
-  if (data.kind === 'deferral' && data.deferralKind === 'signing') params.set('deferralKind', 'signing');
+  if (data.kind === 'deferral' && typeof data.deferralKind === 'string' && data.deferralKind !== 'general' && deferralKindId.test(data.deferralKind)) {
+    params.set('deferralKind', data.deferralKind);
+  }
   if (data.kind === 'chat' && pushId.test(data.taskId)) params.set('room', data.taskId);
   return new URL(`/#field/${data.teamId}/${data.eventId}/${data.mapId}?${params}`, self.location.origin).href;
 }
