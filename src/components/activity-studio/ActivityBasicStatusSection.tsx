@@ -12,7 +12,7 @@ import {
 } from '../../lib/activity-lifecycle.ts';
 import type { EventPriorityMode } from '../../domain/priority.ts';
 import { normalizeEventOfficialUrl, setEventOfficialUrl } from '../../lib/event-official-url.ts';
-import { readEventPreferences, type EventPreferences } from '../../lib/event-preferences.ts';
+import { readEventPreferences, type BooleanEventPreferenceKey, type EventPreferencesPatch } from '../../lib/event-preferences.ts';
 import { saveEventPreference } from '../../lib/event-preference-write.ts';
 import {
   isValidEventSearchKeywordsInput, normalizeEventSearchKeywords, setEventSearchKeywords,
@@ -36,7 +36,7 @@ export function ActivityBasicStatusSection({ client, userId, teamId, event, disa
   client: SupabaseClient;
   userId: string;
   teamId: string;
-  event: ActivitySettingsPanelProps['event'];
+  event: ActivitySettingsPanelProps['event'] & EventPreferencesPatch;
   disabled: boolean;
   onUpdated: () => void;
   onPartialUpdated?: (() => void) | undefined;
@@ -101,9 +101,10 @@ export function ActivityBasicStatusSection({ client, userId, teamId, event, disa
   const [preferences, setPreferences] = useState(() => readEventPreferences(event));
   useEffect(() => {
     setPreferences(readEventPreferences(event));
-  }, [event.id, event.assignmentEnabled, event.aiBoothNoteEnabled, event.dualDeferralEnabled, event.requireTaskProducts, event.mapBoothHyphenated]);
+  }, [event.id, event.assignmentEnabled, event.aiBoothNoteEnabled, event.dualDeferralEnabled,
+    event.requireTaskProducts, event.mapBoothHyphenated, event.deferralMode, event.deferralLists]);
 
-  async function togglePreference(key: keyof EventPreferences) {
+  async function togglePreference(key: BooleanEventPreferenceKey) {
     if (disabled || saving || !event.canManage) return;
     const next = !preferences[key];
     setSaving(true); setError(''); setNotice(''); onBusy(true);

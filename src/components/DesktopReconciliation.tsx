@@ -1,3 +1,4 @@
+import { BoothCodeDisplayContext, useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReconciliationLine } from '../lib/field-reconciliation.ts';
 import { formalDayLabel } from '../lib/field-formal-settlement.ts';
@@ -33,6 +34,7 @@ import { useReconciliationV2Data } from './reconciliation/useReconciliationWorkb
 import './desktop-reconciliation.css';
 
 type Props = {
+  mapBoothHyphenated?: boolean;
   scope: TaskManagementScope;
   days: readonly string[];
   tasks: readonly ManagedTask[];
@@ -77,9 +79,16 @@ function useMobileLayout(forced: boolean | undefined) {
   return forced ?? matches;
 }
 
-export default function DesktopReconciliation({ scope, days, tasks, assignmentEnabled = true, memberNames = noMembers, day, halls, selectedTaskId, onDayChange, onHallsChange,
+export default function DesktopReconciliation(props: Props) {
+  return <BoothCodeDisplayContext.Provider value={props.mapBoothHyphenated ?? false}>
+    <ReconciliationWorkspace {...props} />
+  </BoothCodeDisplayContext.Provider>;
+}
+
+function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true, memberNames = noMembers, day, halls, selectedTaskId, onDayChange, onHallsChange,
   onSelectTask, onOpenTask, revision, onRevision, active = true, refreshKey, isMobile, focusRequestKey, subTab = 'ledger', onSubTabChange, onClientCountChange, onOpenPortalLinks }: Props) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const { client, teamId, eventId, userId } = scope;
   const mobile = useMobileLayout(isMobile);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
@@ -346,7 +355,7 @@ export default function DesktopReconciliation({ scope, days, tasks, assignmentEn
         onShareGroup={key => setShareTarget({ kind: 'customer', key, source: 'ledger' })} emptyText={emptyText}
         emptyAction={showAllQueueAction ? { label: t('recViewInAllLedger', { count: allQueueForPurchaseStatusCount }), onClick: () => chooseQueue('all') } : undefined} />
       {dialogs}
-      <MobileBottomSheet open={sheetOpen} title={current ? t('recSheetLedgerReviewWithCode', { code: current.boothCode || t('commonUnlocatedBooth') }) : t('recSheetLedgerReview')}
+      <MobileBottomSheet open={sheetOpen} title={current ? t('recSheetLedgerReviewWithCode', { code: displayCode(current.boothCode) || t('commonUnlocatedBooth') }) : t('recSheetLedgerReview')}
         scene="expressive" className="mobile-recon-sheet" onClose={() => setMobileDetailOpen(false)}>
         {current && lineDetail(current, () => setMobileDetailOpen(false))}
       </MobileBottomSheet>

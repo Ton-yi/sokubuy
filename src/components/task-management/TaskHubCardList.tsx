@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import { useMemo, type CSSProperties, type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } from 'react';
 import { Check, ChevronRight, ExternalLink, Image, Plus, Sparkles } from 'lucide-react';
 import { FIVE_TIER_PRIORITIES, highestPriority, type EventPriorityMode } from '../../domain/priority.ts';
@@ -60,13 +61,8 @@ export function usePrioritySlotStyle(mode: EventPriorityMode): CSSProperties {
 
 /** Detached hall section, shared by the task list and the product summary. */
 export function TaskHallCard({ name, dayText, prefixes, countText, empty = false, onAdd, children }: {
-  name: string;
-  dayText: string;
-  prefixes?: string;
-  countText: string;
-  empty?: boolean;
-  onAdd?: () => void;
-  children?: ReactNode;
+  name: string; dayText: string; prefixes?: string; countText: string;
+  empty?: boolean; onAdd?: () => void; children?: ReactNode;
 }) {
   const { t } = useTasksMessages();
   return (
@@ -149,13 +145,14 @@ function TaskRow({ task, flat, activeTaskId, assignmentEnabled, memberNames, sel
   task: ManagedTask; flat: boolean;
 }) {
   const { t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const { row, state } = task;
   const isCurrent = activeTaskId === row.taskId;
   const picked = selected.has(row.taskId);
   const confirmed = isTaskManagementConfirmed(review ?? null, state);
   const assignees = state.assigneeIds ?? [];
   const itemLabel = row.itemName.trim() || t('commonPureBoothTask');
-  const rowName = `${row.boothCode} · ${itemLabel}`;
+  const rowName = `${displayCode(row.boothCode)} · ${itemLabel}`;
   return (
     <li className="task-management-task-row" data-current={isCurrent || undefined} data-picked={picked || undefined} data-flat-row={flat || undefined}
       onClick={event => { if (!isInteractiveRowTarget(event.target)) onSelectTask(row.taskId); }}>
@@ -188,6 +185,7 @@ export default function TaskHubCardList({
   priorityMode, collapsed, onCollapsedChange, onSelectBooth, onQuickAddBooth, onAddHall, onFindBoothCatalog, ...rowContext
 }: TaskHubCardListProps) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const { activeTaskId, assignmentEnabled, memberNames, selected, review, onSelectTasks, onConfirmTasks } = rowContext;
   const slotStyle = usePrioritySlotStyle(priorityMode);
   const fallbackMemberLabel = t('commonMember');
@@ -233,7 +231,7 @@ export default function TaskHubCardList({
             countText={booths.length ? t('tmHubHallBoothCount', { booths: booths.length }) : emptyStatus}
             onAdd={canAdd && location?.booths.length && onAddHall ? () => onAddHall(location) : undefined}>
             {booths.map(({ booth, customers, boothTasks, summary }) => {
-              const code = booth.code || t('commonUnmatchedBooth');
+              const code = displayCode(booth.code) || t('commonUnmatchedBooth');
               const boothExpanded = !collapsed.has(booth.id);
               const isActiveBooth = Boolean(activeBoothId) && taskBoothGroup(boothTasks[0].row) === activeBoothId;
               const containsActive = Boolean(activeTaskId) && boothTasks.some(({ row }) => row.taskId === activeTaskId);
@@ -259,7 +257,7 @@ export default function TaskHubCardList({
                     <b className="tm-booth-card-code ui-mono" title={code}>{code}</b>
                     <span className="tm-booth-card-name">
                       {booth.boothName && <span className="tm-booth-card-circle" title={booth.boothName}>{booth.boothName}</span>}
-                      {booth.joined && <span className="task-management-joined-tag">{t('commonJoinedBooth')}</span>}
+                      {booth.joined && <span className="task-management-joined-tag" title={boothTasks[0].row.joinedBoothCodes?.map(displayCode).join(' ＋ ')}>{t('commonJoinedBooth')}</span>}
                       {booth.unmatched && booth.code && <span className="task-management-group-warn">{t('commonUnmapped')}</span>}
                     </span>
                     <span className="tm-booth-card-meta">
@@ -279,7 +277,7 @@ export default function TaskHubCardList({
                     </span>}
                   </button>
                   <span className="tm-booth-card-end">
-                    <BoothCardActions code={booth.code} infoUrl={booth.boothInfoUrl}
+                    <BoothCardActions code={code} infoUrl={booth.boothInfoUrl}
                       onFindCatalog={!summary.hasOshinagaki && !booth.unmatched && onFindBoothCatalog && boothTasks[0]?.row.eventBoothId && boothTasks[0]?.row.boothIsMapped !== false
                         ? () => onFindBoothCatalog(boothTasks[0].row.eventBoothId) : undefined}
                       onAddCustomer={canAdd && location && mapped && onQuickAddBooth

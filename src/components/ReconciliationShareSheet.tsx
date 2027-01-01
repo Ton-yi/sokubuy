@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { BoothCodeDisplayContext } from './BoothCodeDisplay.ts';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronUp, Download, ImageDown, RotateCcw, Share2, SlidersHorizontal, X } from 'lucide-react';
 import {
@@ -118,12 +119,14 @@ export function ReconciliationShareSheet({ open, onClose, variant, input, title,
   const loadedThumbnails = thumbnailCache?.key === thumbCacheKey ? thumbnailCache.map : NO_THUMBNAILS;
   const loadingThumbnails = customOptions.includeOshinagaki && thumbCacheKey !== '' && thumbnailCache?.key !== thumbCacheKey;
 
+  const mapBoothHyphenated = useContext(BoothCodeDisplayContext);
   const effectiveInput = useMemo<SummaryImageInput>(() => ({
     ...input,
+    mapBoothHyphenated: input.mapBoothHyphenated ?? mapBoothHyphenated,
     locale: locale ?? input.locale ?? activeLocale,
     customOptions: debouncedOptions,
     boothThumbnails: debouncedOptions.includeOshinagaki ? loadedThumbnails : undefined,
-  }), [input, locale, activeLocale, debouncedOptions, loadedThumbnails]);
+  }), [input, mapBoothHyphenated, locale, activeLocale, debouncedOptions, loadedThumbnails]);
   const inputRef = useRef(effectiveInput);
   inputRef.current = effectiveInput;
   const signature = useMemo(() => summaryInputSignature(effectiveInput), [effectiveInput]);

@@ -1,7 +1,8 @@
 import '../reconciliation-share-sheet.css';
 import './reconciliation-v2.css';
 import './client-summary-studio.css';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { BoothCodeDisplayContext } from '../BoothCodeDisplay.ts';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Check, ChevronDown, Copy, Download, ImageDown, Layers, Link2, RotateCcw, Search, Share2, SlidersHorizontal, X } from 'lucide-react';
 import { comparisonCustomerKey, type ComparisonKind } from '../../lib/comparison-filters.ts';
 import { ledgerMoney, type ReconciliationLine } from '../../lib/field-reconciliation.ts';
@@ -285,10 +286,11 @@ export function ClientSummaryStudioPage({
     });
   }, [clientKey, baseScopedLines, lineKind, thumbs]);
   const clientChip = client ? t('recFilterPrefixCustomer') + client.displayName : '';
+  const mapBoothHyphenated = useContext(BoothCodeDisplayContext);
   const input = useMemo<SummaryImageInput>(() => ({
-    eventName, dayLabel, theme, locale, rows, fileKey: scope.eventId,
+    eventName, dayLabel, theme, locale, rows, mapBoothHyphenated, fileKey: scope.eventId,
     scopeChips: [...(baseScopeChips ?? []), ...(clientChip ? [{ key: 'customer', label: clientChip, tone: 'accent' as const }] : [])],
-  }), [eventName, dayLabel, theme, locale, rows, scope.eventId, baseScopeChips, clientChip]);
+  }), [eventName, dayLabel, theme, locale, rows, mapBoothHyphenated, scope.eventId, baseScopeChips, clientChip]);
 
   const preview = useSummaryPreview(input, scope);
   const { options, generated, updating, loadingThumbnails } = preview;

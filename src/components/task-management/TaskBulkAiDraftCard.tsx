@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import { useId, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ChevronDown, CircleCheck, Link2, Plus, TriangleAlert, Undo2, X } from 'lucide-react';
@@ -88,6 +89,7 @@ export function TaskBulkAiDraftCard({
   onChange, onCommitSingle, onDismiss,
 }: TaskBulkAiDraftCardProps) {
   const { t, locale } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const cardId = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);
   const { proposal, status } = draft;
@@ -181,7 +183,7 @@ export function TaskBulkAiDraftCard({
           aria-controls={expanded ? `${cardId}-body` : undefined} onClick={() => setExpanded(!expanded)}>
           <span className="tba-card__index ui-num">{`#${index + 1}`}</span>
           <span className="tba-card__lead">
-            <CopilotBoothCode code={shownCode} state={codeState} />
+            <CopilotBoothCode code={displayCode(shownCode)} state={codeState} />
             {circleName && <span className="tba-card__circle">{circleName}</span>}
           </span>
           <span className="tba-card__facts ui-num">{facts}</span>
@@ -203,7 +205,7 @@ export function TaskBulkAiDraftCard({
               <ul>
                 {draft.duplicates.map((hit, i) => (
                   <li key={`${hit.taskId}-${i}`} className="ui-num">
-                    {`${[hit.boothCode, hit.customerName, hit.itemName].filter(Boolean).join(' · ')} × ${hit.quantityRequested}`}
+                    {`${[displayCode(hit.boothCode), hit.customerName, hit.itemName].filter(Boolean).join(' · ')} × ${hit.quantityRequested}`}
                   </li>
                 ))}
               </ul>

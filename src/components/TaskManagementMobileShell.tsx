@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { PRIORITY_VERBOSE_LABELS, highestPriority, type EventPriorityMode } from '../domain/priority.ts';
 import { usePriorityDisplayStyle } from '../lib/priority-display-style.ts';
 import { useEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
@@ -115,6 +116,7 @@ function TaskTouchRow({ assignmentEnabled = true, task, selected, memberNames, r
   task: ManagedTask;
 } & Pick<ListProps, 'assignmentEnabled' | 'selected' | 'memberNames' | 'review' | 'activeTaskId' | 'onTask' | 'onSelect' | 'onConfirm'>) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const { row, state } = task;
   const status = managedTaskStatus(task);
   const ids = state.assigneeIds ?? [];
@@ -122,7 +124,7 @@ function TaskTouchRow({ assignmentEnabled = true, task, selected, memberNames, r
   const itemLabel = row.itemName.trim() || t('commonPureBoothTask');
   return <div className="tm-task" data-current={activeTaskId === row.taskId || undefined} data-selected={selected.has(row.taskId) || undefined}>
     <label className="tm-check" data-stop-row>
-      <input type="checkbox" aria-label={t('tmMobSelectRowAria', { code: row.boothCode, name: itemLabel })} checked={selected.has(row.taskId)}
+      <input type="checkbox" aria-label={t('tmMobSelectRowAria', { code: displayCode(row.boothCode), name: itemLabel })} checked={selected.has(row.taskId)}
         onChange={event => onSelect([task], event.currentTarget.checked)} />
     </label>
     <button type="button" className="tm-task-body" aria-current={activeTaskId === row.taskId || undefined} onClick={() => onTask(row.taskId)}>
@@ -146,6 +148,7 @@ function TaskTouchRow({ assignmentEnabled = true, task, selected, memberNames, r
 
 export function TaskManagementMobileList(props: ListProps) {
   const { t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const { tasks, halls, showEmptyHalls, dayLabel, onAdd, onBooth, lockedDays, activeBoothId } = props;
   const priorityDisplay = usePriorityDisplayStyle();
   const groups = useMemo(() => buildAdaptiveTaskGroups(tasks, halls, showEmptyHalls), [tasks, halls, showEmptyHalls]);
@@ -196,7 +199,7 @@ export function TaskManagementMobileList(props: ListProps) {
           const expanded = !collapsed.has(booth.id);
           const representative = booth.customers[0].tasks[0];
           const active = activeBoothId === taskBoothGroup(representative.row);
-          const code = booth.code || t('commonUnmatchedBooth');
+          const code = displayCode(booth.code) || t('commonUnmatchedBooth');
           const url = booth.boothInfoUrl;
           const mappedBooth = booth.booth;
           const containsActiveTask = booth.customers.some(customer => customer.tasks.some(task => task.row.taskId === props.activeTaskId));
@@ -205,7 +208,7 @@ export function TaskManagementMobileList(props: ListProps) {
               <button type="button" className="tm-booth-title" aria-pressed={active} onClick={() => onBooth(representative)}>
                 <span className="tm-booth-label"><strong className="task-management-group-code ui-mono">{code}</strong>
                   {booth.boothName && <span className="tm-booth-name">{booth.boothName}</span>}
-                  {booth.joined && <span className="task-management-joined-tag">{t('commonJoinedBooth')}</span>}
+                  {booth.joined && <span className="task-management-joined-tag" title={representative.row.joinedBoothCodes?.map(displayCode).join(' ＋ ')}>{t('commonJoinedBooth')}</span>}
                   {booth.unmatched && <span className="task-management-group-warn">{t('commonUnmapped')}</span>}
                 </span>
                 <small className="tm-booth-stats" data-done={booth.count > 0 && booth.recorded >= booth.count || undefined}>

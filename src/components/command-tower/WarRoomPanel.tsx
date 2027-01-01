@@ -1,3 +1,5 @@
+import { formatBoothCodeForDisplay } from '../../domain/booths.ts';
+import type { EventDeferralListConfig } from '../../lib/event-preferences.ts';
 import { useId, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react';
 import { ArrowUpRight, Check, ListChecks, Send, X } from 'lucide-react';
 import {
@@ -31,6 +33,8 @@ const LOAD_LABEL: Record<CommandTowerCrowdLevel, CommandTowerCopyKey> = { calm: 
 type OpenField = (opts?: { mapId?: string | null; taskId?: string | null }) => void;
 
 export interface WarRoomPanelProps {
+  mapBoothHyphenated?: boolean;
+  deferralLists?: readonly EventDeferralListConfig[];
   snapshot: CommandTowerSnapshot;
   acknowledgedIds: ReadonlySet<string>;
   sentFeed: readonly SentBroadcastEntry[];
@@ -101,7 +105,7 @@ function HallCard({ hall, t, focused, onFocus, onOpenField }: { hall: CommandTow
   );
 }
 
-function RunnerRow({ runner, t, ago, dim, onTasks }: { runner: CommandTowerRunnerRow; t: CommandTowerTranslate; ago: string; dim: boolean; onTasks: () => void }) {
+function RunnerRow({ runner, t, ago, dim, onTasks, mapBoothHyphenated }: { mapBoothHyphenated: boolean; runner: CommandTowerRunnerRow; t: CommandTowerTranslate; ago: string; dim: boolean; onTasks: () => void }) {
   const { displayName: name, boothCode, lastSeenAgoSec: seen, assignedTotalBooths: total, assignedDoneBooths: done } = runner;
   const live = seen !== null && seen < LIVE_SIGHTING_SECONDS;
   return (
@@ -110,7 +114,7 @@ function RunnerRow({ runner, t, ago, dim, onTasks }: { runner: CommandTowerRunne
       <div className="ct-who">
         <strong>{name}{runner.isCurrentUser ? <small>{t('runnerMe')}</small> : null}</strong>
         {seen === null ? <span>{t('runnerNoSighting')}</span> : (
-          <span lang="ja">{commandTowerHallLabel(runner.hallName, t)}{boothCode ? <b className="ct-mono">{boothCode}</b> : null}</span>
+          <span lang="ja">{commandTowerHallLabel(runner.hallName, t)}{boothCode ? <b className="ct-mono">{formatBoothCodeForDisplay(boothCode, mapBoothHyphenated)}</b> : null}</span>
         )}
       </div>
       <span className="ct-seen ct-mono" data-live={live ? '' : undefined}>{ago}</span>
@@ -149,14 +153,14 @@ function describeAlert(alert: CommandTowerAlert, t: CommandTowerTranslate): { to
   };
 }
 
-function AlertCard({ alert, t, acked, onAck, onOpenField }: { alert: CommandTowerAlert; t: CommandTowerTranslate; acked: boolean; onAck: () => void; onOpenField: OpenField }) {
+function AlertCard({ alert, t, acked, onAck, onOpenField, mapBoothHyphenated, listName }: { mapBoothHyphenated: boolean; listName?: string; alert: CommandTowerAlert; t: CommandTowerTranslate; acked: boolean; onAck: () => void; onOpenField: OpenField }) {
   const { tone, badge, title, details } = describeAlert(alert, t);
   const hall = commandTowerHallLabel(alert.hallName, t);
-  const booth = alert.boothCode ? commandTowerHallLabel(alert.boothCode, t) : hall;
+  const booth = alert.boothCode ? commandTowerHallLabel(formatBoothCodeForDisplay(alert.boothCode, mapBoothHyphenated), t) : hall;
   return (
     <li className="ct-alert" data-kind={alert.kind} data-overdue={alert.overdue ? '' : undefined} data-acked={acked}>
       <div className="ct-alert-top">
-        <span className="ct-badge" data-tone={acked ? undefined : tone}>{badge}</span>
+        <span className="ct-badge" data-tone={acked ? undefined : tone}>{listName || badge}</span>
         {/* Overdue stays red after acknowledging: a reminder may be confirmed before it falls due. */}
         {alert.overdue ? <span className="ct-badge" data-tone="danger">{t('statusOverdue')}</span> : null}
         <b className="ct-mono" lang="ja">{booth}</b>
@@ -243,7 +247,7 @@ function DispatchConsole({ t, targets, target, feed, sending, error, onTarget, o
 }
 
 export function WarRoomPanel({
-  snapshot, acknowledgedIds, sentFeed, sendingBroadcast, broadcastError, onAcknowledge, onOpenField, onFilterTasksByRunner, onSendBroadcast,
+  mapBoothHyphenated = false, deferralLists, snapshot, acknowledgedIds, sentFeed, sendingBroadcast, broadcastError, onAcknowledge, onOpenField, onFilterTasksByRunner, onSendBroadcast,
 }: WarRoomPanelProps) {
   const { locale, t } = useCommandTowerI18n();
   const { kpis, halls, runners, alerts, broadcastTargets } = snapshot;
@@ -290,7 +294,7 @@ export function WarRoomPanel({
           <Section className="ct-panel" title={t('runnersTitle')} note={runners.length > 0 ? t('runnersNote') : undefined}>
             {runners.length > 0 ? (
               <ul className="ct-runners">
-                {shownRunners.map(runner => <RunnerRow key={runner.userId} runner={runner} t={t} ago={formatAgo(runner.lastSeenAgoSec, locale)} dim={focusedHall !== null && runner.hallId !== focusedHall.hallId} onTasks={() => onFilterTasksByRunner(runner.userId)} />)}
+                {shownRunners.map(runner => <RunnerRow mapBoothHyphenated={mapBoothHyphenated} key={runner.userId} runner={runner} t={t} ago={formatAgo(runner.lastSeenAgoSec, locale)} dim={focusedHall !== null && runner.hallId !== focusedHall.hallId} onTasks={() => onFilterTasksByRunner(runner.userId)} />)}
               </ul>
             ) : <p className="ct-empty">{t('runnersEmpty')}</p>}
             {shownRunners.length < runners.length || allRunners ? (
@@ -302,7 +306,8 @@ export function WarRoomPanel({
           <Section title={t('alertsTitle')} note={openCount > 0 ? t('alertsOpen', { n: openCount }) : hallAlerts.length > 0 ? t('alertsClear') : undefined}>
             {hallAlerts.length > 0 ? (
               <ul className="ct-alerts">
-                {shownAlerts.map(alert => <AlertCard key={alert.id} alert={alert} t={t} acked={!isOpen(alert)} onAck={() => onAcknowledge(alert.id)} onOpenField={onOpenField} />)}
+                {shownAlerts.map(alert => <AlertCard key={alert.id} mapBoothHyphenated={mapBoothHyphenated}
+                  listName={alert.kind === 'deferral' ? deferralLists?.find(list => list.id === alert.deferralKind)?.name : undefined} alert={alert} t={t} acked={!isOpen(alert)} onAck={() => onAcknowledge(alert.id)} onOpenField={onOpenField} />)}
               </ul>
             ) : <p className="ct-empty">{focusedHall ? t('alertsEmptyHall', { hall: focusName }) : t('alertsEmpty')}</p>}
             {foldedAlerts.length > 0 ? (

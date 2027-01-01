@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, Check, Download, ExternalLink, Pencil, User } from 'lucide-react';
 import {
@@ -146,6 +147,7 @@ function LedgerLine({
   position, task, memberNames, onRecord, quickPrice, statusLabel, scope,
 }: LineDetailProps) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const [recording, setRecording] = useState(false);
   const [editing, setEditing] = useState(false);
   const draftSave = draftWritable && !frozen ? onSave : undefined;
@@ -187,8 +189,8 @@ function LedgerLine({
       <div className="desktop-ledger-detail-title">
         <div className="desktop-ledger-detail-top">
           <div className="desktop-ledger-detail-top-left">
-            <span className="desktop-ledger-booth-pill ui-mono">{line.boothCode || t('commonUnlocatedBooth')}</span>
-            <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? line.boothCode} />
+            <span className="desktop-ledger-booth-pill ui-mono">{displayCode(line.boothCode) || t('commonUnlocatedBooth')}</span>
+            <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? displayCode(line.boothCode)} />
           </div>
           <span className="desktop-ledger-status" data-status={resolvedStatus}>{resolvedStatus}</span>
         </div>

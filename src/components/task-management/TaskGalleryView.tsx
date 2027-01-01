@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ExternalLink, ImageOff, Sparkles, ZoomIn } from 'lucide-react';
 import type { EventPriorityMode } from '../../domain/priority.ts';
@@ -130,8 +131,9 @@ function GalleryCard({ card, isActive, isSelected, scope, priorityMode, dayLabel
   onPreview: (card: TaskGalleryCard, trigger: HTMLButtonElement) => void;
 } & Pick<TaskGalleryViewProps, 'scope' | 'priorityMode' | 'dayLabel' | 'review' | 'onSelectBooth' | 'onConfirmTasks' | 'onFindBoothCatalog'>) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const { boothInfoUrl } = card;
-  const code = card.boothCode || t('commonUnmatchedBooth');
+  const code = displayCode(card.boothCode) || t('commonUnmatchedBooth');
   const statusText = locale === 'zh-CN'
     ? statusLabels[card.purchaseStatus]
     : tasksPurchaseStatusLabel(card.purchaseStatus, locale);
@@ -219,6 +221,7 @@ export default function TaskGalleryView({
   review, onSelectBooth, onConfirmTasks, onFindBoothCatalog, empty,
 }: TaskGalleryViewProps) {
   const { t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const [viewer, setViewer] = useState<ViewerState>();
 
   if (cards.length === 0) {
@@ -226,7 +229,7 @@ export default function TaskGalleryView({
   }
 
   function handlePreview(card: TaskGalleryCard, trigger: HTMLButtonElement) {
-    const code = card.boothCode || t('commonUnmatchedBooth');
+    const code = displayCode(card.boothCode) || t('commonUnmatchedBooth');
     const entries = card.images.map(({ image, kind }, index): FieldImageGalleryEntry => ({
       id: `${card.boothId}:${index}`,
       kind,

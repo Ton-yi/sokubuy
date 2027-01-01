@@ -64,23 +64,26 @@ end $setup$;
 set constraints all immediate;
 set constraints all deferred;
 
--- case: separator preference updates published geometry and drafts while preserving all booth identities
+-- case: separator preference changes display only, preserving published maps, drafts and booth identities
 savepoint separator_forward;
 do $separator$
 declare
-  f fixture; sample hall_maps; requested boolean; fmt text; result jsonb;
+  f fixture; sample hall_maps; requested boolean; result jsonb;
   route_id uuid:=gen_random_uuid(); demand_id uuid:=gen_random_uuid(); customer uuid:=gen_random_uuid();
-  mothers_before jsonb; ids_before uuid[]; prior_version uuid;
+  maps_before jsonb; drafts_before jsonb; booths_before jsonb; prior_version uuid; version_count bigint;
 begin
   select * into strict f from fixture;
   select * into strict sample from hall_maps where hall=f.east and day=f.day1;
   assert (select not map_booth_hyphenated from public.events where id=f.ev);
   assert (select normalized_booth_code='A01a' from public.event_booths where id=sample.booth);
-  select array_agg(id order by id) into ids_before from public.event_booths where event_id=f.ev;
-  select jsonb_agg(to_jsonb(v) order by v.draft_id,v.revision) into mothers_before
+  select template_version_id into strict prior_version from public.event_maps where id=sample.map_id;
+  select count(*) into version_count from public.template_versions where team_id=f.team;
+  select jsonb_agg(to_jsonb(m) order by m.id) into maps_before from public.event_maps m where event_id=f.ev;
+  select jsonb_agg(to_jsonb(b) order by b.id) into booths_before from public.event_booths b where event_id=f.ev;
+  select jsonb_agg(to_jsonb(v) order by v.draft_id,v.revision) into drafts_before
     from private.map_draft_versions v join private.map_drafts d on d.team_id=v.team_id and d.id=v.draft_id
-    where d.team_id=f.team and d.event_id is null;
-  assert mothers_before is not null;
+    where d.team_id=f.team;
+  assert drafts_before is not null;
   insert into private.demand_customers(team_id,id,source_system,customer_ref,display_name)
     values(f.team,customer,'manual','separator-customer','Customer');
   insert into private.customer_demands(team_id,event_id,id,event_booth_id,customer_id,priority)
@@ -97,8 +100,6 @@ begin
     'leadMinutes',5,'messageTemplate','{booth}','audience',jsonb_build_object('kind','self')));
   reset role;
   foreach requested in array array[true,false] loop
-    fmt:=case when requested then 'hyphenated' else 'compact' end;
-    select template_version_id into strict prior_version from public.event_maps where id=sample.map_id;
     set local role authenticated;
     result:=public.update_event_preferences(f.team,f.ev,jsonb_build_object('mapBoothHyphenated',requested));
     assert result @> jsonb_build_object('mapBoothHyphenated',requested);
@@ -112,29 +113,25 @@ begin
       @> jsonb_build_object('mapBoothHyphenated',requested);
     reset role;
     assert (select map_booth_hyphenated=requested from public.events where id=f.ev);
-    assert (select array_agg(id order by id)=ids_before from public.event_booths where event_id=f.ev);
-    assert (select template_version_id<>prior_version from public.event_maps where id=sample.map_id),
-      'dictionary cache keys must change with published codes';
-    assert not exists(select from public.event_maps m where m.event_id=f.ev and
-      (m.numbering_rules->>'format' is distinct from fmt or m.template_snapshot#>>'{rules,format}' is distinct from fmt));
-    assert not exists(select from hall_maps h join public.event_booths b on b.id=h.booth where
-      b.normalized_booth_code is distinct from case when requested then 'A-01a' else 'A01a' end);
-    assert not exists(select from private.map_drafts d join private.map_draft_versions v
-      on (v.team_id,v.draft_id,v.revision)=(d.team_id,d.id,d.revision)
-      where d.event_id=f.ev and v.file#>>'{numbering,format}' is distinct from fmt);
+    assert (select template_version_id=prior_version from public.event_maps where id=sample.map_id);
+    assert (select count(*)=version_count from public.template_versions where team_id=f.team);
+    assert (select jsonb_agg(to_jsonb(m) order by m.id)=maps_before from public.event_maps m where event_id=f.ev);
+    assert (select jsonb_agg(to_jsonb(b) order by b.id)=booths_before from public.event_booths b where event_id=f.ev);
+    assert (select count(*)=4 from hall_maps h join public.event_booths b on b.id=h.booth and b.normalized_booth_code='A01a');
     assert (select count(*)=4 from hall_maps h join public.booth_tasks t on (t.id,t.event_booth_id)=(h.task,h.booth)
-      join public.source_requests r on (r.id,r.event_booth_id)=(h.request_id,h.booth));
+      join public.source_requests r on (r.id,r.event_booth_id)=(h.request_id,h.booth)
+      join private.customer_demands d on (d.id,d.event_booth_id)=(r.customer_demand_id,h.booth));
     assert exists(select from private.customer_demands where id=demand_id and event_booth_id=sample.booth);
-    assert exists(select from public.field_routes where id=route_id and stops#>>'{0,boothId}'=sample.booth::text);
+    assert exists(select from public.field_routes where id=route_id and stops#>>'{0,boothId}'=sample.booth::text and stops#>>'{0,boothCode}'='A01a');
     assert exists(select from public.field_booth_deferrals where event_id=f.ev and booth_id=sample.booth);
-    assert (select jsonb_agg(to_jsonb(v) order by v.draft_id,v.revision)=mothers_before
+    assert (select jsonb_agg(to_jsonb(v) order by v.draft_id,v.revision)=drafts_before
       from private.map_draft_versions v join private.map_drafts d on d.team_id=v.team_id and d.id=v.draft_id
-      where d.team_id=f.team and d.event_id is null);
+      where d.team_id=f.team);
   end loop;
 end $separator$;
 rollback to separator_forward;
 
--- case: editing an activity copy synchronizes the event and leaves the shared team source intact
+-- case: editing an activity copy preserves event preferences, published codes and the shared team source
 savepoint separator_editor;
 do $editor$
 declare f fixture; sample hall_maps; version private.map_draft_versions; original jsonb; r jsonb; op uuid:=gen_random_uuid();
@@ -152,8 +149,11 @@ begin
   assert public.save_map_draft(f.team,f.ev,sample.draft,version.revision,
     jsonb_set(version.file,'{numbering,format}','"hyphenated"'),version.location,null,op)=r;
   reset role;
-  assert (select map_booth_hyphenated from public.events where id=f.ev);
-  assert (select count(*)=4 from hall_maps h join public.event_booths b on b.id=h.booth and b.normalized_booth_code='A-01a');
+  assert (select not map_booth_hyphenated from public.events where id=f.ev);
+  assert (select revision=version.revision+1 from private.map_drafts where id=sample.draft);
+  assert (select file#>>'{numbering,format}'='hyphenated' from private.map_draft_versions
+    where draft_id=sample.draft and revision=version.revision+1);
+  assert (select count(*)=4 from hall_maps h join public.event_booths b on b.id=h.booth and b.normalized_booth_code='A01a');
   assert (select revision=1 from private.map_drafts where id=sample.template);
   assert (select file=original from private.map_draft_versions where draft_id=sample.template and revision=1);
 end $editor$;

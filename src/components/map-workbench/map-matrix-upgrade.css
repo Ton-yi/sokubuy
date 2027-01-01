@@ -275,12 +275,10 @@
 .map-replace-head > strong { min-width: 0; font-weight: 700; }
 .map-replace-day { min-width: 0; padding: 8px 10px 10px; border: 1px solid var(--ui-danger-border); border-radius: var(--ui-r-sm); background: var(--ui-surface-lowest); }
 .map-replace-day > strong { font-variant-numeric: tabular-nums; }
-.map-replace-card .map-replace-chips,
-.map-apply-sep-preview { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
+.map-replace-card .map-replace-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; padding: 0; list-style: none; }
 .map-replace-card .map-replace-chips { max-height: 132px; margin-top: 4px; overflow: auto; scrollbar-width: thin; }
 .map-replace-chips > li { min-width: 0; max-width: 100%; }
-.map-replace-chips code,
-.map-apply-sep-preview code {
+.map-replace-chips code {
   display: inline-flex; align-items: center; max-width: 100%; min-height: 26px; padding: 2px 8px; border: 1px solid var(--ui-danger-border); border-radius: 6px;
   background: var(--ui-surface-lowest); color: var(--ui-ink); font: 650 13px/1.4 var(--ui-font-mono); overflow-wrap: anywhere;
 }
@@ -298,14 +296,6 @@
   background: var(--ui-warn-bg); color: var(--ui-warn-fg); font-size: 12px; font-weight: 680; font-variant-numeric: tabular-nums;
 }
 
-/* Separator preview: the token pulses in, and a compact code flashes to show the gap has closed */
-.map-apply-sep-preview:empty { display: none; }
-.map-apply-sep-preview code { min-height: 32px; padding-inline: 11px; border-color: var(--ui-border-subtle); border-radius: var(--ui-r-sm); background: var(--ui-surface-base); font-weight: 700; }
-.map-apply-sep-token { min-width: 14px; margin-inline: 3px; padding-inline: 3px; border-radius: 4px; background: var(--ui-accent); color: var(--ui-accent-fg); text-align: center; animation: mm-token 480ms var(--ui-ease-snappy); }
-@keyframes mm-token { from { opacity: 0; transform: scale(0.6); } 45% { opacity: 1; transform: scale(1.12); box-shadow: 0 0 0 4px var(--ui-accent-ring); } }
-.map-apply-sep-preview code[data-flash='compact'] { animation: mm-join 480ms var(--ui-ease-snappy); }
-@keyframes mm-join { from { border-color: var(--ui-accent); background: var(--ui-accent-soft); } }
-.map-apply-prefs .map-apply-day-override-head { font-variant-numeric: tabular-nums; }
 .map-import-dialog .map-import-overview { border-color: var(--ui-accent-soft-border); background: color-mix(in oklch, var(--ui-accent-soft) 30%, var(--ui-surface-lowest)); }
 .map-import-overview .map-import-facts { font-variant-numeric: tabular-nums; }
 .map-import-overview .map-import-facts > div + div { padding-top: 6px; border-top: 1px solid var(--ui-border-subtle); }
@@ -316,8 +306,7 @@
   .map-matrix-summary, .map-matrix-summary > svg, .map-matrix-table .map-matrix-cell, .map-matrix-quickbar .map-matrix-quickbtn,
   .map-drop-zone, .map-drop-zone-icon, .map-drop-zone-wave { transition: none; }
   .map-drop-zone[data-phase='parsing'] .map-drop-zone-wave::before,
-  .map-replace-card[data-state='checking'] svg,
-  .map-apply-sep-preview code[data-flash], .map-apply-sep-token { animation: none; }
+  .map-replace-card[data-state='checking'] svg { animation: none; }
 }
 
 /* Team venue column: search, pinned groups and quiet secondary actions. This file is capped at 350 lines. */

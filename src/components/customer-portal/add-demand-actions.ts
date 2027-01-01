@@ -64,6 +64,7 @@ function findAiScopeMismatch(
 
 function aiScopeNotice(
   mismatch: PortalAiScopeMismatch, scope: PortalScopeRestriction, days: readonly string[], locale: SupportedLocale,
+  displayCode: (code: string) => string,
 ): string {
   const t = getPortalTranslator(locale);
   const scopeText = formatPortalScopeSummaryText(scope, days, locale);
@@ -73,7 +74,7 @@ function aiScopeNotice(
     case 'hall_out_of_scope':
       return t('aiScopeHallOutOfRangeNotice', { hall: mismatch.detectedHall, scope: scopeText });
     case 'booth_out_of_scope':
-      return t('aiScopeBoothOutOfRangeNotice', { code: mismatch.detectedBoothCode, scope: scopeText });
+      return t('aiScopeBoothOutOfRangeNotice', { code: displayCode(mismatch.detectedBoothCode), scope: scopeText });
     case 'general_out_of_scope':
       return t('aiScopeUnmatchedGeneralNotice', { scope: scopeText });
   }
@@ -102,6 +103,7 @@ async function resolvePortalAiTarget(props: AddDemandFormProps, state: AddDemand
 
 export async function applyPortalDemandAi(
   props: AddDemandFormProps, state: AddDemandDraft, payload: TweetAiApplyPayload,
+  displayCode = (code: string) => code,
 ): Promise<void> {
   const locale = getLocale();
   const t = getPortalTranslator(locale);
@@ -118,7 +120,7 @@ export async function applyPortalDemandAi(
   const scope: PortalScopeRestriction = { allowedEventDays: props.allowedEventDays, allowedHalls: props.allowedHalls };
   const scopeMismatch = !preserve && !resolved.matched && !resolved.lockedDayBlocked
     ? findAiScopeMismatch(scope, state, payload, resolved, portalCatalog.halls) : null;
-  if (scopeMismatch) notices.push(aiScopeNotice(scopeMismatch, scope, props.days, locale));
+  if (scopeMismatch) notices.push(aiScopeNotice(scopeMismatch, scope, props.days, locale, displayCode));
   if (scopeMismatch?.kind === 'day_out_of_scope' || scopeMismatch?.kind === 'hall_out_of_scope' || resolved.lockedDayBlocked) {
     // Keep the existing draft intact. Merging just the items would silently target the previous booth.
     state.setFeedbackTone('warn');
@@ -157,7 +159,7 @@ export async function applyPortalDemandAi(
       setHallId(resolved.hallId);
       // Never carry an out-of-scope code into an open hall, where it could match a different booth.
       field.reset(scopeMismatch ? '' : resolved.boothCode ?? '');
-      if (payload.boothCode && !scopeMismatch) notices.push(t('aiCheckBoothCodeNotice', { code: payload.boothCode }));
+      if (payload.boothCode && !scopeMismatch) notices.push(t('aiCheckBoothCodeNotice', { code: displayCode(payload.boothCode) }));
     } else if (resolved.day !== null && dayOptions.includes(resolved.day)) {
       const nextHalls = catalog.byDay.get(resolved.day) ?? [];
       const nextHallId = nextHalls.length === 1 ? nextHalls[0].id : '';
@@ -165,9 +167,9 @@ export async function applyPortalDemandAi(
       setDay(resolved.day);
       setHallId(nextHallId);
       field.reset();
-      if (payload.boothCode && !scopeMismatch) notices.push(t('aiSelectHallBoothNotice', { code: payload.boothCode }));
+      if (payload.boothCode && !scopeMismatch) notices.push(t('aiSelectHallBoothNotice', { code: displayCode(payload.boothCode) }));
     } else if (payload.boothCode && !scopeMismatch) {
-      notices.push(t('aiBoothUnmatchedNotice', { code: payload.boothCode }));
+      notices.push(t('aiBoothUnmatchedNotice', { code: displayCode(payload.boothCode) }));
     }
   }
 

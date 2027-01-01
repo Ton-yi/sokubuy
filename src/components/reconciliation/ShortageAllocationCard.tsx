@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import './reconciliation-v2.css';
 import { Check, ListTree, Minus, Plus } from 'lucide-react';
 import { comparisonCustomerKey } from '../../lib/comparison-filters.ts';
@@ -106,6 +107,7 @@ export function ShortageAllocationCard({
   receipts, drafts, savingReceiptId, errorByReceiptId, disabled = false, onStep, onSaveReceipt, onOpenModal,
 }: ShortageAllocationCardProps) {
   const { r } = useReconciliationV2Copy();
+  const displayCode = useBoothCodeDisplay();
   const nonEmptyReceipts = receipts.filter(receipt => receipt.products.length > 0);
   if (nonEmptyReceipts.length === 0) return null;
 
@@ -128,7 +130,7 @@ export function ShortageAllocationCard({
         return (
           <div key={receipt.id} className="rv2-alloc-receipt" data-settled={settled} aria-busy={saving}>
             {products.map(view => (
-              <ProductRow key={view.product.key} r={r} boothCode={receipt.boothCode} view={view} locked={disabled || saving}
+              <ProductRow key={view.product.key} r={r} boothCode={displayCode(receipt.boothCode)} view={view} locked={disabled || saving}
                 onStep={(taskId, delta) => onStep(receipt.id, view.product.key, taskId, delta)} />
             ))}
             {error ? <p className="rv2-alloc-error" role="alert">{error}</p> : null}

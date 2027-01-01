@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Check, TriangleAlert } from 'lucide-react';
@@ -187,6 +188,7 @@ export type CopilotBoothVerifyBarProps = {
 /** Sits directly under the booth field: verified badge, checking cue, candidate chips or a calm warning. */
 export function CopilotBoothVerifyBar({ id, draft, verification, disabled = false, onPick }: CopilotBoothVerifyBarProps) {
   const { t } = useWorkspaceMessages();
+  const displayCode = useBoothCodeDisplay();
   const hintId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const pickedRef = useRef(false);
@@ -205,7 +207,7 @@ export function CopilotBoothVerifyBar({ id, draft, verification, disabled = fals
     <div ref={rootRef} id={id} className="copilot-verify" data-state={state} tabIndex={-1}>
       {state === 'matched' && (
         <span className="copilot-verify__badge ui-num">
-          {t('copilotBoothMatched', { booth: joinParts(match?.hallName, match?.boothCode ?? draft.boothCode, match?.existingBoothName) })}
+          {t('copilotBoothMatched', { booth: joinParts(match?.hallName, displayCode(match?.boothCode ?? draft.boothCode), match?.existingBoothName) })}
         </span>
       )}
       {state === 'checking' && (
@@ -229,7 +231,7 @@ export function CopilotBoothVerifyBar({ id, draft, verification, disabled = fals
                   disabled={disabled}
                   onClick={() => { pickedRef.current = true; onPick(candidate); }}
                 >
-                  <span className="copilot-booth-chip__code ui-num">{joinParts(candidate.hallName, candidate.boothCode)}</span>
+                  <span className="copilot-booth-chip__code ui-num">{joinParts(candidate.hallName, displayCode(candidate.boothCode))}</span>
                   {candidate.existingBoothName && <span className="copilot-booth-chip__name">{candidate.existingBoothName}</span>}
                   {otherDay && <span className="copilot-booth-chip__cue ui-num">{shortDay(otherDay)}</span>}
                   {reason && <span className="copilot-booth-chip__cue">{t(reason)}</span>}

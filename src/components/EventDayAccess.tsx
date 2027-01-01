@@ -1,3 +1,5 @@
+import { formatBoothCodeForDisplay } from '../domain/booths.ts';
+import type { EventDeferralListConfig } from '../lib/event-preferences.ts';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -664,7 +666,10 @@ export function EventDayRoster(props: Viewer) {
   </section>;
 }
 
-export function EventDayReminders(props: Viewer) {
+export function EventDayReminders(props: Viewer & {
+  mapBoothHyphenated?: boolean;
+  deferralLists?: readonly EventDeferralListConfig[];
+}) {
   const { t } = useWorkspaceMessages();
   const { client, userId, teamId, eventId, days } = props;
   const selection = useVisibleDay(props);
@@ -701,9 +706,16 @@ export function EventDayReminders(props: Viewer) {
     {dates && <VisibleDayPicker days={days} dates={dates} value={value} select={selection.select} />}
     {error ? <p role="alert" className="day-access-error">{error}</p> : !dates || (allowed && !rows) ? <p role="status">{t('dayAccessLoadingDeferrals')}</p>
       : !rows?.length ? <p>{t('dayAccessNoDeferrals')}</p>
-      : <ul className="day-access-list">{rows.map(row => <li key={row.deferralId ?? row.taskId}>
-        <div><strong>{row.boothCode} · {row.deferralKind === 'signing' ? t('dayAccessSigningDeferral') : row.itemName}</strong><span>{row.signingNote || row.audienceLabel}</span></div>
-        <time dateTime={row.dueAt}>{fieldTokyoDateTime(row.dueAt).time}</time>
-      </li>)}</ul>}
+      : <ul className="day-access-list">{rows.map(row => {
+        const kind = row.deferralKind ?? 'general';
+        const listName = props.deferralLists?.find(list => list.id === kind)?.name;
+        const label = kind === 'signing' ? listName || t('dayAccessSigningDeferral')
+          : [listName, row.itemName].filter(Boolean).join(' · ');
+        return <li key={row.deferralId ?? `${row.taskId}:${kind}`}>
+          <div><strong>{formatBoothCodeForDisplay(row.boothCode, Boolean(props.mapBoothHyphenated))} · {label}</strong>
+            <span>{row.signingNote || row.audienceLabel}</span></div>
+          <time dateTime={row.dueAt}>{fieldTokyoDateTime(row.dueAt).time}</time>
+        </li>;
+      })}</ul>}
   </section>;
 }

@@ -1064,19 +1064,6 @@ export default function MapTemplateEditor({
         onChange={event => onChange({ ...value, name: event.currentTarget.value })} />
         <small id={titleOrderHintId} className="map-editor-title-order-hint">{t('wsTitleOrderHint')}</small>
       </label>
-      <div className="map-editor-format-setting">
-        <span>{t('edBoothCodeFormatLabel')}</span>
-        <div className="map-editor-format-row">
-          <button type="button" role="switch" aria-label={t('edBoothCodeHyphenSwitchAria')} aria-checked={value.numbering.format === 'hyphenated'}
-            className="map-editor-format-switch" disabled={disabled} onClick={() => onChange({ ...value,
-              numbering: { ...value.numbering, format: value.numbering.format === 'hyphenated' ? 'compact' : 'hyphenated' },
-            })}><span aria-hidden="true" /></button>
-          <output className="map-editor-format-example" aria-live="polite" aria-atomic="true">
-            <code>{value.numbering.format === 'hyphenated' ? 'A-01' : 'A01'}</code>
-            <small>{value.numbering.format === 'hyphenated' ? t('edFormatHyphenated') : t('edFormatCompact')}</small>
-          </output>
-        </div>
-      </div>
       <SplitNumberingSelect numbering={value.numbering} onChange={changeSplitNumbering} disabled={disabled} />
       <label>{t('edMinNumberWidthLabel')}<select value={value.numbering.numberWidth} onChange={event => onChange({ ...value, numbering: { ...value.numbering, numberWidth: Number(event.currentTarget.value) } })}>
         {[1, 2, 3, ...(value.numbering.numberWidth > 3 ? [value.numbering.numberWidth] : [])].map(width => <option key={width} value={width}>{width}</option>)}</select></label>

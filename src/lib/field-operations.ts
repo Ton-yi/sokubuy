@@ -136,19 +136,22 @@ export async function loadFieldOperations(
   }
   const decodedPriorityMode = decodeEventPriorityMode(data.priorityMode);
   const decodedPriorityDisplayStyle = decodeResolvedPriorityDisplayStyle(data.priorityDisplayStyle);
+  const preferences = readEventPreferences(data);
   publishFieldSnapshotPriorityDisplay(teamId, eventId, {
+    mapBoothHyphenated: preferences.mapBoothHyphenated,
     priorityMode: decodedPriorityMode,
     priorityDisplayStyle: decodedPriorityDisplayStyle,
   });
   return {
     ...data,
-    ...readEventPreferences(data),
+    ...preferences,
     priorityMode: decodedPriorityMode,
     priorityDisplayStyle: decodedPriorityDisplayStyle,
   } as FieldOperationsSnapshot;
 }
 
 export type FieldSnapshotPriorityDisplay = {
+  mapBoothHyphenated?: boolean;
   priorityMode: EventPriorityMode;
   priorityDisplayStyle: ResolvedPriorityDisplayStyle;
 };
@@ -169,6 +172,7 @@ function publishFieldSnapshotPriorityDisplay(
   const prev = fieldPriorityDisplayStore.get(key);
   if (
     prev
+    && prev.mapBoothHyphenated === next.mapBoothHyphenated
     && prev.priorityMode === next.priorityMode
     && JSON.stringify(prev.priorityDisplayStyle) === JSON.stringify(next.priorityDisplayStyle)
   ) {

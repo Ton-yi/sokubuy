@@ -30,7 +30,6 @@ export type ApplyTemplateWithPreferencesInput = {
   hall: HallRow;
   targetDays: readonly { date: string | null; number: number }[];
   uniformName: string;
-  uniformHyphenated: boolean;
   perDayOverrides?: Readonly<Record<string, PerDayApplyOverride | undefined>>;
   assignUnassignedToHall?: boolean;
 };
@@ -227,7 +226,7 @@ export function createMapLifecycleActions({
   async function applyTemplateWithPreferences(
     input: ApplyTemplateWithPreferencesInput,
   ): Promise<ApplyTemplateWithPreferencesResult> {
-    const { template, hall, targetDays, uniformName, uniformHyphenated, perDayOverrides, assignUnassignedToHall } = input;
+    const { template, hall, targetDays, uniformName, perDayOverrides, assignUnassignedToHall } = input;
     const t = getMapsTranslator(getLocale());
     if (dirty || !activityCloudScope || !eventId || !canApplyActivity || ('localOnly' in template && template.localOnly)) {
       throw new Error(t('wbApplySaveArchiveError'));
@@ -257,11 +256,13 @@ export function createMapLifecycleActions({
 
     return managementMutation(async signal => {
       const conflicts: MultiDayConflict[] = [];
+      // The RPC accepts legacy separator overrides. Keep the source format for every day.
+      const source = await ensureFullCloudDraft(readyTemplate, signal);
+      const uniformHyphenated = source.file.numbering.format === 'hyphenated';
       const replacementVersionsByDay = new Map<string | null, string>();
       for (const day of targetDays) {
         const liveMap = activityMaps.find(map => map.hall?.id === hall.id && (map.event_day ?? null) === day.date);
         if (!liveMap) continue;
-        const effectiveHyphenated = (day.date !== null ? perDayOverrides?.[day.date]?.boothHyphenated : undefined) ?? uniformHyphenated;
         const preview = await previewEventMapReplacementWithPreferences(client, {
           teamId,
           eventId,
@@ -269,7 +270,7 @@ export function createMapLifecycleActions({
           templateId: readyTemplate.id,
           templateRevision: readyTemplate.revision,
           expectedUserId: userId,
-          boothHyphenated: effectiveHyphenated,
+          boothHyphenated: uniformHyphenated,
         }, signal);
         if (preview.blocked.length > 0) {
           conflicts.push({
@@ -292,7 +293,8 @@ export function createMapLifecycleActions({
         selectedDays: targetDays,
         uniformName,
         uniformHyphenated,
-        perDayOverrides,
+        perDayOverrides: perDayOverrides && Object.fromEntries(Object.entries(perDayOverrides)
+          .map(([date, override]) => [date, { mapName: override?.mapName }])),
         configurations,
         publishedMaps: activityMaps,
         replacementVersionsByDay,

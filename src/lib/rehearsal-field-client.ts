@@ -1,4 +1,6 @@
-import { defaultEventPreferences, readEventPreferences } from './event-preferences.ts';
+import {
+  isBuiltinDeferralListId, isEventPreferencesPatch, isValidDeferralListId, readEventPreferences,
+} from './event-preferences.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask, DemandPriority } from './cloud-demand.ts';
 import type { EventDayHours } from './event-calendar.ts';
@@ -33,7 +35,6 @@ import type { TaskActivityEntry, TaskActivityKind } from './field-task-activity-
 import type { FieldTaskComment } from './field-task-comments.ts';
 import { taskBoothMetadata, type SparseTaskEntryCatalog, type TaskEntryCatalog, type TaskEntryJoinedBooth } from './task-entry.ts';
 import { formatJoinedBoothCode } from './task-entry-booth.ts';
-import { rehearsalHallWithFormat, updateRehearsalBoothLabels } from './rehearsal-map-separator.ts';
 import { refreshStaleRehearsalPresence } from './rehearsal-v060-presence.ts';
 import { handleRehearsalPriorityRpc, resolveRehearsalPriorityDisplayStyle } from './rehearsal-v060-priority-rpc.ts';
 import type { PrivateRehearsal } from './private-rehearsal.ts';
@@ -110,6 +111,27 @@ function clone<T>(value: T): T {
 
 function nextRevisionString(value: string): string {
   return /^\d+$/.test(value) ? (BigInt(value) + 1n).toString() : '2';
+}
+
+function moveRemovedDeferrals(state: RehearsalPersistedState, validIds: Set<string>) {
+  const prior = new Map<string, bigint>();
+  for (const outcome of state.deferralOutcomes) {
+    if (outcome.boothId && (outcome.deferralKind ?? 'general') === 'general') {
+      const revision = BigInt(outcome.revision ?? 0);
+      if (revision > (prior.get(outcome.boothId) ?? 0n)) prior.set(outcome.boothId, revision);
+    }
+  }
+  const moved = new Set<string>();
+  const deferrals = state.deferrals.map(row => {
+    if (validIds.has(row.deferralKind ?? 'general')) return row;
+    if (row.boothId) moved.add(row.boothId);
+    const oldRevision = prior.get(row.boothId ?? '') ?? 0n;
+    const activeRevision = BigInt(row.revision);
+    return { ...row, deferralKind: 'general', revision: ((oldRevision > activeRevision ? oldRevision : activeRevision) + 1n).toString() };
+  });
+  const deferralOutcomes = state.deferralOutcomes.filter(row =>
+    !row.boothId || !moved.has(row.boothId) || (row.deferralKind ?? 'general') !== 'general');
+  return { deferrals, deferralOutcomes };
 }
 
 function encodeBytesToBase64(bytes: Uint8Array): string {
@@ -241,6 +263,7 @@ export function resetRehearsalFieldState(
   const markers = options?.markers ?? [REHEARSAL_IDS.eventId, REHEARSAL_IDS.teamId, REHEARSAL_IDS.userSelf];
   try {
     target.removeItem(storageKey);
+    target.removeItem(storageKey + ':separator');
     // Also remove rehearsal-scoped auxiliary caches (route migration markers, notice cursors, purchase recovery, reminders).
     const toRemove: string[] = [];
     for (let i = 0; i < target.length; i++) {
@@ -570,9 +593,9 @@ export function createRehearsalSupabaseClient(options?: {
     resetRehearsalFieldState(storage, { storageKey, markers: resetMarkers });
   }
 
-  function safeReadRaw(): string | null {
+  function safeReadRaw(key = storageKey): string | null {
     try {
-      return storage.getItem(storageKey);
+      return storage.getItem(key);
     } catch {
       return null;
     }
@@ -586,6 +609,8 @@ export function createRehearsalSupabaseClient(options?: {
   };
   let state: RehearsalPersistedState & { retainedBooths?: Record<string, RetainedBooth> } = initialHydrated.state;
   let loadedStorageRaw = initialHydrated.raw;
+  const separatorKey = storageKey + ':separator';
+  let loadedSeparator: string | null = null;
   const blobCache = new Map<string, Blob>();
   // Fixture SVGs are embedded for offline use. Keep them in storage, but return
   // short, reusable image references just like the member RPCs return paths.
@@ -611,13 +636,31 @@ export function createRehearsalSupabaseClient(options?: {
   const rosterById = new Map(meta.roster.map(m => [m.userId, m]));
   const selfMember = rosterById.get(meta.userId)!;
 
+  // Keep a separator-only write independent of the number of tasks and embedded images.
+  // The next regular save folds this small override back into the main snapshot.
+  function readSeparator(raw: string | null) {
+    loadedSeparator = raw;
+    if (!raw) return;
+    try {
+      const { revision, mapBoothHyphenated } = JSON.parse(raw);
+      if (!Number.isSafeInteger(revision) || revision <= state.revision || typeof mapBoothHyphenated !== 'boolean') return;
+      state.eventPreferences = readEventPreferences({ ...state.eventPreferences, mapBoothHyphenated });
+      state.revision = revision;
+      state.watermarks.fieldData = `rehearsal-field-${revision}`;
+    } catch { /* Ignore a malformed local override. */ }
+  }
+
   function syncFromStorage() {
     const currentRaw = safeReadRaw();
-    if (currentRaw === loadedStorageRaw) return;
-    const hydrated = hydratePersistedState(currentRaw, createInitial, refreshCatalogImages, meta);
-    state = hydrated.state;
-    loadedStorageRaw = hydrated.raw;
-    refreshMapViews();
+    const separator = safeReadRaw(separatorKey);
+    if (currentRaw === loadedStorageRaw && separator === loadedSeparator) return;
+    if (currentRaw !== loadedStorageRaw || !separator) {
+      const hydrated = hydratePersistedState(currentRaw, createInitial, refreshCatalogImages, meta);
+      state = hydrated.state;
+      loadedStorageRaw = hydrated.raw;
+      refreshMapViews();
+    }
+    readSeparator(separator);
   }
 
   function persist(): boolean {
@@ -625,6 +668,10 @@ export function createRehearsalSupabaseClient(options?: {
       const serialized = JSON.stringify(state);
       storage.setItem(storageKey, serialized);
       loadedStorageRaw = serialized;
+      if (loadedSeparator) {
+        storage.removeItem(separatorKey);
+        loadedSeparator = null;
+      }
       return true;
     } catch {
       return false;
@@ -650,14 +697,22 @@ export function createRehearsalSupabaseClient(options?: {
     });
   }
 
-  function bumpFieldData(commandType = 'field_command') {
+  function advanceFieldData() {
     state.revision += 1;
     state.watermarks.fieldData = `rehearsal-field-${state.revision}`;
+  }
+
+  function notifyFieldData(commandType: string) {
     emitRealtime('event_changes', 'INSERT', {
       event_id: meta.eventId,
       revision: String(state.revision),
       command_type: commandType,
     });
+  }
+
+  function bumpFieldData(commandType = 'field_command') {
+    advanceFieldData();
+    notifyFieldData(commandType);
   }
 
   function bumpMarks() {
@@ -671,10 +726,18 @@ export function createRehearsalSupabaseClient(options?: {
     emitRealtime('field_route_changes', 'INSERT', { event_id: meta.eventId });
   }
 
-  function bumpDeferrals() {
+  function advanceDeferrals() {
     const n = Number(state.watermarks.deferrals.split('-').pop() ?? '1') + 1;
     state.watermarks.deferrals = `rehearsal-deferrals-${n}`;
+  }
+
+  function notifyDeferrals() {
     emitRealtime('field_booth_deferrals', 'UPDATE', { event_id: meta.eventId });
+  }
+
+  function bumpDeferrals() {
+    advanceDeferrals();
+    notifyDeferrals();
   }
 
   function appendActivity(
@@ -1104,21 +1167,9 @@ export function createRehearsalSupabaseClient(options?: {
   function refreshMapViews() {
     const enabled = state.eventPreferences?.mapBoothHyphenated ?? seedHyphenated;
     state.eventPreferences = readEventPreferences({ ...state.eventPreferences, mapBoothHyphenated: enabled });
-    let changed = false;
-    for (const [index, hall] of meta.halls.entries()) {
-      const original = seed.halls[index];
-      const version = state.mapSeparatorVersionIds?.[hall.mapId] ??
-        ((original.numbering.format === 'hyphenated') === enabled ? original.templateVersionId
-          : deterministicUuid(original.templateVersionId + (enabled ? '-hyphenated' : '-compact')));
-      if (version === hall.templateVersionId && (hall.numbering.format === 'hyphenated') === enabled) continue;
-      Object.assign(hall, rehearsalHallWithFormat(original, enabled, version));
-      for (const unit of hall.map.units) units.set(unit.id, { hall, unit });
-      ordered.delete(hall.mapId);
-      changed = true;
-    }
     const orderSignature = JSON.stringify([state.venueOrder ?? null, state.hallOrderByVenue ?? null, state.locationOrderRevision ?? 0]);
     const orderChanged = orderSignature !== lastOrderSignature;
-    if (changed || orderChanged) {
+    if (orderChanged) {
       lastOrderSignature = orderSignature;
       for (const hall of meta.halls) {
         const { venueSortOrder, hallSortOrder } = hallLocationOrderKey(hall);
@@ -1142,10 +1193,10 @@ export function createRehearsalSupabaseClient(options?: {
         currentInitialLocation = { ...meta.initialLocation, mapId: firstMapId };
         meta.initialLocation = currentInitialLocation;
       }
-      if (changed) updateRehearsalBoothLabels(state, units);
     }
   }
   refreshMapViews();
+  readSeparator(safeReadRaw(separatorKey));
 
   function publishedUnits(hall: Hall) {
     let sorted = ordered.get(hall.mapId);
@@ -1313,7 +1364,9 @@ export function createRehearsalSupabaseClient(options?: {
   }
 
   function buildDeferralSnapshot(): FieldDeferralSnapshot {
+    const { deferralMode, deferralLists, mapBoothHyphenated } = readEventPreferences(state.eventPreferences ?? {});
     return {
+      deferralMode, deferralLists, mapBoothHyphenated,
       teamId: meta.teamId,
       eventId: meta.eventId,
       userId: meta.userId,
@@ -1471,31 +1524,41 @@ export function createRehearsalSupabaseClient(options?: {
         if (args.p_team_id !== meta.teamId || args.p_event_id !== meta.eventId) {
           return { data: null, error: { code: '42501', message: 'Unknown rehearsal event.' } };
         }
-        if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length ||
-            Object.entries(patch).some(([key, value]) => !Object.hasOwn(defaultEventPreferences, key) || typeof value !== 'boolean')) {
+        if (!isEventPreferencesPatch(patch)) {
           return { data: null, error: { code: '22023', message: 'Invalid preference.' } };
         }
-        state.eventPreferences = readEventPreferences({ ...state.eventPreferences, ...patch });
-        if ('mapBoothHyphenated' in patch) {
-          const enabled = state.eventPreferences.mapBoothHyphenated;
-          const affected = meta.halls.filter(h => (h.numbering.format === 'hyphenated') !== enabled);
-          if (affected.length) {
-            const versions = state.mapSeparatorVersionIds ??= {};
-            for (const hall of affected) {
-              const original = seed.halls[meta.halls.indexOf(hall)];
-              versions[hall.mapId] = (original.numbering.format === 'hyphenated') === enabled ? original.templateVersionId
-                : deterministicUuid(original.templateVersionId + (enabled ? '-hyphenated' : '-compact'));
-            }
-            refreshMapViews();
-            bumpRoutes();
-            bumpMarks();
-            bumpDeferrals();
-            for (const hall of affected) emitRealtime('event_maps', 'UPDATE', { id: hall.mapId, event_id: meta.eventId });
-          }
+        const current = readEventPreferences(state.eventPreferences ?? {});
+        let deferralMode = patch.deferralMode ?? current.deferralMode;
+        if (!patch.deferralMode && patch.dualDeferralEnabled !== undefined) {
+          deferralMode = !patch.dualDeferralEnabled ? 'single' : current.deferralMode === 'multi' ? 'multi' : 'dual';
         }
-        bumpFieldData('update_event_preferences');
-        persist();
-        return { data: clone(state.eventPreferences), error: null };
+        const next = readEventPreferences({ ...current, ...patch, deferralMode });
+        if (patch.mapBoothHyphenated !== undefined && Object.keys(patch).length === 1) {
+          const raw = JSON.stringify({ revision: state.revision + 1, mapBoothHyphenated: next.mapBoothHyphenated });
+          try {
+            storage.setItem(separatorKey, raw);
+            loadedSeparator = raw;
+          } catch {
+            return { data: null, error: { code: 'STORAGE', message: 'Cannot save rehearsal separator.' } };
+          }
+          state.eventPreferences = next;
+          bumpFieldData('update_event_preferences');
+          return { data: clone(next), error: null };
+        }
+        const previous = state;
+        const moved = patch.deferralLists && moveRemovedDeferrals(state, new Set(next.deferralLists.map(list => list.id)));
+        state = { ...state, ...moved, eventPreferences: next, watermarks: { ...state.watermarks } };
+        const deferralsChanged = current.deferralMode !== next.deferralMode
+          || JSON.stringify(current.deferralLists) !== JSON.stringify(next.deferralLists);
+        if (deferralsChanged) advanceDeferrals();
+        advanceFieldData();
+        if (!persist()) {
+          state = previous;
+          return { data: null, error: { code: 'STORAGE', message: 'Cannot save rehearsal preferences.' } };
+        }
+        if (deferralsChanged) notifyDeferrals();
+        notifyFieldData('update_event_preferences');
+        return { data: clone(next), error: null };
       }
 
       case 'field_snapshot': {
@@ -1734,6 +1797,7 @@ export function createRehearsalSupabaseClient(options?: {
             state.deferrals = state.deferrals.filter(row => row.boothId !== boothId);
             for (const row of removed) {
               state.deferralOutcomes.push({ taskId: row.taskId, boothId, eventDay: row.eventDay, deferralId: row.deferralId,
+                revision: nextRevisionString(row.revision),
                 deferralKind: row.deferralKind ?? 'general', resolution: 'cancelled', resolvedAt: now, signingNote: row.signingNote });
             }
             bumpDeferrals();
@@ -3039,36 +3103,43 @@ export function createRehearsalSupabaseClient(options?: {
         }
 
         const deferralKind = command.deferralKind ?? 'general';
-        if (deferralKind !== 'general' && deferralKind !== 'signing') {
+        if (!isValidDeferralListId(deferralKind) ||
+            (deferralKind !== 'general' && 'legacyTaskId' in command && command.legacyTaskId != null)) {
           return { data: null, error: { code: '22023', message: 'Invalid deferral kind.' } };
         }
+        if (command.kind === 'save' && !isBuiltinDeferralListId(deferralKind) &&
+            (state.eventPreferences?.deferralMode !== 'multi' || !state.eventPreferences.deferralLists.some(list => list.id === deferralKind))) {
+          return { data: null, error: { code: '22023', message: 'Unknown deferral list.' } };
+        }
         type Slot = { boothId?: string; eventDay?: string | null; deferralKind?: FieldDeferralKind };
-        const sameBooth = (row: Slot) =>
-          row.boothId === command.boothId && (row.eventDay ?? null) === (command.eventDay ?? null);
+        const sameBooth = (row: Slot) => row.boothId === command.boothId;
         const sameSlot = (row: Slot) => sameBooth(row) && (row.deferralKind ?? 'general') === deferralKind;
         const existing = state.deferrals.find(sameSlot);
-        if ((existing?.revision ?? null) !== command.revision) {
+        if ((existing?.revision ?? null) !== (command.revision ?? null) || (!existing && command.kind !== 'save')) {
           return { data: null, error: { code: 'PT409', message: 'Deferral revision changed.' } };
         }
 
         if (command.kind === 'save') {
           const task = state.tasks.find(t => t.taskId === command.taskId);
+          const prior = state.deferralOutcomes.find(sameSlot);
           const oppositeSlot = (row: Slot) => sameBooth(row) && (row.deferralKind ?? 'general') !== deferralKind;
           const cancelled = state.deferrals.filter(oppositeSlot);
           if (cancelled.length) {
             state.deferrals = state.deferrals.filter(row => !oppositeSlot(row));
-            state.deferralOutcomes = state.deferralOutcomes.filter(row => !oppositeSlot(row));
+            const cancelledKinds = new Set(cancelled.map(row => row.deferralKind ?? 'general'));
+            state.deferralOutcomes = state.deferralOutcomes.filter(row => !sameBooth(row) || !cancelledKinds.has(row.deferralKind ?? 'general'));
             const resolvedAt = new Date().toISOString();
             for (const other of cancelled) {
               state.deferralOutcomes.push({
                 deferralKind: other.deferralKind ?? 'general', deferralId: other.deferralId,
+                revision: nextRevisionString(other.revision),
                 taskId: other.taskId, boothId: other.boothId, eventDay: other.eventDay ?? null,
                 resolution: 'cancelled', resolvedAt, signingNote: other.signingNote ?? '',
               });
             }
           }
           const existingIdx = state.deferrals.findIndex(sameSlot);
-          const prevRev = existing?.revision ?? '0';
+          const prevRev = existing?.revision ?? prior?.revision ?? '0';
           const audience = command.audience ?? { kind: 'self' as const };
           const audienceLabel = audience.kind === 'all'
             ? '提醒全员'
@@ -3080,7 +3151,7 @@ export function createRehearsalSupabaseClient(options?: {
           const recipientId = audience.kind === 'person' ? audience.userId : meta.userId;
           const row: FieldDeferral = {
             deferralKind,
-            deferralId: existingIdx >= 0 ? state.deferrals[existingIdx].deferralId : generateUuid(),
+            deferralId: existing?.deferralId ?? prior?.deferralId ?? generateUuid(),
             taskId: command.taskId,
             boothId: command.boothId,
             eventDay: command.eventDay,
@@ -3124,6 +3195,7 @@ export function createRehearsalSupabaseClient(options?: {
           state.deferralOutcomes.push({
             deferralKind,
             deferralId: existing?.deferralId,
+            revision: nextRevisionString(command.revision),
             taskId: command.taskId,
             boothId: command.boothId,
             eventDay: command.eventDay,
@@ -4624,6 +4696,7 @@ export function createRehearsalSupabaseClient(options?: {
       fixtureUrls.clear();
       state = createInitial();
       loadedStorageRaw = null;
+      loadedSeparator = null;
       refreshMapViews();
     },
     clearIndexedDb() {

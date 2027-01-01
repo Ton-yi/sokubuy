@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import { useMemo, useRef, useState } from 'react';
 import { Image as ImageIcon, ImageDown, Search, User, X } from 'lucide-react';
 import { ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../../lib/field-reconciliation.ts';
@@ -31,6 +32,7 @@ function LedgerThumbnail({ task, line, scope, onOpen }: {
   task: ManagedTask; line: ReconciliationLine; scope?: TaskManagementScope; onOpen: (images: OpenedImages) => void;
 }) {
   const { t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const { r } = useReconciliationV2Copy();
   const [failedId, setFailedId] = useState<string>();
   // Stored files need the scope to be signed. Without it only direct links can be shown.
@@ -43,7 +45,7 @@ function LedgerThumbnail({ task, line, scope, onOpen }: {
   return <button type="button" className="rv2-thumb" aria-label={r('ledgerThumbAria', { item })} onClick={event => {
     event.stopPropagation();
     setFailedId(undefined);
-    const title = `${line.boothCode || t('commonUnlocatedBooth')} · ${item}`;
+    const title = `${displayCode(line.boothCode) || t('commonUnlocatedBooth')} · ${item}`;
     onOpen({ entries: entries.map(entry => ({ ...entry, label: title })), opener: event.currentTarget });
   }}>
     {failedId === cover.id ? <ImageIcon size={15} aria-hidden="true" />
@@ -100,6 +102,7 @@ function GroupHeader({ group, clientCard, canShare, onShare }: {
   onShare: () => void;
 }) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const { r } = useReconciliationV2Copy();
   const primaryKind = group.anomalies.length > 0 ? group.anomalies[0] : undefined;
   const anomalyLabel = localizeAnomalyLabel(group, locale, t);
@@ -121,10 +124,10 @@ function GroupHeader({ group, clientCard, canShare, onShare }: {
     return <header className="desktop-ledger-group-head" data-group-by="booth">
       <div className="desktop-ledger-group-id">
         <h3 className="desktop-ledger-group-title">
-          <span className="desktop-ledger-group-code ui-mono">{group.boothCode ?? t('commonUnlocatedBooth')}</span>
+          <span className="desktop-ledger-group-code ui-mono">{displayCode(group.boothCode) || t('commonUnlocatedBooth')}</span>
           {group.boothName && <span className="desktop-ledger-group-name">{group.boothName}</span>}
         </h3>
-        <BoothInfoLink url={group.boothInfoUrl} label={group.boothName ?? group.title} />
+        <BoothInfoLink url={group.boothInfoUrl} label={group.boothName ?? displayCode(group.title)} />
         {localizedLocation && <small className="desktop-ledger-group-location ui-num">{localizedLocation}</small>}
       </div>
       {totals}
@@ -240,6 +243,7 @@ export function ReconciliationLedgerList({
   showAllQueueAction, allQueueForPurchaseStatusCount, onShowAllQueue, taskMap, scope,
 }: ReconciliationLedgerListProps) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const searchRef = useRef<HTMLInputElement>(null);
   const [opened, setOpened] = useState<OpenedImages>();
   const viewerControls = opened && { restoreTo: opened.opener, onClose: () => setOpened(undefined) };
@@ -282,12 +286,12 @@ export function ReconciliationLedgerList({
         </header>
         {orderedCount > 0 && <div className="desktop-ledger-table-wrap"><div className="desktop-ledger-table-scroll">
           {groups.map(group => {
-            const groupTitle = groupBy === 'customer' ? (group.customerName ?? t('commonUnspecifiedCustomer')) : group.title;
+            const groupTitle = groupBy === 'customer' ? (group.customerName ?? t('commonUnspecifiedCustomer')) : displayCode(group.title);
             const clientCard = groupBy === 'customer' && group.customerKey ? clientCardByKey.get(group.customerKey) : undefined;
             return <section key={group.key} className="desktop-ledger-group" data-group-by={groupBy}
               data-anomaly={group.hasAnomaly || undefined}
               aria-label={groupBy === 'booth'
-                ? t('recBoothGroupAria', { title: group.title, suffix: group.boothName ? ' · ' + group.boothName : '' })
+                ? t('recBoothGroupAria', { title: displayCode(group.title), suffix: group.boothName ? ' · ' + group.boothName : '' })
                 : t('recCustomerGroupAria', { title: groupTitle })}>
               <GroupHeader group={group} clientCard={clientCard} canShare={loaded && group.items.length > 0}
                 onShare={() => clientCard && onOpenClientStudio && isClientSummaryReady(clientCard)
@@ -318,11 +322,11 @@ export function ReconciliationLedgerList({
                       {task && <LedgerThumbnail task={task} line={line} scope={scope} onOpen={setOpened} />}
                       <div className="desktop-ledger-row-line">
                         {groupBy === 'customer' && <span className="desktop-ledger-row-booth">
-                          <span className="desktop-ledger-row-booth-code ui-mono">{line.boothCode || t('commonUnlocatedBooth')}</span>
-                          <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? line.boothCode} />
+                          <span className="desktop-ledger-row-booth-code ui-mono">{displayCode(line.boothCode) || t('commonUnlocatedBooth')}</span>
+                          <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? displayCode(line.boothCode)} />
                         </span>}
                         <button type="button" className="desktop-ledger-row-button" aria-current={selected || undefined}
-                          aria-label={t('recViewLineAria', { booth: ledgerBoothLabel(line), item: line.itemName.trim() || t('commonPureBoothTask') })}
+                          aria-label={t('recViewLineAria', { booth: ledgerBoothLabel({ boothCode: displayCode(line.boothCode), boothName: line.boothName }), item: line.itemName.trim() || t('commonPureBoothTask') })}
                           onClick={event => { event.stopPropagation(); onSelectRow(line); }}>
                           {line.itemName.trim() || t('commonPureBoothTask')}
                         </button>

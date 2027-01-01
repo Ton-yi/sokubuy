@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import {
   AlertCircle, ArrowRight, ArrowUpRight, Check, ChevronDown, ClipboardPen, Layers, Plus, SearchX, ShoppingBag, Trash2, type LucideIcon,
@@ -62,20 +63,22 @@ function taskFacts(task: CheckpointTaskSnapshot, locale: SupportedLocale): { lab
 
 function FieldDeltaRow({ delta }: { delta: CheckpointFieldDelta }) {
   const { t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   return <li className="fcp-delta">
     <span className="fcp-delta-label">{delta.label}</span>
     <span className="fcp-delta-values">
       <span className="fal-sr-only">{t('cpDiffFrom')}</span>
-      <del className="fcp-old" data-empty={delta.beforeRaw === null || undefined}>{delta.beforeText}</del>
+      <del className="fcp-old" data-empty={delta.beforeRaw === null || undefined}>{delta.field === 'boothCode' ? displayCode(delta.beforeText) : delta.beforeText}</del>
       <ArrowRight size={13} aria-hidden="true" className="fcp-delta-arrow" />
       <span className="fal-sr-only">{t('cpDiffTo')}</span>
-      <ins className="fcp-new" data-empty={delta.afterRaw === null || undefined}>{delta.afterText}</ins>
+      <ins className="fcp-new" data-empty={delta.afterRaw === null || undefined}>{delta.field === 'boothCode' ? displayCode(delta.afterText) : delta.afterText}</ins>
     </span>
   </li>;
 }
 
 function DiffCard({ category, item, onTask }: { category: ChangeCategory; item: DiffItem; onTask?: (taskId: string) => void }) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const titleId = useId();
   const { task, delta } = item;
   const { tone } = categoryMeta[category];
@@ -83,7 +86,7 @@ function DiffCard({ category, item, onTask }: { category: ChangeCategory; item: 
   const facts = delta ? [] : taskFacts(task, locale);
   return <li className="fcp-diff" data-tone={tone}>
     <div className="fcp-diff-head">
-      <span className="fcp-booth" data-empty={!task.boothCode || undefined}>{task.boothCode || t('cpDiffUnspecifiedBooth')}</span>
+      <span className="fcp-booth" data-empty={!task.boothCode || undefined}>{displayCode(task.boothCode) || t('cpDiffUnspecifiedBooth')}</span>
       {where && <span className="fcp-where">{where}</span>}
       {delta?.hasBothSpecAndPurchaseChanges && <span className="fcp-tag fcp-cross" data-tone={category === 'changed' ? 'info' : 'warn'}>
         {t(category === 'changed' ? 'cpDiffAlsoHasPurchase' : 'cpDiffAlsoHasSpec')}

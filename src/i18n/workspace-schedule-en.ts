@@ -91,7 +91,7 @@ export const workspaceScheduleEn: Record<WorkspaceScheduleMessageKey, string> = 
   prefAiBoothNoteLabel: 'Fill booth notes from AI results',
   prefAiBoothNoteHelp: 'Selects booth notes by default in the AI review panel. You can change this for each scan.',
   prefMapHyphenLabel: 'Hyphenate booth numbers on maps',
-  prefMapHyphenHelp: 'Off shows A01; on shows A-01. This setting stays in sync with the number format on each day\'s floor map.',
+  prefMapHyphenHelp: 'Off shows A01 and on shows A-01. The display changes instantly across the event without rewriting maps or creating new template versions.',
   prefRequireProductsLabel: 'Require items when adding tasks',
   prefRequireProductsHelp: 'When off, you can leave out item names when adding tasks, confirming AI results, or editing booths, and create booth-only tasks.',
   rehearsalPrefLoadErr: 'Could not load the event preferences. Reopen the panel.',

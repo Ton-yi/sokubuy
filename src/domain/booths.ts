@@ -29,6 +29,65 @@ export function normalizeBoothPrefix(prefix: string): string {
 export function normalizeBoothCodeInput(code: string): string {
   return normalizeBoothPrefix(code).replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/gu, '-');
 }
+
+export interface FormatBoothCodeDisplayOptions {
+  prefix?: string;
+}
+
+// Keep in sync with BOOTH_PREFIX_CHAR_CLASS. Supplementary Han characters take two UTF-16 units.
+function isBoothPrefixCodePoint(cp: number): boolean {
+  if (cp < 128) return (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122);
+  return (cp >= 0x3041 && cp <= 0x3096) || (cp >= 0x30a1 && cp <= 0x30fa) || cp === 0x30fc
+    || cp === 0x3005 || cp === 0x3006 || (cp >= 0x3400 && cp <= 0x4dbf)
+    || (cp >= 0x4e00 && cp <= 0x9fff) || (cp >= 0xf900 && cp <= 0xfaff)
+    || (cp >= 0x20000 && cp <= 0x2a6df) || (cp >= 0x2a700 && cp <= 0x2ee5f)
+    || (cp >= 0x2f800 && cp <= 0x2fa1f) || (cp >= 0x30000 && cp <= 0x323af)
+    || (cp >= 0x3131 && cp <= 0x3163) || (cp >= 0xac00 && cp <= 0xd7a3);
+}
+
+/** Change only prefix/number boundaries. A partial match leaves the entire label intact. */
+export function formatBoothCodeForDisplay(
+  boothCode: string, mapBoothHyphenated: boolean, options?: FormatBoothCodeDisplayOptions,
+): string {
+  let i = 0, copied = 0;
+  let result = '';
+  while (i < boothCode.length) {
+    const start = i;
+    while (i < boothCode.length) {
+      const cp = boothCode.codePointAt(i)!;
+      if (!isBoothPrefixCodePoint(cp)) break;
+      i += cp > 0xffff ? 2 : 1;
+    }
+    // Only a joined number can omit the prefix (A01·02).
+    if (start === 0 && (!i || (options?.prefix && boothCode.slice(0, i) !== options.prefix))) return boothCode;
+    if (i > start) {
+      const hasHyphen = boothCode[i] === '-';
+      if (hasHyphen !== mapBoothHyphenated) {
+        result += boothCode.slice(copied, i) + (mapBoothHyphenated ? '-' : '');
+        copied = hasHyphen ? i + 1 : i;
+      }
+      if (hasHyphen) i++;
+    }
+    const digits = i;
+    while (boothCode.charCodeAt(i) >= 48 && boothCode.charCodeAt(i) <= 57) i++;
+    if (digits === i) return boothCode;
+    const suffix = boothCode.charCodeAt(i);
+    if (suffix >= 97 && suffix <= 122) {
+      i++;
+      if (suffix === 97 && boothCode[i] === 'b') i++;
+    }
+    if (i === boothCode.length) break;
+    if (!'+.·・/,、&-'.includes(boothCode[i]) || i + 1 === boothCode.length) return boothCode;
+    i++;
+    if (boothCode[i - 2] === 'a' && boothCode[i] === 'b' && i + 1 === boothCode.length) break;
+  }
+  return copied ? result + boothCode.slice(copied) : boothCode;
+}
+
+export function canonicalBoothCodeLookupKey(boothCode: string): string {
+  return formatBoothCodeForDisplay(normalizeBoothCodeInput(boothCode), false);
+}
+
 /** Only fold suffixes at input boundaries. Prefixes, including a repeated prefix, are case-sensitive. */
 export function normalizeTolerantBoothCodeInput(code: string): string {
   return normalizeBoothCodeInput(code)

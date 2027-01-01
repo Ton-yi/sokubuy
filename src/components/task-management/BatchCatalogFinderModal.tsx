@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Check, Pause, Play, Sparkles } from 'lucide-react';
 import {
@@ -59,6 +60,7 @@ function Workbench({
   booths, initialBoothId, revision, onSaveBooth, onBatchSaved, canClose,
 }: WorkbenchProps) {
   const { t, locale } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   // Captured once: the host may clear `initialBoothId` while the dialog is still animating out.
   const [single] = useState(() => Boolean(initialBoothId));
   const [activeKeywords, setActiveKeywords] = useState<string | null>(eventSearchKeywords);
@@ -172,9 +174,9 @@ function Workbench({
     const images = job.result?.images ?? [];
     setViewer({ trigger, id: String(index), entries: images.map((image, i) => ({
       id: String(i), url: catalogFinderImageDataUrl(image),
-      label: [job.booth.boothCode, job.booth.boothName, `${i + 1}/${images.length}`].filter(Boolean).join(' · '),
+      label: [displayCode(job.booth.boothCode), job.booth.boothName, `${i + 1}/${images.length}`].filter(Boolean).join(' · '),
     })) });
-  }, []);
+  }, [displayCode]);
 
   useEffect(() => {
     update(job => job.status === 'done' ? reconcileCatalogJob(job, missing.get(job.booth.boothId)) : job);

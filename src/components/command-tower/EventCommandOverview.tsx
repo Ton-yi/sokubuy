@@ -1,3 +1,4 @@
+import type { EventDeferralListConfig } from '../../lib/event-preferences.ts';
 import './command-tower.css';
 import { useEffect, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -20,6 +21,8 @@ import { useCommandTowerData, type UseCommandTowerDataResult } from './useComman
 import { WarRoomPanel } from './WarRoomPanel.tsx';
 
 export interface EventCommandOverviewProps {
+  mapBoothHyphenated?: boolean;
+  deferralLists?: readonly EventDeferralListConfig[];
   client: SupabaseClient;
   userId: string;
   teamId: string;
@@ -96,7 +99,7 @@ function useSettledView(day: string | null, data: UseCommandTowerDataResult): Se
 }
 
 function CommandOverview({
-  client, userId, teamId, eventId, eventName, teamName, eventStatusLabel, canManageEvent, selectedDay, dayNumber, numberedDays,
+  mapBoothHyphenated, deferralLists, client, userId, teamId, eventId, eventName, teamName, eventStatusLabel, canManageEvent, selectedDay, dayNumber, numberedDays,
   openTime, closeTime, dayChangeDisabled, maps, priorityMode, priorityDisplayStyle, hasCompletedHistory,
   onSelectDay, onOpenTasks, onOpenReconciliation, onOpenMaps, onOpenSchedule, onOpenPortal, onOpenMembers, onOpenField,
 }: EventCommandOverviewProps) {
@@ -204,7 +207,7 @@ function CommandOverview({
           onOpenField={onOpenField}
         />
       ) : view.snapshot ? (
-        <WarRoomPanel
+        <WarRoomPanel mapBoothHyphenated={mapBoothHyphenated} deferralLists={deferralLists}
           key={selectedDay ?? 'all'}
           snapshot={view.snapshot}
           acknowledgedIds={acknowledgedIds}

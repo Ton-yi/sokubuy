@@ -1,4 +1,4 @@
-import type { EventPreferences } from './event-preferences.ts';
+import type { ResolvedEventPreferences } from './event-preferences.ts';
 import { createEventMapSnapshot, publishTemplate } from '../domain/booths.ts';
 import {
   DEFAULT_PRIORITY_DISPLAY_STYLE,
@@ -119,11 +119,10 @@ export type RehearsalBoothExpense = {
 
 export type RehearsalPersistedState = {
   seedFeaturesVersion?: number;
-  eventPreferences?: EventPreferences;
+  eventPreferences?: ResolvedEventPreferences;
   priorityMode?: EventPriorityMode;
   priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   teamPriorityDisplayStyles?: TeamPriorityDisplayStyle[];
-  mapSeparatorVersionIds?: Record<string, string>;
   venueOrder?: string[];
   hallOrderByVenue?: Record<string, string[]>;
   locationOrderRevision?: number;
@@ -162,7 +161,7 @@ export type RehearsalPersistedState = {
   presence: FieldVenueMark[];
   presenceByDay: Record<string, FieldVenueMark[]>;
   deferrals: FieldDeferral[];
-  deferralOutcomes: FieldDeferralOutcome[];
+  deferralOutcomes: (FieldDeferralOutcome & { revision?: string })[];
   routes: FieldSavedRoute[];
   routeArrowStyle: FieldRouteArrowStyle;
   activityLog: TaskActivityEntry[];

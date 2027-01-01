@@ -1,3 +1,5 @@
+import { useFieldBoothHyphenation } from './useFieldBoothHyphenation.ts';
+import { BoothCodeDisplayContext, useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { Suspense, lazy, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   AlertCircle, ArrowRight, ArrowUpRight, Ban, Bookmark, CalendarDays, ChevronDown, ChevronUp, ClipboardPen, Clock3, Eraser,
@@ -51,9 +53,10 @@ function categoryIcon(category: ActivityCategory, kind: TaskActivityKind): Lucid
 
 function TaskActivityTaskRow({ task, actionBadge, onTask }: { task: TaskActivitySubject; actionBadge?: string; onTask?: (taskId: string) => void }) {
   const { t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const title = task.taskLabel?.trim() || t('falTaskFallback');
   const taskId = task.taskId;
-  const location = formatTaskLocation(task);
+  const location = formatTaskLocation({ ...task, boothCode: displayCode(task.boothCode), toBoothCode: displayCode(task.toBoothCode) });
   const result = getTaskResultTone(task.resultStatus);
   const badges = getTaskMetaBadges(task);
   const purchaseAudit = formatRemovedPurchaseAudit(task);
@@ -205,6 +208,7 @@ function TaskActivitySkeleton() {
 }
 
 type Props = TaskActivityScope & {
+  mapBoothHyphenated?: boolean;
   assignmentEnabled?: boolean;
   taskId?: string;
   refreshKey?: number;
@@ -214,7 +218,10 @@ type Props = TaskActivityScope & {
 
 export default function FieldTaskActivityLog(props: Props) {
   const { userId, teamId, eventId, eventDay, taskId } = props;
-  return <TaskActivityLogContent key={`${userId}:${teamId}:${eventId}:${eventDay ?? ''}:${taskId ?? ''}:${props.assignmentEnabled !== false}`} {...props} />;
+  const hyphenated = useFieldBoothHyphenation(teamId, eventId, props.mapBoothHyphenated);
+  return <BoothCodeDisplayContext.Provider value={hyphenated}>
+    <TaskActivityLogContent key={`${userId}:${teamId}:${eventId}:${eventDay ?? ''}:${taskId ?? ''}:${props.assignmentEnabled !== false}`} {...props} />
+  </BoothCodeDisplayContext.Provider>;
 }
 
 function TaskActivityLogContent({

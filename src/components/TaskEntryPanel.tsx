@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { allowedPrioritiesForEventMode, type EventPriorityMode } from '../domain/priority.ts';
 import { catalogDemandImageOptions, checkDemandImageInput, precompressDemandImage, type DemandImageProfile } from '../lib/field-task-location.ts';
@@ -156,6 +157,7 @@ export default function TaskEntryPanel({
   initialAiPrefill, lockedDays, onSave, onClose, onDirtyChange, onTargetChange, getExtraBoothProducts, onAiApplied, onEnsureDayLoaded,
 }: Props) {
   const { t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const initialLocation = initialBoothId ? catalogLookupIndex(catalog).byId.get(initialBoothId) : undefined;
   const firstHall = initialLocation?.hall ?? catalog.halls.find(hall => hall.id === initialHallId
     && (initialDay === undefined || hall.day === initialDay));
@@ -536,15 +538,15 @@ export default function TaskEntryPanel({
       setDay(resolved.day);
       setHallId(resolved.hallId);
       boothField.reset(resolved.boothCode ?? '');
-      if (payload.boothCode) notices.push(t('teAiBoothUnmatchedMap', { code: payload.boothCode }));
+      if (payload.boothCode) notices.push(t('teAiBoothUnmatchedMap', { code: displayCode(payload.boothCode) }));
     } else if (resolved && resolved.day !== null && activeCatalog.days.includes(resolved.day)) {
       setDay(resolved.day);
       const availableHalls = activeCatalog.halls.filter(current => current.day === resolved.day);
       setHallId(availableHalls.length === 1 ? availableHalls[0].id : '');
       boothField.reset();
-      if (payload.boothCode) notices.push(t('teAiBoothSelectHall', { code: payload.boothCode }));
+      if (payload.boothCode) notices.push(t('teAiBoothSelectHall', { code: displayCode(payload.boothCode) }));
     } else {
-      if (payload.boothCode) notices.push(t('teAiBoothUnmatchedHalls', { code: payload.boothCode }));
+      if (payload.boothCode) notices.push(t('teAiBoothUnmatchedHalls', { code: displayCode(payload.boothCode) }));
       if (booth && !boothLocationError && boothNoteKey) {
         targetKey = boothNoteKey;
         targetExistingName = existingBoothName;
@@ -829,7 +831,7 @@ export default function TaskEntryPanel({
       setError(t('teCatalogImagesOverLimit', { max: maxImages }));
       return;
     }
-    const savedBoothCode = joinedMatch?.code ?? booth.code;
+    const savedBoothCode = displayCode(joinedMatch?.code ?? booth.code);
     const savedBoothKey = boothNoteKey;
     const lifetime = new AbortController();
     try {
@@ -1249,7 +1251,7 @@ export default function TaskEntryPanel({
         </div>
         {multiCustomer && boothSummary && (
           <MultiCustomerBoothSummary
-            boothCode={joinedMatch?.code ?? booth?.code}
+            boothCode={displayCode(joinedMatch?.code ?? booth?.code)}
             boothName={boothName ?? existingBoothName}
             priorityMode={priorityMode}
             summary={boothSummary}

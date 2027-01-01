@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { type EventPriorityMode } from '../domain/priority.ts';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Plus, X } from 'lucide-react';
@@ -80,6 +81,7 @@ const formatYen = (minor: number) => `¥${minor.toLocaleString('ja-JP')}`;
 
 export default function ManagedTaskEditor({ priorityMode = 'three_tier', requireTaskProducts = true, scope, task, catalog, days, lockedDays, disabled, soleBoothTask, boothTasks, revision, onDelete, dayLabel, onSaved, onRefresh, onDirtyChange, onEnsureDayLoaded }: Props) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const [base, setBase] = useState(task);
   const { row, state } = base;
   const formRef = useRef<HTMLFormElement>(null);
@@ -1082,7 +1084,7 @@ export default function ManagedTaskEditor({ priorityMode = 'three_tier', require
 
     {multiCustomer && boothSummary && (
       <MultiCustomerBoothSummary
-        boothCode={booth.joined ? booth.code : (booth.booth?.code ?? row.boothCode)}
+        boothCode={displayCode(booth.joined ? booth.code : (booth.booth?.code ?? row.boothCode))}
         boothName={booth.boothName ?? existingBoothName}
         priorityMode={priorityMode}
         summary={boothSummary}

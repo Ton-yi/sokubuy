@@ -1762,6 +1762,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
             teamName={team.name}
             eventId={activity.id}
             eventName={activity.name}
+            mapBoothHyphenated={activity.mapBoothHyphenated}
             eventSearchKeywords={activity.searchKeywords ?? null}
             onEventSearchKeywordsSaved={refreshDirectorySilently}
             priorityDisplayStyle={activity.priorityDisplayStyle}
@@ -2196,6 +2197,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
                 <RouteErrorBoundary variant="panel" resetKey={`overview:${user.id}:${selectedTeam.id}:${selectedEvent.id}:${day.date ?? ''}`}>
                   <Suspense fallback={<p className="environment-loading" role="status">{t('commonLoading')}</p>}>
                     <EventCommandOverview
+                      mapBoothHyphenated={selectedEvent.mapBoothHyphenated}
+                      deferralLists={readEventPreferences(selectedEvent).deferralLists}
                       client={client}
                       userId={user.id}
                       teamId={selectedTeam.id}
@@ -2276,7 +2279,8 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
               {!managementOnly && eventSection === 'members' && dayScope.visibleDays.length > 0 && <>
                 <EventDayRoster client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id}
                   days={day.calendarDays} activeDay={day.date} visibleDays={dayScope.visibleDays} />
-                <EventDayReminders client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id}
+                <EventDayReminders mapBoothHyphenated={selectedEvent.mapBoothHyphenated} deferralLists={readEventPreferences(selectedEvent).deferralLists}
+                  client={client} userId={user.id} teamId={selectedTeam.id} eventId={selectedEvent.id}
                   days={day.calendarDays} activeDay={day.date} visibleDays={dayScope.visibleDays} />
               </>}
             </>}</ActivityCalendar>

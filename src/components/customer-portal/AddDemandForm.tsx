@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, ChevronDown, ImagePlus, Plus, X } from 'lucide-react';
@@ -43,6 +44,7 @@ export function resolveAddDemandLocationVisibility(input: {
 
 export function AddDemandForm(props: AddDemandFormProps) {
   const { locale, t } = usePortalMessages();
+  const displayCode = useBoothCodeDisplay();
   const priorityDisplay = usePriorityDisplayStyle();
   const {
     scene: portalScene, compact, client, draft, existingTasks, productQuickPresets, fieldPolicy,
@@ -61,7 +63,7 @@ export function AddDemandForm(props: AddDemandFormProps) {
     removePendingCatalogFile, feedbackTone, hasScopeRestriction,
   } = state;
   const scopeSummaryText = hasScopeRestriction ? formatPortalScopeSummaryText({ allowedEventDays, allowedHalls }, days, locale) : '';
-  const handleAiApply = (payload: TweetAiApplyPayload) => applyPortalDemandAi(props, state, payload);
+  const handleAiApply = (payload: TweetAiApplyPayload) => applyPortalDemandAi(props, state, payload, displayCode);
   const submit = (event: FormEvent<HTMLFormElement>) => submitPortalDemand(props, state, event);
 
   const boothName = fillState.existingBoothName;
@@ -207,7 +209,7 @@ export function AddDemandForm(props: AddDemandFormProps) {
             hideOptions={field.hideOptions} message={field.locationError}
             labelEnd={<>
               {field.joined && !field.locationError && <span className="task-entry-joined-tag"
-                title={`${field.joined.left.code} ＋ ${field.joined.right.code}`}>{t('joinedBoothTag')}</span>}
+                title={`${displayCode(field.joined.left.code)} ＋ ${displayCode(field.joined.right.code)}`}>{t('joinedBoothTag')}</span>}
               {inlineLocation && <span className="customer-portal-detail__location-inline ui-num">{`· ${inlineLocation}`}</span>}
             </>}
             suggestions={field.suggestions}
@@ -224,7 +226,7 @@ export function AddDemandForm(props: AddDemandFormProps) {
             onConfirm={field.confirm} />
         </div>
         {field.booth && !field.locationError && <div className="customer-portal-detail__booth-info" aria-live="polite">
-          <span className="ui-mono">{field.code}</span>
+          <span className="ui-mono">{displayCode(field.code)}</span>
           {boothInfoUrl ? <BoothInfoLink url={boothInfoUrl} label={boothName || t('addBoothInfoLinkFallback')} />
             : <span>{boothName || t('addCircleUnregistered')}</span>}
         </div>}
