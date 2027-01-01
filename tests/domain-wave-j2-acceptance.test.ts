@@ -47,7 +47,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const readText = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const exists = (rel: string) => fs.existsSync(path.join(ROOT, rel));
 
-const RELEASE_LOG_BASELINE_SHA256 = '924a6b2aac7bcf5c3f150d8eeec68d284b0719b2c0a4190dde35d140fbd8cebd';
+const RELEASE_LOG_BASELINE_SHA256 = 'b665ad67c21d0475f52231a349ca593df6b781ba55637cfcbbc0595733e1c1e5';
 const LATEST_WAVE_J1_MIGRATION = '20261227190000_booth_match_tolerant_and_circle_lookup.sql';
 
 const TEAM_ID = '11111111-1111-4111-8111-111111111111';
@@ -367,22 +367,22 @@ function createCommitMockClient(options: {
 // ============================================================================
 test('Wave J2.1: version/release-log stay frozen, #field hot tables stay untouched, and TaskBulkAiModal stays React.lazy-split', () => {
   const pkg = JSON.parse(readText('package.json')) as { version?: string };
-  assert.equal(pkg.version, '0.7.0', 'package.json version MUST stay frozen at 0.7.0');
+  assert.equal(pkg.version, '0.8.0', 'package.json version MUST stay frozen at 0.8.0');
   const lock = JSON.parse(readText('package-lock.json')) as { version?: string; packages?: Record<string, { version?: string }> };
-  assert.equal(lock.version, '0.7.0', 'package-lock.json version MUST stay frozen at 0.7.0');
-  assert.equal(lock.packages?.['']?.version, '0.7.0', 'package-lock.json root package version MUST stay frozen at 0.7.0');
+  assert.equal(lock.version, '0.8.0', 'package-lock.json version MUST stay frozen at 0.8.0');
+  assert.equal(lock.packages?.['']?.version, '0.8.0', 'package-lock.json root package version MUST stay frozen at 0.8.0');
 
   const releaseLogNormalized = readText('docs/release-log.md').replace(/\r\n/g, '\n');
   const releaseLogSha = crypto.createHash('sha256').update(releaseLogNormalized, 'utf8').digest('hex');
   assert.equal(
     releaseLogSha,
     RELEASE_LOG_BASELINE_SHA256,
-    'docs/release-log.md MUST remain untouched vs Wave J2 baseline',
+    'docs/release-log.md MUST remain untouched vs v0.8.0 freeze baseline',
   );
   const firstReleaseRow = releaseLogNormalized
     .split('\n')
     .find(line => /^\| v\d+\.\d+\.\d+ \|/.test(line));
-  assert.match(firstReleaseRow ?? '', /^\| v0\.7\.0 \|/, 'docs/release-log.md top release entry MUST remain v0.7.0');
+  assert.match(firstReleaseRow ?? '', /^\| v0\.8\.0 \|/, 'docs/release-log.md top release entry MUST remain v0.8.0');
 
   // Guard: no Wave J2 / bulk AI SQL migration may alter #field hot tables or RPCs
   const migrationsDir = path.join(ROOT, 'supabase/migrations');

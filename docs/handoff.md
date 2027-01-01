@@ -1,22 +1,37 @@
 # 开发接续
 
-更新于 2026-12-24（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
+更新于 2027-01-01（日本时间）。先查下面的线上基线与当前工作，恢复环境时按 [云端开发说明](cloud-development.md) 操作。
 
 ## 源码与线上基线
 
 | 项目 | 值 |
 | --- | --- |
-| 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`（当前 `0.7.0`）。 |
+| 独立源码 | [Ton-yi/sokubuy](https://github.com/Ton-yi/sokubuy)，应用版本见 `package.json`（当前 `0.8.0`）。 |
 | 迁出前基线 | `sites-baseline-v0.1.106` 指向 `b7a4c23be6d55445beb542f2ed57f0f3d93aa13f`，v0.1.106，Sites 发布 112。 |
-| 正式入口 | [即売会オーダーメイド](https://skby.app/)（2026-12-24 正式切域上线，旧入口 [s.bbeday.cc](https://s.bbeday.cc/) 过渡期双域并行；共享预览 [preview.skby.app](https://preview.skby.app/)），由 `sokubuy` 承载。v0.7.0 功能基线覆盖 PR #153–#162（`941bfc1`）及本封板 PR（`release/v070-promo-hub-c109-maps-and-freeze`）。 |
-| 数据库与函数 | 沿用东京 `stallrun-staging`（`muatxhjhpynhkpogkbog`）。v0.7.0 全程纯前端演进（零新增 SQL 迁移），托管库最新迁移仍为 `20261222150000_v060_team_customer_presets_and_isolation.sql`（v0.5.0 后累计 18 份兼容增量迁移）。 |
+| 正式入口 | [即売会オーダーメイド](https://skby.app/)（旧入口 [s.bbeday.cc](https://s.bbeday.cc/) 过渡期双域并行；共享预览 [preview.skby.app](https://preview.skby.app/)），由 `sokubuy` 承载。v0.8.0 功能基线覆盖 PR #164–#199（`b35e438`）及本封板 PR（`release/v080-c109-milestone-freeze`）。 |
+| 数据库与函数 | 沿用东京 `stallrun-staging`（`muatxhjhpynhkpogkbog`）。托管库已同步至 `20270101030000_copilot_reply_index.sql`（v0.7.0 后累计新增 17 份兼容增量迁移）；4 支 AI Edge Functions（`tweet-ai-autofill`、`map-ai-draft`、`booth-catalog-finder`、`sokubuy-copilot`）均已更新上线。 |
 | 验证记录 | 功能与历史验收见[交付状态](implementation-status.md)。 |
 
 新会话先核对 GitHub 分支和当前部署提交，再检查数据库迁移与本地未提交改动。新检出使用 Node 24 和 `npm run dev:setup`。开发服务与构建默认连接现有共享数据库。只用本机数据时运行 `npm run dev:rehearsal`，打开 `/#field`。
 
 ## 当前工作
 
-v0.7.0 功能范围覆盖 PR #153–#162（Wave A/B、Wave C1–C6）及本次封板分支 `release/v070-promo-hub-c109-maps-and-freeze`：
+v0.8.0 功能范围覆盖 PR #164–#199（C109 战前全部功能波次、#197 跨批次审计修复、#198 `DESIGN.md` 设计契约与 #199 现场地图精修）及本次封板分支 `release/v080-c109-milestone-freeze`：
+- **AI 地图工坊与跨团队地图模板市场（PR #169–#170、#174、#176）**：上线内置 AI 地图工坊 Beta（TS CV + Gemini Vision 半自动识别画位与配额管控）及跨团队地图模板市场（融入工作区标签页、三级分享选择器、系列／归档分表、自定义系列标签与去重入口）。
+- **全站降噪、容器自适应与设计契约（PR #164、#167、#171、#173、#175、#177、#181、#198）**：升级全景活动工坊与 6 步创建向导、新手就绪条与直白文案、全站统一 `MoreMenu` 与复选框、长按重排 KPI 与轻量触感微动效、全局 `@container ws-main` 五视口自适应重构，并确立 `DESIGN.md` 单一设计令牌契约与三视口布局修复。
+- **内建 AI 顾问 Copilot、批量 AI 工作台与 AI 寻品书（PR #168、#179–#180、#182、#185–#190）**：上线平台超管用户目录与按功能指定 AI 模型覆写；新增活动搜索别名与 AI 批量寻品书（单摊＋批量）；落地内建 AI 顾问 Copilot（双形态入口、分栏停靠、跨端云同步、四阶段进度条、SQL 索引前缀与低调聊天记录导入）及 20 图批量 AI 工作台（`TaskBulkAiModal` 懒加载切片、Copilot 无损接力与幂等提交）。
+- **AI 极速填单、无损短链接与摊位对齐闭环（PR #191–#195、#197）**：AI 填单提速至 3–5s 并补齐摊位容错防填反、已有摊位 AI 识别直加闭环、展厅／举办日自动切换定位及公开招单日期／展厅范围防线；上线 `#p/` · `#i/` 无损短链接与全站语言路由、公开招单与客户分享页 UX 全面降噪；补齐 v2 JSON 需求导入的半摊／合摊冲突明确提示与一键对齐既有摊位，并完成 PR #185–#195 跨批次审计修复（#197）。
+- **现场战场离线冷启动与地图精修（PR #165–#166、#178、#199）**：落地 C109 战场级离线冷启动（自动恢复最近现场、消除断网白屏、全厅预热与 Outbox 逃生口）、安静同步与零延迟勾选预览，并精修现场地图顶栏／控件 Chrome、三档抽屉手感、10s 十字定位指示与有任务摊位点击热区。
+
+### v0.7.0 后新增的增量迁移（17 份）
+
+- 平台用户目录与跨团队地图模板市场：`20261225120000_v080_platform_admin_users.sql`、`20261225150000_v080_map_template_marketplace.sql`、`20261225200000_v081_map_template_org_and_market_polish.sql`、`20261226010000_v082_marketplace_custom_series_tags.sql`。
+- 活动搜索别名、Copilot 云同步与回复／预览／提交管线：`20261226100000_ai_event_search_keywords.sql`、`20261226120000_ai_copilot_cloud_sync.sql`、`20261226150000_ai_copilot_proposal_claim.sql`、`20261226162000_copilot_replies.sql`、`20261226163000_copilot_preview.sql`、`20261226164000_copilot_commit.sql`、`20261226180000_platform_ai_feature_overrides.sql`、`20261227040000_copilot_summary_fast.sql`。
+- 摊位容错匹配、极速 AI 上下文、公开招单范围、v2 对齐重放与 Copilot 索引：`20261227190000_booth_match_tolerant_and_circle_lookup.sql`、`20261228130000_fast_ai_context_and_portal_intake_scope.sql`、`20270101010000_portal_scope_and_booth_lookup.sql`、`20270101020000_demand_alignment_replay.sql`、`20270101030000_copilot_reply_index.sql`。
+
+### 历史基线：v0.7.0（PR #153–#163）
+
+v0.7.0 功能范围覆盖 PR #153–#162（Wave A/B、Wave C1–C6）及封板分支 `release/v070-promo-hub-c109-maps-and-freeze`（全程零新增 SQL 迁移）：
 - 正式切入主域名 `https://skby.app/`，将次世代 UX 实验室 01–06 全面落地至正式工作区与现场：活动工坊 02、清爽每日总览（PR #162 隐藏冗余战情室）、跨日展厅配图矩阵 03、任务管理 Lab 视觉层级／品书大图一览（Gallery View）与可收起磁吸检视器、2-Opt 确定性智慧自动排线（缓存边长与 L-∞ 剪枝）与跨端 Realtime Broadcast 路线协同、手机现场立体印章「全 / 少 / 无」与纯绝对时刻滚轮滞后、对照与结算 v2（4 格可自定义水波 KPI 带、置顶少货直觉步进卡及独立「客户总结长图工作台」专页：经典明细单 ⇄ 品书图文版、汇率手续费与 6 项核验印章开关）。
 - 上线免登录公开 `#promo` 品牌宣传与资源中心（严格懒加载，零首屏主包膨胀，`RESERVED_ROUTE_SLUGS` 保持与 SQL 一致），内含三语 60fps 宣传影片与章节点跳、三项零注册微交互手感体验，以及 Comiket 109（东京国际展示场）全 8 厅免费地图包（`public/downloads/maps/c109/` 双格式 JSON + 全馆 `.zip`）与免登录在线缩放预览器。所有静态资源均经测试强断 `< 24 MiB`，确保 Cloudflare Workers 单档 `< 25 MiB` 部署安全。
 
