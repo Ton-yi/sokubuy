@@ -1,3 +1,4 @@
+import { canonicalBoothCodeLookupKey } from '../../domain/booths.ts';
 import { useCallback, useMemo } from 'react';
 import { type CloudDemandTask } from '../../lib/cloud-demand.ts';
 import { type FieldGesture } from '../../lib/field-preferences.ts';
@@ -122,7 +123,7 @@ export function createFieldChatActions(
     }
     const mapped = entry.mapId && (mapsById.has(entry.mapId) || entry.mapId === activity?.map.id) ? entry.mapId : undefined;
     if (gesture === 'double') {
-      if (!mapped) { setNotice({ body: t('errBoothNoMapPosition', { code: entry.code }) }); return; }
+      if (!mapped) { setNotice({ body: t('errBoothNoMapPosition', { code: model.session.formatBoothCode(entry.code) }) }); return; }
       clearSheets();
       chooseTab('map');
       setNotice(undefined);
@@ -182,7 +183,10 @@ export function useFieldMapActions(
   const { markHallOptions, dayMarkHalls } = model.dayRoutes;
   const { routeBoothCode, routeVisit, routeStop, routeDisplayed } = model.routeLibrary;
   const { activeRouteLiveOptions, routeNextStop } = model.routes;
-  const { markedByTeammates, previousMapMark } = model.taskSearch;
+  const { markedByTeammates, previousMapMark, matchedMapBoothCodes, mapFilterActive } = model.taskSearch;
+  const mapBoothTone = useCallback((code: string) =>
+    mapFilterActive && !matchedMapBoothCodes.has(canonicalBoothCodeLookupKey(code)) ? 'filter-dimmed' : 'empty',
+  [mapFilterActive, matchedMapBoothCodes]);
   const { priorityMode } = model.list;
   const { mapBoothEntry, openChatBooth } = model.chatActions;
 
@@ -411,7 +415,7 @@ export function useFieldMapActions(
     openSheet({ kind: 'image', id: group.task.taskId, image, groupId: group.id }, target);
   }
   return {
-    mapMarkTarget, startMarkDraft, openBoothImage, submitMark, mapBoothIds, mapHighlight, performMapBooth,
+    mapMarkTarget, startMarkDraft, openBoothImage, submitMark, mapBoothIds, mapBoothTone, mapHighlight, performMapBooth,
     boothForMapSearchGroup, mapSearchFilterContext, mapSearchHasRoute, locateMapMark, openMarkNotice,
   };
 }

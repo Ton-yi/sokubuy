@@ -1,4 +1,6 @@
-import { deferralKinds, type FieldDeferralIcon } from '../lib/field-deferrals.ts';
+import { resolveActiveDeferralLists } from '../lib/event-preferences.ts';
+import { DeferralModeSection, DeferralListEditor } from './field/DeferralModeAndListEditor.tsx';
+import { useFieldV090Messages, formatDeferralListDisplayName } from '../i18n/field-v090-wave1.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown, ArrowUp, BookmarkCheck, Clock, Eye, GripVertical, ListOrdered, LoaderCircle, Lock, PanelBottom, Plus,
@@ -19,7 +21,7 @@ import {
 } from '../lib/field-preferences.ts';
 import { fieldTabLabels } from '../i18n/field.ts';
 import { useFieldDeepMessages } from '../i18n/field-deep.ts';
-import { fieldDeepDeferralKindLongLabels, fieldDeepTimeStepLabels } from '../i18n/field-deep-helpers.ts';
+import { fieldDeepTimeStepLabels } from '../i18n/field-deep-helpers.ts';
 import FieldMarkCommandSettings, { clearRetainedMarkCommandDrafts } from './FieldMarkCommandSettings.tsx';
 import { FieldTimeWheel, Wheel } from './FieldPreferences.tsx';
 import { DetailOrderSetting } from './FieldDetailSections.tsx';
@@ -38,20 +40,19 @@ const sectionIcon = { size: 15, strokeWidth: 2.25 } as const;
 const rowIcon = { size: 17, strokeWidth: 2 } as const;
 const REMINDER_MAX = 240;
 
-export function NavDeviceSubpage({ preferences, onChange }: FieldSettingsProps) {
+export function NavDeviceSubpage({ preferences, onChange, eventDeferral }: FieldSettingsProps) {
   const { locale, t } = useFieldDeepMessages();
   const tabLabels = fieldTabLabels(locale);
-  const kindLabels = fieldDeepDeferralKindLongLabels(locale);
-  const dualEnabled = preferences.deferral.enabled && preferences.deferral.dualEnabled;
+  const activeLists = resolveActiveDeferralLists({ deferralMode: eventDeferral?.mode, deferralLists: eventDeferral?.lists });
   const defaults = useMemo(() => defaultFieldPreferences(), []);
   const wakeLockSupported = isScreenWakeLockSupported();
-  const isDefault = preferences.deferral.longPressKind === defaults.deferral.longPressKind
+  const isDefault = preferences.deferral.longPressListKey === defaults.deferral.longPressListKey
     && JSON.stringify([preferences.nav, preferences.rotate, preferences.shake, preferences.keepScreenAwake])
     === JSON.stringify([defaults.nav, defaults.rotate, defaults.shake, defaults.keepScreenAwake]);
   function resetToDefault() {
     onChange(v => ({
       ...v,
-      deferral: { ...v.deferral, longPressKind: defaults.deferral.longPressKind },
+      deferral: { ...v.deferral, longPressListKey: defaults.deferral.longPressListKey },
       nav: defaults.nav.map(entry => ({ ...entry })),
       rotate: defaults.rotate,
       shake: defaults.shake,
@@ -104,9 +105,16 @@ export function NavDeviceSubpage({ preferences, onChange }: FieldSettingsProps) 
           </>;
         }}
       />
-      {dualEnabled && <SegmentedRow label={t('setNavLongPressTasksLabel')} value={preferences.deferral.longPressKind}
-        options={deferralKinds} labels={kindLabels}
-        onChange={longPressKind => onChange(v => ({ ...v, deferral: { ...v.deferral, longPressKind } }))} />}
+      {activeLists.length > 1 && <label className="field-settings-row">
+        <span className="field-settings-label">{t('setNavLongPressTasksLabel')}</span>
+        <select value={activeLists.find(list => list.id === preferences.deferral.longPressListKey)?.id ?? 'general'}
+          onChange={event => {
+            const longPressListKey = event.currentTarget.value;
+            onChange(v => ({ ...v, deferral: { ...v.deferral, longPressListKey } }));
+          }}>
+          {activeLists.map(list => <option key={list.id} value={list.id}>{formatDeferralListDisplayName(list, locale)}</option>)}
+        </select>
+      </label>}
       {visibleCount === 1 && <p className="field-settings-hint" role="status">
         {t('setNavOnlyOneLeftHint')}
       </p>}
@@ -157,10 +165,10 @@ export function DetailOrderSubpage({ preferences, onChange, navigation }: FieldS
   </div>;
 }
 
-export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
+export function DeferralSubpage({ preferences, onChange, eventDeferral }: FieldSettingsProps) {
   const { locale, t } = useFieldDeepMessages();
   const tabLabels = fieldTabLabels(locale);
-  const kindLabels = fieldDeepDeferralKindLongLabels(locale);
+  const { t: t90 } = useFieldV090Messages();
   const stepLabels = fieldDeepTimeStepLabels(locale);
   const defaults = useMemo(() => defaultFieldPreferences().deferral, []);
   const { deferral } = preferences;
@@ -173,13 +181,14 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
   const effectiveDefaultTab = resolveVisibleFieldTab(preferences.nav, defaults.trigger.tab);
   const effectiveDefaults = useMemo(() => ({
     ...defaults,
-    longPressKind: deferral.longPressKind,
+    longPressListKey: deferral.longPressListKey,
+    recentListKey: deferral.recentListKey,
     trigger: {
       tab: effectiveDefaultTab,
       gesture: effectiveDefaultTab === 'map' ? 'hold' as const : defaults.trigger.gesture,
     },
     reminderTemplate: DEFAULT_FIELD_REMINDER,
-  }), [defaults, effectiveDefaultTab, deferral.longPressKind]);
+  }), [defaults, effectiveDefaultTab, deferral.longPressListKey, deferral.recentListKey]);
   const isDefault = JSON.stringify({
     ...deferral,
     trigger: { tab: effectiveTriggerTab, gesture: effectiveTriggerGesture },
@@ -190,23 +199,24 @@ export function DeferralSubpage({ preferences, onChange }: FieldSettingsProps) {
   }
 
   return <div className="field-settings-subpage">
-    <SectionCard title="滞后提醒" displayTitle={t('setDeferralCardTitle')} icon={<Clock {...sectionIcon} />}
+    {eventDeferral && <SectionCard title={t90('deferralTeamGroup')} icon={<Clock {...sectionIcon} />}>
+      <DeferralModeSection {...eventDeferral} scene="expressive" error={eventDeferral.syncError}
+        onRetry={eventDeferral.onRetry ?? (() => {})}
+        onModeChange={deferralMode => void eventDeferral.onSavePatch({ deferralMode }).catch(() => {})} />
+      <DeferralListEditor {...eventDeferral} scene="expressive" formPlacement="subview"
+        onSave={deferralLists => eventDeferral.onSavePatch({ deferralLists })}
+        onDelete={async id => {
+          await eventDeferral.onSavePatch({ deferralLists: eventDeferral.lists.filter(list => list.id !== id) });
+          return eventDeferral.activeCounts.get(id) ?? 0;
+        }} />
+    </SectionCard>}
+    <SectionCard title="滞后提醒" displayTitle={t90('deferralDeviceGroup')} icon={<Clock {...sectionIcon} />}
       badge={<span className="field-settings-status-pill" data-tone={deferral.enabled ? 'accent' : undefined}>
         {deferral.enabled ? t('setStatusEnabled') : t('setStatusDisabled')}
       </span>}>
       <PillToggle label={t('setDeferralEnableLabel')} checked={deferral.enabled} onChange={enabled => update({ enabled })} />
       {deferral.enabled && <>
-        <PillToggle
-          label={t('setDeferralDualLabel')}
-          description={t('setDeferralDualDesc')}
-          checked={deferral.dualEnabled}
-          onChange={dualEnabled => update({ dualEnabled })}
-        />
         <p className="field-settings-hint">{locale === 'zh-CN' ? '也可在跑摊界面长按底部「待办」按钮直接查看滞后任务。' : t('setDeferralLongPressHint')}</p>
-        {deferralKinds.filter(kind => kind === 'general' || deferral.dualEnabled).map(kind =>
-          <SegmentedRow<FieldDeferralIcon> key={kind} label={t('setDeferralIconLabel', { kind: kindLabels[kind] })} value={deferral.icons[kind]}
-            options={['clock', 'pen']} labels={{ clock: t('setDeferralIconClock'), pen: t('setDeferralIconPen') }}
-            onChange={icon => onChange(v => ({ ...v, deferral: { ...v.deferral, icons: { ...v.deferral.icons, [kind]: icon } } }))} />)}
         <SegmentedRow<FieldTab>
           label={t('setDeferralTriggerTabLabel')}
           value={effectiveTriggerTab}

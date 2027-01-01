@@ -1,10 +1,12 @@
+import { FieldDeferredViewBar } from '../field/FieldDeferredViewBar.tsx';
+import { DeferralRoutePanel } from '../field/DeferralRoutePanel.tsx';
 import { type CSSProperties } from 'react';
 import { ImageOff, MapPin, Plus, RotateCw } from 'lucide-react';
 import { comparisonScopeLabels } from '../../lib/comparison-filters.ts';
 import { eventFieldHash } from '../../lib/event-maps.ts';
 import { moveFieldChromeScroll } from '../../lib/field-chrome.ts';
 import { fieldMarkLabel } from '../../lib/field-marks.ts';
-import { cyclePurchaseStatusFilter, purchaseStatusFilterSummary } from '../../lib/field-task-search.ts';
+import { purchaseStatusFilterSummary } from '../../lib/field-task-search.ts';
 import { cycleFieldTodoPrioritySort } from '../../lib/field-todo-sort.ts';
 import { fieldTabLabels, getFieldTranslator } from '../../i18n/field.ts';
 import { FieldMapHeaderSearch, FieldMapSearchBar, FieldMapSearchResults } from '../FieldMapSearch.tsx';
@@ -22,13 +24,12 @@ import FieldEdgePullIndicator, { FieldListEdgePull } from '../FieldEdgePullIndic
 import { LiveCollabSyncBadge } from '../field-route/LiveCollabSyncBadge.tsx';
 import { FieldRouteDraftPanel } from '../field-route/FieldRouteDraftPanel.tsx';
 import type { useFieldRouteLiveCollab } from '../field-route/useFieldRouteLiveCollab.ts';
-import { tokyoDeferralTime, fieldEditableTarget, NavigationButton } from './fieldPageShared.tsx';
-import type { FieldPagePorts } from './fieldPageShared.tsx';
+import { tokyoDeferralTime, fieldEditableTarget, NavigationButton, type FieldPagePorts } from './fieldPageShared.tsx';
 import type { useFieldMapChatState, useFieldSessionState, useFieldViewportState } from './fieldPageState.tsx';
 import type { createFieldMenus } from './fieldMenus.tsx';
 import type { createSheetNavigation, useFieldNavigationEffects } from './fieldNavigation.tsx';
 import type { useFieldListSummary, useFieldTaskSearch, useFieldComparison } from './fieldComparison.tsx';
-import type { useRouteLibraryActions, useDayRoutes } from './fieldRouteLibrary.tsx';
+import type { useDeferralRoutes, useRouteLibraryActions, useDayRoutes } from './fieldRouteLibrary.tsx';
 import type { useRouteNavigation } from './fieldRouteNavigation.tsx';
 import type { createBoothPurchaseActions } from './boothPurchaseActions.tsx';
 import type { useFieldMapActions, createFieldChatActions } from './fieldMapActions.tsx';
@@ -43,6 +44,7 @@ type FieldPageModels = Pick<FieldPagePorts, 'viewport' | 'routeUpdates' | 'props
   viewportState: ReturnType<typeof useFieldViewportState>;
   sheetNavigation: ReturnType<typeof createSheetNavigation>;
   list: ReturnType<typeof useFieldListSummary>;
+  deferralRoutes: ReturnType<typeof useDeferralRoutes>;
   routeLibrary: ReturnType<typeof useRouteLibraryActions>;
   routeCollab: ReturnType<typeof useFieldRouteLiveCollab>;
   draftBoothCoords: ReadonlyMap<string, { x: number; y: number }>;
@@ -61,14 +63,7 @@ type FieldPageModels = Pick<FieldPagePorts, 'viewport' | 'routeUpdates' | 'props
   roster: ReturnType<typeof useDayRosterState>;
 };
 
-export function renderFieldWorkspace(
-  model: Pick<FieldPageModels,
-    'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'directory' | 'roster' | 'deferralUpdates' |
-    'sync' | 'navigationEffects' | 'sheetNavigation' | 'purchases' | 'dayRoutes' | 'routeUpdates' | 'routeLibrary' |
-    'routeCollab' | 'draftBoothCoords' | 'draftMapAspectRatio' |
-    'routes' | 'taskSearch' | 'comparison' | 'list' | 'chatActions' | 'mapActions' | 'boothActions' | 'menus' |
-    'sheets' | 'viewport'>,
-) {
+export function renderFieldWorkspace(model: FieldPageModels) {
   const {
     activity, mapError, onRetryMap, backgroundError, onRetryBackground, backgroundLoading, client, userId,
     eventDays, location, maps,
@@ -76,7 +71,7 @@ export function renderFieldWorkspace(
   const {
     setNavDialogs, sheet, navDialogs, tab, preferences, setPreferences, selected, teamId, eventId, busy, data, online,
     setWriteError, readError, dayWithoutMap, comparisonFilters, setComparisonShareTarget, mapId, navigation,
-    batchBusy, purchaseFilter, setPurchaseFilter, assignedToMe, setAssignedToMe, todoIncompleteFirst,
+    batchBusy, sharedBoothFilter, formatBoothCode, deferred, todoIncompleteFirst,
     setTodoIncompleteFirst, todoPrioritySort, setTodoPrioritySort, setTodoRouteSort, comparisonShareTarget, appearanceTheme, settingsOpen,
     guardSettingsExit, accessLost, locale,
   } = model.session;
@@ -85,7 +80,7 @@ export function renderFieldWorkspace(
   const {
     root, routeStyleOpen, viewportBounds, eventMenuOpen, routeStyleNotice, mapSearch, mapQuery,
     setEventMenuOpen, setMapSearch, setMapQuery, loadingRoute, routeSearchTarget, routeFooterTarget,
-    setRouteDraft, setRouteVisit, setRouteError, editingOriginalVisibility, routeArrowStyle, routeError,
+    editingOriginalVisibility, routeArrowStyle, routeError,
     setFocusedTodoBooth, setActiveBooth, setFocusedComparisonBooth, setChatImageFailure,
     chatRoomControlsTarget, chatRoomMembersTarget, reminderRoom, requestedMessage, setRequestedMessage,
     setReminderRoom, sharedTask, setSharedTask, sharedDraft, setSharedDraft, setRouteFooterTarget,
@@ -104,7 +99,7 @@ export function renderFieldWorkspace(
   const { chatBooths, searchRemoteChatBooths, markHalls, markNotice } = model.directory;
   const { enqueueReminder } = model.roster;
   const { deferrals } = model.deferralUpdates;
-  const { inDeferred, refreshAfterMutation, deferredSummary, dualDeferralEnabled, selectedKind, visibleDeferralKinds, refresh } = model.sync;
+  const { inDeferred, refreshAfterMutation, activeDeferralLists, refresh } = model.sync;
   const { closeMapSearch } = model.navigationEffects;
   const { openSheet, clearSheets, chooseTab, showDeferred, selectNextFieldMap } = model.sheetNavigation;
   const { endSelection, choosePhoto } = model.purchases;
@@ -115,7 +110,8 @@ export function renderFieldWorkspace(
     changeRouteHall, addRouteStop, saveRouteDraft, canManageRouteVisibility, canDeleteRoutes, duplicateRoute,
     deleteEditingRoute, useCloudRoutes,
   } = model.routeLibrary;
-  const { routeCollab, draftBoothCoords, draftMapAspectRatio } = model;
+  const { routeCollab, draftBoothCoords, draftMapAspectRatio, deferralRoutes } = model;
+  const viewedList = deferralRoutes.list;
   const {
     routeProgress, canEditRouteStyle, handleRouteStyleOpenChange, effectiveRouteArrowStyle, capsuleMode,
     displayedRouteRecord, displayedUsePersonalStyle, toggleActiveRoutePersonalStyle, editActiveDisplayedRoute,
@@ -145,9 +141,9 @@ export function renderFieldWorkspace(
   const {
     routeEditingTasks, hideNavigation, coveredNavigation, topbar, settingsTrigger, offlineToast, listPanel, pageStatus, pageFeedback,
     queueHasAttention, purchaseSyncButton, eventMenu, queueTitle, selectFromNavigation, mapMenuDisabled,
-    routeMenuProps, changeMapFromMenu, showDayWithoutMap, clearListFocus, openFailedComment, openFailedChat,
+    routeMenuProps, purchaseFilterProps, changeMapFromMenu, showDayWithoutMap, openFailedComment, openFailedChat,
   } = model.menus;
-  const assignmentEnabled = progress?.assignmentEnabled !== false;
+  const longPressList = activeDeferralLists.find(list => list.id === preferences.deferral.longPressListKey)?.id ?? 'general';
   const { renderSheetAt } = model.sheets;
   const { renderMapViewport } = model.viewport;
 
@@ -261,13 +257,29 @@ export function renderFieldWorkspace(
             canDelete={canDeleteRoutes} saving={cloudRoutes.saving} personalDefaultStyle={routeArrowStyle}
             onUpdateDraft={updateRouteDraft} onChangeHall={changeRouteHall} onAddStop={addRouteStop}
             onOpenBooth={(stop, target) => openSheet(routeBoothSheet(stop), target)} onSave={() => void saveRouteDraft()}
-            onCancel={() => { setRouteDraft(undefined); setRouteVisit(undefined); setRouteError(''); }}
+            onCancel={deferralRoutes.cancelDraft}
             onPreview={() => chooseTab('map')} onStyleChange={patchDraftRouteStyle}
             onLoadPersonalDefault={loadDraftPersonalDefaultStyle}
             onDuplicate={!routeDraft.isNew ? () => duplicateRoute(routeDraft) : undefined}
             onDelete={!routeDraft.isNew && canDeleteRoutes ? () => void deleteEditingRoute() : undefined}
             error={routeError || (!useCloudRoutes && localRouteLibrary.storageFailed ? t('routeStorageUnavailable') : undefined)}
           /> : <>
+          {inDeferred && viewedList && <>
+            <FieldDeferredViewBar list={viewedList} count={visibleBooths.length + shownReminders.length}
+              dueCount={deferralRoutes.dueCount} hiddenByFilterCount={model.taskSearch.hiddenDeferredCount}
+              mappedCount={deferralRoutes.mappedCount} otherDayCount={deferralRoutes.otherDayCount}
+              busy={deferralRoutes.busy || busy || batchBusy}
+              onGenerateRoute={deferralRoutes.show}
+              onExit={() => showDeferred(true, viewedList.id)}
+              onClearFilters={purchaseFilterProps.onResetSharedFilter} />
+            {deferralRoutes.open && <DeferralRoutePanel list={viewedList} maps={deferralRoutes.maps} initialMapId={mapId}
+              unmappedCount={deferralRoutes.unmappedCount} otherDayCount={deferralRoutes.otherDayCount}
+              hiddenByFilterCount={model.taskSearch.hiddenDeferredCount} activeRouteName={routeVisit?.route.name}
+              busy={deferralRoutes.busy} error={deferralRoutes.panelError}
+              onDismiss={deferralRoutes.dismiss}
+              onPreview={selection => deferralRoutes.generateRouteFromDeferralList(viewedList, selection, 'preview')}
+              onStartNow={selection => deferralRoutes.generateRouteFromDeferralList(viewedList, selection, 'start')} />}
+          </>}
           {preferences.deferral.enabled && deferrals.error && <p className="field-notice" role="status">{deferrals.error}</p>}
           {commentSearchError}
           {selected && <div className="live-field-list-tools"><span>{t('multiSelectSummary', { booths: selectedBoothCount, tasks: selected.size })}</span>
@@ -279,14 +291,14 @@ export function renderFieldWorkspace(
           {combinedDemand()}
           <div className="field-list-motion" data-list-content="tasks">
           {todoFocus && !todoFocusId && <div className="live-field-booth-empty-focus" ref={todoFocusTarget} tabIndex={-1}>
-            <p role="status">{data ? t('boothFocusEmpty', { code: todoFocus.code }) : t('boothFocusLoading', { code: todoFocus.code })}</p>
+            <p role="status">{data ? t('boothFocusEmpty', { code: formatBoothCode(todoFocus.code) }) : t('boothFocusLoading', { code: formatBoothCode(todoFocus.code) })}</p>
             <button type="button" className="text-button" onClick={() => setFocusedTodoBooth(undefined)}>{t('boothFocusClear')}</button>
           </div>}
           <FieldTodoRows groups={visibleBooths} renderCard={card} focusedId={todoFocusId} focusTarget={todoFocusTarget} />
           {shownReminders.length > 0 && <section className="field-task-list live-field-reminders" aria-label={t('otherDayRemindersTitle')}>
             <h3>{t('otherDayRemindersTitle')}</h3>
             {shownReminders.map(row => <article key={row.deferralId ?? row.taskId} data-field-reminder={row.taskId} className="field-difference-card">
-              <strong>{row.boothCode} · {row.itemName}</strong>
+              <strong>{formatBoothCode(row.boothCode)} · {row.itemName}</strong>
               <span>{tokyoDeferralTime.format(new Date(row.dueAt))} · {row.audienceLabel}</span>
               {row.signingNote && <p>{row.signingNote}</p>}
               {row.canEdit && row.boothId && <button className="text-button" disabled={!online} onClick={() => {
@@ -368,8 +380,8 @@ export function renderFieldWorkspace(
         </section>
       </main>
       {routeEditingTasks && <div className="live-field-route-footer" ref={setRouteFooterTarget} hidden={coveredNavigation} />}
-      {deferredReminder ? <div className="live-field-notice" role="status">
-        <button type="button" onClick={() => { setReminderTask(deferredReminder.taskId ? { id: deferredReminder.taskId } : undefined); showDeferred(false, deferredReminder.deferralKind ?? 'general'); dismissReminder(deferredReminder.id); }}>{deferredReminder.body}</button>
+      {!sheet && model.sync.move ? <div className="live-field-notice">{model.boothActions.moveNotice}</div> : deferredReminder ? <div className="live-field-notice" role="status">
+        <button type="button" onClick={() => { setReminderTask(deferredReminder.taskId ? { id: deferredReminder.taskId } : undefined); showDeferred(false, deferredReminder.deferralKind ?? 'general'); dismissReminder(deferredReminder.id); }}>{model.sync.reminderBody(deferredReminder)}</button>
         <button type="button" className="text-button" onClick={() => dismissReminder(deferredReminder.id)}>{t('closeAction')}</button>
       </div> : notice && <div className="live-field-notice" role="status">
         <span>{notice.body}</span>
@@ -384,9 +396,9 @@ export function renderFieldWorkspace(
         {activeNav.map(({ tab: item }) => {
           const trigger = preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined;
           const selectTab = () => selectFromNavigation(item);
-          const toggleDeferred = () => showDeferred(true, dualDeferralEnabled && item === 'tasks' ? preferences.deferral.longPressKind : 'general');
-          const holdTasks = dualDeferralEnabled && preferences.deferral.enabled && item === 'tasks' ? toggleDeferred : undefined;
-          const button = (onSelect = selectTab, suppressNextMap = false) => <NavigationButton key={item} tab={item} current={item === tab} deferred={inDeferred}
+          const toggleDeferred = () => showDeferred(true, item === 'tasks' ? longPressList : 'general');
+          const holdTasks = activeDeferralLists.length > 1 && preferences.deferral.enabled && item === 'tasks' ? toggleDeferred : undefined;
+          const button = (onSelect = selectTab, suppressNextMap = false) => <NavigationButton key={item} tab={item} current={item === tab} deferred={Boolean(deferred)} filterActive={model.taskSearch.mapFilterActive}
             trigger={sheet ? undefined : trigger} onSelect={onSelect} onDeferred={toggleDeferred} onHoldDeferred={sheet ? undefined : holdTasks}
             onNextMap={!sheet && !suppressNextMap && item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />;
           if (sheet || item !== tab) return button();
@@ -397,19 +409,8 @@ export function renderFieldWorkspace(
             onOpen={() => { setEventMenuOpen(false); if (mapSearch) closeMapSearch(); setChromeHidden(false); }}>{(openMenu, menuOpen) => button(openMenu, menuOpen)}</FieldMapNavMenu>;
           if (!listPanel) return button();
           const menu = <FieldPurchaseFilterMenu key={item} label={t('filterTabPrefix', { label: tabLabels[item] })}
-            statusFilter={purchaseFilter}
+            {...purchaseFilterProps} host={item === 'differences' ? 'differences' : 'tasks'}
             nativeTap={trigger !== 'double'} onHold={holdTasks ?? (trigger === 'hold' ? toggleDeferred : undefined)}
-            onToggleStatus={key => { clearListFocus(); setPurchaseFilter(current => cyclePurchaseStatusFilter(current, key)); }}
-            onClearStatus={() => { clearListFocus(); setPurchaseFilter(undefined); }}
-            deferred={item === 'tasks' && preferences.deferral.enabled && !routeDraftState
-              ? visibleDeferralKinds.map(kind => ({
-                kind, icon: preferences.deferral.icons[kind], active: inDeferred && selectedKind === kind,
-                ...deferredSummary[kind], onToggle: () => showDeferred(true, kind),
-              })) : undefined}
-            mine={assignmentEnabled && item === 'tasks' && !inDeferred ? { active: assignedToMe, toggle: () => {
-              setFocusedTodoBooth(undefined);
-              setAssignedToMe(value => !value);
-            } } : undefined}
             sort={item === 'tasks' && !inDeferred ? {
               incompleteFirst: todoIncompleteFirst,
               onToggleIncompleteFirst: () => {
@@ -443,11 +444,11 @@ export function renderFieldWorkspace(
         mediaScope={{ client, teamId, eventId, userId }} locale={locale} input={{
           eventName: activity?.eventName ?? t('panelDifferencesAria'), dayLabel: dayName ?? selectedDay ?? null, theme: appearanceTheme, locale,
           scopeChips: comparisonScopeLabels(comparisonShareTarget.customerKey ? { ...comparisonFilters, customer: comparisonShareTarget.customerKey } : comparisonFilters,
-            { purchase: purchaseStatusFilterSummary(purchaseFilter), search: searchTerms.join(' ') }),
+            { purchase: purchaseStatusFilterSummary(sharedBoothFilter.statuses), search: searchTerms.join(' ') }),
           rows: comparisonShareRows(comparisonShareTarget.customerKey), fileKey: eventId,
         }} />}
     </div>
-    {markNotice ? <FieldMentionToast key={markNotice.id} body={fieldMarkLabel(markNotice)}
+    {markNotice ? <FieldMentionToast key={markNotice.id} body={fieldMarkLabel({ ...markNotice, boothNumber: markNotice.boothNumber && formatBoothCode(markNotice.boothNumber) })}
       title={t(markNotice.boothId ? 'toastMarkBoothTitle' : 'toastMarkHallTitle', { actor: markNotice.actorName })}
       persistent dismissLabel={t('toastDismissMark')} more={fieldMarks.queue.length + taskNotifications.queue.length + mentions.length - 1}
       onOpen={() => {

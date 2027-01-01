@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import FieldCachedImage from './FieldCachedImage.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -276,6 +277,7 @@ function measureRouteRows(rows: readonly HTMLElement[]): RouteRowRect[] {
  * keyboard reordering and the selection-exit touch guard are unchanged.
  */
 function useRouteDrag(options: DragHandling) {
+  const displayCode = useBoothCodeDisplay();
   const latest = useRef(options);
   const beginBodyDrag = useRef<(target: HTMLElement) => void>(undefined);
   latest.current = options;
@@ -347,7 +349,7 @@ function useRouteDrag(options: DragHandling) {
       clearTimeout(next.timer);
       next.phase = 'drag';
       next.remaining = remaining;
-      next.visual = { ids, name: stop.boothCode, point: next.point, touch: next.kind === 'touch' || undefined };
+      next.visual = { ids, name: displayCode(stop.boothCode), point: next.point, touch: next.kind === 'touch' || undefined };
       // Set synchronously so the list leaves native panning before the next
       // touchmove, without waiting for React to commit the drag state.
       root.dataset.dragging = 'true';
@@ -645,6 +647,7 @@ function RouteEditor({ draft, priorityMode = 'three_tier', maps, groups, scope, 
   personalDefaultStyle = defaultFieldRouteArrowStyle, onVisibilityChange, onStyleChange,
   onLoadPersonalDefault, onTogglePersonalStyle, onDuplicate, onDelete,
   boothCoords, mapAspectRatio = 1, collabActive = false, collabPulsing = false, collabSenderName, onDismissCollab }: EditorProps) {
+  const displayCode = useBoothCodeDisplay();
   const { locale, t } = useFieldDeepMessages();
   const { sr } = useSmartRouteCopy();
   const imageLabels: Record<ImageKind, string> = { catalog: t('cardImgCatalog'), booth: t('cardImgBooth') };
@@ -798,11 +801,11 @@ function RouteEditor({ draft, priorityMode = 'three_tier', maps, groups, scope, 
       setNotice(t('routeEdEnterCodeNotice'));
       return;
     }
-    if (ids.has(stop.boothId)) { setNotice(t('routeEdAlreadyInRoute', { code: stop.boothCode })); return; }
+    if (ids.has(stop.boothId)) { setNotice(t('routeEdAlreadyInRoute', { code: displayCode(stop.boothCode) })); return; }
     if (stops.length >= 500) { setNotice(t('routeEdMaxStopsNotice')); return; }
     onAdd(stop);
     setQuery('');
-    setNotice(t('routeEdAddedStop', { code: stop.boothCode }));
+    setNotice(t('routeEdAddedStop', { code: displayCode(stop.boothCode) }));
   }
 
   function changeHall(mapId: string) {
@@ -881,7 +884,7 @@ function RouteEditor({ draft, priorityMode = 'three_tier', maps, groups, scope, 
         {candidates.map(({ task }) => <li key={task.eventBoothId}><button type="button" disabled={saving} onClick={() => {
           input.current?.focus({ preventScroll: true });
           add({ mapId: task.eventMapId, boothId: task.eventBoothId, boothCode: task.boothCode, visited: false });
-        }}><Plus size={16} aria-hidden="true" /><strong>{task.boothCode}</strong>{task.boothName && <span>{task.boothName}</span>}</button></li>)}
+        }}><Plus size={16} aria-hidden="true" /><strong>{displayCode(task.boothCode)}</strong>{task.boothName && <span>{task.boothName}</span>}</button></li>)}
       </ul>;
     }} /></div>;
   const footer = <div className="field-route-editor__footer">
@@ -1082,7 +1085,7 @@ function RouteEditor({ draft, priorityMode = 'three_tier', maps, groups, scope, 
           }}>
           <div className="live-field-task__face">
             <button type="button" key={selection ? 'select' : 'remove'} className="live-field-task__check" data-route-remove={!selection || undefined}
-              aria-label={selection ? t('routeEdSelectStopAria', { code: stop.boothCode }) : t('routeEdRemoveStopAria', { code: stop.boothCode })}
+              aria-label={selection ? t('routeEdSelectStopAria', { code: displayCode(stop.boothCode) }) : t('routeEdRemoveStopAria', { code: displayCode(stop.boothCode) })}
               aria-pressed={selection ? selected.has(stop.boothId) : undefined}
               onKeyDown={suppressHeldActivation}
               onPointerDown={event => {
@@ -1137,7 +1140,7 @@ function RouteEditor({ draft, priorityMode = 'three_tier', maps, groups, scope, 
                 onTapPending={released => markBodyTapPending(stop.boothId, released)}
                 onTapSettled={resolveExit => clearBodyTapPending(stop.boothId, resolveExit)}>
                 <strong className="live-field-task__title"><span className="field-route-editor__order">{index + 1}</span>
-                  <span className="live-field-task__heading">{stop.boothCode}</span>
+                  <span className="live-field-task__heading">{displayCode(stop.boothCode)}</span>
                   <FieldPriorityPill priority={stopPriority} />
                   {group?.task.boothName && <span className="live-field-task__circle">{group.task.boothName}</span>}</strong>
                 <span className="live-field-task__products">{products || t('routeEdNoTasks')}</span>

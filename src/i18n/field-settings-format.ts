@@ -96,7 +96,7 @@ export function formatFieldDeferralSummary(preferences: FieldPreferencesValue, l
   const { deferral } = preferences;
   if (!deferral.enabled) return t('summaryDisabled');
   const lead = deferral.leadMinutes === 0 ? t('summaryDeferralOnTime') : t('summaryDeferralLead', { minutes: deferral.leadMinutes });
-  return `${deferral.dualEnabled ? t('summaryDeferralDualPrefix') : ''}${deferral.defaultTime} · ${t('summaryDeferralStep', { step: deferral.timeStep })} · ${lead}`;
+  return `${deferral.defaultTime} · ${t('summaryDeferralStep', { step: deferral.timeStep })} · ${lead}`;
 }
 
 export function formatFieldMapDisplaySummary(map: FieldMapPreferences, locale: SupportedLocale, t: SettingsT): string {
