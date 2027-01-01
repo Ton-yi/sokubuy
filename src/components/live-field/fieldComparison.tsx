@@ -22,9 +22,7 @@ import { comparisonReceiptProductKey, comparisonReceiptProduct } from './fieldPa
 import type { FieldPagePorts } from './fieldPageShared.tsx';
 import type { useFieldMapChatState, useFieldSessionState, useFieldViewportState } from './fieldPageState.tsx';
 import type { useDayRoutes, useRouteLibraryActions } from './fieldRouteLibrary.tsx';
-import {
-  buildFieldBoothFilterIndex, countActiveFieldBoothFilters, countNonDeferralBoothFilters, resolveEffectiveAssigneeFilterId,
-} from '../field/field-booth-filter-engine.ts';
+import { buildFieldBoothFilterIndex, countActiveFieldBoothFilters, countNonDeferralBoothFilters, resolveEffectiveAssigneeFilterId } from '../field/field-booth-filter-engine.ts';
 import { useFieldBoothFilterEntries, useFieldBoothOptions, usePreviousMapMark } from './fieldBoothFilterData.ts';
 import type { useBoothDirectory, useDayRosterState } from './boothDirectory.tsx';
 import type { useFieldDataRefresh } from './fieldDataRefresh.tsx';
@@ -45,20 +43,14 @@ type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'markUpdates' 
 };
 
 export function useFieldTaskSearch(
-  model: Pick<FieldPageModels,
-    'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'directory' | 'markUpdates' | 'sync' |
-    'dayRoutes' | 'roster'>,
+  model: Pick<FieldPageModels, 'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'directory' | 'markUpdates' | 'sync' | 'dayRoutes' | 'roster'>,
 ) {
   const { userId, client } = model.props;
-  const {
-    mapId, eventId, query, teamId, accessLost, tab, sharedBoothFilter, dayWithoutMap,
-  } = model.session;
+  const { mapId, eventId, query, teamId, accessLost, tab, sharedBoothFilter, dayWithoutMap } = model.session;
   const assignmentEnabled = model.session.data?.snapshot.assignmentEnabled !== false;
   const deferralEnabled = model.session.preferences.deferral.enabled;
   const effectiveFilter = useMemo(() => ({
-    ...sharedBoothFilter,
-    ...(assignmentEnabled ? {} : { assigneeEnabled: false }),
-    ...(deferralEnabled ? {} : { deferralListId: null }),
+    ...sharedBoothFilter, ...(assignmentEnabled ? {} : { assigneeEnabled: false }), ...(deferralEnabled ? {} : { deferralListId: null }),
   }), [assignmentEnabled, deferralEnabled, sharedBoothFilter]);
   const purchaseFilter = sharedBoothFilter.statuses;
   const { mapSearch, focusedTodoBooth } = model.mapChat;

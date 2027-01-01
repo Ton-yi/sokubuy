@@ -5,7 +5,7 @@ import type { EventDeferralListConfig } from '../../lib/event-preferences.ts';
 import { buildRouteBoothCoordsMap } from '../field-route/useFieldRouteLiveCollab.ts';
 import { formatDeferralListDisplayName, getFieldV090Translator } from '../../i18n/field-v090-wave1.ts';
 import type { DeferralRouteSelection } from '../field/DeferralRoutePanel.tsx';
-import { deferralRouteName, useDayRoutes, useDeferralRouteCandidates, type DeferralRouteSource } from './fieldDayRoutes.ts';
+import { deferralRouteName, readRouteOriginMap, useDayRoutes, useDeferralRouteCandidates, writeRouteOriginMap, type DeferralRouteSource } from './fieldDayRoutes.ts';
 import type { PendingDeferralRoute } from './fieldPageShared.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { type CloudDemandTask } from '../../lib/cloud-demand.ts';
@@ -56,33 +56,12 @@ export function useRouteLibraryActions(
   const { cloudRoutesEnabled, dayMapIds, localRouteLibrary, dayMaps } = model.dayRoutes;
   const { cloudRoutes } = model.routeUpdates;
 
-  type RouteOriginRecord = { listId: string; stopIds?: string[] };
   const originStorageKey = 'stallrun.field-route-origin-list.v1:' + model.session.teamId + ':' + model.session.eventId;
-  const origins = useMemo(() => {
-    const index = new Map<string, RouteOriginRecord>();
-    try {
-      const entries = JSON.parse(localStorage.getItem(originStorageKey) ?? '{}');
-      for (const [key, value] of Object.entries(entries)) {
-        if (typeof value === 'string' && value.trim()) {
-          index.set(key, { listId: value });
-        } else if (value && typeof value === 'object' && !Array.isArray(value)) {
-          const rec = value as { listId?: unknown; stopIds?: unknown };
-          if (typeof rec.listId === 'string' && rec.listId.trim()) {
-            const stopIds = Array.isArray(rec.stopIds)
-              ? rec.stopIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-              : undefined;
-            index.set(key, stopIds ? { listId: rec.listId, stopIds } : { listId: rec.listId });
-          }
-        }
-      }
-    } catch { /* Storage may be unavailable. Keep this session's index. */ }
-    return index;
-  }, [originStorageKey]);
+  const origins = useMemo(() => readRouteOriginMap(originStorageKey), [originStorageKey]);
   function rememberRouteOrigin(routeId: string, listId?: string, stopIds?: readonly string[]) {
     if (listId) origins.set(routeId, stopIds ? { listId, stopIds: [...stopIds] } : { listId });
     else origins.delete(routeId);
-    try { localStorage.setItem(originStorageKey, JSON.stringify(Object.fromEntries(origins))); }
-    catch { /* The live route can still use the in-memory origin. */ }
+    writeRouteOriginMap(originStorageKey, origins);
   }
   const originListKey = (routeId: string) => origins.get(routeId)?.listId;
   const originStopIds = (routeId: string) => origins.get(routeId)?.stopIds;
