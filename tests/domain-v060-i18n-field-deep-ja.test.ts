@@ -196,8 +196,23 @@ test('FieldSettingsExtraSubpages, FieldSettingsTeammatePresenceSubpage, FieldSet
   try {
     for (const locale of ['zh-CN', 'ja'] as const) {
       i18n.setLocale(locale);
-      const deferralHtml = renderToStaticMarkup(createElement(DeferralSubpage, baseProps));
-      const navHtml = renderToStaticMarkup(createElement(NavDeviceSubpage, baseProps));
+      const deferralProps = {
+        ...baseProps,
+        eventDeferral: {
+          mode: 'dual' as const,
+          lists: [
+            { id: 'general', name: '', icon: 'clock' as const, color: 'amber' as const, builtIn: true },
+            { id: 'signing', name: '', icon: 'pen' as const, color: 'violet' as const, builtIn: true },
+          ],
+          activeCounts: new Map<string, number>(),
+          canManage: true,
+          syncStatus: 'idle' as const,
+          syncError: null,
+          onSavePatch: async () => {},
+        },
+      };
+      const deferralHtml = renderToStaticMarkup(createElement(DeferralSubpage, deferralProps));
+      const navHtml = renderToStaticMarkup(createElement(NavDeviceSubpage, deferralProps));
       const presHtml = renderToStaticMarkup(createElement(TeammatePresenceSubpage, baseProps));
       const mapHtml = renderToStaticMarkup(createElement(MapDisplaySubpage, baseProps));
       const hlHtml = renderToStaticMarkup(createElement(MapHighlightsSubpage, baseProps));
@@ -211,7 +226,7 @@ test('FieldSettingsExtraSubpages, FieldSettingsTeammatePresenceSubpage, FieldSet
       if (locale === 'ja') {
         assert.match(deferralHtml, /後回し/);
         assert.match(deferralHtml, /サイン/);
-        assert.doesNotMatch(deferralHtml, /启用滞后|双滞后模式|一般滞后图标|签名滞后图标/);
+        assert.doesNotMatch(deferralHtml, /启用滞后|双滞后|多滞后/);
         assert.match(navHtml, /下部|回転/);
         assert.doesNotMatch(navHtml, /底部菜单|旋转设备时切换地图和待办|长按「待办」进入/);
         assert.match(presHtml, /メンバー位置アイコン|表示/);
@@ -224,9 +239,8 @@ test('FieldSettingsExtraSubpages, FieldSettingsTeammatePresenceSubpage, FieldSet
         assert.doesNotMatch(cardHtml, /快捷方案|卡片高度|勾选框位置/);
       } else {
         assert.ok(deferralHtml.includes('启用滞后'));
-        assert.ok(deferralHtml.includes('双滞后模式（一般 ＋ 签名）'));
-        assert.ok(deferralHtml.includes('一般滞后图标'));
-        assert.ok(deferralHtml.includes('签名滞后图标'));
+        assert.ok(deferralHtml.includes('双滞后'));
+        assert.ok(deferralHtml.includes('多滞后'));
         assert.ok(navHtml.includes('长按「待办」进入'));
         assert.ok(presHtml.includes('在地图上显示队友位置图标'));
         assert.ok(mapHtml.includes('地图显示'));
