@@ -134,6 +134,7 @@ export function createFieldChatActions(
     }
     clearSheets();
     chooseTab('tasks');
+    model.session.setDeferred(false);
     setNotice(undefined);
     const targetMapId = mapped ?? maps.find(map => (map.event_day ?? null) === entry.eventDay)?.id;
     setDayWithoutMap(targetMapId ? undefined : entry.eventDay ?? undefined);

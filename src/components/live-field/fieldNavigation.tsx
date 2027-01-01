@@ -65,8 +65,15 @@ export function useFieldNavigationEffects(
     setReminderTask(undefined);
     setChromeHidden(false);
     if (location.view === 'chat') setTab('chat');
-    if (location.view === 'deferred') { setTab('tasks'); setDeferred(location.deferralKind ?? 'general'); }
-  }, [mapId, location.view, location.taskId, location.chatRoomId, location.deferralKind]);
+    if (location.view === 'deferred') {
+      setTab('tasks');
+      if (preferences.deferral.enabled) setDeferred(location.deferralKind ?? 'general');
+    }
+  }, [mapId, location.view, location.taskId, location.chatRoomId, location.deferralKind, preferences.deferral.enabled]);
+
+  useEffect(() => {
+    if (!preferences.deferral.enabled) setDeferred(false);
+  }, [preferences.deferral.enabled, setDeferred]);
 
   // When the member hides the tab now on screen, move to the first tab still shown.
   // Links and reminders may still open a hidden tab; only a settings change triggers this.

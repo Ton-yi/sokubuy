@@ -8,7 +8,8 @@ import {
 import {
   formatDeferralColorLabel, formatDeferralIconLabel, formatDeferralListDisplayName, useFieldV090Messages,
 } from '../../i18n/field-v090-wave1.ts';
-import { Button, SegmentedControl, SegmentedControlItem } from '../../ui/index.ts';
+import { Button } from '../../ui/Button.tsx';
+import { SegmentedControl, SegmentedControlItem } from '../../ui/SegmentedControl.tsx';
 import { DeferralIconGlyph } from './DeferralListPills.tsx';
 import './deferral-editor.css';
 

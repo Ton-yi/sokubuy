@@ -54,8 +54,12 @@ export function useFieldTaskSearch(
     mapId, eventId, query, teamId, accessLost, tab, sharedBoothFilter, dayWithoutMap,
   } = model.session;
   const assignmentEnabled = model.session.data?.snapshot.assignmentEnabled !== false;
-  const effectiveFilter = useMemo(() => assignmentEnabled ? sharedBoothFilter : { ...sharedBoothFilter, assigneeEnabled: false },
-    [assignmentEnabled, sharedBoothFilter]);
+  const deferralEnabled = model.session.preferences.deferral.enabled;
+  const effectiveFilter = useMemo(() => ({
+    ...sharedBoothFilter,
+    ...(assignmentEnabled ? {} : { assigneeEnabled: false }),
+    ...(deferralEnabled ? {} : { deferralListId: null }),
+  }), [assignmentEnabled, deferralEnabled, sharedBoothFilter]);
   const purchaseFilter = sharedBoothFilter.statuses;
   const { mapSearch, focusedTodoBooth } = model.mapChat;
   const { todoFocusTarget, chromeScroll, mainViewport } = model.viewportState;

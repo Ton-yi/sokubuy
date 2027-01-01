@@ -258,8 +258,16 @@ export function createDeferralPanel(
     }
     try {
       await deferrals.saveBooth(row, {
-        deferralKind: fromListId, expectedRevision: null, dueAt: previous.dueAt, audience: previous.audience,
-        signingNote: previous.signingNote, leadMinutes: previous.leadMinutes, messageTemplate: previous.messageTemplate,
+        deferralKind: fromListId,
+        expectedRevision: null,
+        expectedSourceKind: toListId,
+        expectedSourceRevision: revision,
+        preserveRecipient: previous.audience.kind === 'self' ? true : undefined,
+        dueAt: previous.dueAt,
+        audience: previous.audience,
+        signingNote: previous.signingNote,
+        leadMinutes: previous.leadMinutes,
+        messageTemplate: previous.messageTemplate,
       });
       pollerRef.current?.recordLocalMutation();
       remember(fromListId);
@@ -304,10 +312,15 @@ export function createDeferralPanel(
       disabled={!deferrals.snapshot.canWrite || !online}
       onSave={async input => {
         actions.checkSave();
-        // The RPC compares the destination slot's revision. A move inserts into an empty slot.
-        const moving = activeDeferral && activeDeferral.deferralKind !== input.deferralKind;
-        if (moving && input.expectedRevision !== activeDeferral.revision) throw new Error(t90('deferralMoveConflict'));
-        const saved = await deferrals.saveBooth(row, moving ? { ...input, expectedRevision: null } : input);
+        // The RPC compares the destination slot's revision; cross-list moves lock & verify the source slot too.
+        const moving = Boolean(activeDeferral && activeDeferral.deferralKind !== input.deferralKind);
+        if (moving && input.expectedRevision !== activeDeferral!.revision) throw new Error(t90('deferralMoveConflict'));
+        const saved = await deferrals.saveBooth(row, moving ? {
+          ...input,
+          expectedRevision: null,
+          expectedSourceKind: input.expectedSourceKind ?? activeDeferral!.deferralKind,
+          expectedSourceRevision: input.expectedSourceRevision ?? activeDeferral!.revision,
+        } : input);
         savedRevision = saved?.revision;
         if (!moving && saved) remember(saved.deferralKind);
         pollerRef.current?.recordLocalMutation();

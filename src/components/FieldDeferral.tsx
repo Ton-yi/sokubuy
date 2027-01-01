@@ -60,15 +60,15 @@ type List = EventDeferralListConfig;
 
 function ConfirmDeferral({ list, existing, current, dual, disabled, busy, expanded, controls, full, onSave, onChoose }: {
   list: List; existing?: Deferral; current: boolean; dual: boolean; disabled: boolean; busy: boolean; full: boolean;
-  expanded: boolean; controls: string; onSave: (audience: FieldDeferralAudience) => void; onChoose: (button: HTMLElement) => void;
+  expanded: boolean; controls: string; onSave: (audience: FieldDeferralAudience, preserveRecipient: boolean) => void; onChoose: (button: HTMLElement) => void;
 }) {
   const { t } = useFieldDeepMessages();
   const { locale, t: msg } = useFieldV090Messages();
   const name = formatDeferralListDisplayName(list, locale);
   const gesture = useFieldGesture({
     scope: JSON.stringify([list.id, existing?.revision]),
-    onSingle: () => onSave(existing?.audience ?? { kind: 'self' }),
-    onDouble: () => onSave({ kind: 'all' }), onHold: onChoose, disabled,
+    onSingle: () => onSave(existing?.audience ?? { kind: 'self' }, Boolean(existing)),
+    onDouble: () => onSave({ kind: 'all' }, false), onHold: onChoose, disabled,
   });
   const action = msg(current ? 'deferralUpdateTime' : existing ? 'deferralMoveTo' : 'deferralAddTo', { name });
   const short = list.name.trim() || (list.id === 'general' ? t('deferralShortGeneral') : t('deferralShortSigning'));
@@ -197,7 +197,7 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
     requestAnimationFrame(() => moreRef.current?.focus({ preventScroll: true }));
   }
 
-  async function save(audience: FieldDeferralAudience, kind: FieldDeferralKind = recipientKind) {
+  async function save(audience: FieldDeferralAudience, kind: FieldDeferralKind = recipientKind, preserveRecipient = false) {
     const frozenDue = recipientsOpen ? recipientDueRef.current : null;
     const submitDue = frozenDue ?? due;
     const previous = slot(kind);
@@ -211,16 +211,28 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
       setError(t('deferralInvalidInRange'));
       return;
     }
-    const moving = modern && previous && source && source !== kind;
+    const moving = Boolean(modern && previous && source && source !== kind);
+    const sourceRevision = expected.current[noteKey(kind)] ?? previous?.revision ?? undefined;
+    const shouldPreserveRecipient = Boolean(
+      preserveRecipient && previous?.audience.kind === 'self' && audience.kind === 'self',
+    );
     pending.current = true;
     setBusy(true);
     setError('');
     try {
       const result = await onSave({
-        deferralKind: kind, dueAt: previous && Date.parse(previous.dueAt) === submitDue
+        deferralKind: kind,
+        dueAt: previous && Date.parse(previous.dueAt) === submitDue
           ? previous.dueAt : new Date(submitDue).toISOString(),
-        leadMinutes, messageTemplate, signingNote: noteFor(kind),
-        expectedRevision: expected.current[noteKey(kind)], audience,
+        leadMinutes,
+        messageTemplate,
+        signingNote: noteFor(kind),
+        expectedRevision: expected.current[noteKey(kind)],
+        ...(moving && source && sourceRevision !== undefined
+          ? { expectedSourceKind: source, expectedSourceRevision: sourceRevision }
+          : {}),
+        ...(shouldPreserveRecipient ? { preserveRecipient: true } : {}),
+        audience,
       });
       if (result) expected.current[noteKey(kind)] = result.revision;
       clearDraftNote(kind);
@@ -292,7 +304,8 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
       current={modern ? list.id === source : !!previous} busy={busy}
       disabled={blocked || !valid || !!(previous && !previous.canEdit)}
       expanded={recipientsOpen && recipientKind === list.id} controls={recipientsId}
-      onChoose={button => openRecipients(list.id, button)} onSave={audience => void save(audience, list.id)} />;
+      onChoose={button => openRecipients(list.id, button)}
+      onSave={(audience, preserve) => void save(audience, list.id, preserve)} />;
   }
 
   return <section className="field-deferral-picker" data-no-swipe data-compact={compact || undefined} data-mode={mode}

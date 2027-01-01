@@ -79,13 +79,16 @@ export function useRouteNavigation(
 
   function routeLiveOptions(mode: RouteVisit['mode'], recordedTask?: string, route = routeVisit?.route): FieldRouteLiveOptions {
     const originListKey = route && model.routeLibrary.originListKey(route.id);
+    const originStopIdList = route ? model.routeLibrary.originStopIds(route.id) : undefined;
+    const originStopSet = originStopIdList ? new Set(originStopIdList) : undefined;
     const listExists = originListKey && model.sync.deferralLists.some(list => list.id === originListKey);
     return {
       mode,
       resolveBoothCode: routeBoothCode,
       isStopCompleted: stop => {
         const group = routeGroup(stop);
-        if (originListKey) {
+        const isOriginStop = Boolean(originListKey) && (!originStopSet || originStopSet.has(stop.boothId));
+        if (isOriginStop) {
           if (!model.sync.deferralsLoaded) return false;
           const active = group && model.sync.allDeferrals.get(group.task.taskId);
           return listExists ? active?.deferralKind !== originListKey : !active;

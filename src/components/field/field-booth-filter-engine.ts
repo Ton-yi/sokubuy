@@ -222,9 +222,9 @@ export function readFieldBoothSharedFilter(
   scope: string,
   storage?: Pick<Storage, 'getItem'>,
 ): FieldBoothSharedFilter {
-  const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
-  if (!store) return defaultFieldBoothSharedFilter();
   try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    if (!store) return defaultFieldBoothSharedFilter();
     const raw = store.getItem(`${FIELD_BOOTH_FILTER_STORAGE_PREFIX}${scope}`);
     if (!raw) return defaultFieldBoothSharedFilter();
     return sanitizeFieldBoothSharedFilter(JSON.parse(raw));
@@ -238,9 +238,9 @@ export function writeFieldBoothSharedFilter(
   filter: FieldBoothSharedFilter,
   storage?: Pick<Storage, 'setItem'>,
 ): void {
-  const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
-  if (!store) return;
   try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    if (!store) return;
     store.setItem(`${FIELD_BOOTH_FILTER_STORAGE_PREFIX}${scope}`, JSON.stringify(sanitizeFieldBoothSharedFilter(filter)));
   } catch {
     /* Ignore storage quota or private-mode failures. */

@@ -87,7 +87,11 @@ export function useFieldSessionState(
     return {
       ...saved,
       assigneeUserId: saved.assigneeUserId ?? preferences.boothFilter.lastAssigneeUserId,
-      deferralListId: location.view === 'deferred' ? location.deferralKind ?? 'general' : saved.deferralListId,
+      deferralListId: !preferences.deferral.enabled
+        ? null
+        : location.view === 'deferred'
+          ? location.deferralKind ?? 'general'
+          : saved.deferralListId,
     };
   });
   const deferred = preferences.deferral.enabled && (sharedBoothFilter.deferralListId || false);

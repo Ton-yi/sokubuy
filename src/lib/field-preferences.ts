@@ -143,9 +143,9 @@ export function setFieldMapNavAllRoutesExpanded(state: FieldMapNavUiState, expan
 }
 
 export function readFieldMapNavUiState(scope: string, storage?: Pick<Storage, 'getItem'>): FieldMapNavUiState {
-  const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
-  if (!store) return defaultFieldMapNavUiState();
   try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    if (!store) return defaultFieldMapNavUiState();
     const raw = store.getItem(`${FIELD_MAP_NAV_UI_STORAGE_PREFIX}${scope}`);
     if (!raw) return defaultFieldMapNavUiState();
     return parseFieldMapNavUiState(JSON.parse(raw));
@@ -155,9 +155,9 @@ export function readFieldMapNavUiState(scope: string, storage?: Pick<Storage, 'g
 }
 
 export function writeFieldMapNavUiState(scope: string, state: FieldMapNavUiState, storage?: Pick<Storage, 'setItem'>): void {
-  const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
-  if (!store) return;
   try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    if (!store) return;
     store.setItem(`${FIELD_MAP_NAV_UI_STORAGE_PREFIX}${scope}`, JSON.stringify(parseFieldMapNavUiState(state)));
   } catch {
     /* Ignore storage quota or private-mode failures. */

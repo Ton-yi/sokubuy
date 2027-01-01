@@ -1,3 +1,4 @@
+import { canonicalBoothCodeLookupKey } from '../../domain/booths.ts';
 import { planDeferralListRoute } from '../../domain/route-auto-planner.ts';
 import { fieldMapCanvasSize } from '../../lib/field-map-camera.ts';
 import type { EventDeferralListConfig } from '../../lib/event-preferences.ts';
@@ -55,22 +56,36 @@ export function useRouteLibraryActions(
   const { cloudRoutesEnabled, dayMapIds, localRouteLibrary, dayMaps } = model.dayRoutes;
   const { cloudRoutes } = model.routeUpdates;
 
+  type RouteOriginRecord = { listId: string; stopIds?: string[] };
   const originStorageKey = 'stallrun.field-route-origin-list.v1:' + model.session.teamId + ':' + model.session.eventId;
   const origins = useMemo(() => {
-    const index = new Map<string, string>();
+    const index = new Map<string, RouteOriginRecord>();
     try {
       const entries = JSON.parse(localStorage.getItem(originStorageKey) ?? '{}');
-      for (const [key, value] of Object.entries(entries)) if (typeof value === 'string') index.set(key, value);
+      for (const [key, value] of Object.entries(entries)) {
+        if (typeof value === 'string' && value.trim()) {
+          index.set(key, { listId: value });
+        } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+          const rec = value as { listId?: unknown; stopIds?: unknown };
+          if (typeof rec.listId === 'string' && rec.listId.trim()) {
+            const stopIds = Array.isArray(rec.stopIds)
+              ? rec.stopIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+              : undefined;
+            index.set(key, stopIds ? { listId: rec.listId, stopIds } : { listId: rec.listId });
+          }
+        }
+      }
     } catch { /* Storage may be unavailable. Keep this session's index. */ }
     return index;
   }, [originStorageKey]);
-  function rememberRouteOrigin(routeId: string, listId?: string) {
-    if (listId) origins.set(routeId, listId);
+  function rememberRouteOrigin(routeId: string, listId?: string, stopIds?: readonly string[]) {
+    if (listId) origins.set(routeId, stopIds ? { listId, stopIds: [...stopIds] } : { listId });
     else origins.delete(routeId);
     try { localStorage.setItem(originStorageKey, JSON.stringify(Object.fromEntries(origins))); }
     catch { /* The live route can still use the in-memory origin. */ }
   }
-  const originListKey = (routeId: string) => origins.get(routeId);
+  const originListKey = (routeId: string) => origins.get(routeId)?.listId;
+  const originStopIds = (routeId: string) => origins.get(routeId)?.stopIds;
 
   const useCloudRoutes = cloudRoutesEnabled && !cloudRoutes.unavailable;
   const availableRoutes = useMemo(
@@ -180,12 +195,16 @@ export function useRouteLibraryActions(
 
   function resolveRouteBooth(value: string, id = routeDraft?.mapId): FieldRouteStop | undefined {
     const code = normalizeFieldChatBoothCode(value);
-    if (!id || !code) return;
+    const canonical = canonicalBoothCodeLookupKey(value);
+    if (!id || (!code && !canonical)) return;
+    const matchesCode = (candidate: string) =>
+      (canonical !== '' && canonicalBoothCodeLookupKey(candidate) === canonical)
+      || (code !== '' && normalizeFieldChatBoothCode(candidate) === code);
     const group = (routeGroups.byMap.get(id) ?? []).find(({ task: row }) =>
-      [row.boothCode, ...(row.joinedBoothCodes ?? [])].some(item => normalizeFieldChatBoothCode(item) === code));
+      [row.boothCode, ...(row.joinedBoothCodes ?? [])].some(matchesCode));
     if (group) return { mapId: id, boothId: group.task.eventBoothId, boothCode: group.task.boothCode, visited: false };
     if (activity?.map.id !== id) return;
-    const unit = [...boothUnitsByCode.values()].find(item => normalizeFieldChatBoothCode(item.code) === code);
+    const unit = [...boothUnitsByCode.values()].find(item => matchesCode(item.code));
     return unit && { mapId: id, boothId: unit.id, boothCode: unit.code, visited: false };
   }
 
@@ -258,6 +277,7 @@ export function useRouteLibraryActions(
     if (!routeDraft || id === routeDraft.mapId || !dayMapIds.has(id) || cloudRoutes.saving) return;
     setRouteError('');
     setRouteVisit(undefined);
+    rememberRouteOrigin(routeDraft.id, undefined);
     selectFieldMap(id);
     setRouteDraft({ ...routeDraft, mapId: id, stops: routeSeed(id) });
   }
@@ -356,7 +376,7 @@ export function useRouteLibraryActions(
     routeOwnsDetail, routeGroup, routeBoothCode, completeRouteTask, routeVisit, activeVisit, routeStop,
     routeOwnsSheet, visitSheet, routeDisplayed, routeDraft, availableRoutes, updateRouteDraft, useCloudRoutes,
     editRoute, resolveRouteBooth, duplicateRoute, addRouteStop, routeGroups, changeRouteHall, saveRouteDraft,
-    canManageRouteVisibility, canDeleteRoutes, deleteEditingRoute, originListKey, rememberRouteOrigin,
+    canManageRouteVisibility, canDeleteRoutes, deleteEditingRoute, originListKey, originStopIds, rememberRouteOrigin,
   };
 }
 
@@ -420,7 +440,7 @@ export function useDeferralRoutes(model: FieldPageModels & DeferralRouteSource &
       style: parseFieldRouteArrowStyle(routeArrowStyle), usePersonalStyle: false,
       name: deferralRouteName(formatDeferralListDisplayName(list, locale), availableRoutes),
     };
-    rememberRouteOrigin(draft.id, list.id);
+    rememberRouteOrigin(draft.id, list.id, stops.map(stop => stop.boothId));
     dismiss();
     setLoadingRoute(undefined);
     setRouteVisit(undefined);
