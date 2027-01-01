@@ -1938,8 +1938,12 @@
   border-top: 1px solid var(--ui-border-hairline);
 }
 
-/* 极窄屏：活动日与展厅回落单列。 */
-@media (max-width: 339px) {
+/* 手机抽屉与非超宽屏检查栏：活动日与展厅回落单列，避免展厅名被截断。 */
+.mobile-sheet .task-management-item-editor .task-management-item-editor-day-hall {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 1579px) {
   .task-management-item-editor .task-management-item-editor-day-hall {
     grid-template-columns: minmax(0, 1fr);
   }
