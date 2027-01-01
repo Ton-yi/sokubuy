@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import { memo, useMemo } from 'react';
 import { Check, Clock, ExternalLink, ImageOff, Loader2, RotateCcw } from 'lucide-react';
 import {
@@ -56,6 +57,7 @@ export const CatalogFinderCard = memo(function CatalogFinderCard({
   job, locked, onPatch, onRetry, onPreview,
 }: CatalogFinderCardProps) {
   const { t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const { booth, result } = job;
   const id = booth.boothId;
   const bucket = catalogJobBucket(job);
@@ -69,11 +71,11 @@ export const CatalogFinderCard = memo(function CatalogFinderCard({
           type="checkbox"
           checked={job.selected}
           disabled={locked || !isCatalogJobSaveable(job)}
-          aria-label={t('cfBatchSelectCardAria', { code: booth.boothCode })}
+          aria-label={t('cfBatchSelectCardAria', { code: displayCode(booth.boothCode) })}
           onChange={event => onPatch(id, { selected: event.target.checked })}
         />
         <span className="bcf-card-title">
-          <span className="bcf-code ui-mono">{booth.boothCode}</span>
+          <span className="bcf-code ui-mono">{displayCode(booth.boothCode)}</span>
           {booth.boothName && <span className="bcf-name">{booth.boothName}</span>}
         </span>
         <span className="bcf-badge" data-tone={bucket}>
@@ -96,7 +98,7 @@ export const CatalogFinderCard = memo(function CatalogFinderCard({
               key={index}
               type="button"
               className="bcf-thumb"
-              aria-label={`${t('cfBatchPreviewImageAria')} ${booth.boothCode} ${index + 1}/${thumbs.length}`}
+              aria-label={`${t('cfBatchPreviewImageAria')} ${displayCode(booth.boothCode)} ${index + 1}/${thumbs.length}`}
               onClick={event => onPreview(job, index, event.currentTarget)}
             >
               <img src={src} alt="" loading="lazy" decoding="async" draggable={false} />

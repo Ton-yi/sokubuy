@@ -1,3 +1,4 @@
+import { formatBoothCodeForDisplay } from '../domain/booths.ts';
 import type { SupportedLocale } from '../i18n/index.ts';
 import type { SummaryThumbnailSource } from './reconciliation-summary-thumbnails.ts';
 import {
@@ -65,6 +66,7 @@ export type SummaryPendingAllocation = {
 export type SummaryScopeChip = { key: string; label: string; tone?: 'default' | 'accent' | 'warn' };
 
 export type SummaryImageInput = {
+  mapBoothHyphenated?: boolean;
   locale?: SupportedLocale;
   verified?: boolean;
   customOptions?: Partial<SummaryImageCustomOptions>;
@@ -593,7 +595,7 @@ export function isSummaryInputEmpty(input: Pick<SummaryImageInput, 'rows'>): boo
 /** Stable content signature (ignores `generatedAt`) used to decide when to regenerate. */
 export function summaryInputSignature(input: SummaryImageInput): string {
   return JSON.stringify([input.eventName, input.dayLabel ?? null, input.teamName ?? null, input.theme ?? null,
-    input.fileKey ?? null, input.scopeChips ?? [], input.rows, input.locale ?? null, input.verified ?? null,
+    input.fileKey ?? null, input.scopeChips ?? [], input.rows, input.locale ?? null, input.verified ?? null, input.mapBoothHyphenated ?? null,
     input.customOptions === undefined ? null : normalizeSummaryCustomOptions(input.customOptions),
     [...(input.boothThumbnails?.keys() ?? [])].sort()]);
 }
@@ -937,7 +939,8 @@ function matchThumbnail(ctx: Ctx, booth: SummaryBooth) {
 }
 
 function boothLabel(ctx: Ctx, code: string) {
-  return !code || code === '未定位摊位' ? ctx.copy.unlocatedBooth : code;
+  return !code || code === '未定位摊位' ? ctx.copy.unlocatedBooth
+    : ctx.input.mapBoothHyphenated === undefined ? code : formatBoothCodeForDisplay(code, ctx.input.mapBoothHyphenated);
 }
 
 function planStrip(ctx: Ctx, booths: SummaryBooth[]): Block[] {

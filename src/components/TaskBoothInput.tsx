@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { NumberingRule } from '../domain/types.ts';
@@ -6,7 +7,7 @@ import type { TaskEntryBooth } from '../lib/task-entry.ts';
 import { useTasksMessages } from '../i18n/tasks.ts';
 import './task-entry.css';
 
-type Suggestion = { key: string; label: string; tag?: string; tagTone?: 'team' | 'event' };
+type Suggestion = { key: string; label: string; displayLabel?: string; tag?: string; tagTone?: 'team' | 'event' };
 type InitialBooth = { code?: string; boothId?: string; partnerId?: string };
 type BoothExceptions = { ignoreIndependentBoothId?: string; ignoreJoinedBoothId?: string };
 
@@ -110,7 +111,7 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
       <ul id={`${id}-list`} role="listbox" aria-label={t('tbiOptionsAria', { label })}>
         {choices.map((option, index) => <li key={option.key} id={`${id}-${index}`} role="option" aria-selected={index === active}
           onMouseDown={event => event.preventDefault()} onClick={() => choose(option)}>
-          <span className="task-entry-option-label">{option.label}</span>
+          <span className="task-entry-option-label">{option.displayLabel ?? option.label}</span>
           {option.tag && <span className="task-entry-option-tag" data-tone={option.tagTone}>{option.tag}</span>}
         </li>)}
       </ul>
@@ -122,6 +123,7 @@ export function TaskEntryCombobox({ label, labelEnd, message, hideOptions, value
 export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {}, exceptions: BoothExceptions = {}, numbering?: NumberingRule,
   current?: TaskEntryBooth) {
   const { t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const [enteredValue, setValue] = useState(initial.code);
   const [chosen, setChosen] = useState(() => initial.boothId ? { id: initial.boothId, partnerId: initial.partnerId } : undefined);
   const [customCircleName, setCustomCircleName] = useState<{ key: string; value: string }>();
@@ -152,9 +154,9 @@ export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {},
     && half.id !== exceptions.ignoreIndependentBoothId) : [];
   let locationError: string | undefined;
   if (joinedRequested && !joined) locationError = t('tbiJoinedHalfRequired');
-  else if (occupiedHalves.length) locationError = t('tbiHalfOccupiedError', { codes: occupiedHalves.map(half => half.code).join('、') });
+  else if (occupiedHalves.length) locationError = t('tbiHalfOccupiedError', { codes: occupiedHalves.map(half => displayCode(half.code)).join('、') });
   else if (!joined && booth?.joinedBooth?.hasTasks && booth.joinedBooth.id !== exceptions.ignoreJoinedBoothId) {
-    locationError = t('tbiAlreadyJoinedError', { code: booth.code, joined: booth.joinedBooth.code });
+    locationError = t('tbiAlreadyJoinedError', { code: displayCode(booth.code), joined: displayCode(booth.joinedBooth.code) });
   }
   const nameError = boothName !== undefined && [...boothName].length > maxBoothName
     ? t('tbiCircleNameTooLong', { max: maxBoothName }) : undefined;
@@ -201,7 +203,7 @@ export function useTaskBoothInput(booths = noBooths, initial: InitialBooth = {},
   return { value, code, booth, joined, selected, boothName, existingBoothName, circleNameValue, nameChangeUnconfirmed,
     locationError, nameError, error,
     hideOptions: joinedRequested || (!!booth && !!input.suffix),
-    suggestions: candidates.suggestions.slice(0, 80).map(option => ({ key: option.id, label: option.code })),
+    suggestions: candidates.suggestions.slice(0, 80).map(option => ({ key: option.id, label: option.code, displayLabel: displayCode(option.code) })),
     change, reset, confirm, setCircleName, clearCircleName,
     choose(option: Suggestion) {
       const active = hallBoothIndex(booths).byId.get(option.key)?.joinedBooth;
@@ -235,6 +237,7 @@ export function TaskBoothInput({ field, label, placeholder, disabled, required =
   onChange?: () => void;
 }) {
   const { t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const resolvedLabel = label ?? t('tbiBoothLabel');
   const resolvedPlaceholder = placeholder ?? t('tbiBoothPlaceholder');
   const displayedName = field.booth && !field.error ? field.boothName ?? field.existingBoothName : undefined;
@@ -243,7 +246,7 @@ export function TaskBoothInput({ field, label, placeholder, disabled, required =
       disabled={disabled} required={required} inputRef={inputRef} labelEnd={<>
         {!hideCircleNamePreview && displayedName && <span className="task-entry-booth-name" title={displayedName}>{displayedName}</span>}
         {field.joined && !field.locationError && <span className="task-entry-joined-tag"
-          title={`${field.joined.left.code} ＋ ${field.joined.right.code}`}>{t('commonJoinedBooth')}</span>}
+          title={`${displayCode(field.joined.left.code)} ＋ ${displayCode(field.joined.right.code)}`}>{t('commonJoinedBooth')}</span>}
         {labelEnd}
       </>} hideOptions={field.hideOptions} message={hideNameConfirm ? (field.locationError ?? message) : (field.error ?? message)}
       suggestions={field.suggestions} emptyText={t('tbiNoMatchingBooths')}

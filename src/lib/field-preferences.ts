@@ -91,6 +91,79 @@ export type FieldTaskPreferences = {
   swipe: Record<FieldSide, FieldSwipePreferences>;
 };
 
+export const FIELD_MAP_NAV_SECTIONS = ['maps', 'filters'] as const;
+export type FieldMapNavSectionId = typeof FIELD_MAP_NAV_SECTIONS[number] | (string & {});
+export const FIELD_MAP_NAV_UI_STORAGE_PREFIX = 'stallrun.field-map-nav-ui.v1:';
+
+export interface FieldMapNavUiState {
+  collapsedSections: Record<string, boolean>;
+  allRoutesExpanded: boolean;
+}
+
+export function defaultFieldMapNavUiState(): FieldMapNavUiState {
+  return {
+    collapsedSections: { maps: false, filters: false },
+    allRoutesExpanded: true,
+  };
+}
+
+export function parseFieldMapNavUiState(raw: unknown): FieldMapNavUiState {
+  const defaults = defaultFieldMapNavUiState();
+  const entry = object(raw);
+  const collapsedSections: Record<string, boolean> = { ...defaults.collapsedSections };
+  const storedCollapsed = object(entry.collapsedSections);
+  for (const [key, val] of Object.entries(storedCollapsed)) {
+    if (key.trim() && typeof val === 'boolean') collapsedSections[key] = val;
+  }
+  if (typeof entry.mapsCollapsed === 'boolean') collapsedSections.maps = entry.mapsCollapsed;
+  if (typeof entry.filterCollapsed === 'boolean') collapsedSections.filters = entry.filterCollapsed;
+  const allRoutesExpanded = typeof entry.allRoutesExpanded === 'boolean'
+    ? entry.allRoutesExpanded
+    : typeof entry.routesExpanded === 'boolean'
+      ? entry.routesExpanded
+      : defaults.allRoutesExpanded;
+  return { collapsedSections, allRoutesExpanded };
+}
+
+export function toggleFieldMapNavSection(state: FieldMapNavUiState, section: FieldMapNavSectionId): FieldMapNavUiState {
+  return {
+    ...state,
+    collapsedSections: {
+      ...state.collapsedSections,
+      [section]: !state.collapsedSections[section],
+    },
+  };
+}
+
+export function setFieldMapNavAllRoutesExpanded(state: FieldMapNavUiState, expanded: boolean): FieldMapNavUiState {
+  return {
+    ...state,
+    allRoutesExpanded: Boolean(expanded),
+  };
+}
+
+export function readFieldMapNavUiState(scope: string, storage?: Pick<Storage, 'getItem'>): FieldMapNavUiState {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    if (!store) return defaultFieldMapNavUiState();
+    const raw = store.getItem(`${FIELD_MAP_NAV_UI_STORAGE_PREFIX}${scope}`);
+    if (!raw) return defaultFieldMapNavUiState();
+    return parseFieldMapNavUiState(JSON.parse(raw));
+  } catch {
+    return defaultFieldMapNavUiState();
+  }
+}
+
+export function writeFieldMapNavUiState(scope: string, state: FieldMapNavUiState, storage?: Pick<Storage, 'setItem'>): void {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    if (!store) return;
+    store.setItem(`${FIELD_MAP_NAV_UI_STORAGE_PREFIX}${scope}`, JSON.stringify(parseFieldMapNavUiState(state)));
+  } catch {
+    /* Ignore storage quota or private-mode failures. */
+  }
+}
+
 export type FieldPreferencesValue = {
   nav: { tab: FieldTab; visible: boolean }[];
   rotate: boolean;
@@ -103,11 +176,17 @@ export type FieldPreferencesValue = {
   normal: FieldTaskPreferences;
   deferred: FieldTaskPreferences;
   map: FieldMapPreferences;
+  mapNav: FieldMapNavUiState;
+  boothFilter: {
+    lastAssigneeUserId: string | null;
+  };
   deferral: {
     enabled: boolean;
     dualEnabled: boolean;
     icons: Record<FieldDeferralKind, FieldDeferralIcon>;
     longPressKind: FieldDeferralKind;
+    longPressListKey: string;
+    recentListKey: string | null;
     trigger: { tab: FieldTab; gesture: 'double' | 'hold' };
     defaultTime: string;
     timeStep: FieldTimeStep;
@@ -176,11 +255,17 @@ export function defaultFieldPreferences(): FieldPreferencesValue {
     normal: defaultTaskPreferences(),
     deferred: defaultTaskPreferences(),
     map: defaultFieldMapPreferences(),
+    mapNav: defaultFieldMapNavUiState(),
+    boothFilter: {
+      lastAssigneeUserId: null,
+    },
     deferral: {
       enabled: true,
       dualEnabled: false,
       icons: { general: 'clock', signing: 'pen' },
       longPressKind: 'general',
+      longPressListKey: 'general',
+      recentListKey: null,
       trigger: { tab: 'tasks', gesture: 'hold' },
       defaultTime: '12:00',
       timeStep: 10,
@@ -294,6 +379,15 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
   const timeStep = choice(deferral.timeStep, timeSteps, defaultDeferral.timeStep);
   const detailOrder = Array.isArray(entry.detailOrder)
     ? entry.detailOrder.filter((section): section is FieldDetailSection => allowed(section, defaultDetailOrder)) : [];
+  const boothFilter = object(entry.boothFilter);
+  const lastAssigneeUserId = typeof boothFilter.lastAssigneeUserId === 'string' && boothFilter.lastAssigneeUserId.trim()
+    ? boothFilter.lastAssigneeUserId.trim()
+    : null;
+  const legacyLongPressKind = choice(deferral.longPressKind, ['general', 'signing'], defaultDeferral.longPressKind);
+  const rawLongPressListKey = typeof deferral.longPressListKey === 'string' ? deferral.longPressListKey.trim() : '';
+  const longPressListKey = rawLongPressListKey || legacyLongPressKind;
+  const rawRecentListKey = typeof deferral.recentListKey === 'string' ? deferral.recentListKey.trim() : '';
+  const recentListKey = rawRecentListKey || null;
   return {
     nav,
     detailOrder: [...new Set([...detailOrder, ...defaultDetailOrder])],
@@ -307,6 +401,8 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
     normal: readTaskPreferences(entry.normal, defaults.normal, version),
     deferred: readTaskPreferences(entry.deferred, defaults.deferred, version),
     map: parseFieldMapPreferences(entry.map),
+    mapNav: parseFieldMapNavUiState(entry.mapNav ?? entry.mapPanel),
+    boothFilter: { lastAssigneeUserId },
     deferral: {
       enabled: boolean(deferral.enabled, defaultDeferral.enabled),
       dualEnabled: boolean(deferral.dualEnabled, defaultDeferral.dualEnabled),
@@ -314,7 +410,9 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
         general: choice(object(deferral.icons).general, ['clock', 'pen'], defaultDeferral.icons.general),
         signing: choice(object(deferral.icons).signing, ['clock', 'pen'], defaultDeferral.icons.signing),
       },
-      longPressKind: choice(deferral.longPressKind, ['general', 'signing'], defaultDeferral.longPressKind),
+      longPressKind: legacyLongPressKind,
+      longPressListKey,
+      recentListKey,
       trigger: {
         tab: triggerTab,
         gesture: triggerTab === 'map' ? 'hold' : choice(trigger.gesture, ['double', 'hold'], defaultDeferral.trigger.gesture),

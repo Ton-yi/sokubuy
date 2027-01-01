@@ -607,7 +607,7 @@ test('FieldPurchaseFilterMenu, FieldDetailHeader, FieldMapNavMenu, FieldPurchase
         assert.match(filterHtml, /指派给我/);
         assert.match(headerHtml, /在地图定位/);
         assert.match(headerHtml, /更多操作/);
-        assert.match(mapNavHtml, /选取地图与路线/);
+        assert.match(mapNavHtml, /地图与筛选/);
         assert.match(mapNavHtml, /剩 1\/1 摊/);
         assert.match(editorHtml, /实际数量/);
         assert.match(editorHtml, /保存现场记录/);

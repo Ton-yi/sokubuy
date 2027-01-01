@@ -317,5 +317,6 @@ export function createBoothPurchaseActions(
   }
   return {
     quickBoothPurchase, groupAction, setBoothCompletion, stepInlineQuantity, storeBoothPurchase, card,
+    moveNotice: model.deferralPanelView.moveNotice,
   };
 }

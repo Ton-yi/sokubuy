@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { type EventPriorityMode } from '../domain/priority.ts';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
@@ -279,6 +280,7 @@ function ItemEditor({ requireTaskProducts, scope, task, item, writable, dirty, e
 
 export default function BoothManagementEditor({ priorityMode = 'three_tier', aiBoothNoteEnabled = false, requireTaskProducts = true, scope, tasks, halls, revision, writable, catalogProducts, onSave, onClose, onDelete, onOpenTask, onAddDemand, onAiAddDemands, onAiApplied, onDirtyChange, lockedDays }: Props) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const circleInputId = useId();
   const notesId = useId();
   const latest = useMemo(() => snapshot(tasks), [tasks]);
@@ -483,7 +485,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
   const supportsBoothInfoUrl = Object.hasOwn(first, 'boothInfoUrl');
   const urlEditable = !inputsDisabled && supportsBoothInfoUrl;
   const navigationDisabled = busy;
-  const lockedLocationLabel = [first.boothCode || t('commonUnmatchedBooth'), first.venueName, first.hallName].filter(Boolean).join(' · ');
+  const lockedLocationLabel = [displayCode(first.boothCode) || t('commonUnmatchedBooth'), first.venueName, first.hallName].filter(Boolean).join(' · ');
   const aiBoothContext: TweetAiBoothContext = {
     lockLocation: true,
     crossDay: { scope, halls, lockedDays, lockedTarget },
@@ -733,7 +735,7 @@ export default function BoothManagementEditor({ priorityMode = 'three_tier', aiB
     <header className="booth-edit-header">
       <div>
         {!mobileSheet.inSheet && <h2>{t('bmeEditBoothHeading')}</h2>}
-        <p className="booth-edit-location-title"><strong>{first.boothCode || t('commonUnmatchedBooth')}</strong>
+        <p className="booth-edit-location-title"><strong>{displayCode(first.boothCode) || t('commonUnmatchedBooth')}</strong>
           {values.boothName && <span className="task-management-circle-name">{values.boothName}</span>}
           {first.joinedBoothIds && <span className="task-entry-joined-tag">{t('commonJoinedBooth')}</span>}
         </p>

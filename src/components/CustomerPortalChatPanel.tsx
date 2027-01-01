@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { validateUploadImageInput } from '../lib/upload-image.ts';
 import { ImageHdToggle } from './ImageHdToggle.tsx';
 import {
@@ -504,6 +505,7 @@ function PortalChatRoomView({
   onReloadPortal: () => void;
 }) {
   const { locale, t } = usePortalMessages();
+  const displayCode = useBoothCodeDisplay();
   const [messages, setMessages] = useState<CustomerPortalChatMessage[]>([]);
   const [status, setStatus] = useState<PortalChatSyncStatus>('loading');
   const [syncError, setSyncError] = useState('');
@@ -1088,9 +1090,9 @@ function PortalChatRoomView({
               const isCustomer = message.authorKind === 'customer_portal';
               const isOwn = Boolean(message.isOwn && isCustomer);
               const isRescue = message.kind === 'rescue';
-              const displayBody = fieldChatBoothPlainText(message.body).trim();
+              const displayBody = fieldChatBoothPlainText(message.body, displayCode);
               const customerImages = messageImages(message);
-              const isInternalRefOnly = !displayBody && message.imageCount === 0 && customerImages.length === 0;
+              const isInternalRefOnly = !displayBody.trim() && message.imageCount === 0 && customerImages.length === 0;
               // Same JST day: HH:mm; same JST year: MM/DD HH:mm; other years: YYYY/MM/DD HH:mm.
               const timeLabel = formatFieldMessageTime(message.createdAt, messageNow);
 
@@ -1121,7 +1123,7 @@ function PortalChatRoomView({
                           {t('chatRescueTag')}
                         </strong>
                       )}
-                      {displayBody && <p>{fieldChatBoothPlainText(message.body)}</p>}
+                      {displayBody.trim() && <p>{displayBody}</p>}
                       {isInternalRefOnly && (
                         <p className="portal-chat__internal-ref" role="note">
                           {t('chatInternalRef')}

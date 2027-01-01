@@ -101,31 +101,50 @@ test('FieldPreferencesValue.deferral.dualEnabled defaults to false and safely fa
   assert.equal(Reflect.get(enabled.deferral, 'dualEnabled'), true);
 });
 
-test('DeferralSubpage places dual-mode toggle directly after 启用滞后 and gates dual icon & long-press options on personal dualEnabled', async () => {
+test('DeferralSubpage renders activity-level deferral mode & list editor alongside personal settings and gates long-press target on active lists', async () => {
   const { DeferralSubpage, NavDeviceSubpage } = await server.ssrLoadModule('/src/components/FieldSettingsExtraSubpages.tsx');
+  const { defaultDeferralLists } = await server.ssrLoadModule('/src/lib/event-preferences.ts');
   const base = defaultFieldPreferences();
+  const makeEventDeferral = (mode: 'single' | 'dual' | 'multi') => ({
+    mode,
+    lists: [...defaultDeferralLists],
+    activeCounts: new Map<string, number>(),
+    canManage: true,
+    syncStatus: 'idle' as const,
+    syncError: null,
+    onSavePatch: async () => {},
+  });
 
-  // dualEnabled === false
-  const offPrefs = parseFieldPreferences({ ...base, deferral: { ...base.deferral, enabled: true, dualEnabled: false } });
-  const offDeferralHtml = renderToStaticMarkup(createElement(DeferralSubpage, { preferences: offPrefs, onChange() {} }));
-  const offNavHtml = renderToStaticMarkup(createElement(NavDeviceSubpage, { preferences: offPrefs, onChange() {} }));
+  // single mode
+  const singleDeferralHtml = renderToStaticMarkup(createElement(DeferralSubpage, {
+    preferences: base,
+    eventDeferral: makeEventDeferral('single'),
+    onChange() {},
+  }));
+  const singleNavHtml = renderToStaticMarkup(createElement(NavDeviceSubpage, {
+    preferences: base,
+    eventDeferral: makeEventDeferral('single'),
+    onChange() {},
+  }));
 
-  const enableIdx = offDeferralHtml.indexOf('启用滞后');
-  const dualIdx = offDeferralHtml.indexOf('双滞后模式（一般 ＋ 签名）');
-  assert.ok(enableIdx >= 0, 'DeferralSubpage must render 启用滞后');
-  assert.ok(dualIdx > enableIdx, '双滞后模式（一般 ＋ 签名） must appear after 启用滞后');
-  assert.equal(offDeferralHtml.includes('签名滞后图标'), false, 'signing icon selector must stay hidden when personal dualEnabled is false');
-  assert.equal(offNavHtml.includes('长按「待办」进入'), false, 'long-press kind selector must stay hidden when personal dualEnabled is false');
+  assert.ok(singleDeferralHtml.includes('启用滞后'), 'DeferralSubpage must render 启用滞后');
+  assert.ok(singleDeferralHtml.includes('单滞后') && singleDeferralHtml.includes('双滞后') && singleDeferralHtml.includes('多滞后'));
+  assert.equal(singleNavHtml.includes('长按「待办」进入'), false, 'long-press list selector must stay hidden in single mode');
 
-  // dualEnabled === true
-  const onPrefs = parseFieldPreferences({ ...base, deferral: { ...base.deferral, enabled: true, dualEnabled: true } });
-  const onDeferralHtml = renderToStaticMarkup(createElement(DeferralSubpage, { preferences: onPrefs, onChange() {} }));
-  const onNavHtml = renderToStaticMarkup(createElement(NavDeviceSubpage, { preferences: onPrefs, onChange() {} }));
+  // multi mode
+  const multiDeferralHtml = renderToStaticMarkup(createElement(DeferralSubpage, {
+    preferences: base,
+    eventDeferral: makeEventDeferral('multi'),
+    onChange() {},
+  }));
+  const multiNavHtml = renderToStaticMarkup(createElement(NavDeviceSubpage, {
+    preferences: base,
+    eventDeferral: makeEventDeferral('multi'),
+    onChange() {},
+  }));
 
-  assert.ok(onDeferralHtml.includes('双滞后模式（一般 ＋ 签名）'));
-  assert.ok(onDeferralHtml.includes('一般滞后图标'));
-  assert.ok(onDeferralHtml.includes('签名滞后图标'), 'dual icon selectors must appear when personal dualEnabled is true');
-  assert.ok(onNavHtml.includes('长按「待办」进入'), 'long-press kind selector must appear when personal dualEnabled is true');
+  assert.ok((multiDeferralHtml.includes('普通滞后') || multiDeferralHtml.includes('一般滞后')) && multiDeferralHtml.includes('签名滞后'));
+  assert.ok(multiNavHtml.includes('长按「待办」进入'), 'long-press list selector must appear when >1 deferral list is active');
 });
 
 /* ============================================================================
@@ -264,19 +283,18 @@ test('dualEnabled=false keeps wheel single-confirm, while passive signing deferr
   assert.equal(compactConfirmOff.length, 1);
   assert.equal(compactOffHtml.includes('提醒全员'), false, 'compact swipe rail with dualEnabled=false must not display signing audience on a general-only save rail');
 
-  // Wiring guard: live-field modules must read preferences.deferral.dualEnabled, NOT activity snapshot.dualDeferralEnabled, and must NOT suppress signing reminders
+  // Wiring guard: live-field modules read activity deferralMode + deferralLists and NEVER suppress passive signing reminders
   const dataRefreshSrc = readSource('src/components/live-field/fieldDataRefresh.tsx');
   const workspaceSrc = readSource('src/components/live-field/FieldWorkspace.tsx');
   const comparisonSrc = readSource('src/components/live-field/fieldComparison.tsx');
   const liveFieldSrc = readSource('src/components/LiveFieldPage.tsx');
   const deferralsLibSrc = readSource('src/lib/field-deferrals.ts');
 
-  assert.doesNotMatch(dataRefreshSrc, /snapshot\.dualDeferralEnabled/, 'fieldDataRefresh must not gate on event snapshot.dualDeferralEnabled');
-  assert.match(dataRefreshSrc, /preferences\.deferral\.dualEnabled/, 'fieldDataRefresh must read personal preferences.deferral.dualEnabled');
+  assert.match(dataRefreshSrc, /resolveVisibleDeferralKinds\(\{[\s\S]*?deferralMode[\s\S]*?countsByKind/);
   assert.doesNotMatch(comparisonSrc, /progress\?\.dualDeferralEnabled/, 'fieldComparison must not suppress signing reminders via event preference');
-  assert.doesNotMatch(liveFieldSrc, /snapshot\.dualDeferralEnabled|progress\?\.dualDeferralEnabled/, 'LiveFieldPage must not pass event dualDeferralEnabled');
+  assert.doesNotMatch(liveFieldSrc, /snapshot\.dualDeferralEnabled|progress\?\.dualDeferralEnabled/, 'LiveFieldPage must not pass legacy event dualDeferralEnabled');
   assert.doesNotMatch(deferralsLibSrc, /row\.deferralKind\s*===\s*'signing'\s*&&\s*!dualDeferralEnabled/, 'useFieldDeferrals must never swallow signing reminders');
-  assert.doesNotMatch(workspaceSrc, /dualDeferralEnabled\s*\?\s*deferredReminder\.deferralKind\s*:\s*'general'/, 'clicking signing reminder banner must open signing view even when personal dualEnabled is false');
+  assert.doesNotMatch(workspaceSrc, /dualDeferralEnabled\s*\?\s*deferredReminder\.deferralKind\s*:\s*'general'/, 'clicking signing reminder banner must open signing view even in single mode');
 });
 
 /* ============================================================================

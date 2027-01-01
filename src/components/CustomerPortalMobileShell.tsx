@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Check, ChevronDown, Clock, Copy, ExternalLink, KeyRound, Lock, MapPin, Pencil, Plus, SlidersHorizontal, Sparkles, User,
@@ -341,11 +342,12 @@ function MobileBoothCard({ booth, priorityMode, activeTaskId, onOpenBooth, onAdd
   booth: MobileBooth; onAdd?: () => void;
 } & Pick<StreamProps, 'priorityMode' | 'activeTaskId' | 'onOpenBooth' | 'renderProduct'>) {
   const { locale, t } = usePortalMessages();
+  const displayCode = useBoothCodeDisplay();
   const priorityDisplay = usePriorityDisplayStyle();
   const [collapsed, setCollapsed] = useState(false);
   const tasksId = useId();
   const expanded = !collapsed || booth.tasks.some(task => task.row.taskId === activeTaskId);
-  const label = booth.code || t('unmatchedBooth');
+  const label = displayCode(booth.code) || t('unmatchedBooth');
   const infoUrl = booth.infoUrl;
   const pill = priorityMode && priorityMode !== 'off' ? representativeBoothPriority(booth.tasks) : null;
   const pillTier = pill ? priorityDisplay.resolveTier(pill.priority, { mode: priorityMode, locale }) : null;
@@ -356,7 +358,7 @@ function MobileBoothCard({ booth, priorityMode, activeTaskId, onOpenBooth, onAdd
     <header className="portal-mobile-booth__head">
       <button type="button" className="portal-mobile-booth__title" onClick={() => onOpenBooth(booth.tasks[0]!)}>
         <span><strong className="ui-mono">{label}</strong>{booth.name && <b>{booth.name}</b>}
-          {booth.joined && <small title={booth.joinedBoothCodes?.join(' ＋ ')}>{t('joinedBoothTag')}</small>}
+          {booth.joined && <small title={booth.joinedBoothCodes?.map(displayCode).join(' ＋ ')}>{t('joinedBoothTag')}</small>}
           {pill && <span className="customer-portal__priority" data-priority={pill.priority} data-tone={pillTier?.tone}
             aria-label={pill.mixed ? t('mobileBoothPriorityMixedAria', { label: pillLabel }) : t('mobileBoothPriorityAria', { label: pillLabel })}>
             {pillLabel}{pill.mixed && <small>{t('mobileBoothPriorityMixed')}</small>}

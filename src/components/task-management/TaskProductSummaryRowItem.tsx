@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import { useState, type MouseEvent } from 'react';
 import { GalleryVertical, ImageOff, Rows3, Tag } from 'lucide-react';
 import {
@@ -211,6 +212,7 @@ export function TaskProductSummaryRowItem({
   onPreviewImages,
 }: RowProps) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const rawPriceDisplay = formatProductReferencePriceDisplay(product);
   const priceDisplay = locale === 'zh-CN'
     ? rawPriceDisplay
@@ -253,6 +255,7 @@ export function TaskProductSummaryRowItem({
       <button
         type="button"
         className="tm-product-name-btn"
+        aria-label={[displayCode(product.allocations[0]?.task.row.boothCode), displayName].filter(Boolean).join(' · ')}
         data-productless={product.isProductless || undefined}
         onClick={() => { if (primaryTaskId) onSelectTask(primaryTaskId); }}
       >

@@ -1,3 +1,5 @@
+import { resolveActiveDeferralLists, DEFAULT_DEFERRAL_LISTS } from '../lib/event-preferences.ts';
+import { useFieldV090Messages } from '../i18n/field-v090-wave1.ts';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   BellRing, BookmarkCheck, Clock, Globe, Images, LayoutList, ListOrdered, ListTodo, Map as MapIcon, MapPinned,
@@ -111,7 +113,7 @@ export default function FieldSettingsPanel(props: FieldSettingsProps) {
   );
 }
 
-function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId, markCommands, imagePreload, online, outbox, pushController, onOpenSubpage }: FieldSettingsProps & {
+function OverviewPanel({ eventDeferral, preferences, onChange, routeArrowStyle, client, userId, markCommands, imagePreload, online, outbox, pushController, onOpenSubpage }: FieldSettingsProps & {
   pushController: FieldPushController;
   onOpenSubpage: (next: FieldSettingsSubpage, opener: HTMLButtonElement) => void;
 }) {
@@ -123,7 +125,11 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
   const navSummary = formatFieldNavDeviceSummary(preferences, locale, t);
   const taskSummary = formatFieldTaskCardSummary(preferences.normal, preferences.deferral.enabled, locale, t);
   const detailSummary = formatFieldDetailSectionsSummary(preferences, locale, t);
-  const deferralSummary = formatFieldDeferralSummary(preferences, locale, t);
+  const { t: t90 } = useFieldV090Messages();
+  const lists = eventDeferral ? resolveActiveDeferralLists({ deferralMode: eventDeferral.mode, deferralLists: eventDeferral.lists }) : DEFAULT_DEFERRAL_LISTS;
+  const modeLabel = eventDeferral?.mode === 'multi' ? t90('deferralModeMulti') : eventDeferral?.mode === 'dual'
+    ? t90('deferralModeDual') : t90('deferralModeSingle');
+  const deferralSummary = [modeLabel, formatFieldDeferralSummary(preferences, locale, t)].join(' · ');
   const mapDisplaySummary = formatFieldMapDisplaySummary(preferences.map, locale, t);
   const mapHighlightsSummary = summarizeMapHighlights(preferences.map);
   const routeStyleSummary = formatFieldRouteArrowSummary(routeArrowStyle, locale, t);
@@ -174,7 +180,7 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
     </SectionCard>}
     {shown('task-card', 'detail-order', 'deferral') && <SectionCard title={t('settingsSectionTasks')}
       icon={<ListTodo size={CARD_ICON} />} badge={sectionBadge('tasks')}>
-      {shown('task-card') && <GestureMapCard preferences={preferences} customized={changed('taskGestures', 'taskSwipe')}
+      {shown('task-card') && <GestureMapCard lists={lists} preferences={preferences} customized={changed('taskGestures', 'taskSwipe')}
         onOpen={opener => onOpenSubpage('task-card', opener)} />}
       {shown('task-card') && <DrillRow id="task-card" title={t('settingsSubpageTaskCard')} summary={taskSummary}
         icon={dotted(<LayoutList size={ROW_ICON} />, cardChanged)}
@@ -188,7 +194,7 @@ function OverviewPanel({ preferences, onChange, routeArrowStyle, client, userId,
         onChange={enabled => onChange(v => ({ ...v, deferral: { ...v.deferral, enabled } }))} />}
       {shown('deferral') && <DrillRow id="deferral" title={t('settingsSubpageDeferral')} summary={deferralSummary}
         icon={dotted(<Clock size={ROW_ICON} />, changed('deferral'))}
-        extra={<DeferralIconPair deferral={preferences.deferral} />}
+        extra={<DeferralIconPair lists={lists} deferral={preferences.deferral} />}
         onClick={opener => onOpenSubpage('deferral', opener)} />}
     </SectionCard>}
     {shown('map-display', 'map-highlights', 'teammate-presence', 'route-style', 'mark-commands') && <SectionCard

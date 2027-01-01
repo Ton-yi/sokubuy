@@ -1,4 +1,4 @@
-import { normalizeBoothText } from '../domain/booths.ts';
+import { formatBoothCodeForDisplay, normalizeBoothText } from '../domain/booths.ts';
 import type { CloudDemandTask } from './cloud-demand.ts';
 import type { FieldTaskState } from './field-operations.ts';
 
@@ -79,6 +79,12 @@ export function fieldTodoCandidates<T extends Pick<CloudDemandTask, 'eventMapId'
 
 const normalizeSearch = (value: string) => normalizeBoothText(value).toLowerCase();
 
+/** Search both spellings independently of the event's display preference. */
+export function boothCodeSearchVariants(code: string): string[] {
+  const normalized = normalizeBoothText(code);
+  return [code, formatBoothCodeForDisplay(normalized, false), formatBoothCodeForDisplay(normalized, true)];
+}
+
 export function taskSearchTerms(query: string): string[] {
   const text = normalizeSearch(query).trim();
   return text ? text.split(/\s+/) : [];
@@ -87,7 +93,14 @@ export function taskSearchTerms(query: string): string[] {
 export function matchesTaskSearch(terms: readonly string[], values: readonly (string | null | undefined)[]): boolean {
   if (!terms.length) return true;
   const fields = values.filter((value): value is string => Boolean(value)).map(normalizeSearch);
-  return terms.every(term => fields.some(value => value.includes(term)));
+  return terms.every(term => {
+    if (fields.some(value => value.includes(term))) return true;
+    if (!/\d/.test(term)) return false;
+    // Keep the original substring search (also used for notes and comments).
+    // Only fold whole booth-shaped values when the literal search misses.
+    const compact = formatBoothCodeForDisplay(term, false);
+    return fields.some(value => formatBoothCodeForDisplay(value, false).includes(compact));
+  });
 }
 
 type PurchaseState = Pick<FieldTaskState, 'executionStatus' | 'resultStatus' | 'provisional' | 'purchase' | 'boothPurchase'>;
@@ -103,7 +116,7 @@ function rowPurchaseResult(row: Pick<CloudDemandTask, 'resultStatus'>, state?: P
   return state?.purchase?.resultStatus ?? state?.provisional ?? state?.resultStatus ?? row.resultStatus;
 }
 
-function boothPurchaseResult(group: SearchableBooth, states: ReadonlyMap<string, PurchaseState> | undefined) {
+export function boothPurchaseResult(group: SearchableBooth, states: ReadonlyMap<string, PurchaseState> | undefined): CloudDemandTask['resultStatus'] {
   // Reconciliation filters individual customer rows. The booth card classifies the combined goods.
   const results = group.rows.map(row => {
     const state = states?.get(row.taskId);

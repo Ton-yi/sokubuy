@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import './reconciliation-v2.css';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Filter, FilterX, Image as ImageIcon, Link2 } from 'lucide-react';
@@ -53,6 +54,7 @@ interface FanCardProps {
 }
 
 function FanCard({ r, card, picked, disabled, onPick }: FanCardProps) {
+  const displayCode = useBoothCodeDisplay();
   const total = ledgerMoney(card.actualMinor);
   const ratio = r('deckBoughtRatio', { got: card.fulfilledQty, want: card.requestedQty });
   const ready = isClientSummaryReady(card);
@@ -78,7 +80,9 @@ function FanCard({ r, card, picked, disabled, onPick }: FanCardProps) {
       <small className="rv2-card-ratio">{ratio}</small>
       {card.topBoughtItems.length > 0 ? (
         <span className="rv2-card-items">
-          {card.topBoughtItems.map(item => <small key={item.requestId}>{item.fulfilledQty} × {item.itemName}</small>)}
+          {card.topBoughtItems.map(item => <small key={item.requestId} title={displayCode(item.boothCode)}>
+            {item.fulfilledQty} × {item.itemName === item.boothCode ? displayCode(item.boothCode) : item.itemName}
+          </small>)}
           {card.moreBoughtCount > 0 ? <small>{r('deckMoreItems', { n: card.moreBoughtCount })}</small> : null}
         </span>
       ) : null}

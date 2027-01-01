@@ -6,8 +6,8 @@ import { generateBoothUnits } from '../domain/booths.ts';
 import { validateMapTemplateFile, type MapTemplateFile } from '../domain/map-template-file.ts';
 import { loadCloudDemandTasks } from '../lib/cloud-demand.ts';
 import {
-  eventFieldHash, loadEventFieldMap, MapReplacementSourceMissingError, previewEventMapReplacement,
-  previewEventMapReplacementWithPreferences, replaceEventMap,
+  eventFieldHash, loadEventFieldMap, MapReplacementSourceMissingError, previewEventMapReplacementWithPreferences,
+  replaceEventMap,
   type EventMapRow, type HallRow, type MapReplacementPreview,
 } from '../lib/event-maps.ts';
 import {
@@ -455,17 +455,19 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
   function previewActivityMapReplacement(
     template: CloudMapDraft,
     map: EventMapRow,
-    options?: { boothHyphenated?: boolean },
   ) {
     const target = mapReplacementTarget(template, map);
-    return managementMutation(signal => options?.boothHyphenated !== undefined
-      ? previewEventMapReplacementWithPreferences(client, { ...target, boothHyphenated: options.boothHyphenated }, signal)
-      : previewEventMapReplacement(client, target, signal));
+    return managementMutation(async signal => {
+      const source = await ensureFullCloudDraft(template, signal);
+      return previewEventMapReplacementWithPreferences(client, {
+        ...target, boothHyphenated: source.file.numbering.format === 'hyphenated',
+      }, signal);
+    });
   }
   async function loadReplacementDiff(
     template: CloudMapDraft,
     map: EventMapRow,
-    options?: { boothHyphenated?: boolean },
+    _options?: { boothHyphenated?: boolean },
     signal?: AbortSignal,
   ): Promise<MovedBoothReplacementDiff[]> {
     if (!eventId) return [];
@@ -485,11 +487,7 @@ export default function MapDraftWorkbench({ scope, eventId, eventName, activityD
       });
     };
     const oldEntries = stableKeys(live.map.units);
-    const hyphenated = options?.boothHyphenated ?? (full.file.numbering.format === 'hyphenated');
-    const newUnits = generateBoothUnits(full.file.cells, {
-      ...full.file.numbering,
-      format: hyphenated ? 'hyphenated' : 'compact',
-    });
+    const newUnits = generateBoothUnits(full.file.cells, full.file.numbering);
     const newEntries = stableKeys(newUnits);
     const taskCountsByStableId = new Map<string, number>();
     try {

@@ -190,9 +190,9 @@ export function useTaskEditorActions({
 
 export type TaskEditorActions = ReturnType<typeof useTaskEditorActions>;
 
-export function describeDeleteTask({ row }: ManagedTask, locale: SupportedLocale = 'zh-CN') {
+export function describeDeleteTask({ row }: ManagedTask, locale: SupportedLocale = 'zh-CN', displayCode = (code: string) => code) {
   const t = getTasksTranslator(locale);
-  return `${row.customerName || t('commonUnspecifiedCustomer')} · ${row.boothCode || t('commonUnmatched')} · ${row.itemName} × ${row.quantityRequested}`;
+  return `${row.customerName || t('commonUnspecifiedCustomer')} · ${displayCode(row.boothCode) || t('commonUnmatched')} · ${row.itemName} × ${row.quantityRequested}`;
 }
 
 export function describeDeleteSelection(total: number, locked: number, transacted: number, locale: SupportedLocale = 'zh-CN') {

@@ -1,12 +1,6 @@
 /**
  * Deterministic geometric + priority-tiered Smart Auto-Route Generator (Wave C5).
  * Pure domain module (DOM-free, zero external dependencies).
- *
- * Guarantees:
- * - Priority-first mode strictly preserves descending priority tier order (zero inversions).
- * - Within every tier (and in global sweep mode), open-path 2-Opt never worsens the NN path
- *   and eliminates crossed edges deterministically.
- * - Executes 300 booths well under 20 ms using flat Float64Array buffers.
  */
 
 import { PRIORITY_WEIGHT, type DemandPriority, type EventPriorityMode } from './priority.ts';
@@ -396,3 +390,5 @@ export function planSmartAutoRoute(input: AutoRoutePlanInput): AutoRoutePlanResu
     elapsedMs: Math.max(0, nowMs() - startedAt),
   };
 }
+
+export { planDeferralListRoute, type DeferralRouteBoothNode, type DeferralRouteOrderStrategy, type DeferralRoutePlanInput, type DeferralRoutePlanResult } from './deferral-route-planner.ts';

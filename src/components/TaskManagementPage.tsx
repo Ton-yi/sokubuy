@@ -1,3 +1,4 @@
+import { BoothCodeDisplayContext, useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -81,6 +82,7 @@ const ExcelIoModals = lazy(() => import('./excel-io/ExcelIoModals.tsx'));
 
 export type TaskManagementLeaveGuard = (label: string, proceed: () => void) => void;
 type Props = TaskManagementScope & {
+  mapBoothHyphenated?: boolean;
   eventName: string; eventSearchKeywords?: string | null; onEventSearchKeywordsSaved?: (next: string | null) => void;
   teamName?: string;
   priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
@@ -99,7 +101,7 @@ type Props = TaskManagementScope & {
 
 function ManagementWorkspace({
   client, teamId, eventId, userId, eventName, eventSearchKeywords, onEventSearchKeywordsSaved, teamName, priorityDisplayStyle: providedPriorityDisplayStyle, onBack, leaveGuard, refreshTasksRef,
-  controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, onOpenPortalLinks, initialFilter, embedded = false,
+  mapBoothHyphenated: providedHyphenation, controlledPage, onPageChange, externalDay, onDayChange, onDaysLoaded, onOpenPortalLinks, initialFilter, embedded = false,
 }: Props) {
   const { locale, t } = useTasksMessages();
   const tRef = useRef(t); tRef.current = t;
@@ -127,6 +129,8 @@ function ManagementWorkspace({
     if (element && editorHost) element.appendChild(editorHost);
   }, [editorHost]);
   const [data, setData] = useState<ManagedTasks>();
+  const mapBoothHyphenated = data?.snapshot.mapBoothHyphenated ?? providedHyphenation ?? false;
+  const displayCode = useBoothCodeDisplay(mapBoothHyphenated);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const mountedRef = useRef(true);
@@ -494,7 +498,7 @@ function ManagementWorkspace({
 
   function requestOpenTask(id: string) {
     const target = tasks.find(task => task.row.taskId === id);
-    const label = target ? [target.row.boothCode, target.row.itemName].filter(Boolean).join(' · ') : t('tmDetailTitle');
+    const label = target ? [displayCode(target.row.boothCode), target.row.itemName].filter(Boolean).join(' · ') : t('tmDetailTitle');
     const isSameTarget = page === 'tasks' && renderedEditor === 'task' && detailTab === 'edit' && current?.row.taskId === id;
     if (isSameTarget) {
       // 打开预选首项时钉住 activeId；再次点同一任务时保留编辑中的表单。
@@ -509,7 +513,7 @@ function ManagementWorkspace({
   function requestOpenBooth(task: ManagedTask) {
     const boothId = taskBoothGroup(task.row);
     showDetail();
-    guardSwitch(t('tmBoothTitle', { code: task.row.boothCode || t('commonUnmatchedBooth') }), renderedEditor === 'booth' && editingBooth === boothId,
+    guardSwitch(t('tmBoothTitle', { code: displayCode(task.row.boothCode) || t('commonUnmatchedBooth') }), renderedEditor === 'booth' && editingBooth === boothId,
       () => openBoothEditor(task));
   }
 
@@ -531,7 +535,7 @@ function ManagementWorkspace({
     const same = !ai && renderedEditor === 'add' && live.day === target.day && live.hallId === target.hallId
       && live.boothId === target.boothId && live.joinedBoothCode === target.joinedBoothCode;
     const code = ai?.row.boothCode ?? joinedBoothCode ?? booth?.code;
-    const label = code ? t('tmAddCustomerForBooth', { code })
+    const label = code ? t('tmAddCustomerForBooth', { code: displayCode(code) })
       : location ? t('tmAddTaskInHall', { hall: [location.venueName, location.name].filter(Boolean).join(' · ') || t('tmHallFallback') }) : t('tmAddTask');
     guardSwitch(label, same, () => openEntry(target));
   }
@@ -847,7 +851,8 @@ function ManagementWorkspace({
     else apply();
   }
 
-  return <PriorityDisplayStyleProvider mode={priorityMode} style={priorityDisplayStyle}>
+  return <BoothCodeDisplayContext.Provider value={mapBoothHyphenated}>
+  <PriorityDisplayStyleProvider mode={priorityMode} style={priorityDisplayStyle}>
     <section className="task-management" data-adaptive-mode={viewport.mode} data-ui-scene={viewport.scene}
     data-ui-root={isMobile ? '' : undefined} aria-label={t('tmWorkspaceAria')}
     onFocusCapture={event => { if (!isMobile && editorHost?.contains(event.target)) setMobileSheetOpen(true); }}>
@@ -926,7 +931,7 @@ function ManagementWorkspace({
     {authorized && reconciliationOpened && <div hidden={page !== 'reconciliation'} inert={page !== 'reconciliation'}>
       <RouteErrorBoundary variant="panel" resetKey={`${teamId}:${eventId}:${day}`}>
         <Suspense fallback={<p className="task-management-empty" role="status">{t('tmOpeningReconcile')}</p>}>
-          <DesktopReconciliation assignmentEnabled={assignmentEnabled} memberNames={memberNames} scope={scope} tasks={tasks} days={days} day={day || 'all'} halls={halls}
+          <DesktopReconciliation mapBoothHyphenated={mapBoothHyphenated} assignmentEnabled={assignmentEnabled} memberNames={memberNames} scope={scope} tasks={tasks} days={days} day={day || 'all'} halls={halls}
             active={page === 'reconciliation'} refreshKey={metadataAttempt}
             onDayChange={value => setDay(value === 'all' ? '' : value)}
             onHallsChange={setHalls}
@@ -1024,7 +1029,7 @@ function ManagementWorkspace({
             scene={viewport.scene} moveDisabledTitle={moveDisabledTitle} onMoveDay={requestOpenBatch} onDelete={() => requestDelete(selectedTasks)} onClear={clearSelection} />}
         </div>}
         {isMobile ? <TaskManagementMobileSheet open={mobileSheetOpen}
-          title={mobileSheetTitle(renderedEditor, editingBoothTasks[0]?.row.boothCode)}
+          title={mobileSheetTitle(renderedEditor, displayCode(editingBoothTasks[0]?.row.boothCode))}
           beforeClose={() => { if (!activeEditorDirty) return true; requestCloseMobileSheet(); return false; }}
           onClose={requestCloseMobileSheet}>
           <div className="task-management tm-sheet-detail" ref={mountEditor} />
@@ -1032,7 +1037,7 @@ function ManagementWorkspace({
           {!inspector.collapsed && <TaskInspectorResizeHandle widthPx={inspector.widthPx} defaultWidthPx={inspector.bounds.defaultWidth} minWidthPx={inspector.bounds.min} maxWidthPx={inspector.bounds.max} dragging={inspector.dragging}
             snappedToDefault={inspector.snappedToDefault} onPointerDown={inspector.handleResizePointerDown} onDoubleClick={inspector.resetWidth} onKeyDown={inspector.handleResizeKeyDown} />}
           <aside id={TASK_INSPECTOR_ID} className="task-management-surface task-management-detail" aria-label={t('tmCurrentDetailAria')} data-collapsed={inspector.collapsed || undefined} aria-hidden={inspector.collapsed || undefined} inert={inspector.collapsed || undefined}>
-            <TaskInspectorTopBar editor={renderedEditor} hasTask={Boolean(current)} boothCode={renderedEditor === 'booth' ? boothEditorRow?.boothCode : current?.row.boothCode} selectedCount={selectedTasks.length} widthPx={inspector.widthPx} isDefaultWidth={inspector.isDefaultWidth} onResetWidth={inspector.resetWidth} onCollapse={() => { setPendingSwitch(undefined); inspector.collapseInspector(); }} />
+            <TaskInspectorTopBar editor={renderedEditor} hasTask={Boolean(current)} boothCode={displayCode(renderedEditor === 'booth' ? boothEditorRow?.boothCode : current?.row.boothCode)} selectedCount={selectedTasks.length} widthPx={inspector.widthPx} isDefaultWidth={inspector.isDefaultWidth} onResetWidth={inspector.resetWidth} onCollapse={() => { setPendingSwitch(undefined); inspector.collapseInspector(); }} />
             <div className="tm-inspector-body-host" ref={mountEditor} /></aside></>}
         {editorHost && (!isMobile || mobileSheetOpen) && createPortal(<>{guardBanner}{detail}</>, editorHost, discardedDrafts)}
       </div>
@@ -1056,7 +1061,7 @@ function ManagementWorkspace({
         <DialogBody>
           <div className="tm-delete-body">
             {deleteTargets.length === 1 && !settlementLockedTasks.length && !requiresTransactedConfirmation
-              && <p>{describeDeleteTask(deleteTargets[0], locale)}</p>}
+              && <p>{describeDeleteTask(deleteTargets[0], locale, displayCode)}</p>}
             {settlementLockedTasks.length > 0 && <section className="tm-delete-section tm-delete-locked-box" aria-labelledby={`${deleteHandlingName}-locked`}>
               <h3 className="tm-delete-section-title" id={`${deleteHandlingName}-locked`}>
                 <Lock size={14} aria-hidden="true" />
@@ -1064,7 +1069,7 @@ function ManagementWorkspace({
               </h3>
               <ul className="task-management-delete-list tm-delete-scroll tm-delete-locked-list" tabIndex={0} aria-labelledby={`${deleteHandlingName}-locked`}>
                 {settlementLockedTasks.map(({ task, reason }) => <li key={task.row.taskId} className="tm-delete-locked-item">
-                  <span className="tm-delete-locked-task">{describeDeleteTask(task, locale)}</span>
+                  <span className="tm-delete-locked-task">{describeDeleteTask(task, locale, displayCode)}</span>
                   <span className="tm-delete-reason">{reason}</span>
                 </li>)}
               </ul>
@@ -1078,7 +1083,7 @@ function ManagementWorkspace({
                 {transactedDeletableTasks.map(task => {
                   const summary = summarizeTransactedDeleteTask(task);
                   return <li key={summary.taskId} className="tm-delete-transacted-item">
-                    <span className="tm-delete-booth ui-mono">{summary.boothCode || t('commonUnmatched')}</span>
+                    <span className="tm-delete-booth ui-mono">{displayCode(summary.boothCode) || t('commonUnmatched')}</span>
                     <span className="tm-delete-transacted-main">
                       <strong className="tm-delete-item-name">{summary.itemName || t('commonPureBoothTask')}</strong>
                       <span className="tm-delete-customer">{summary.customerName}</span>
@@ -1166,7 +1171,8 @@ function ManagementWorkspace({
     {catalogFinder.modal}
     {bulkAi.modal}
   </section>
-  </PriorityDisplayStyleProvider>;
+  </PriorityDisplayStyleProvider>
+  </BoothCodeDisplayContext.Provider>;
 }
 
 export default function TaskManagementPage(props: Props) {

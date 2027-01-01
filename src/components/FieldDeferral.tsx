@@ -1,21 +1,23 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { Bell, Clock3, PenTool, X } from 'lucide-react';
+import { Bell, Check, ChevronLeft, Clock3, Ellipsis, X } from 'lucide-react';
 import { FieldTimeWheel } from './FieldPreferences.tsx';
 import { useFieldGesture } from './useFieldGesture.ts';
 import {
   defaultDeferralTime, deferralDueTime, deferralTimeWindow, fieldTokyoDateTime, fieldTokyoTimestamp, useFieldDeferralDraftTime,
-  deferralKinds, type FieldDeferralKind, type FieldDeferralIcon,
+  type FieldDeferralKind, type FieldDeferralIcon,
   type DeferralTimeStep, type FieldDeferral as Deferral, type FieldDeferralAudience, type FieldDeferralInput,
   type FieldDeferralOutcome, type FieldDeferralResolution,
 } from '../lib/field-deferrals.ts';
 import { alignFieldClock } from '../lib/field-preferences.ts';
 import { useFieldDeepMessages } from '../i18n/field-deep.ts';
-import { fieldDeepDeferralKindLongLabels } from '../i18n/field-deep-helpers.ts';
+import { DEFAULT_DEFERRAL_LISTS, type EventDeferralListConfig, type EventDeferralMode } from '../lib/event-preferences.ts';
+import { formatDeferralListDisplayName, useFieldV090Messages } from '../i18n/field-v090-wave1.ts';
+import { DeferralIconGlyph } from './field/DeferralListPills.tsx';
 import { fieldDeepTranslateAudienceLabel } from '../i18n/field-deep-format.ts';
 import './field-deferral.css';
 
 type RecipientOption = { id: string; name: string };
-type FieldDeferralProps = {
+export type FieldDeferralProps = {
   draftScope: string;
   eventDay?: string | null;
   useActivityDayWindow?: boolean;
@@ -26,6 +28,12 @@ type FieldDeferralProps = {
   leadMinutes: number;
   messageTemplate: string;
   dualDeferralEnabled?: boolean;
+  deferralMode?: EventDeferralMode;
+  deferralLists?: readonly EventDeferralListConfig[];
+  activeDeferral?: Deferral;
+  activeListId?: string;
+  recentListKey?: string | null;
+  onMoveSuccess?: (fromListId: string, toListId: string, previous: Deferral) => void;
   initialKind?: FieldDeferralKind;
   icons?: Record<FieldDeferralKind, FieldDeferralIcon>;
   signingExisting?: Deferral;
@@ -48,75 +56,113 @@ function displayRangeTime(value: number) {
   return `${day.slice(5).replace('-', '/')} ${time}`;
 }
 
-function ConfirmDeferral({ kind, icon, dual, disabled, busy, expanded, controls, onSave, onChoose }: {
-  kind: FieldDeferralKind; icon: FieldDeferralIcon; dual: boolean; disabled: boolean; busy: boolean;
-  expanded: boolean; controls: string; onSave: (audience: FieldDeferralAudience) => void; onChoose: (button: HTMLElement) => void;
+type List = EventDeferralListConfig;
+
+function ConfirmDeferral({ list, existing, current, dual, disabled, busy, expanded, controls, full, onSave, onChoose }: {
+  list: List; existing?: Deferral; current: boolean; dual: boolean; disabled: boolean; busy: boolean; full: boolean;
+  expanded: boolean; controls: string; onSave: (audience: FieldDeferralAudience, preserveRecipient: boolean) => void; onChoose: (button: HTMLElement) => void;
 }) {
-  const { locale, t } = useFieldDeepMessages();
-  const kindLabels = fieldDeepDeferralKindLongLabels(locale);
-  const gesture = useFieldGesture({ onSingle: () => onSave({ kind: 'self' }), onDouble: () => onSave({ kind: 'all' }),
-    onHold: onChoose, disabled });
-  const Icon = icon === 'pen' ? PenTool : Clock3;
+  const { t } = useFieldDeepMessages();
+  const { locale, t: msg } = useFieldV090Messages();
+  const name = formatDeferralListDisplayName(list, locale);
+  const gesture = useFieldGesture({
+    scope: JSON.stringify([list.id, existing?.revision]),
+    onSingle: () => onSave(existing?.audience ?? { kind: 'self' }, Boolean(existing)),
+    onDouble: () => onSave({ kind: 'all' }, false), onHold: onChoose, disabled,
+  });
+  const action = msg(current ? 'deferralUpdateTime' : existing ? 'deferralMoveTo' : 'deferralAddTo', { name });
+  const short = list.name.trim() || (list.id === 'general' ? t('deferralShortGeneral') : t('deferralShortSigning'));
+  const aria = msg(current ? 'deferralTileCurrentAria' : existing ? 'deferralTileMoveAria' : 'deferralTileAddAria', { name });
   return <button type="button" className="field-deferral-confirm" {...gesture} disabled={disabled}
-    data-deferral-kind={kind} data-dual={dual || undefined}
-    aria-label={t('deferralConfirmAria', { kind: kindLabels[kind] })}
+    data-deferral-kind={list.id} data-deferral-color={list.color} data-dual={dual || undefined}
+    data-current={current || undefined} data-full={full || undefined} title={action}
+    aria-label={busy ? msg('deferralSaving') : aria}
     aria-expanded={expanded} aria-controls={expanded ? controls : undefined}
     onContextMenu={event => {
       gesture.onContextMenu?.(event);
-      if (!event.defaultPrevented) { event.preventDefault(); onChoose(event.currentTarget); }
+      if (!disabled && !event.defaultPrevented) { event.preventDefault(); onChoose(event.currentTarget); }
     }}
     onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); onChoose(event.currentTarget); } }}>
-    <Icon size={18} /><span>{busy ? t('deferralSaving') : dual ? (kind === 'general' ? t('deferralShortGeneral') : t('deferralShortSigning')) : t('deferralShortConfirm')}</span>
+    <DeferralIconGlyph icon={list.icon} size={18} />
+    <span>{busy ? msg('deferralSaving') : full ? action : dual ? short : t('deferralShortConfirm')}</span>
+    {current && !full && <Check className="field-deferral-tick" size={13} aria-hidden />}
   </button>;
 }
 
 export default function FieldDeferral({ draftScope, eventDay, useActivityDayWindow, startsAt, endsAt, defaultTime, step, leadMinutes, messageTemplate,
   existing: general, outcome: generalOutcome, signingExisting: signing, signingOutcome, dualDeferralEnabled = false,
-  initialKind = 'general', icons = { general: 'clock', signing: 'pen' }, members = [], venues = [], compact = false, alreadyCompleted = false, showNote, disabled,
+  deferralMode, deferralLists, activeDeferral, activeListId, recentListKey, onMoveSuccess,
+  initialKind = 'general', icons, members = [], venues = [], compact = false, alreadyCompleted = false, showNote, disabled,
   onSave, onResolve, onCancel }: FieldDeferralProps) {
   const { locale, t } = useFieldDeepMessages();
-  const kindLabels = fieldDeepDeferralKindLongLabels(locale);
-  const [selected, setSelected] = useState<FieldDeferralKind>(initialKind);
-  const canViewSigning = dualDeferralEnabled || (!compact && Boolean(signing));
-  const selectedKind: FieldDeferralKind = canViewSigning ? selected : 'general';
-  const isPassiveSigningView = !dualDeferralEnabled && selectedKind === 'signing';
-  useEffect(() => {
-    setSelected(initialKind);
-  }, [initialKind]);
-  useEffect(() => {
-    if (!canViewSigning && selected !== 'general') setSelected('general');
-  }, [canViewSigning, selected]);
-  const existing = selectedKind === 'signing' ? signing : general;
-  const outcome = selectedKind === 'signing' ? signingOutcome : generalOutcome;
+  const { t: msg } = useFieldV090Messages();
+  const mode = deferralMode ?? (dualDeferralEnabled ? 'dual' : 'single');
+  const multi = mode === 'multi';
+  const modern = !!(deferralMode || deferralLists || activeDeferral || activeListId);
+  const lists = DEFAULT_DEFERRAL_LISTS.map(list => deferralLists?.find(item => item.id === list.id)
+    ?? { ...list, icon: icons?.[list.id] ?? list.icon }).concat(
+    deferralLists?.filter(item => item.id !== 'general' && item.id !== 'signing') ?? []);
+  const enabled = multi ? lists : lists.slice(0, mode === 'dual' ? 2 : 1);
+  const label = (list: List) => formatDeferralListDisplayName(list, locale);
+  // Older hosts still supply two independent slots. Only the new contract has one revision per booth.
+  const active = activeDeferral ?? (modern ? (activeListId === 'signing' ? signing : general) ?? signing ?? general : undefined);
+  const source = activeListId ?? active?.deferralKind ?? (active ? 'general' : undefined);
+  const current = lists.find(list => list.id === source);
+  const residual = current && !enabled.includes(current) ? current : undefined;
+  const canViewSigning = !modern && (dualDeferralEnabled || (!compact && !!signing));
+  const [selected, setSelected] = useState(source ?? initialKind);
+  useEffect(() => { setSelected(source ?? initialKind); }, [source, initialKind, draftScope]);
+  const target = enabled.find(list => list.id === selected) ?? enabled[0];
+  const selectedKind = modern ? target.id : canViewSigning && selected === 'signing' ? 'signing' : 'general';
+  const isPassiveSigningView = !modern && !dualDeferralEnabled && selectedKind === 'signing';
+  const slot = (kind: string) => modern ? active : kind === 'signing' ? signing : general;
+  const existing = slot(selectedKind);
+  const ownerHint = existing && !existing.canEdit ? msg('deferralNotOwner', { name: existing.recipientName }) : '';
+  const outcome = selectedKind === 'signing' ? signingOutcome : selectedKind === 'general' ? generalOutcome : undefined;
+  const quick = [source, recentListKey, enabled[1]?.id]
+    .map(id => enabled.find(item => item.id === id && item.id !== 'general')).find(item => !!item);
+  const direct = multi && quick ? [enabled[0], quick] : enabled;
+  const [more, setMore] = useState(false);
+  useEffect(() => { setMore(false); }, [mode, draftScope, compact]);
+  const picker = compact && multi && more;
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const radioGroup = useId();
   const range = deferralTimeWindow(startsAt, endsAt, eventDay);
   const day = eventDay ?? fieldTokyoDateTime(startsAt ?? existing?.dueAt ?? Date.now()).day;
   const draft = useFieldDeferralDraftTime(draftScope, day);
   const effectiveDraftTime = isPassiveSigningView ? null : draft.time;
-  const time = effectiveDraftTime !== null
-    ? alignFieldClock(effectiveDraftTime, step)
-    : existing
-      ? defaultDeferralTime(day, range, fieldTokyoDateTime(existing.dueAt).time, step, useActivityDayWindow)
-      : defaultDeferralTime(day, range, defaultTime, step, useActivityDayWindow);
-  const [draftNotes, setDraftNotes] = useState<Partial<Record<FieldDeferralKind, string>>>({});
-  const noteFor = (kind: FieldDeferralKind) => draftNotes[kind] ?? (kind === 'general'
-    ? general?.signingNote ?? generalOutcome?.signingNote : signing?.signingNote ?? signingOutcome?.signingNote) ?? '';
+  const keepDue = !!existing && effectiveDraftTime === null;
+  const original = existing && fieldTokyoDateTime(existing.dueAt).time;
+  // An existing reminder may be on a finer tick than this device's current preference.
+  const wheelStep = original && Number(original.slice(3)) % step !== 0 ? 5 : step;
+  const time = effectiveDraftTime !== null ? alignFieldClock(effectiveDraftTime, wheelStep)
+    : original || defaultDeferralTime(day, range, defaultTime, step, useActivityDayWindow);
+  const [draftNotes, setDraftNotes] = useState<Partial<Record<string, string>>>({});
+  const noteKey = (kind: string) => modern ? 'active' : kind;
+  const noteFor = (kind: string) => draftNotes[noteKey(kind)] ?? slot(kind)?.signingNote ??
+    (kind === 'general' ? generalOutcome : kind === 'signing' ? signingOutcome : undefined)?.signingNote ?? '';
   const [recipientsOpen, setRecipientsOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
-  const expected = useRef({ general: general?.revision ?? null, signing: signing?.revision ?? null });
+  const blocked = !!(busy || disabled || (modern && ownerHint) || isPassiveSigningView);
+  const expected = useRef<Record<string, string | null>>({
+    active: active?.revision ?? null, general: general?.revision ?? null, signing: signing?.revision ?? null,
+  });
   useLayoutEffect(() => {
-    if (pending.current || draft.time !== null) return;
+    if (pending.current || draft.time !== null || recipientsOpen) return;
     if (draftNotes.general === undefined) expected.current.general = general?.revision ?? null;
     if (draftNotes.signing === undefined) expected.current.signing = signing?.revision ?? null;
-  }, [general?.revision, signing?.revision, draft.time, draftNotes, busy]);
+    if (draftNotes.active === undefined && (!multi || target.id === (source ?? initialKind))) {
+      expected.current.active = active?.revision ?? null;
+    }
+  }, [general?.revision, signing?.revision, active?.revision, draft.time, draftNotes, busy, recipientsOpen, multi, target.id, source, initialKind]);
 
-  function clearDraftNote(kind: FieldDeferralKind) {
+  function clearDraftNote(kind: string) {
     setDraftNotes(current => {
-      if (current[kind] === undefined) return current;
       const next = { ...current };
-      delete next[kind];
+      delete next[noteKey(kind)];
       return next;
     });
   }
@@ -130,55 +176,102 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
     const frame = requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }));
     return () => cancelAnimationFrame(frame);
   }, [recipientsOpen]);
-  const due = deferralDueTime(day, time, range, useActivityDayWindow);
+  const due = keepDue ? Date.parse(existing.dueAt) : deferralDueTime(day, time, range, useActivityDayWindow);
   const dueDay = fieldTokyoDateTime(due).day;
-  const valid = Number.isFinite(due) && (!range || (due >= range.min && due <= range.max)) && Number(time.slice(3)) % step === 0;
+  const valid = Number.isFinite(due) && (!range || (due >= range.min && due <= range.max))
+    && (keepDue || Number(time.slice(3)) % wheelStep === 0);
 
-  async function save(audience: FieldDeferralAudience, kind: FieldDeferralKind = recipientKind) {
-    const frozenDue = recipientsOpen && recipientDueRef.current !== null ? recipientDueRef.current : null;
+  function revisionChanged(kind: string) {
+    const revision = slot(kind)?.revision ?? null;
+    if (expected.current[noteKey(kind)] === revision) return false;
+    // Show the new snapshot and require a fresh action, never resubmit a stale choice automatically.
+    setError(msg('deferralMoveConflict'));
+    expected.current[noteKey(kind)] = revision;
+    setRecipientsOpen(false);
+    recipientDueRef.current = null;
+    return true;
+  }
+
+  function backToWheel() {
+    setMore(false);
+    requestAnimationFrame(() => moreRef.current?.focus({ preventScroll: true }));
+  }
+
+  async function save(audience: FieldDeferralAudience, kind: FieldDeferralKind = recipientKind, preserveRecipient = false) {
+    const frozenDue = recipientsOpen ? recipientDueRef.current : null;
     const submitDue = frozenDue ?? due;
-    const submitValid = frozenDue !== null
-      ? Number.isFinite(submitDue) && (!range || (submitDue >= range.min && submitDue <= range.max))
-      : valid;
-    if (!submitValid || disabled || isPassiveSigningView || pending.current) return;
+    const previous = slot(kind);
+    if (blocked || pending.current || (previous && !previous.canEdit) || (!valid && frozenDue === null)) return;
+    if (revisionChanged(kind)) return;
+    if (!enabled.some(list => list.id === kind) && !(previous && source === kind)) {
+      setError(msg('deferralListClosed'));
+      return;
+    }
+    if (range && (submitDue < range.min || submitDue > range.max)) {
+      setError(t('deferralInvalidInRange'));
+      return;
+    }
+    const moving = Boolean(modern && previous && source && source !== kind);
+    const sourceRevision = expected.current[noteKey(kind)] ?? previous?.revision ?? undefined;
+    const shouldPreserveRecipient = Boolean(
+      preserveRecipient && previous?.audience.kind === 'self' && audience.kind === 'self',
+    );
     pending.current = true;
     setBusy(true);
     setError('');
     try {
-      const result = await onSave({ deferralKind: kind, dueAt: new Date(submitDue).toISOString(), leadMinutes, messageTemplate,
+      const result = await onSave({
+        deferralKind: kind,
+        dueAt: previous && Date.parse(previous.dueAt) === submitDue
+          ? previous.dueAt : new Date(submitDue).toISOString(),
+        leadMinutes,
+        messageTemplate,
         signingNote: noteFor(kind),
-        expectedRevision: expected.current[kind], audience });
-      if (result) expected.current[kind] = result.revision;
+        expectedRevision: expected.current[noteKey(kind)],
+        ...(moving && source && sourceRevision !== undefined
+          ? { expectedSourceKind: source, expectedSourceRevision: sourceRevision }
+          : {}),
+        ...(shouldPreserveRecipient ? { preserveRecipient: true } : {}),
+        audience,
+      });
+      if (result) expected.current[noteKey(kind)] = result.revision;
       clearDraftNote(kind);
       draft.clearTime(draft.time);
       recipientDueRef.current = null;
       setRecipientsOpen(false);
+      if (picker) backToWheel();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('deferralSaveError'));
+      setError(cause instanceof Error ? cause.message : moving && current
+        ? msg('deferralMoveFailed', { name: label(current) }) : t('deferralSaveError'));
+      return;
     } finally {
       pending.current = false;
       setBusy(false);
     }
+    if (moving && previous && source) onMoveSuccess?.(source, kind, previous);
   }
+
   async function resolve(resolution: FieldDeferralResolution) {
-    if (!onResolve || disabled || pending.current) return;
+    if (!onResolve || !existing?.canEdit || disabled || pending.current) return;
+    const kind = existing.deferralKind ?? source ?? selectedKind;
+    if (revisionChanged(kind)) return;
     pending.current = true;
     setBusy(true);
     setError('');
     try {
-      await onResolve(resolution, expected.current[selectedKind] ?? undefined, selectedKind);
-      expected.current[selectedKind] = null;
-      clearDraftNote(selectedKind);
+      await onResolve(resolution, expected.current[noteKey(kind)] ?? undefined, kind);
+      expected.current[noteKey(kind)] = null;
+      clearDraftNote(kind);
       draft.clearTime(draft.time);
       recipientDueRef.current = null;
       setRecipientsOpen(false);
-      if (!dualDeferralEnabled && selectedKind === 'signing') setSelected('general');
+      if (modern || isPassiveSigningView) setSelected('general');
     }
     catch (cause) { setError(cause instanceof Error ? cause.message : t('deferralResolveError')); }
     finally { pending.current = false; setBusy(false); }
   }
   function openRecipients(kind: FieldDeferralKind, button: HTMLElement) {
-    if (!valid || disabled || isPassiveSigningView || pending.current) return;
+    if (!valid || blocked || pending.current) return;
     confirmRef.current = button;
     recipientDueRef.current = due;
     setRecipientKind(kind);
@@ -199,62 +292,95 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
   const audienceDisplay = existing?.audienceLabel ? fieldDeepTranslateAudienceLabel(existing.audienceLabel, locale) : undefined;
   const timing = `${t('deferralTimingJst', { date: (dueDay || day).slice(5).replace('-', '/') })}${range ? t('deferralTimingWindow', { min: displayRangeTime(range.min), max: displayRangeTime(range.max) }) : ''}${leadMinutes > 0 ? t('deferralTimingLead', { minutes: leadMinutes }) : ''}`;
   const invalidTime = range ? t('deferralInvalidInRange') : t('deferralInvalidTime');
-  const compactStatus = error || (!valid ? invalidTime : [
-    draft.time === null ? t('deferralStatusLabel') : t('deferralStatusPendingConfirm'),
-    leadMinutes > 0 && t('deferralLeadShort', { minutes: leadMinutes }),
-    draft.time === null && audienceDisplay,
-  ].filter(Boolean).join(' · '));
+  const compactStatus = error || ownerHint || (!valid ? invalidTime : current
+    ? msg('deferralCurrentList', { name: label(current) })
+    : [draft.time === null ? t('deferralStatusLabel') : t('deferralStatusPendingConfirm'),
+      leadMinutes > 0 && t('deferralLeadShort', { minutes: leadMinutes }),
+      draft.time === null && audienceDisplay].filter(Boolean).join(' · '));
 
-  const handleTimeChange = (nextTime: string) => {
-    recipientDueRef.current = null;
-    draft.saveTime(nextTime);
-  };
+  function confirm(list: List, full = false) {
+    const previous = slot(list.id);
+    return <ConfirmDeferral key={list.id} list={list} existing={previous} dual={mode !== 'single'} full={full}
+      current={modern ? list.id === source : !!previous} busy={busy}
+      disabled={blocked || !valid || !!(previous && !previous.canEdit)}
+      expanded={recipientsOpen && recipientKind === list.id} controls={recipientsId}
+      onChoose={button => openRecipients(list.id, button)}
+      onSave={(audience, preserve) => void save(audience, list.id, preserve)} />;
+  }
 
-  return <section className="field-deferral-picker" data-no-swipe data-compact={compact || undefined}
+  return <section className="field-deferral-picker" data-no-swipe data-compact={compact || undefined} data-mode={mode}
     aria-label={t('deferralSectionAria')}
     onKeyDown={event => {
-      if (recipientsOpen && event.key === 'Escape') { event.stopPropagation(); closeRecipients(); }
+      if (event.key !== 'Escape' || (!recipientsOpen && !picker)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (recipientsOpen) closeRecipients();
+      else backToWheel();
     }}>
     {!compact && <div className="field-deferral-heading">
       <strong><Clock3 size={15} />{existing ? t('deferralHeadingAdjust') : t('deferralHeadingSet')}</strong>
       {onCancel && <button className="field-icon-button" type="button" aria-label={t('deferralCollapseAria')} onClick={onCancel}><X size={17} /></button>}
     </div>}
-    <div className="field-deferral-clock-row" hidden={compact && recipientsOpen}>
-      <fieldset className="field-deferral-wheel" disabled={busy || disabled || isPassiveSigningView}>
+    <div className="field-deferral-clock-row" hidden={compact && (recipientsOpen || picker)}>
+      <fieldset className="field-deferral-wheel" disabled={blocked}>
         <legend className="field-deferral-visually-hidden">{t('deferralLegendJst')}</legend>
-        <FieldTimeWheel value={time} step={step} compact={compact} disabled={busy || disabled || isPassiveSigningView} onChange={handleTimeChange} />
+        <FieldTimeWheel value={time} step={wheelStep} compact={compact} disabled={blocked}
+          onChange={next => { recipientDueRef.current = null; draft.saveTime(next); }} />
       </fieldset>
-      <div className="field-deferral-confirm-stack">
-        {deferralKinds.filter(kind => kind === 'general' || dualDeferralEnabled).map(kind => {
-          const slot = kind === 'signing' ? signing : general;
-          return <ConfirmDeferral key={kind} kind={kind} dual={dualDeferralEnabled} icon={icons[kind]} busy={busy}
-            disabled={Boolean(busy || disabled || isPassiveSigningView || !valid || slot && !slot.canEdit)}
-            expanded={recipientsOpen && recipientKind === kind} controls={recipientsId}
-            onChoose={button => openRecipients(kind, button)} onSave={audience => void save(audience, kind)} />;
-        })}
-      </div>
-    </div>
-    {compact ? !recipientsOpen && <p className={`field-deferral-help${!valid || error ? ' field-deferral-invalid' : ''}`}
-      role={error ? 'alert' : 'status'} title={compactStatus}>
-      {compactStatus}
-    </p> : <>
-      {canViewSigning && <div className="field-deferral-resolution" role="group" aria-label={t('deferralViewGroupAria')}>
-        {deferralKinds.map(kind => <button type="button" key={kind} aria-pressed={selectedKind === kind} disabled={busy}
-          onClick={() => setSelected(kind)}>{kindLabels[kind]}</button>)}
+      {compact && <p className={error || !valid ? 'field-deferral-help field-deferral-invalid' : 'field-deferral-help'}
+        role={error ? 'alert' : 'status'} title={compactStatus}>{compactStatus}</p>}
+      {(compact || !multi) && <div className="field-deferral-confirm-stack">
+        {direct.map(list => confirm(list))}
+        {multi && <button ref={moreRef} type="button" className="field-deferral-more" disabled={blocked}
+          aria-label={msg('deferralMoreAria', { count: enabled.length })} onClick={() => setMore(true)}>
+          <Ellipsis size={18} aria-hidden /><span>{msg('deferralMore')}</span>
+        </button>}
       </div>}
+    </div>
+    {picker && <div className="field-deferral-more-view" hidden={recipientsOpen}>
+      <button type="button" className="field-deferral-back" autoFocus onClick={backToWheel}
+        aria-label={msg('deferralPickerBackAria', { time })}>
+        <ChevronLeft size={18} aria-hidden />{time}
+      </button>
+      <div className="field-deferral-more-grid" role="group" aria-label={msg('deferralModeTitle')}>
+        {enabled.map(list => confirm(list))}
+      </div>
+      {error && <button type="button" role="alert" className="field-deferral-grid-error" onClick={() => setError('')}>{error}</button>}
+    </div>}
+    {!compact && <>
+      {canViewSigning && <div className="field-deferral-resolution" role="group" aria-label={t('deferralViewGroupAria')}>
+        {lists.slice(0, 2).map(list => <button type="button" key={list.id} aria-pressed={selectedKind === list.id} disabled={busy}
+          onClick={() => setSelected(list.id)}>{label(list)}</button>)}
+      </div>}
+      {multi && <div className="field-deferral-targets" role="radiogroup" aria-label={msg('deferralModeTitle')}>
+        {enabled.map(list => <label key={list.id} data-deferral-color={list.color} title={label(list)}>
+          <input type="radio" name={radioGroup} value={list.id} checked={list.id === target.id} disabled={blocked || recipientsOpen}
+            onChange={() => setSelected(list.id)} />
+          <DeferralIconGlyph icon={list.icon} size={16} />
+          <span>{label(list)}</span>
+          {list.id === source && <small>{msg('deferralCurrentTag')}</small>}
+          {list.id === target.id && <Check size={15} aria-hidden />}
+        </label>)}
+      </div>}
+      {ownerHint && <p className="field-deferral-help" role="status">{ownerHint}</p>}
+      {current && !multi && <p className="field-deferral-help">{msg('deferralCurrentList', { name: label(current) })}</p>}
+      {current && (multi || residual) && target.id !== current.id && !ownerHint &&
+        <p className="field-deferral-help" role="status">{msg('deferralMoveHint', { from: label(current), to: label(target) })}</p>}
+      {multi && confirm(target, true)}
+      {residual && existing && confirm(residual, true)}
       <p className="field-deferral-help">{timing}</p>
       {isPassiveSigningView && <p className="field-deferral-help">{t('deferralPassiveSigningHint')}</p>}
       {effectiveDraftTime !== null && <p className="field-deferral-help">{t('deferralDraftStagedHint')}</p>}
-      {!isPassiveSigningView && <p className="field-deferral-help">{t('deferralTapGestureHint')}</p>}
+      {!existing && !isPassiveSigningView && <p className="field-deferral-help">{t('deferralTapGestureHint')}</p>}
       {existing && <p className="field-deferral-help">{t('deferralCurrentAudience', { audience: audienceDisplay ?? '' })}</p>}
       {!valid && <p role="status" className="field-deferral-help field-deferral-invalid">{invalidTime}</p>}
-      {!existing && outcome && <p className="field-deferral-outcome" role="status">
+      {!existing && !general && !signing && outcome && <p className="field-deferral-outcome" role="status">
         {outcome.resolution === 'signed' ? t('deferralOutcomeSigned') : t('deferralOutcomeCancelled')} · {displayRangeTime(Date.parse(outcome.resolvedAt))}
       </p>}
       {showNote && <label className="field-deferral-note">{t('deferralNoteLabel')}
         <textarea maxLength={500} rows={2} value={noteFor(selectedKind)} disabled={busy || disabled || isPassiveSigningView || Boolean(existing && !existing.canEdit)} onChange={event => {
             const value = event.currentTarget.value;
-            setDraftNotes(current => ({ ...current, [selectedKind]: value }));
+            setDraftNotes(current => ({ ...current, [noteKey(selectedKind)]: value }));
           }}
           placeholder={t('deferralNotePlaceholder')} />
       </label>}
@@ -268,19 +394,19 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
         <input ref={searchInputRef} aria-label={t('deferralRecipientsSearch')} placeholder={t('deferralRecipientsSearch')} value={search} onChange={event => setSearch(event.target.value)} />
       </>}
       <div className="field-deferral-recipient-list">
-        {showSelf && <button type="button" disabled={busy || disabled} onClick={() => void save({ kind: 'self' })}>{selfLabel}</button>}
-        {showAll && <button type="button" disabled={busy || disabled} onClick={() => void save({ kind: 'all' })}>{allLabel}</button>}
-        {members.filter(matches).map(member => <button type="button" key={`member:${member.id}`} disabled={busy || disabled}
+        {showSelf && <button type="button" disabled={blocked} onClick={() => void save({ kind: 'self' })}>{selfLabel}</button>}
+        {showAll && <button type="button" disabled={blocked} onClick={() => void save({ kind: 'all' })}>{allLabel}</button>}
+        {members.filter(matches).map(member => <button type="button" key={`member:${member.id}`} disabled={blocked}
           onClick={() => void save({ kind: 'person', userId: member.id })}>@{member.name}</button>)}
-        {venues.filter(matches).map(venue => <button type="button" key={`venue:${venue.id}`} disabled={busy || disabled}
+        {venues.filter(matches).map(venue => <button type="button" key={`venue:${venue.id}`} disabled={blocked}
           onClick={() => void save({ kind: 'venue', venueId: venue.id })}>@{venue.name}<small>{t('deferralVenueTag')}</small></button>)}
         {!showSelf && !showAll && !members.some(matches) && !venues.some(matches) && <p role="status">{t('deferralRecipientsEmpty')}</p>}
       </div>
     </div>}
     {onResolve && existing?.canEdit && !compact && !alreadyCompleted && <p className="field-deferral-help">{t('deferralResolveHint')}</p>}
-    {onResolve && existing?.canEdit && <div className="field-deferral-resolution" aria-label={t('deferralResolveGroupAria')} role="group">
-      <button type="button" className="primary" disabled={busy || disabled} onClick={() => void resolve('signed')}>{alreadyCompleted ? t('deferralResolveRevisitDone') : (locale === 'zh-CN' ? '完成任务并结案' : t('deferralResolveTaskDone'))}</button>
-      <button type="button" className="secondary" aria-label={t('deferralResolveCancelAria')} disabled={busy || disabled} onClick={() => void resolve('cancelled')}>{locale === 'zh-CN' ? '仅取消返摊' : t('deferralResolveCancelBtn')}</button>
+    {onResolve && !compact && existing?.canEdit && <div className="field-deferral-resolution" aria-label={t('deferralResolveGroupAria')} role="group">
+      <button type="button" className="primary" disabled={busy || disabled} onClick={() => void resolve('signed')}>{alreadyCompleted ? t('deferralResolveRevisitDone') : t('deferralResolveTaskDone')}</button>
+      <button type="button" className="secondary" aria-label={t('deferralResolveCancelAria')} disabled={busy || disabled} onClick={() => void resolve('cancelled')}>{t('deferralResolveCancelBtn')}</button>
     </div>}
     {error && (!compact || recipientsOpen) && <p role="alert" className={compact ? 'field-deferral-recipient-error' : 'field-error'} title={error}>{error}</p>}
   </section>;

@@ -12,8 +12,10 @@ import {
 } from '../../lib/activity-lifecycle.ts';
 import type { EventPriorityMode } from '../../domain/priority.ts';
 import { normalizeEventOfficialUrl, setEventOfficialUrl } from '../../lib/event-official-url.ts';
-import { readEventPreferences, type EventPreferences } from '../../lib/event-preferences.ts';
-import { saveEventPreference } from '../../lib/event-preference-write.ts';
+import { readEventPreferences, type BooleanEventPreferenceKey, type EventPreferencesPatch } from '../../lib/event-preferences.ts';
+import type { DeferralSyncStatus } from '../field/DeferralModeAndListEditor.tsx';
+import { useActiveDeferralCounts } from '../field/useActiveDeferralCounts.ts';
+import { saveEventPreference, saveEventPreferences } from '../../lib/event-preference-write.ts';
 import {
   isValidEventSearchKeywordsInput, normalizeEventSearchKeywords, setEventSearchKeywords,
 } from '../../lib/event-search-keywords.ts';
@@ -36,7 +38,7 @@ export function ActivityBasicStatusSection({ client, userId, teamId, event, disa
   client: SupabaseClient;
   userId: string;
   teamId: string;
-  event: ActivitySettingsPanelProps['event'];
+  event: ActivitySettingsPanelProps['event'] & EventPreferencesPatch;
   disabled: boolean;
   onUpdated: () => void;
   onPartialUpdated?: (() => void) | undefined;
@@ -101,9 +103,26 @@ export function ActivityBasicStatusSection({ client, userId, teamId, event, disa
   const [preferences, setPreferences] = useState(() => readEventPreferences(event));
   useEffect(() => {
     setPreferences(readEventPreferences(event));
-  }, [event.id, event.assignmentEnabled, event.aiBoothNoteEnabled, event.dualDeferralEnabled, event.requireTaskProducts, event.mapBoothHyphenated]);
+  }, [event.id, event.assignmentEnabled, event.aiBoothNoteEnabled, event.dualDeferralEnabled,
+    event.requireTaskProducts, event.mapBoothHyphenated, event.deferralMode, event.deferralLists]);
 
-  async function togglePreference(key: keyof EventPreferences) {
+  const { activeDeferralCounts } = useActiveDeferralCounts(client, { userId, teamId, eventId: event.id });
+  const [deferralSyncStatus, setDeferralSyncStatus] = useState<DeferralSyncStatus>('idle');
+  useEffect(() => setDeferralSyncStatus('idle'), [event.id]);
+  async function savePreferencePatch(patch: EventPreferencesPatch) {
+    if (disabled || saving || !event.canManage) return;
+    setSaving(true); setDeferralSyncStatus('saving'); onBusy(true);
+    try {
+      const saved = await saveEventPreferences(client, userId, teamId, event.id, patch);
+      if (lastEventIdRef.current !== event.id) return;
+      setPreferences(saved); setDeferralSyncStatus('saved'); onUpdated();
+    } catch (cause) {
+      if (lastEventIdRef.current === event.id) setDeferralSyncStatus('error');
+      throw cause;
+    } finally { setSaving(false); onBusy(false); }
+  }
+
+  async function togglePreference(key: BooleanEventPreferenceKey) {
     if (disabled || saving || !event.canManage) return;
     const next = !preferences[key];
     setSaving(true); setError(''); setNotice(''); onBusy(true);
@@ -284,7 +303,9 @@ export function ActivityBasicStatusSection({ client, userId, teamId, event, disa
         />
       )}
 
-      <EventPreferenceSwitches preferences={preferences} disabled={disabled || saving || !event.canManage}
+      <EventPreferenceSwitches key={event.id} preferences={preferences} canManage={event.canManage}
+        syncStatus={deferralSyncStatus} activeDeferralCounts={activeDeferralCounts}
+        onSavePreferences={savePreferencePatch} disabled={disabled || saving || !event.canManage}
         onToggle={key => void togglePreference(key)} />
 
       <div className="activity-basics-status">

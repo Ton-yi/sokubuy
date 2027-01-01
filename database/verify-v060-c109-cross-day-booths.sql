@@ -124,40 +124,50 @@ begin
   end loop;
   perform public.replace_event_map(f.team,f.ev,f.m1,fork_id,f.d1,2,gen_random_uuid());
   assert pg_temp.version(f.m1)=fork_id;
+  -- v0.9.0 decoupled mapBoothHyphenated into an O(1) display preference: editing a draft's
+  -- legacy numbering.format or toggling mapBoothHyphenated must not rewrite booths or fork versions.
   perform public.save_map_draft(f.team,f.ev,f.d2,2,jsonb_set(jsonb_set(v.file,'{cells,0,geometry,x}','0.25'),
     '{numbering,format}','"hyphenated"'),v.location,null,gen_random_uuid());
+  assert (select not map_booth_hyphenated from public.events where id=f.ev);
+  assert (select count(*)=2 from public.event_booths where id in(f.b1,f.b2) and normalized_booth_code='A01a');
+  assert pg_temp.version(f.m1)=fork_id and pg_temp.version(f.m2)=fork_id;
+  perform public.update_event_preferences(f.team,f.ev,'{"mapBoothHyphenated":true}');
   assert (select map_booth_hyphenated from public.events where id=f.ev);
-  assert (select count(*)=2 from public.event_booths where id in(f.b1,f.b2) and normalized_booth_code='A-01a');
-  assert pg_temp.version(f.m1)=pg_temp.version(f.m2) and pg_temp.version(f.m1)<>fork_id;
-  perform public.update_event_preferences(f.team,f.ev,'{"mapBoothHyphenated":false}');
   assert pg_temp.version(f.m1)=fork_id and pg_temp.version(f.m2)=fork_id;
   assert (select count(*)=2 from public.event_booths where id in(f.b1,f.b2) and normalized_booth_code='A01a');
-  assert (select count(*)=3 from public.template_versions v1 join public.map_templates t on t.id=v1.template_id
+  assert (select count(*)=2 from public.template_versions v1 join public.map_templates t on t.id=v1.template_id
     where t.event_id=f.ev and t.hall_id=f.east);
-  assert (select count(*)=2 from private.map_drafts d1 join private.map_draft_versions v1
-    on (v1.draft_id,v1.revision)=(d1.id,d1.revision) where d1.id in(f.d1,f.d2) and v1.file#>>'{numbering,format}'='compact');
-  -- Visiting the same versions again must not multiply source rows or lose history.
+  -- Repeated separator toggles must remain O(1) without multiplying source rows or template versions.
+  perform public.update_event_preferences(f.team,f.ev,'{"mapBoothHyphenated":false}');
   perform public.update_event_preferences(f.team,f.ev,'{"mapBoothHyphenated":true}');
   perform public.update_event_preferences(f.team,f.ev,'{"mapBoothHyphenated":false}');
-  assert pg_temp.version(f.m1)=fork_id;
+  assert pg_temp.version(f.m1)=fork_id and pg_temp.version(f.m2)=fork_id;
+  assert (select count(*)=2 from public.template_versions v1 join public.map_templates t on t.id=v1.template_id
+    where t.event_id=f.ev and t.hall_id=f.east);
   assert (select count(*)=2 from private.current_activity_map_sources(f.team,f.ev) s where s.hall_id=f.east),
-    'multiple historical visits duplicated the current source';
+    'repeated preference toggles duplicated the current source';
 end $$;
 rollback to wave3_1;
 
 -- case: day-local removal retains sibling and history references until the last detach
 savepoint wave3_2;
 do $$
-declare f sample; initial uuid; after_format uuid; parent uuid;
+declare f sample; initial uuid; after_replace uuid; parent uuid; v private.map_draft_versions;
 begin
   select * into strict f from sample;
   initial:=pg_temp.version(f.m1);
   select template_id into parent from public.template_versions where id=initial;
-  perform public.update_event_preferences(f.team,f.ev,'{"mapBoothHyphenated":true}');
-  after_format:=pg_temp.version(f.m1);
+  select * into strict v from private.map_draft_versions where draft_id=f.d1 and revision=1;
+  perform public.save_map_draft(f.team,f.ev,f.d1,1,jsonb_set(v.file,'{cells,0,geometry,x}','0.25'),v.location,null,gen_random_uuid());
+  perform public.replace_event_map(f.team,f.ev,f.m1,initial,f.d1,2,gen_random_uuid());
+  select * into strict v from private.map_draft_versions where draft_id=f.d2 and revision=1;
+  perform public.save_map_draft(f.team,f.ev,f.d2,1,jsonb_set(v.file,'{cells,0,geometry,x}','0.25'),v.location,null,gen_random_uuid());
+  perform public.replace_event_map(f.team,f.ev,f.m2,initial,f.d2,2,gen_random_uuid());
+  after_replace:=pg_temp.version(f.m1);
+  assert after_replace<>initial and pg_temp.version(f.m2)=after_replace;
   assert public.detach_activity_map_location(f.team,f.ev,'hall',f.east,gen_random_uuid(),true,0,f.day1) @> '{"removed":true}';
-  assert pg_temp.version(f.m2)=after_format;
-  assert (select count(*)=2 from public.template_versions where template_id=parent and id in(initial,after_format));
+  assert pg_temp.version(f.m2)=after_replace;
+  assert (select count(*)=2 from public.template_versions where template_id=parent and id in(initial,after_replace));
   assert exists(select from private.event_map_replacements where map_id=f.m2 and previous_version_id=initial);
   assert public.detach_activity_map_location(f.team,f.ev,'hall',f.east,gen_random_uuid(),true,0,f.day2) @> '{"removed":true}';
   assert not exists(select from public.map_templates where id=parent);

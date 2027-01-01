@@ -252,6 +252,7 @@ export function decodePortalSnapshot(value: unknown): DecodedPortalSnapshot {
   const showEventName = portalRaw.showEventName === undefined ? true : portalRaw.showEventName;
   if (!isUuid(portalRaw.linkId)
     || (portalRaw.aiBoothNoteEnabled !== undefined && typeof portalRaw.aiBoothNoteEnabled !== 'boolean')
+    || (portalRaw.mapBoothHyphenated !== undefined && typeof portalRaw.mapBoothHyphenated !== 'boolean')
     || typeof showEventName !== 'boolean'
     || typeof portalRaw.eventName !== 'string' || (showEventName && !portalRaw.eventName.trim())
     || !EVENT_STATUSES.has(portalRaw.eventStatus as CustomerPortalEventStatus)
@@ -305,6 +306,7 @@ export function decodePortalSnapshot(value: unknown): DecodedPortalSnapshot {
     : decodeProductQuickPresetsList(portalRaw.productQuickPresets, message);
   if (!showProductQuickPresets && productQuickPresets.length > 0) throw new Error(message);
   const portal: CustomerPortalInfo = {
+    ...(portalRaw.mapBoothHyphenated === undefined ? {} : { mapBoothHyphenated: portalRaw.mapBoothHyphenated }),
     ...(portalRaw.allowedEventDays === undefined ? {} : { allowedEventDays: decodeScopeEventDays(portalRaw.allowedEventDays, message) }),
     ...(portalRaw.allowedHalls === undefined ? {} : { allowedHalls: decodeScopeHalls(portalRaw.allowedHalls, message) }),
     ...(portalRaw.aiBoothNoteEnabled === undefined ? {} : { aiBoothNoteEnabled: portalRaw.aiBoothNoteEnabled }),

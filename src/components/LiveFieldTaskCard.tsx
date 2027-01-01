@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { FieldPriorityPill } from './FieldPriorityPill.tsx';
 import { usePriorityDisplayStyle } from '../lib/priority-display-style.ts';
 import FieldCachedImage from './FieldCachedImage.tsx';
@@ -235,7 +236,8 @@ function TaskCard({
   }), failedImages) : undefined;
   const nextImage = imageKind === 'catalog' ? 'booth' : 'catalog';
   const menuVisible = menuOpen && showMore && !activeDirection;
-  const heading = [task.boothCode, task.boothName].filter(Boolean).join(' · ');
+  const displayCode = useBoothCodeDisplay();
+  const heading = [displayCode(task.boothCode), task.boothName].filter(Boolean).join(' · ');
   const pendingAllocation = tasks.some(row => {
     const receipt = states?.get(row.taskId)?.boothPurchase;
     return receipt?.memberPendingAllocation ?? receipt?.pendingAllocation;
@@ -743,7 +745,7 @@ function TaskCard({
               tabIndex={activeDirection ? -1 : undefined}
               onKeyDown={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault(); }}
               {...bodyGesture}>
-              <strong className="live-field-task__title"><span className="live-field-task__heading">{task.boothCode}</span>
+              <strong className="live-field-task__title"><span className="live-field-task__heading">{displayCode(task.boothCode)}</span>
                 <FieldPriorityPill priority={priority} />
                 {task.boothName && <span className="live-field-task__circle">{task.boothName}</span>}
                 {shortageLabel && <span className="live-field-task__shortage" data-tone={shortageTone}

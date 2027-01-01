@@ -320,6 +320,7 @@ export type CustomerPortalLinksResponse = {
 };
 
 export type CustomerPortalInfo = {
+  mapBoothHyphenated?: boolean;
   allowedEventDays?: string[] | null;
   allowedHalls?: CustomerPortalScopeHallInfo[] | null;
   aiBoothNoteEnabled?: boolean;

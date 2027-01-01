@@ -129,8 +129,9 @@ test('Wave F3: plain-language decision points, 4 actionable empty states, single
   assert.match(tabsSrc, /plainScopeEventDesc/);
   assert.match(tabsSrc, /plainScopeLibraryDesc/);
   assert.match(saveModeSrc, /plainSaveModeOverwriteDesc/);
-  assert.match(applyPrefsSrc, /plainBoothFormatAutoMatchNote/);
-  assert.match(aiModalSrc, /plainBoothFormatHeading/);
+  // v0.9.0 decouples booth separator into O(1) activity preference; apply/AI panels no longer bind separator toggles
+  assert.doesNotMatch(applyPrefsSrc, /plainBoothFormatAutoMatchNote/);
+  assert.doesNotMatch(aiModalSrc, /plainBoothFormatHeading/);
   assert.match(genDlgSrc, /plainPortalModePublicDesc/);
   assert.match(genDlgSrc, /plainPortalModeCustomerDesc/);
 

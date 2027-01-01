@@ -53,7 +53,7 @@ export const mapsWorkbenchZh = {
   applyPrefsHyphenated: '带连字符',
   applyPrefsCompact: '无连字符',
   applyPrefsSeparatorHint: '生成的摊位编号与活动草稿按所选格式套用。',
-  applyPrefsSyncBannerBefore: '一键同步：名称与分隔符套用到全部 ',
+  applyPrefsSyncBannerBefore: '地图名称将应用到所选的 ',
   applyPrefsSyncBannerAfter: ' 个举办日',
   applyPrefsPerDayToggle: '单独调整特定日程',
   applyPrefsOverridesBadge: '已独立覆盖 {count} 天',

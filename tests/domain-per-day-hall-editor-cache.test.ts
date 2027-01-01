@@ -62,5 +62,5 @@ test('saving an activity separator exposes the new revision of another hall in t
   assert.ok(await persist());
   assert.deepEqual(drafts.activity.map(d => [d.revision, d.file.numbering.format]), [[2, 'hyphenated'], [4, 'hyphenated']]);
   assert.deepEqual(cards.map(c => [c.template.revision, c.template.file.numbering.format]), [[2, 'hyphenated'], [4, 'hyphenated']]);
-  assert.equal(reload, 1, 'refresh map version IDs and content hashes after a format change');
+  assert.equal(reload, 0, 'O(1) separator decoupling no longer forces a full map-version reload on draft format edits');
 });

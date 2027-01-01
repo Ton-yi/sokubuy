@@ -52,10 +52,6 @@ const MODES = [
   { key: 'offline', title: 'aiMapModeOfflineTitle', desc: 'aiMapModeOfflineDesc' },
   { key: 'blank', title: 'aiMapModeBlankTitle', desc: 'aiMapModeBlankDesc' },
 ] as const;
-const BOOTH_FORMATS = [
-  { hyphenated: true, sample: 'A-01a', label: 'applyPrefsHyphenated' },
-  { hyphenated: false, sample: 'A01a', label: 'applyPrefsCompact' },
-] as const;
 const START_LABEL = { ai: 'addMapAiStartAiRecommended', offline: 'addMapAiStartOfflineShort', blank: 'addMapAiDrawOnlyBtn' } as const;
 const IMAGE_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/webp'];
 const fileStem = (name: string) => name.replace(/\.[^.]+$/u, '').trim().slice(0, 200);
@@ -102,7 +98,7 @@ export default function MapAiStudioModal({
   const [mode, setMode] = useState<Mode>('ai');
   const [source, setSource] = useState<SourceImage | null>(null);
   const [typedName, setTypedName] = useState<string | null>(null);
-  const [hyphenated, setHyphenated] = useState(defaultHyphenated ?? true);
+  const hyphenated = defaultHyphenated ?? true;
   const [location, setLocation] = useState<TemplateLocation | null>(defaultLocation ?? null);
   const [detection, setDetection] = useState<MapGeometryDetectionResult | null>(null);
   const [blocks, setBlocks] = useState<MapAiBlockDraft[]>([]);
@@ -328,14 +324,6 @@ export default function MapAiStudioModal({
         </label>)}</div>
         <label className="map-ai-field"><span>{t('aiMapNameLabel')}</span><input type="text" maxLength={200} value={name} placeholder={t('aiMapNamePlaceholder')}
           onChange={event => setTypedName(event.currentTarget.value)} /></label>
-        <div className="map-ai-field"><span aria-hidden="true">{t('plainBoothFormatHeading')}</span>
-          <div className="map-ai-pair" role="radiogroup" aria-label={t('plainBoothFormatHeading')} aria-describedby={`${titleId}-format-note`}>
-            {BOOTH_FORMATS.map(item => <label key={item.sample} className="map-ai-mode">
-              <input type="radio" name={`${titleId}-format`} checked={hyphenated === item.hyphenated} onChange={() => setHyphenated(item.hyphenated)} />
-              <span><strong>{item.sample}</strong><small>{t(item.label)}</small></span>
-            </label>)}
-          </div>
-          <p id={`${titleId}-format-note`} className="map-ai-hint">{t('plainBoothFormatAutoMatchNote')}</p></div>
         <div className="map-ai-location"><p>{t('aiMapLocationHint')}</p>
           <TemplateVenuePicker scope={scope} value={location} onChange={setLocation} disabled={busy} venues={venues} halls={halls}
             allowLocalVenue={false} cloudCatalogue onCreateVenue={onCreateVenue} onCreateHall={onCreateHall} /></div>

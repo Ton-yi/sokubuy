@@ -22,7 +22,7 @@ import { getMapsTranslator } from '../../i18n/maps.ts';
 type MapDraftPersistenceOptions = {
   directory: Pick<MapDraftDirectory,
     'capabilities' | 'drafts' | 'setConfigurations' | 'setAppliedActivityTemplates' | 'setDrafts' |
-    'templateReadAllowed' | 'setCatalog' | 'setLoadAttempt'>;
+    'templateReadAllowed' | 'setCatalog'>;
   operations: Pick<MapOperations,
     'busy' | 'syncing' | 'editingCell' | 'saveInFlight' | 'cloudScopes' | 'setError' | 'operationScope' |
     'mutationRequest' | 'latestOperationScope' | 'setSyncing' | 'setBusy' | 'activityCloudScope' |
@@ -54,7 +54,7 @@ export function useMapDraftPersistence({
   } = operations;
   const {
     capabilities, drafts, setConfigurations, setAppliedActivityTemplates, setDrafts, templateReadAllowed,
-    setCatalog, setLoadAttempt
+    setCatalog
   } = directory;
   const [autoSave, setAutoSave] = useState(() => {
     try { return window.localStorage.getItem(autosaveKey) !== 'off'; }
@@ -151,8 +151,6 @@ export function useMapDraftPersistence({
         }
         setConfigurations(latestConfigurations);
         setAppliedActivityTemplates(current => current.map(use => ({ ...use, template: latestDraft(use.template) })));
-        const previous = drafts.activity.find(draft => draft.id === saved.id);
-        if (previous?.file.numbering.format !== saved.file.numbering.format) setLoadAttempt(value => value + 1);
       }
       setDrafts(current => currentRequest() && current ? { ...current,
         [target]: [saved, ...current[target].filter(draft => draft.id !== saved.id).map(latestDraft)] } : current);

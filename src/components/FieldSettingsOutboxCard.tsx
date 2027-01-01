@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, CloudUpload, Download, RefreshCw } from 'lucide-react';
 import { useFieldMessages } from '../i18n/field.ts';
@@ -15,6 +16,7 @@ export function FieldSettingsOutboxCard({
   onRetryAll,
   onExportBackup,
 }: FieldSettingsOutboxProps & { online?: boolean; compact?: boolean }) {
+  const displayCode = useBoothCodeDisplay();
   const { t } = useFieldMessages();
   const exportingRef = useRef(false);
   const [exporting, setExporting] = useState(false);
@@ -126,7 +128,7 @@ export function FieldSettingsOutboxCard({
         <ul className="field-settings-outbox-card__list">
           {previewItems.map(item => (
             <li key={item.id} data-rejected={item.rejected || undefined}>
-              <span className="field-settings-outbox-item__code">{item.boothCode}</span>
+              <span className="field-settings-outbox-item__code">{displayCode(item.boothCode)}</span>
               <span className="field-settings-outbox-item__kind">{kindLabel(item.kind)}</span>
               {item.detail && (
                 <span className="field-settings-outbox-item__detail" title={item.detail}>{item.detail}</span>

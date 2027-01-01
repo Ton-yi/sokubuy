@@ -85,7 +85,7 @@ function FieldPriorityDisplayShell({
 }) {
   return (
     <PriorityDisplayStyleProvider mode={priorityMode} style={priorityDisplayStyle}>
-      <LiveFieldPage {...liveProps} />
+      <LiveFieldPage key={[liveProps.location.teamId, liveProps.location.eventId].join(':')} {...liveProps} />
       {copilotOverlay}
     </PriorityDisplayStyleProvider>
   );

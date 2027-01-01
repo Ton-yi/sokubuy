@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCheck, ChevronRight, ClipboardCheck, ExternalLink, RotateCw } from 'lucide-react';
 import { purchaseFilters, type PurchaseFilter, type PurchaseStatusKey } from '../../lib/field-task-search.ts';
@@ -189,6 +190,7 @@ export function DetailHeader({ task, days, review, boothTasks, onConfirm, onOpen
 }) {
   const { locale, t } = useTasksMessages();
   const { row } = task;
+  const displayCode = useBoothCodeDisplay();
   const taskStatus = managedTaskStatus(task);
   const allConfirmed = boothTasks.every(item => isTaskManagementConfirmed(review, item.state));
   const boothInfoUrl = resolveBoothInfoUrl(row);
@@ -197,8 +199,8 @@ export function DetailHeader({ task, days, review, boothTasks, onConfirm, onOpen
     <div className="task-management-detail-lead">
       <div className="task-management-detail-badges">
         <button type="button" className="task-management-booth-pill" onClick={() => onOpenBooth(task)}
-          aria-label={t('tmvViewEditBoothAria', { code: row.boothCode || t('commonUnmatchedBooth') })}>
-          <span className="ui-mono">{row.boothCode || t('commonUnmatchedBooth')}</span>
+          aria-label={t('tmvViewEditBoothAria', { code: displayCode(row.boothCode) || t('commonUnmatchedBooth') })}>
+          <span className="ui-mono">{displayCode(row.boothCode) || t('commonUnmatchedBooth')}</span>
           <span className="task-management-booth-pill-hint">{t('tmvViewBoothBtn')}</span>
           <ChevronRight size={13} aria-hidden="true" />
         </button>

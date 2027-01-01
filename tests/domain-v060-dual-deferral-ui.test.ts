@@ -130,13 +130,23 @@ test('local slot icons and long-press target survive preference parsing; target 
   assert.deepEqual(parsed.deferral.icons, overrides.deferral.icons);
   assert.equal(parsed.deferral.longPressKind, 'signing');
   const { NavDeviceSubpage } = await server.ssrLoadModule('/src/components/FieldSettingsExtraSubpages.tsx');
+  const { defaultDeferralLists } = await server.ssrLoadModule('/src/lib/event-preferences.ts');
   for (const dual of [false, true]) {
     const html = renderToStaticMarkup(createElement(NavDeviceSubpage, {
-      preferences: { ...parsed, deferral: { ...parsed.deferral, dualEnabled: dual } },
+      preferences: parsed,
+      eventDeferral: {
+        mode: dual ? 'dual' : 'single',
+        lists: [...defaultDeferralLists],
+        activeCounts: new Map(),
+        canManage: true,
+        syncStatus: 'idle',
+        syncError: null,
+        onSavePatch: async () => {},
+      },
       onChange() {},
     }));
     assert.equal(html.includes('签名滞后'), dual);
-    assert.equal(html.includes('一般滞后'), dual);
+    assert.equal(html.includes('普通滞后') || html.includes('一般滞后'), dual);
   }
 });
 

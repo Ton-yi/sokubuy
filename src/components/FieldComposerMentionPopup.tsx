@@ -26,6 +26,7 @@ type Props = {
   /** Shows the "tap @ again for booths" hint in mention mode. */
   boothsEnabled?: boolean;
   booths?: readonly FieldChatBooth[];
+  displayBoothCode?: (code: string) => string;
   activeIndex?: number;
   boothListId?: string;
   onPickBooth?: (booth: FieldChatBooth) => void;
@@ -205,7 +206,7 @@ export default function FieldComposerMentionPopup(props: Props) {
         {booths.map((booth, index) => <button key={fieldChatBoothKey(booth)} id={listId ? `${listId}-${index}` : undefined} role="option"
           aria-selected={index === activeIndex} type="button" className="field-composer-popup-option"
           onMouseDown={keepComposerFocus} onClick={() => view.onPickBooth?.(booth)}>
-          <span className="field-composer-popup-primary"><strong>{booth.code}</strong>{booth.boothName ? ` · ${booth.boothName}` : ''}</span>
+          <span className="field-composer-popup-primary"><strong>{view.displayBoothCode?.(booth.code) ?? booth.code}</strong>{booth.boothName ? ` · ${booth.boothName}` : ''}</span>
           <small>{boothMeta(booth, boothStatusLabels)}</small>
         </button>)}
         {!booths.length && <p>{t('mentionPopupBoothEmpty')}</p>}

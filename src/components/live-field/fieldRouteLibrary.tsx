@@ -1,16 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { canonicalBoothCodeLookupKey } from '../../domain/booths.ts';
+import { planDeferralListRoute } from '../../domain/route-auto-planner.ts';
+import { fieldMapCanvasSize } from '../../lib/field-map-camera.ts';
+import type { EventDeferralListConfig } from '../../lib/event-preferences.ts';
+import { buildRouteBoothCoordsMap } from '../field-route/useFieldRouteLiveCollab.ts';
+import { formatDeferralListDisplayName, getFieldV090Translator } from '../../i18n/field-v090-wave1.ts';
+import type { DeferralRouteSelection } from '../field/DeferralRoutePanel.tsx';
+import { deferralRouteName, readRouteOriginMap, useDayRoutes, useDeferralRouteCandidates, writeRouteOriginMap, type DeferralRouteSource } from './fieldDayRoutes.ts';
+import type { PendingDeferralRoute } from './fieldPageShared.tsx';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { type CloudDemandTask } from '../../lib/cloud-demand.ts';
-import { displayDayHours } from '../../lib/event-calendar.ts';
 import { fieldBoothTodoKey, type FieldBoothTodo } from '../../lib/field-booth-todos.ts';
 import { normalizeFieldChatBoothCode } from '../../lib/field-chat-booths.ts';
 import type { FieldRouteStop } from '../../lib/field-route.ts';
 import { parseFieldRouteArrowStyle } from '../../lib/field-route-arrow-style.ts';
-import { duplicateFieldRouteDraft, resolveFieldRouteIntrinsicStyle, useFieldRouteLibrary,
+import { duplicateFieldRouteDraft, resolveFieldRouteIntrinsicStyle,
   type FieldRouteDraft, type FieldSavedRoute } from '../../lib/field-route-library.ts';
-import { isAccountId } from '../../lib/team-members.ts';
-import { operationId } from '../../lib/id.ts';
-import { cloudConfig } from '../../lib/supabase.ts';
-import { fieldFormatDayShort, getFieldTranslator } from '../../i18n/field.ts';
+import { getFieldTranslator } from '../../i18n/field.ts';
 import { type RouteVisit, type Sheet } from './fieldPageShared.tsx';
 import type { FieldPagePorts } from './fieldPageShared.tsx';
 import type { useBoothDirectory } from './boothDirectory.tsx';
@@ -18,7 +23,7 @@ import type { useFieldSessionState, useFieldMapChatState, useFieldViewportState 
 import type { useFieldDataRefresh } from './fieldDataRefresh.tsx';
 import type { createSheetNavigation } from './fieldNavigation.tsx';
 
-type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'routeUpdates'> & {
+type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'routeUpdates' | 'deferralUpdates'> & {
   directory: ReturnType<typeof useBoothDirectory>;
   session: ReturnType<typeof useFieldSessionState>;
   mapChat: ReturnType<typeof useFieldMapChatState>;
@@ -28,109 +33,7 @@ type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'routeUpdates'
   sheetNavigation: ReturnType<typeof createSheetNavigation>;
 };
 
-export function useDayRoutes(
-  model: Pick<FieldPageModels, 'props' | 'session' | 'mapChat' | 'updates' | 'directory'>,
-) {
-  const { eventDays, eventDayHours, maps, activity, userId, mapsLoaded } = model.props;
-  const { markOpen, mapId, accessLost, teamId, eventId, setSheetStack, locale } = model.session;
-  const t = getFieldTranslator(locale);
-  const {
-    routeVisitState, loadingRoute, routeDraftState, setLoadingRoute, setRouteVisit, setRouteStyleOpen,
-    setRouteStyleNotice, setNotice, setRouteDraft, setEditingOriginalVisibility, setRouteError,
-  } = model.mapChat;
-  const { selectedDay, rows, activeMap } = model.updates;
-  const { markHalls, chatBooths } = model.directory;
-
-  const dayIndex = selectedDay ? eventDays?.indexOf(selectedDay) ?? -1 : -1;
-  const dayName = dayIndex >= 0 ? fieldFormatDayShort(dayIndex, locale) : undefined;
-  const dayHoursLabel = displayDayHours(eventDayHours?.find(hours => hours.date === selectedDay));
-  const dayMaps = useMemo(() => selectedDay ? maps.filter(map => map.event_day === selectedDay) : maps, [selectedDay, maps]);
-  const dayMarkHalls = useMemo(() => markHalls.filter(hall => hall.eventDay === selectedDay), [markHalls, selectedDay]);
-  const markHallOptions = useMemo(() => [...new Map(dayMarkHalls.map(hall => [hall.id, hall])).values()], [dayMarkHalls]);
-  const markBoothOptions = useMemo(() => {
-    if (!markOpen) return [];
-    const hallByMap = new Map(dayMarkHalls.map(hall => [hall.mapId, hall]));
-    return chatBooths.entries.flatMap(booth => {
-      const hall = booth.mapId && hallByMap.get(booth.mapId);
-      return hall && booth.boothId ? [{ id: booth.boothId, code: booth.code, hallId: hall.id, mapId: hall.mapId,
-        hasTasks: Boolean(booth.groupId), name: booth.boothName, aliases: booth.aliases }] : [];
-    });
-  }, [chatBooths.entries, dayMarkHalls, markOpen]);
-  const selectableDays = eventDays?.filter(day => maps.some(map => map.event_day === day)
-    || rows.some(row => row.eventDay === day)) ?? [];
-  const dayMapIds = useMemo(() => new Set(dayMaps.map(map => map.id)), [dayMaps]);
-  const dayRows = useMemo(() => rows.filter(row => {
-    if (selectedDay) return row.eventDay === selectedDay || (row.eventDay == null && (dayMapIds.has(row.eventMapId) || row.eventMapId === mapId));
-    if (activeMap || activity?.eventDay === null) return row.eventDay == null;
-    return row.eventMapId === mapId;
-  }), [rows, selectedDay, dayMapIds, mapId, activeMap, activity?.eventDay]);
-  const projectRef = cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local';
-  const cloudRoutesEnabled = !accessLost && isAccountId(userId) && mapsLoaded;
-  const localRouteLibrary = useFieldRouteLibrary({ teamId, eventId, userId, eventDay: selectedDay }, dayMaps);
-  const activeCloudRouteId = routeVisitState?.mode === 'live'
-    ? routeVisitState.route.id
-    : loadingRoute?.id ?? (!routeDraftState?.isNew ? routeDraftState?.id : undefined);
-  const handleCloudRouteVanished = useCallback((vanishedId: string) => {
-    const liveVanished = (routeVisitState?.mode === 'live' && routeVisitState.route.id === vanishedId)
-      || loadingRoute?.id === vanishedId;
-    if (liveVanished) {
-      setSheetStack(stack => stack.map(entry => {
-        if (entry.sheet.kind === 'booth' && entry.sheet.routeVisit === vanishedId) {
-          return { ...entry, sheet: { ...entry.sheet, routeVisit: undefined } };
-        }
-        if (entry.sheet.kind === 'task' && entry.sheet.backToBooth?.routeVisit === vanishedId) {
-          return { ...entry, sheet: { ...entry.sheet, backToBooth: { ...entry.sheet.backToBooth, routeVisit: undefined } } };
-        }
-        return entry;
-      }));
-      setLoadingRoute(current => current?.id === vanishedId ? undefined : current);
-      setRouteVisit(current => current?.mode === 'live' && current.route.id === vanishedId ? undefined : current);
-      setRouteStyleOpen(false);
-      setRouteStyleNotice(undefined);
-      setNotice({ body: t('routeVanishedLive') });
-    }
-    if (routeDraftState?.id === vanishedId && !routeDraftState.isNew) {
-      const detachedId = operationId();
-      setRouteDraft(current => current && current.id === vanishedId && !current.isNew
-        ? { ...current, id: detachedId, isNew: true, version: undefined, ownerUserId: userId }
-        : current);
-      setRouteVisit(current => current?.mode === 'practice' && current.route.id === vanishedId
-        ? { ...current, route: { ...current.route, id: detachedId, version: undefined } }
-        : current);
-      setEditingOriginalVisibility('shared');
-      setRouteError(t('routeVanishedDraftError'));
-      if (!liveVanished) {
-        setNotice({ body: t('routeVanishedDraftNotice') });
-      }
-    }
-  }, [loadingRoute?.id, routeDraftState?.id, routeDraftState?.isNew, routeVisitState, userId, t]);
-  const handleCloudRouteAccessDenied = useCallback(() => {
-    setSheetStack(stack => stack.map(entry => {
-      if (entry.sheet.kind === 'booth' && entry.sheet.routeVisit) {
-        return { ...entry, sheet: { ...entry.sheet, routeVisit: undefined } };
-      }
-      if (entry.sheet.kind === 'task' && entry.sheet.backToBooth?.routeVisit) {
-        return { ...entry, sheet: { ...entry.sheet, backToBooth: { ...entry.sheet.backToBooth, routeVisit: undefined } } };
-      }
-      return entry;
-    }));
-    const hadActiveRoute = Boolean(routeVisitState || loadingRoute || routeDraftState);
-    setLoadingRoute(undefined);
-    setRouteVisit(undefined);
-    setRouteDraft(undefined);
-    setRouteStyleOpen(false);
-    setRouteStyleNotice(undefined);
-    setRouteError('');
-    if (hadActiveRoute) {
-      setNotice({ body: t('routeAccessChanged') });
-    }
-  }, [loadingRoute, routeDraftState, routeVisitState, t]);
-  return {
-    projectRef, dayMapIds, activeCloudRouteId, handleCloudRouteVanished, handleCloudRouteAccessDenied,
-    cloudRoutesEnabled, localRouteLibrary, dayMaps, dayRows, markHallOptions, dayMarkHalls, dayName,
-    selectableDays, dayHoursLabel, markBoothOptions,
-  };
-}
+export { useDayRoutes };
 
 export function useRouteLibraryActions(
   model: Pick<FieldPageModels,
@@ -152,6 +55,16 @@ export function useRouteLibraryActions(
   const { clearSheets, chooseTab, selectFieldMap } = model.sheetNavigation;
   const { cloudRoutesEnabled, dayMapIds, localRouteLibrary, dayMaps } = model.dayRoutes;
   const { cloudRoutes } = model.routeUpdates;
+
+  const originStorageKey = 'stallrun.field-route-origin-list.v1:' + model.session.teamId + ':' + model.session.eventId;
+  const origins = useMemo(() => readRouteOriginMap(originStorageKey), [originStorageKey]);
+  function rememberRouteOrigin(routeId: string, listId?: string, stopIds?: readonly string[]) {
+    if (listId) origins.set(routeId, stopIds ? { listId, stopIds: [...stopIds] } : { listId });
+    else origins.delete(routeId);
+    writeRouteOriginMap(originStorageKey, origins);
+  }
+  const originListKey = (routeId: string) => origins.get(routeId)?.listId;
+  const originStopIds = (routeId: string) => origins.get(routeId)?.stopIds;
 
   const useCloudRoutes = cloudRoutesEnabled && !cloudRoutes.unavailable;
   const availableRoutes = useMemo(
@@ -261,12 +174,16 @@ export function useRouteLibraryActions(
 
   function resolveRouteBooth(value: string, id = routeDraft?.mapId): FieldRouteStop | undefined {
     const code = normalizeFieldChatBoothCode(value);
-    if (!id || !code) return;
+    const canonical = canonicalBoothCodeLookupKey(value);
+    if (!id || (!code && !canonical)) return;
+    const matchesCode = (candidate: string) =>
+      (canonical !== '' && canonicalBoothCodeLookupKey(candidate) === canonical)
+      || (code !== '' && normalizeFieldChatBoothCode(candidate) === code);
     const group = (routeGroups.byMap.get(id) ?? []).find(({ task: row }) =>
-      [row.boothCode, ...(row.joinedBoothCodes ?? [])].some(item => normalizeFieldChatBoothCode(item) === code));
+      [row.boothCode, ...(row.joinedBoothCodes ?? [])].some(matchesCode));
     if (group) return { mapId: id, boothId: group.task.eventBoothId, boothCode: group.task.boothCode, visited: false };
     if (activity?.map.id !== id) return;
-    const unit = [...boothUnitsByCode.values()].find(item => normalizeFieldChatBoothCode(item.code) === code);
+    const unit = [...boothUnitsByCode.values()].find(item => matchesCode(item.code));
     return unit && { mapId: id, boothId: unit.id, boothCode: unit.code, visited: false };
   }
 
@@ -339,6 +256,7 @@ export function useRouteLibraryActions(
     if (!routeDraft || id === routeDraft.mapId || !dayMapIds.has(id) || cloudRoutes.saving) return;
     setRouteError('');
     setRouteVisit(undefined);
+    rememberRouteOrigin(routeDraft.id, undefined);
     selectFieldMap(id);
     setRouteDraft({ ...routeDraft, mapId: id, stops: routeSeed(id) });
   }
@@ -437,6 +355,131 @@ export function useRouteLibraryActions(
     routeOwnsDetail, routeGroup, routeBoothCode, completeRouteTask, routeVisit, activeVisit, routeStop,
     routeOwnsSheet, visitSheet, routeDisplayed, routeDraft, availableRoutes, updateRouteDraft, useCloudRoutes,
     editRoute, resolveRouteBooth, duplicateRoute, addRouteStop, routeGroups, changeRouteHall, saveRouteDraft,
-    canManageRouteVisibility, canDeleteRoutes, deleteEditingRoute,
+    canManageRouteVisibility, canDeleteRoutes, deleteEditingRoute, originListKey, originStopIds, rememberRouteOrigin,
+  };
+}
+
+export function useDeferralRoutes(model: FieldPageModels & DeferralRouteSource & {
+  routeLibrary: ReturnType<typeof useRouteLibraryActions>;
+  routes: { startRoute: (route: FieldSavedRoute, mode: RouteVisit['mode']) => void };
+}) {
+  const { activity, mapError } = model.props;
+  const { mapId, locale, setSelected } = model.session;
+  const { selectedKind, inDeferred, deferralLists } = model.sync;
+  const { pollerRef } = model.updates;
+  const { localRouteLibrary } = model.dayRoutes;
+  const { previousMapMark } = model.taskSearch;
+  const { cloudRoutes } = model.routeUpdates;
+  const { useCloudRoutes, availableRoutes, canManageRouteVisibility, rememberRouteOrigin, originListKey, routeDraft } = model.routeLibrary;
+  const { setLoadingRoute, setRouteVisit, setRouteStyleOpen, setRouteError, setRouteDraft, setEditingOriginalVisibility,
+    setNotice, routeArrowStyle } = model.mapChat;
+  const { chooseTab, selectFieldMap, clearSheets } = model.sheetNavigation;
+  const { startRoute } = model.routes;
+  const t90 = getFieldV090Translator(locale);
+  const list = inDeferred ? deferralLists.find(item => item.id === selectedKind) : undefined;
+  const [panelId, setPanelId] = useState<string>();
+  const [pending, setPending] = useState<PendingDeferralRoute>();
+  const [panelError, setPanelError] = useState<string>();
+  const saving = useRef(false);
+  const candidates = useDeferralRouteCandidates(model, list);
+
+  function dismiss() {
+    if (saving.current) return;
+    setPanelId(undefined);
+    setPanelError(undefined);
+    setPending(undefined);
+  }
+
+  async function generateRouteFromDeferralList(list: EventDeferralListConfig, selection: DeferralRouteSelection, action: 'preview' | 'start') {
+    if (saving.current || cloudRoutes.saving) return;
+    const id = selection.mapId;
+    const eligible = candidates.byMap.get(id);
+    if (!eligible?.length) { setPanelError(t90('deferredRouteNoneMapped')); return; }
+    if (activity?.map.id !== id || mapId !== id) {
+      setPending({ listId: list.id, selection, action });
+      selectFieldMap(id);
+      return;
+    }
+    setPending(undefined);
+    const coords = buildRouteBoothCoordsMap(activity.map.units, model.directory.joinedBooths);
+    const nodes = eligible.slice(0, 500).map(node => ({ ...node, ...coords.get(node.boothId) }));
+    const last = previousMapMark?.mapId === id ? previousMapMark.code : undefined;
+    const lastId = last && (model.directory.joinedBooths.get(last)?.id ?? model.directory.boothUnitsByCode.get(last)?.id);
+    const startNode = selection.start === 'last_marked' && lastId ? coords.get(lastId) : undefined;
+    const anchor = selection.start === 'last_marked' ? 'keep_first' : selection.start;
+    const canvas = fieldMapCanvasSize(activity.background);
+    const aspectRatio = canvas.height > 0 ? canvas.width / canvas.height : 1;
+    const plan = planDeferralListRoute({ nodes, strategy: selection.strategy, mapId: id, anchor, startNode, aspectRatio });
+    const stops = plan.orderedNodes.map(({ boothId, boothCode }) => ({ mapId: id, boothId, boothCode, visited: false }));
+    const library = useCloudRoutes ? cloudRoutes : localRouteLibrary;
+    const visibility = canManageRouteVisibility ? 'private' : 'shared';
+    const draft: FieldRouteDraft = {
+      ...library.createDraft(selection.mapId, stops), isNew: true,
+      visibility,
+      style: parseFieldRouteArrowStyle(routeArrowStyle), usePersonalStyle: false,
+      name: deferralRouteName(formatDeferralListDisplayName(list, locale), availableRoutes),
+    };
+    rememberRouteOrigin(draft.id, list.id, stops.map(stop => stop.boothId));
+    dismiss();
+    setLoadingRoute(undefined);
+    setRouteVisit(undefined);
+    setRouteStyleOpen(false);
+    setRouteError('');
+    setSelected(null);
+    clearSheets();
+    chooseTab('tasks');
+    setEditingOriginalVisibility(visibility);
+    setRouteDraft(draft);
+    if (action === 'preview') return;
+    saving.current = true;
+    try {
+      let saved: FieldSavedRoute | undefined;
+      if (useCloudRoutes) {
+        const result = await cloudRoutes.saveRoute(draft);
+        if (result.ok) {
+          saved = result.route;
+          pollerRef.current?.recordLocalMutation();
+        }
+      } else if (localRouteLibrary.save(draft)) saved = draft;
+      if (!model.viewportState.mounted.current) return;
+      if (!saved) throw new Error(t90('deferredRouteSaveFailed'));
+      startRoute(saved, 'live');
+      setNotice({ body: t90('deferredRouteStarted', { name: saved.name, count: saved.stops.length }) });
+    } catch {
+      if (!model.viewportState.mounted.current) return;
+      setRouteError(t90('deferredRouteSaveFailed'));
+      setNotice({ body: t90('deferredRouteSaveFailed') });
+    } finally {
+      saving.current = false;
+    }
+  }
+
+  // Only the active hall has geometry. Resume with the latest filtered rows once its map arrives.
+  useEffect(() => {
+    if (!list || list.id !== panelId) { if (panelId) dismiss(); return; }
+    if (!pending || pending.listId !== list.id) return;
+    if (mapError && mapId === pending.selection.mapId) {
+      setPending(undefined);
+      setPanelError(mapError);
+    } else if (activity?.map.id === pending.selection.mapId && mapId === pending.selection.mapId) {
+      setPending(undefined);
+      void generateRouteFromDeferralList(list, pending.selection, pending.action);
+    }
+  }, [list, panelId, pending, mapId, activity?.map.id, mapError]);
+
+  function cancelDraft() {
+    const origin = routeDraft?.isNew && originListKey(routeDraft.id);
+    if (origin && routeDraft) {
+      rememberRouteOrigin(routeDraft.id, undefined);
+      if (deferralLists.some(item => item.id === origin)) model.session.setDeferred(origin);
+    }
+    setRouteDraft(undefined);
+    setRouteVisit(undefined);
+    setRouteError('');
+  }
+  return {
+    list, ...candidates, open: Boolean(list && panelId === list.id), panelError, dismiss, cancelDraft,
+    show: () => { setPanelError(undefined); setPanelId(selectedKind); },
+    busy: Boolean(pending || cloudRoutes.saving), generateRouteFromDeferralList,
   };
 }

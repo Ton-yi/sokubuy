@@ -258,7 +258,6 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   const [applyDaySelection, setApplyDaySelection] = useState<readonly string[]>([]);
   const [assignUnassignedToHall, setAssignUnassignedToHall] = useState(true);
   const [applyMapName, setApplyMapName] = useState('');
-  const [applyBoothHyphenated, setApplyBoothHyphenated] = useState(true);
   const [applyDayOverrides, setApplyDayOverrides] = useState<Record<string, PerDayApplyOverride | undefined>>({});
   const [applyHydratedDraft, setApplyHydratedDraft] = useState<{ key: string; draft: CloudMapDraft }>();
   const [dragLocation, setDragLocation] = useState<{ kind: 'venue' | 'hall'; fromIndex: number; overIndex: number } | null>(null);
@@ -410,7 +409,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   // Replacing a live map always runs the booth-match preview; confirmation stays gated on zero blocked booths.
   const replacing = modal?.kind === 'apply' && applyRoute === 'single' && Boolean(applyMap) && canEditActivity && !isApplied && !applyDateChanged && !applyEmpty;
   const replacementKey = replacing && modal?.kind === 'apply' && applyMap
-    ? `${replacementCheckKey(modal.template, applyMap.id)}${applyWithPreferencesActive ? `:${applyBoothHyphenated ? 'hyphen' : 'compact'}` : ''}`
+    ? replacementCheckKey(modal.template, applyMap.id)
     : undefined;
   const replacementPreview = replacementKey && replacementResult?.key === replacementKey ? replacementResult.preview : undefined;
   const replacementMoved = replacementKey && replacementMovedBooths?.key === replacementKey ? replacementMovedBooths.booths : undefined;
@@ -422,14 +421,13 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     if (!replacementKey || !applyMap || !resolvedApplyTemplate || !loader || !replacementPreview) return;
     if (replacementMovedBooths?.key === replacementKey) return;
     const controller = new AbortController();
-    const previewOptions = applyWithPreferencesActive ? { boothHyphenated: applyBoothHyphenated } : undefined;
-    void loader(resolvedApplyTemplate, applyMap, previewOptions, controller.signal)
+    void loader(resolvedApplyTemplate, applyMap, undefined, controller.signal)
       .then(booths => {
         if (!controller.signal.aborted) setReplacementMovedBooths({ key: replacementKey, booths });
       })
       .catch(() => { /* Moved booth preview is advisory. */ });
     return () => controller.abort();
-  }, [replacementKey, applyMap, resolvedApplyTemplate, replacementPreview, applyWithPreferencesActive, applyBoothHyphenated, replacementMovedBooths?.key]);
+  }, [replacementKey, applyMap, resolvedApplyTemplate, replacementPreview, replacementMovedBooths?.key]);
   const checkingReplacement = Boolean(replacementKey && replacementChecking === replacementKey);
   const currentDayLabel = activity ? mapsEventDayLabel(t, activity.dayNumber, null) : '';
   const chatVenue = modal?.kind === 'venue' || modal?.kind === 'venue-chat' ? modal.venue : undefined;
@@ -535,7 +533,6 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
       setApplyDaySelection(next.initialDays ? [...next.initialDays] : defaultApplyDays(next.hall, next.day));
       setAssignUnassignedToHall(true);
       setApplyMapName(next.template.file.name.trim() || next.hall.name);
-      setApplyBoothHyphenated(activity?.mapBoothHyphenated ?? true);
       setApplyDayOverrides({});
     }
     if (next.kind === 'sync-days') {
@@ -552,7 +549,6 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
   function checkReplacement(pinLegacyFirst = false) {
     if (modal?.kind !== 'apply' || !applyMap || !replacementKey || !onPreviewReplacement || (pinLegacyFirst && !onPinLegacyReplacement) || blocked || actionInFlight.current) return;
     const key = replacementKey, template = modal.template, map = applyMap;
-    const previewOptions = applyWithPreferencesActive ? { boothHyphenated: applyBoothHyphenated } : undefined;
     const request = ++replacementRequest.current;
     const current = () => mounted.current && replacementRequest.current === request;
     setMultiDayConflicts(undefined);
@@ -562,7 +558,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     void act(async () => {
       try {
         if (pinLegacyFirst) await onPinLegacyReplacement?.(template);
-        const preview = await onPreviewReplacement(template, map, previewOptions);
+        const preview = await onPreviewReplacement(template, map);
         if (current()) setReplacementResult({ key, preview });
       } catch (failure) {
         if (!current()) return;
@@ -744,7 +740,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     else setActionError(t('hallGlobalDropInvalid'));
   }
 
-  /** Wave 6 atomic apply with direct display-name + booth-separator preferences (single or multi-day). */
+  /** Atomic apply with display names (single or multi-day). */
   function submitApplyWithPreferences() {
     if (modal?.kind !== 'apply' || !onApplyTemplateWithPreferences) return;
     if (applyRoute === 'single' && replacing && !replacementGate.allowed) return;
@@ -758,7 +754,7 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
     setMultiDayConflicts(undefined);
     void act(async () => {
       const result = await onApplyTemplateWithPreferences({
-        template, hall, targetDays, uniformName, uniformHyphenated: applyBoothHyphenated,
+        template, hall, targetDays, uniformName,
         perDayOverrides: targetDays.length > 1 ? applyDayOverrides : undefined,
         assignUnassignedToHall: sourceOrigin === 'unassigned' ? assignUnassignedToHall : undefined,
       });
@@ -1886,7 +1882,6 @@ export default function MapManagement({ teamId, teamName, venues, halls, templat
           <MapApplyPreferencesPanel template={resolvedApplyTemplate ?? modal.template} hall={modal.hall} disabled={activityMutationDisabled}
             selectedDays={applyMultiDayPicker ? selectedApplyDays : [{ date: modal.day, number: modal.dayNumber }]}
             uniformName={applyMapName} onUniformNameChange={setApplyMapName}
-            uniformHyphenated={applyBoothHyphenated} onUniformHyphenatedChange={setApplyBoothHyphenated}
             perDayOverrides={applyDayOverrides} onPerDayOverridesChange={setApplyDayOverrides} />
         )}
         {modal.kind === 'apply' && canEditActivity && (applyRoute === 'multi' || applyRoute === 'prepare') && !applyEmpty && !applyDateChanged &&

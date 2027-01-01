@@ -154,8 +154,11 @@ export function serializeFieldChatBoothReference(booth: FieldChatBooth) {
   return '@@[' + encodeReferencePart(booth.code) + '](' + encodeReferencePart(locator) + ')';
 }
 
-export function fieldChatBoothPlainText(text: string) {
-  return text.replace(new RegExp(scopedReference, 'gu'), (_match, code: string) => decodeReferencePart(code));
+export function fieldChatBoothPlainText(text: string, displayCode?: (code: string) => string) {
+  return text.replace(new RegExp(scopedReference, 'gu'), (_match, code: string) => {
+    const raw = decodeReferencePart(code);
+    return displayCode ? displayCode(raw) : raw;
+  });
 }
 
 function resolveScopedReference(index: FieldChatBoothIndex, code: string, locator: string) {

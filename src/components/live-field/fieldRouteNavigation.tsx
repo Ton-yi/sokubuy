@@ -77,12 +77,22 @@ export function useRouteNavigation(
       ...(group ? { chatBooth: chatBooths.byGroup.get(group.id) } : {}) };
   }
 
-  function routeLiveOptions(mode: RouteVisit['mode'], recordedTask?: string): FieldRouteLiveOptions {
+  function routeLiveOptions(mode: RouteVisit['mode'], recordedTask?: string, route = routeVisit?.route): FieldRouteLiveOptions {
+    const originListKey = route && model.routeLibrary.originListKey(route.id);
+    const originStopIdList = route ? model.routeLibrary.originStopIds(route.id) : undefined;
+    const originStopSet = originStopIdList ? new Set(originStopIdList) : undefined;
+    const listExists = originListKey && model.sync.deferralLists.some(list => list.id === originListKey);
     return {
       mode,
       resolveBoothCode: routeBoothCode,
       isStopCompleted: stop => {
         const group = routeGroup(stop);
+        const isOriginStop = Boolean(originListKey) && (!originStopSet || originStopSet.has(stop.boothId));
+        if (isOriginStop) {
+          if (!model.sync.deferralsLoaded) return false;
+          const active = group && model.sync.allDeferrals.get(group.task.taskId);
+          return listExists ? active?.deferralKind !== originListKey : !active;
+        }
         return Boolean(
           group
             && group.rows.length > 0
@@ -93,7 +103,7 @@ export function useRouteNavigation(
   }
 
   function nextRouteStop(visit: RouteVisit, first: number, recordedTask?: string) {
-    return firstLiveRouteIndex(visit.route.stops, first, routeLiveOptions(visit.mode, recordedTask));
+    return firstLiveRouteIndex(visit.route.stops, first, routeLiveOptions(visit.mode, recordedTask, visit.route));
   }
 
   function showRouteStop(visit: RouteVisit, target?: HTMLElement | SVGElement, previousStop?: FieldRouteStop) {
@@ -104,7 +114,8 @@ export function useRouteNavigation(
       clearSheets();
       return;
     }
-    const booth = { ...routeBoothSheet(stop), routeVisit: visit.route.id };
+    const booth = { ...routeBoothSheet(stop), routeVisit: visit.route.id,
+      showDeferral: Boolean(model.routeLibrary.originListKey(visit.route.id)) };
     const code = routeBoothCode(stop);
     if (code) {
       // Moving from another stop on the same map lets the camera frame both stops instead of jumping blindly.

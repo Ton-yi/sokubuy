@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { loadActivityVenuesWithOrder, reorderActivityMapLocations } from '../lib/activity-map-venues.ts';
-import { type EventPreferences, readEventPreferences } from '../lib/event-preferences.ts';
-import { saveEventPreference } from '../lib/event-preference-write.ts';
+import { type EventPreferencesPatch, type ResolvedEventPreferences, readEventPreferences } from '../lib/event-preferences.ts';
+import { useActiveDeferralCounts } from './field/useActiveDeferralCounts.ts';
+import type { DeferralSyncStatus } from './field/DeferralModeAndListEditor.tsx';
+import { saveEventPreferences } from '../lib/event-preference-write.ts';
 import { loadFieldOperations } from '../lib/field-operations.ts';
 import { operationId } from '../lib/id.ts';
 import { moveLocationId } from '../lib/map-lifecycle-preferences.ts';
@@ -25,7 +27,9 @@ function PreferenceEditor({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
   const { t } = useWorkspaceMessages();
   const { client, userId, location: { teamId, eventId } } = sandbox;
   const maps = useRehearsalMaps(sandbox);
-  const [preferences, setPreferences] = useState<EventPreferences>();
+  const [preferences, setPreferences] = useState<ResolvedEventPreferences>();
+  const [syncStatus, setSyncStatus] = useState<DeferralSyncStatus>('idle');
+  const { activeDeferralCounts, snapshot: deferrals } = useActiveDeferralCounts(client, { userId, teamId, eventId });
   const [orderRevision, setOrderRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -55,14 +59,26 @@ function PreferenceEditor({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
     return () => controller.abort();
   }, [client, teamId, eventId, userId]);
 
-  async function toggle(key: keyof EventPreferences) {
+  // The field settings sheet can edit the same event while the rehearsal dock stays open.
+  useEffect(() => {
+    if (!deferrals?.deferralMode || !deferrals.deferralLists) return;
+    const { deferralMode, deferralLists } = deferrals;
+    setPreferences(current => current && readEventPreferences({ ...current, deferralMode, deferralLists }));
+  }, [deferrals]);
+
+  async function savePreferencePatch(patch: EventPreferencesPatch) {
     if (saving || !preferences) return;
     setSaving(true);
+    const editingLists = Boolean(patch.deferralMode || patch.deferralLists);
+    setSyncStatus(editingLists ? 'saving' : 'idle');
     setError('');
     try {
-      setPreferences(await saveEventPreference(client, userId, teamId, eventId, key, !preferences[key]));
+      setPreferences(await saveEventPreferences(client, userId, teamId, eventId, patch));
+      if (editingLists) setSyncStatus('saved');
     } catch (cause) {
+      if (editingLists) setSyncStatus('error');
       setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('rehearsalPrefSaveErr'));
+      throw cause;
     } finally {
       setSaving(false);
     }
@@ -94,7 +110,10 @@ function PreferenceEditor({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
   }
 
   return <>
-    {preferences && <EventPreferenceSwitches preferences={preferences} disabled={saving} onToggle={toggle} />}
+    {preferences && <EventPreferenceSwitches preferences={preferences} disabled={saving} canManage
+      syncStatus={syncStatus} syncError={error} activeDeferralCounts={activeDeferralCounts}
+      onSavePreferences={savePreferencePatch}
+      onToggle={key => void savePreferencePatch({ [key]: !preferences[key] }).catch(() => {})} />}
     {rehearsalHalls.length > 1 && <div className="rehearsal-dock__hall-order" role="group" aria-label={t('rehearsalHallOrderAria')}>
       <p style={{ fontSize: 12, fontWeight: 600, margin: '10px 0 6px', color: 'var(--ui-ink-secondary)' }}>{t('rehearsalHallOrderTitle')}</p>
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 4 }}>
@@ -120,6 +139,6 @@ function PreferenceEditor({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
       </ul>
     </div>}
     {!preferences && !error && <p role="status">{t('rehearsalPrefLoading')}</p>}
-    {error && <p role="alert">{error}</p>}
+    {error && syncStatus !== 'error' && <p role="alert">{error}</p>}
   </>;
 }

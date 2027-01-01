@@ -89,7 +89,7 @@ export const workspaceScheduleZh = {
   prefAiBoothNoteLabel: 'AI 识别后填入摊位备注',
   prefAiBoothNoteHelp: '在 AI 确认面板中默认勾选摊位备注，每次识别都可单独调整。',
   prefMapHyphenLabel: '地图摊位添加分隔符',
-  prefMapHyphenHelp: '关闭时显示 A01，开启时显示 A-01。此设置与各天活动地图的编号格式双向同步。',
+  prefMapHyphenHelp: '关闭时显示 A01，开启时显示 A-01。更改会立即在整个活动中生效，不会改写地图或创建新的模板版本。',
   prefRequireProductsLabel: '添加任务必填购买商品',
   prefRequireProductsHelp: '关闭后，添加任务、AI 确认与编辑摊位时可以不填商品名，直接创建纯摊位任务。',
   rehearsalPrefLoadErr: '无法读取活动首选项。请重新展开面板。',

@@ -1,3 +1,5 @@
+import type { EventDeferralMode, EventDeferralListConfig, EventPreferencesPatch } from '../lib/event-preferences.ts';
+import type { DeferralSyncStatus } from './field/DeferralModeAndListEditor.tsx';
 import { useId, type CSSProperties, type MutableRefObject, type ReactNode, type RefObject } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -44,6 +46,16 @@ export type SettingsExitKind = 'back' | 'close' | 'navigate';
 export type SettingsExitGuard = (continueExit: () => void, kind: SettingsExitKind) => boolean;
 
 export type FieldSettingsProps = {
+  eventDeferral?: {
+    mode: EventDeferralMode;
+    lists: readonly EventDeferralListConfig[];
+    canManage: boolean;
+    activeCounts: ReadonlyMap<string, number>;
+    syncStatus: DeferralSyncStatus;
+    syncError?: string | null;
+    onSavePatch: (patch: EventPreferencesPatch) => Promise<void>;
+    onRetry?: () => void;
+  };
   preferences: FieldPreferencesValue;
   onChange: (next: FieldPreferencesValue | ((prev: FieldPreferencesValue) => FieldPreferencesValue)) => void;
   routeArrowStyle: FieldRouteArrowStyle;

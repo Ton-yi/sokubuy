@@ -13,7 +13,7 @@ import { fieldBoothTodoKey, groupFieldBoothTodos } from '../../lib/field-booth-t
 import { summarizeFieldDays, summarizeFieldMaps, summarizeFieldRoutes } from '../../lib/field-menu-progress.ts';
 import { fieldChatBoothKey } from '../../lib/field-chat-booths.ts';
 import { resolveEffectiveTodoSortRoute, sortFieldTodoBooths, type FieldTodoSortRouteOption } from '../../lib/field-todo-sort.ts';
-import { fieldTodoCandidates, isPurchaseStatusFilterEmpty, matchesBoothPurchaseFilter,
+import { fieldTodoCandidates, isPurchaseStatusFilterEmpty,
   matchesFieldTask, matchesTaskSearch, matchesUnallocatedPurchaseFilter, taskSearchTerms } from '../../lib/field-task-search.ts';
 import { suggestedPurchasePrice } from '../FieldPurchaseEditor.tsx';
 import { useFieldTaskCommentSearch } from '../useFieldTaskCommentSearch.ts';
@@ -22,7 +22,9 @@ import { comparisonReceiptProductKey, comparisonReceiptProduct } from './fieldPa
 import type { FieldPagePorts } from './fieldPageShared.tsx';
 import type { useFieldMapChatState, useFieldSessionState, useFieldViewportState } from './fieldPageState.tsx';
 import type { useDayRoutes, useRouteLibraryActions } from './fieldRouteLibrary.tsx';
-import type { useBoothDirectory } from './boothDirectory.tsx';
+import { buildFieldBoothFilterIndex, countActiveFieldBoothFilters, countNonDeferralBoothFilters, resolveEffectiveAssigneeFilterId } from '../field/field-booth-filter-engine.ts';
+import { useFieldBoothFilterEntries, useFieldBoothOptions, usePreviousMapMark } from './fieldBoothFilterData.ts';
+import type { useBoothDirectory, useDayRosterState } from './boothDirectory.tsx';
 import type { useFieldDataRefresh } from './fieldDataRefresh.tsx';
 import type { useFieldPurchaseActions } from './fieldPurchases.tsx';
 
@@ -30,6 +32,7 @@ type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'markUpdates' 
   mapChat: ReturnType<typeof useFieldMapChatState>;
   dayRoutes: ReturnType<typeof useDayRoutes>;
   session: ReturnType<typeof useFieldSessionState>;
+  roster: ReturnType<typeof useDayRosterState>;
   directory: ReturnType<typeof useBoothDirectory>;
   sync: ReturnType<typeof useFieldDataRefresh>;
   viewportState: ReturnType<typeof useFieldViewportState>;
@@ -40,41 +43,29 @@ type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'markUpdates' 
 };
 
 export function useFieldTaskSearch(
-  model: Pick<FieldPageModels,
-    'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'directory' | 'markUpdates' | 'sync' |
-    'dayRoutes'>,
+  model: Pick<FieldPageModels, 'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'directory' | 'markUpdates' | 'sync' | 'dayRoutes' | 'roster'>,
 ) {
   const { userId, client } = model.props;
-  const {
-    mapId, eventId, query, teamId, accessLost, tab, purchaseFilter, dayWithoutMap,
-  } = model.session;
-  const assignedToMe = model.session.data?.snapshot.assignmentEnabled !== false && model.session.assignedToMe;
-  const { mapSearch, lastTaskMark, focusedTodoBooth } = model.mapChat;
+  const { mapId, eventId, query, teamId, accessLost, tab, sharedBoothFilter, dayWithoutMap } = model.session;
+  const assignmentEnabled = model.session.data?.snapshot.assignmentEnabled !== false;
+  const deferralEnabled = model.session.preferences.deferral.enabled;
+  const effectiveFilter = useMemo(() => ({
+    ...sharedBoothFilter, ...(assignmentEnabled ? {} : { assigneeEnabled: false }), ...(deferralEnabled ? {} : { deferralListId: null }),
+  }), [assignmentEnabled, deferralEnabled, sharedBoothFilter]);
+  const purchaseFilter = sharedBoothFilter.statuses;
+  const { mapSearch, focusedTodoBooth } = model.mapChat;
   const { todoFocusTarget, chromeScroll, mainViewport } = model.viewportState;
-  const { rows, states, selectedDay, boothsById, displayedStates } = model.updates;
-  const { chatBooths, boothUnits } = model.directory;
+  const { rows, states, selectedDay, boothsById } = model.updates;
+  const { chatBooths } = model.directory;
   const { mapMarks } = model.markUpdates;
-  const { inDeferred, deferralRows, reminderOnly, focusedReminder } = model.sync;
+  const { inDeferred, deferralRows, reminderOnly, focusedReminder, deferredSummary, selectedKind } = model.sync;
   const { dayRows, dayMapIds } = model.dayRoutes;
 
   const mapGroups = mapSearch ? groupFieldBoothTodos(dayRows.filter(row => row.boothIsMapped !== false && row.eventMapId &&
     (row.eventMapId === mapId || dayMapIds.has(row.eventMapId)))) : [];
   const mapEmptyBooths = mapSearch ? chatBooths.entries.filter(booth => !booth.groupId && booth.mapId &&
     (booth.mapId === mapId || dayMapIds.has(booth.mapId))) : [];
-  const previousMapMark = useMemo(() => {
-    let result = lastTaskMark?.eventId === eventId ? lastTaskMark : undefined;
-    for (const row of rows) {
-      const purchase = states.get(row.taskId)?.purchase;
-      if (!purchase || purchase.recordedBy !== userId || !row.eventMapId || row.boothIsMapped === false) continue;
-      const at = Date.parse(purchase.recordedAt);
-      if (Number.isFinite(at) && (!result || at > result.at)) result = { eventId, mapId: row.eventMapId, code: row.boothCode, at };
-    }
-    const mark = mapMarks.marks.find(entry => entry.userId === userId);
-    const unit = mark && boothUnits.get(mark.boothId);
-    const at = mark && Date.parse(mark.markedAt);
-    if (unit && at && (!result || at > result.at)) result = { eventId, mapId, code: unit.code, at };
-    return result;
-  }, [lastTaskMark, eventId, rows, states, userId, mapMarks.marks, boothUnits, mapId]);
+  const previousMapMark = usePreviousMapMark(model);
   const markedByTeammates = useMemo(() => new Set(mapMarks.marks.filter(mark => mark.userId !== userId).map(mark => mark.boothId)), [mapMarks.marks, userId]);
   const searchTerms = useMemo(() => taskSearchTerms(query), [query]);
   const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: inDeferred ? null : selectedDay },
@@ -82,15 +73,21 @@ export function useFieldTaskSearch(
   const purchaseFilterEmpty = isPurchaseStatusFilterEmpty(purchaseFilter);
   const todoFocus = focusedTodoBooth && (chatBooths.byKey.get(fieldChatBoothKey(focusedTodoBooth)) ?? focusedTodoBooth);
   const todoFocusGroup = todoFocus?.groupId ? boothsById.get(todoFocus.groupId) : undefined;
-  const matchingBoothIds = useMemo(() => new Set([...boothsById.values()]
-    .filter(group => matchesBoothPurchaseFilter(group, displayedStates, purchaseFilter)).map(group => group.id)),
-    [boothsById, displayedStates, purchaseFilter]);
-  const shown = fieldTodoCandidates(rows, dayRows, { mapId, dayWithoutMap, inDeferred, searchTerms, assignedToMe, purchaseFilter }).filter(row => {
-    const state = states.get(row.taskId);
+  const entries = useFieldBoothFilterEntries(model);
+  const boothFilterIndex = useMemo(() => buildFieldBoothFilterIndex(entries), [entries]);
+  const matchedBoothIds = useMemo(() => boothFilterIndex.match(effectiveFilter, userId), [boothFilterIndex, effectiveFilter, userId]);
+  const mapFilterActive = countActiveFieldBoothFilters(effectiveFilter) > 0;
+  const otherFilterCount = countNonDeferralBoothFilters(effectiveFilter);
+  const { assigneeOptions, customerOptions, mapMatchedBoothIds, matchedMapBoothCodes } =
+    useFieldBoothOptions(model, entries, matchedBoothIds, assignmentEnabled);
+  const candidates = fieldTodoCandidates(rows, dayRows, {
+    mapId, dayWithoutMap, inDeferred, searchTerms, purchaseFilter,
+    assignedToMe: Boolean(resolveEffectiveAssigneeFilterId(effectiveFilter, userId)) || effectiveFilter.customerNames.length > 0,
+  });
+  const shown = candidates.filter(row => {
     if (inDeferred !== deferralRows.has(row.taskId)) return false;
-    if (!inDeferred && assignedToMe && !state?.assigneeIds?.includes(userId)) return false;
-    return matchingBoothIds.has(fieldBoothTodoKey(row)) &&
-      matchesFieldTask(row, state, searchTerms, 'all', commentSearch.matches.get(row.taskId));
+    return (!matchedBoothIds || matchedBoothIds.has(fieldBoothTodoKey(row))) &&
+      matchesFieldTask(row, states.get(row.taskId), searchTerms, 'all', commentSearch.matches.get(row.taskId));
   });
   if (!inDeferred && todoFocusGroup) {
     const visibleIds = new Set(shown.map(row => row.taskId));
@@ -104,9 +101,14 @@ export function useFieldTaskSearch(
     element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
     chromeScroll.current = { top: mainViewport.current?.scrollTop ?? 0, distance: 0 };
   }, [tab, focusedTodoBooth, todoFocusId]);
-  const shownReminders = reminderOnly.filter(row => row.taskId === focusedReminder || purchaseFilterEmpty
+  const shownReminders = reminderOnly.filter(row => row.taskId === focusedReminder || !otherFilterCount
     && matchesTaskSearch(searchTerms, [row.boothCode, row.itemName, row.signingNote]));
+  const hiddenDeferredCount = inDeferred && otherFilterCount
+    ? Math.max(0, (deferredSummary[selectedKind]?.count ?? 0) - (matchedBoothIds?.size ?? 0)
+      - shownReminders.length) : 0;
   return {
+    effectiveFilter, matchedBoothIds, mapMatchedBoothIds, mapMatchCount: mapMatchedBoothIds.size,
+    matchedMapBoothCodes, mapFilterActive, hiddenDeferredCount, assigneeOptions, customerOptions,
     searchTerms, commentSearch, purchaseFilterEmpty, shown, mapGroups, markedByTeammates, previousMapMark,
     mapEmptyBooths, todoFocus, todoFocusId, shownReminders,
   };
@@ -115,7 +117,8 @@ export function useFieldTaskSearch(
 export function useFieldComparison(
   model: Pick<FieldPageModels, 'session' | 'mapChat' | 'viewportState' | 'updates' | 'directory' | 'dayRoutes' | 'taskSearch'>,
 ) {
-  const { data, purchaseFilter, tab, comparisonFilters, setComparisonFilters, locale } = model.session;
+  const { data, sharedBoothFilter, tab, comparisonFilters, setComparisonFilters, locale } = model.session;
+  const purchaseFilter = sharedBoothFilter.statuses;
   const t = getFieldTranslator(locale);
   const { focusedComparisonBooth, setFocusedComparisonBooth } = model.mapChat;
   const { comparisonFocusTarget, chromeScroll, mainViewport } = model.viewportState;

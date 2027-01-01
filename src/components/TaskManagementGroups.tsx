@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { highestPriority, type EventPriorityMode } from '../domain/priority.ts';
 import { FieldPriorityPill } from './FieldPriorityPill.tsx';
 import { Fragment, useEffect, useMemo, useRef, useState, type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } from 'react';
@@ -84,6 +85,7 @@ export default function TaskManagementGroups({ layout = 'table', groups, priorit
   onSelectBooth, onQuickAddBooth, onAddHall, onFindBoothCatalog, collapsed: controlledCollapsed, onCollapsedChange, revealActiveTask = true,
   assignmentEnabled = true, memberNames = noMembers, selected = noSelection, review, onSelectTask, onSelectTasks, onConfirmTasks }: Props) {
   const { t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const resolvedGroups = useMemo(() => groups ?? buildDesktopTaskGroups(tasks, visibleTaskEntryHalls(catalog, selectedDay, selectedHall), showEmptyHalls),
     [groups, tasks, catalog, selectedDay, selectedHall, showEmptyHalls]);
   const { days, taskGroups } = resolvedGroups;
@@ -170,6 +172,7 @@ export default function TaskManagementGroups({ layout = 'table', groups, priorit
             return nameOrder.compare(a.code, b.code);
           }).map(booth => {
             const boothExpanded = !collapsed.has(booth.id);
+            const code = displayCode(booth.code);
             const appliedBooth = booth.booth;
             const representative = booth.customers.values().next().value?.tasks[0];
             const isActiveBooth = Boolean(activeBoothId && representative && taskBoothGroup(representative.row) === activeBoothId);
@@ -185,7 +188,7 @@ export default function TaskManagementGroups({ layout = 'table', groups, priorit
                 <td colSpan={colSpan}>
                   <div className="task-management-booth-row">
                     <button type="button" className="task-management-booth-caret" aria-expanded={boothExpanded}
-                      aria-label={t(boothExpanded ? 'tmGroupToggleBoothCollapse' : 'tmGroupToggleBoothExpand', { code: booth.code || t('commonUnmatchedBooth') })}
+                      aria-label={t(boothExpanded ? 'tmGroupToggleBoothCollapse' : 'tmGroupToggleBoothExpand', { code: code || t('commonUnmatchedBooth') })}
                       onClick={() => toggleBooth(booth.id, hideCustomerRows ? [] : customers.map(customer => customer.id))}>
                       <ChevronRight size={14} aria-hidden="true" />
                     </button>
@@ -193,9 +196,9 @@ export default function TaskManagementGroups({ layout = 'table', groups, priorit
                       disabled={!representative || !onSelectBooth}
                       onClick={() => { if (representative && onSelectBooth) onSelectBooth(representative); }}>
                       <span className="task-management-booth-heading">
-                        <strong className="task-management-group-code ui-mono">{booth.code || t('commonUnmatchedBooth')}</strong>
+                        <strong className="task-management-group-code ui-mono">{code || t('commonUnmatchedBooth')}</strong>
                         {booth.boothName && <span className="task-management-circle-name" title={booth.boothName}>{booth.boothName}</span>}
-                        {booth.joined && <span className="task-management-joined-tag">{t('commonJoinedBooth')}</span>}
+                        {booth.joined && <span className="task-management-joined-tag" title={representative?.row.joinedBoothCodes?.map(displayCode).join(' ＋ ')}>{t('commonJoinedBooth')}</span>}
                         {booth.unmatched && booth.code && <span className="task-management-group-warn">{t('commonUnmapped')}</span>}
                       </span>
                       <span className="task-management-booth-stats ui-num">
@@ -205,7 +208,7 @@ export default function TaskManagementGroups({ layout = 'table', groups, priorit
                     </button>
                     {booth.boothInfoUrl && <a href={booth.boothInfoUrl} target="_blank" rel="noopener noreferrer"
                       className="task-management-booth-infolink"
-                      aria-label={t('tmGroupOpenUrlAria', { code: booth.code || t('tmGroupThisBooth') })}
+                      aria-label={t('tmGroupOpenUrlAria', { code: code || t('tmGroupThisBooth') })}
                       title={t('tmGroupOpenUrlTitle')}
                       onClick={(event: MouseEvent<HTMLAnchorElement>) => {
                         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -216,7 +219,7 @@ export default function TaskManagementGroups({ layout = 'table', groups, priorit
                     </a>}
                     {canAddAtHall && appliedBooth && onQuickAddBooth && <button type="button"
                       className="task-management-booth-quickadd"
-                      aria-label={t('tmAddCustomerForBooth', { code: booth.code })}
+                      aria-label={t('tmAddCustomerForBooth', { code })}
                       title={t('tmGroupAddCustomerForBoothTitle')}
                       onClick={() => onQuickAddBooth(appliedHall, appliedBooth, booth.joined ? booth.code : undefined)}>
                       <Plus size={14} aria-hidden="true" />

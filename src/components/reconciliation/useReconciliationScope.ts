@@ -165,10 +165,11 @@ export function useReconciliationScope({
 
   const scoped = baseScoped.filter(line => lineMatchesFilters(line) && matchesAssignees(line));
   const searched = scoped.filter(line => {
+    if (!terms.length) return true;
     const id = line.taskId;
     const task = id ? taskMap.get(id) : undefined;
     return matchesTaskSearch(terms, [
-      line.boothCode, line.boothName, line.itemName, line.venueName, line.hallName, line.buyerName, line.recorderName,
+      line.boothCode, ...(task?.row.joinedBoothCodes ?? []), line.boothName, line.itemName, line.venueName, line.hallName, line.buyerName, line.recorderName,
       line.customerName, line.note, line.proposal?.note, task?.row.note, task?.row.boothCustomerNote, task?.row.boothTaskNote?.text,
       ...(id ? commentMatches.get(id) ?? [] : []),
     ]);

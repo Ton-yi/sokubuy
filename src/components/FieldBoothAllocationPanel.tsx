@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { FieldProductPriceFacts, paidLabel } from './FieldReceiptPrices.tsx';
@@ -34,6 +35,7 @@ function AllocationForm({ allocation, scope, blocked, onEdit, onConfirmed, onRej
   onConfirmed: (allocation: BoothPurchaseAllocation) => void;
   onRejected: (message: string) => void;
 }) {
+  const displayCode = useBoothCodeDisplay();
   const { locale, t } = useFieldDeepMessages();
   const [values, setValues] = useState(() => initialBoothAllocation(allocation));
   const [saving, setSaving] = useState(false);
@@ -77,11 +79,11 @@ function AllocationForm({ allocation, scope, blocked, onEdit, onConfirmed, onRej
     }
   }
 
-  return <form className="field-booth-allocation-form" aria-label={t('allocFormAria', { code: allocation.boothCode })} onSubmit={event => {
+  return <form className="field-booth-allocation-form" aria-label={t('allocFormAria', { code: displayCode(allocation.boothCode) })} onSubmit={event => {
     event.preventDefault();
     void submit();
   }}>
-    <header><strong>{allocation.boothCode || t('allocUnmappedBooth')}</strong><small>{fieldDeepFormalDayLabel(allocation.eventDay, undefined, locale)}</small></header>
+    <header><strong>{displayCode(allocation.boothCode) || t('allocUnmappedBooth')}</strong><small>{fieldDeepFormalDayLabel(allocation.eventDay, undefined, locale)}</small></header>
     <p>{paidLabel(allocation.amountSource, locale)} {ledgerMoney(allocation.amountMinor)}</p>
     {allocation.note && <p className="field-booth-allocation-note">{allocation.note}</p>}
     {products.map(({ product, invalidTasks, invalidUnallocated, remaining }) => <fieldset key={product.key} disabled={saving || blocked}>
@@ -117,6 +119,7 @@ function AllocationForm({ allocation, scope, blocked, onEdit, onConfirmed, onRej
 }
 
 function ScopedAllocationPanel({ client, teamId, eventId, userId, day, revision, taskIds, settlement, onPendingChange, onSaved }: Props) {
+  const displayCode = useBoothCodeDisplay();
   const { t } = useFieldDeepMessages();
   const [attempt, setAttempt] = useState(0);
   const [receipts, setReceipts] = useState<BoothPurchaseAllocation[]>([]);
@@ -142,7 +145,7 @@ function ScopedAllocationPanel({ client, teamId, eventId, userId, day, revision,
         for (const [id, previous] of edited.current) {
           if (latest.get(id) !== previous.revision) {
             edited.current.delete(id);
-            setFeedback({ text: t('allocUpdatedNotice', { code: previous.boothCode }), error: true });
+            setFeedback({ text: t('allocUpdatedNotice', { code: displayCode(previous.boothCode) }), error: true });
           }
         }
         setReceipts(result.filter(item => !confirmed.current.has(item.id)));
@@ -164,7 +167,7 @@ function ScopedAllocationPanel({ client, teamId, eventId, userId, day, revision,
     edited.current.delete(receipt.id);
     confirmed.current.add(receipt.id);
     setReceipts(current => current.filter(item => item.id !== receipt.id));
-    setFeedback({ text: t('allocDoneNotice', { code: receipt.boothCode }), error: false });
+    setFeedback({ text: t('allocDoneNotice', { code: displayCode(receipt.boothCode) }), error: false });
     refresh();
     void Promise.resolve().then(() => onSaved?.()).catch(() => {
       if (mounted.current) setFeedback({ text: t('allocSavedRefreshNotice'), error: true });

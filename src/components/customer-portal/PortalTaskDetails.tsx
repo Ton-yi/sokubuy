@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import { useEffect, useState, type MutableRefObject, useMemo, useRef } from 'react';
 import { ExternalLink, Lock, Undo2, ChevronRight, Trash2, X, Plus, RotateCw, Sparkles } from 'lucide-react';
 import {
@@ -124,6 +125,7 @@ export function TaskDetail({ scene: portalScene, compact, task, existingProducts
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const { locale, t } = usePortalMessages();
+  const displayCode = useBoothCodeDisplay();
   const priorityDisplay = usePriorityDisplayStyle();
   const statusLabels = portalStatusLabels(locale);
   const executionLabels = portalExecutionLabels(locale);
@@ -133,7 +135,7 @@ export function TaskDetail({ scene: portalScene, compact, task, existingProducts
   const unit = task.unitLabel ? ` ${task.unitLabel}` : '';
   const requestImages = task.externalImages.filter(image => image.source === 'request');
   const boothImages = task.externalImages.filter(image => image.source === 'booth');
-  const boothCode = task.boothCode;
+  const boothCode = displayCode(task.boothCode);
   const taskPriorityTier = priorityDisplay.resolveTier(task.priority, { mode: portal.priorityMode, style: portal.priorityDisplayStyle, locale });
   const taskPriorityText = priorityDisplay.style.preset === 'standard'
     ? portalPriorityLabel(task.priority, locale)
@@ -359,6 +361,7 @@ export function BoothDetail({ scene: portalScene, compact, task, boothTasks, por
   onBoothPriorityUpdated: (message: string) => void;
 }) {
   const { t } = usePortalMessages();
+  const displayCode = useBoothCodeDisplay();
   // Depend on the stable loader: `actions` is rebuilt on every page render, which would abort and restart the load.
   useEffect(() => { void actions.ensureDayLoaded?.(task.eventDay ?? null); }, [actions.ensureDayLoaded, task.eventDay]);
   const images = [...new Map(boothTasks.flatMap(item => item.externalImages.filter(image => image.source === 'booth'))
@@ -368,8 +371,8 @@ export function BoothDetail({ scene: portalScene, compact, task, boothTasks, por
   return <div className="customer-portal-detail" data-ui-scene={portalScene}>
     {(!compact || task.joinedBoothCodes?.length) ? <header className="customer-portal-detail__head">
       <div className="customer-portal-detail__badges">
-        {!compact && <span className="customer-portal-detail__booth-code ui-mono">{task.boothCode || t('unmatchedBooth')}</span>}
-        {task.joinedBoothCodes && <span className="customer-portal-detail__tag" title={task.joinedBoothCodes.join(' ＋ ')}>{t('joinedBoothTag')}</span>}
+        {!compact && <span className="customer-portal-detail__booth-code ui-mono">{displayCode(task.boothCode) || t('unmatchedBooth')}</span>}
+        {task.joinedBoothCodes && <span className="customer-portal-detail__tag" title={task.joinedBoothCodes.map(displayCode).join(' ＋ ')}>{t('joinedBoothTag')}</span>}
       </div>
       {!compact && <Button variant="ghost" size="icon" scene={portalScene} className="customer-portal-detail__close size-8" aria-label={t('closeBoothDetailAria')} onClick={onClose}>
         <X size={15} aria-hidden="true" />
@@ -379,7 +382,7 @@ export function BoothDetail({ scene: portalScene, compact, task, boothTasks, por
       <h2 className="customer-portal-detail__title" data-empty={!task.boothName || undefined}>{task.boothName || t('addCircleUnregistered')}</h2>
       <BoothInfoLink url={task.boothInfoUrl} label={t('boothOpenInfoLink')} />
       <p className="customer-portal-detail__location">{[task.venueName, task.hallName].filter(Boolean).join(' · ')}</p>
-      {task.joinedBoothCodes && <p className="customer-portal-detail__hint ui-mono">{t('boothJoinedRange', { codes: task.joinedBoothCodes.join(' ＋ ') })}</p>}
+      {task.joinedBoothCodes && <p className="customer-portal-detail__hint ui-mono">{t('boothJoinedRange', { codes: task.joinedBoothCodes.map(displayCode).join(' ＋ ') })}</p>}
     </div>
     {priorityFieldVisible && boothTasks.length > 0 && <BoothPrioritySection scene={portalScene} task={task}
       boothTasks={boothTasks} portal={portal} canEdit={canEdit} actions={actions}

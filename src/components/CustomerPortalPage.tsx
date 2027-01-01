@@ -1,3 +1,5 @@
+import { boothCodeSearchVariants } from '../lib/field-task-search.ts';
+import { BoothCodeDisplayContext, useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { DEFAULT_PRIORITY_DISPLAY_STYLE, normalizeResolvedPriorityDisplayStyle, resolvePriorityDisplayTier, type DemandPriority, type EventPriorityMode } from '../domain/priority.ts';
 import { PriorityDisplayStyleProvider } from '../lib/priority-display-style.ts';
 import './live-field-task-card.css';
@@ -281,6 +283,8 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   }, [pendingSwitch]);
 
   const portalTasks = snapshot?.tasks;
+  const mapBoothHyphenated = Boolean(snapshot?.portal.mapBoothHyphenated);
+  const displayCode = useBoothCodeDisplay(mapBoothHyphenated);
   const taskMap = useMemo(() => new Map((portalTasks ?? []).map(task => [task.taskId, task] as const)), [portalTasks]);
   useEffect(() => {
     if (panel.kind === 'booth' && !taskMap.has(panel.taskId)) setPanel({ kind: 'none' });
@@ -339,7 +343,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     if (hall && hall !== JSON.stringify([row.venueName, row.hallName])) return false;
     if (status !== 'all' && taskStatus(task, taskMap.get(row.taskId)) !== status) return false;
     if (terms.length) {
-      const haystack = [row.itemName, row.boothCode, row.boothName ?? '', row.note ?? '', row.hallName, row.venueName]
+      const haystack = [row.itemName, ...[row.boothCode, ...(row.joinedBoothCodes ?? [])].flatMap(boothCodeSearchVariants), row.boothName ?? '', row.note ?? '', row.hallName, row.venueName]
         .join(' ').normalize('NFKC').toLowerCase();
       if (!terms.every(term => haystack.includes(term))) return false;
     }
@@ -469,13 +473,13 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   function requestOpenTask(taskId: string) {
     const task = taskMap.get(taskId);
     rememberFocus();
-    guardSwitch(task ? [task.boothCode, task.itemName].filter(Boolean).join(' · ') : t('detailTitle'),
+    guardSwitch(task ? [displayCode(task.boothCode), task.itemName].filter(Boolean).join(' · ') : t('detailTitle'),
       panel.kind === 'task' && panel.taskId === taskId, () => setPanel({ kind: 'task', taskId }));
   }
 
   function requestOpenBooth(task: ManagedTask) {
     rememberFocus();
-    guardSwitch(t('detailBoothTitle', { code: task.row.boothCode || t('unmatchedBooth') }),
+    guardSwitch(t('detailBoothTitle', { code: displayCode(task.row.boothCode) || t('unmatchedBooth') }),
       panel.kind === 'booth' && boothAnchor !== undefined && taskBoothGroup(boothAnchor.row) === taskBoothGroup(task.row),
       () => {
         // Runs after the unsaved-changes guard, so a cancelled switch leaves the open form's day loading.
@@ -488,7 +492,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
     if (!canAdd) return;
     rememberFocus();
     const label = (target.boothId || target.boothCode)
-      ? t('switchTargetAddBooth', { code: target.joinedBoothCode ?? target.boothCode ?? t('addBoothLegend') }) : t('addDemandBtn');
+      ? t('switchTargetAddBooth', { code: displayCode(target.joinedBoothCode ?? target.boothCode) || t('addBoothLegend') }) : t('addDemandBtn');
     guardSwitch(label, false, () => setPanel({ kind: 'add', key: ++addKey.current, ...target }));
   }
 
@@ -837,7 +841,7 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
         boothCode: task.boothCode || booth?.code,
         joinedBoothCode: task.joinedBoothIds ? task.boothCode : undefined,
       } : undefined;
-      detailTitle = t('detailBoothTitle', { code: task.boothCode || t('unmatchedBooth') });
+      detailTitle = t('detailBoothTitle', { code: displayCode(task.boothCode) || t('unmatchedBooth') });
       detail = <BoothDetail scene={portalScene} compact={compact} key={boothKey} task={task} boothTasks={boothTasks} portal={portal}
         canEdit={canEdit} canAdd={canAddHere} actions={actions}
         onClose={requestClose} onOpenTask={requestOpenTask} onBoothPriorityUpdated={handleBoothPriorityUpdated}
@@ -948,7 +952,8 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
   const visibleEventTitle = portal && portal.showEventName !== false && portal.eventName.trim()
     ? portal.eventName : t('defaultEventTitle');
 
-  return <PriorityDisplayStyleProvider mode={priorityMode} style={priorityDisplayStyle} locale={locale}>
+  return <BoothCodeDisplayContext.Provider value={mapBoothHyphenated}>
+  <PriorityDisplayStyleProvider mode={priorityMode} style={priorityDisplayStyle} locale={locale}>
     <main className="customer-portal" lang={locale} data-ui-root="" data-ui-scene={portalScene} data-portal-mode={portal.accessMode}
     data-portal-state={portalState} data-active-tab={effectiveTab}>
     <PortalTopbar scene={portalScene} languageSwitcher={!isMobileTouch ? <LanguageSwitcher compact className="language-switcher--desktop-only" /> : undefined}>
@@ -1175,7 +1180,8 @@ function CustomerPortalSession({ token }: { token: ReturnType<typeof parseCustom
       onRetry={handleRetrySignedImage} onIndexChange={next => setLightbox(prev => prev ? { ...prev, index: next } : null)}
       onOpenChange={open => { if (!open) setLightbox(null); }} />
   </main>
-  </PriorityDisplayStyleProvider>;
+  </PriorityDisplayStyleProvider>
+  </BoothCodeDisplayContext.Provider>;
 }
 
 export { formatPortalExpiryTokyo } from './customer-portal/portal-model.ts';

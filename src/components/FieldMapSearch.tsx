@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, LocateFixed, MapPin, Search, X } from 'lucide-react';
 import type { FieldBoothTodo } from '../lib/field-booth-todos.ts';
@@ -150,6 +151,7 @@ export function FieldMapSearchResults({
   children?: ReactNode;
 }) {
   const { t } = useFieldDeepMessages();
+  const displayCode = useBoothCodeDisplay();
   const filterLabels: Record<FieldMapSearchFilter, string> = {
     all: t('mapSearchFilterAll'), todo: t('mapSearchFilterTodo'), high: t('mapSearchFilterHigh'),
     marked: t('mapSearchFilterMarked'), route: t('mapSearchFilterRoute'),
@@ -320,11 +322,11 @@ export function FieldMapSearchResults({
         <ul className="live-field-map-empty-booths">{visible.emptyBooths.map(booth =>
           <li key={fieldChatBoothKey(booth)}>
             <button type="button" className="live-field-map-empty-booth"
-              aria-label={t('mapSearchEmptyBoothAria', { code: booth.code, name: booth.boothName ? ` ${booth.boothName}` : '' })}
+              aria-label={t('mapSearchEmptyBoothAria', { code: displayCode(booth.code), name: booth.boothName ? ` ${booth.boothName}` : '' })}
               onClick={event => openEmpty(booth, event.currentTarget)}>
               <span className="live-field-map-empty-booth__icon" aria-hidden="true"><MapPin size={17} /></span>
               <span className="live-field-map-empty-booth__text">
-                <strong><span className="live-field-map-empty-booth__code">{booth.code}</span>
+                <strong><span className="live-field-map-empty-booth__code">{displayCode(booth.code)}</span>
                   {booth.boothName && <span className="live-field-map-empty-booth__name">{booth.boothName}</span>}</strong>
                 <small><span className="live-field-map-empty-booth__tag">{t('routeEdNoTasks')}</span>
                   {booth.hallName && <span className="live-field-map-empty-booth__hall">{booth.hallName}</span>}</small>

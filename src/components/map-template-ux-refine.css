@@ -784,8 +784,7 @@
   min-width: 0;
 }
 
-.map-apply-prefs-field > label,
-.map-apply-prefs-label {
+.map-apply-prefs-field > label {
   font-size: 12px;
   font-weight: 600;
   color: var(--ui-ink-secondary);
@@ -812,113 +811,9 @@
   outline-offset: 1px;
 }
 
-/* Separator: always a 2-up segmented pair (phones included). */
-.map-apply-sep-group {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.map-apply-sep-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-  min-height: 42px;
-  padding: 7px 10px;
-  border: 1px solid var(--mm-line);
-  border-radius: var(--ui-r-sm);
-  background-color: var(--ui-surface-lowest);
-  color: var(--mm-ink);
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 500;
-  text-align: left;
-  overflow: hidden;
-  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    background-color var(--ui-dur-fast) var(--ui-ease-snappy);
-}
-
-.map-apply-sep-option:hover:not(:disabled):not([data-selected]) { border-color: var(--mm-cell-line); }
-
-.map-apply-sep-option:focus-visible,
-.map-apply-day-sep-toggle button:focus-visible,
 .map-apply-day-reset:focus-visible {
   outline: 2px solid var(--mm-accent);
   outline-offset: 1px;
-}
-
-.map-apply-sep-copy {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.map-apply-sep-copy > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.map-apply-sep-option code,
-.map-apply-day-sep-toggle code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.map-apply-sep-option code {
-  box-sizing: border-box;
-  max-width: 100%;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 1px 6px;
-  border-radius: var(--ui-r-xs);
-  background-color: var(--ui-surface-high);
-  color: var(--ui-ink-secondary);
-}
-
-.map-apply-sep-check {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  box-sizing: border-box;
-  width: 16px;
-  height: 16px;
-  border: 1px solid var(--ui-border-strong);
-  border-radius: 50%;
-  color: transparent;
-}
-
-.map-apply-sep-option[data-selected] {
-  border-color: var(--ui-accent-soft-border);
-  background-color: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
-  font-weight: 600;
-}
-
-.map-apply-sep-option[data-selected] code {
-  background-color: var(--ui-surface-lowest);
-  color: var(--ui-accent-soft-fg);
-}
-
-.map-apply-sep-option[data-selected] .map-apply-sep-check {
-  border-color: var(--mm-accent);
-  background-color: var(--mm-accent);
-  color: var(--ui-accent-fg);
-}
-
-.map-apply-prefs-hint {
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--mm-muted);
 }
 
 .map-apply-prefs-multiday {
@@ -1050,56 +945,8 @@
   border-color: var(--mm-cell-line);
 }
 
-/* Name input + あ-01a / あ01a segmented switch share one line. */
-.map-apply-day-override-controls {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: center;
-}
-
-.map-apply-day-sep-toggle {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--mm-line);
-  border-radius: var(--ui-r-sm);
-  background-color: var(--ui-surface-lowest);
-}
-
-.map-apply-day-sep-toggle button {
-  min-height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: calc(var(--ui-r-sm) - 2px);
-  background: transparent;
-  color: var(--mm-muted);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
-}
-
-.map-apply-day-sep-toggle button:hover:not(:disabled):not([data-selected]) { color: var(--mm-ink); }
-
-.map-apply-day-sep-toggle button[data-selected] {
-  background-color: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
-}
-
 @media (max-width: 859px) {
-  /* Stack label over code inside each of the two side-by-side cells. */
   .map-apply-prefs { padding: 12px 12px 12px; }
-
-  .map-apply-sep-copy {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 3px;
-  }
-}
-
-@media (max-width: 439px) {
-  .map-apply-day-override-controls { grid-template-columns: minmax(0, 1fr); }
-  .map-apply-day-sep-toggle { justify-self: start; }
 }
 
 /* ---- 7c. Sortable Venue & Hall Rows ---------------------------------------
@@ -1328,11 +1175,6 @@
   .map-management-order-btn {
     min-width: 34px;
     min-height: 34px;
-  }
-
-  .map-apply-sep-option,
-  .map-apply-day-sep-toggle button {
-    min-height: 40px;
   }
 
   .map-apply-prefs-field input[type='text'],

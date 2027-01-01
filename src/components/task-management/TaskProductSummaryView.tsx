@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import { useEffect, useMemo, useRef, useState, type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } from 'react';
 import { ChevronDown, ExternalLink, Plus } from 'lucide-react';
 import type { EventPriorityMode } from '../../domain/priority.ts';
@@ -52,6 +53,7 @@ export default function TaskProductSummaryView({
   collapsed, onCollapsedChange, onSelectTask, onSelectBooth, onQuickAddBooth, onAddHall, empty,
 }: Props) {
   const { t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const [viewer, setViewer] = useState<ViewerState>();
   const prioritySlotStyle = usePrioritySlotStyle(priorityMode);
   const updateCollapsedRef = useRef(onCollapsedChange);
@@ -145,7 +147,7 @@ export default function TaskProductSummaryView({
               const expanded = !collapsed.has(booth.id);
               const active = activeBoothId === taskBoothGroup(booth.representativeTask.row);
               const containsActive = boothContainsActiveTask(booth, activeTaskId);
-              const code = booth.code || t('commonUnmatchedBooth');
+              const code = displayCode(booth.code) || t('commonUnmatchedBooth');
               return <article key={booth.id} className="tm-booth tm-product-booth"
                 data-current={active || undefined} data-active-task={containsActive || undefined}>
                 <header className="tm-booth-head">
@@ -153,7 +155,7 @@ export default function TaskProductSummaryView({
                     <span className="tm-booth-label">
                       <strong className="task-management-group-code ui-mono">{code}</strong>
                       {booth.boothName && <span className="tm-booth-name">{booth.boothName}</span>}
-                      {booth.joined && <span className="task-management-joined-tag">{t('commonJoinedBooth')}</span>}
+                      {booth.joined && <span className="task-management-joined-tag" title={booth.representativeTask.row.joinedBoothCodes?.map(displayCode).join(' ＋ ')}>{t('commonJoinedBooth')}</span>}
                       {booth.unmatched && booth.code && <span className="task-management-group-warn">{t('commonUnmapped')}</span>}
                       <ProductPriorityBadge priority={booth.highestPriority} mode={priorityMode} className="tm-product-booth-priority" />
                     </span>
@@ -203,7 +205,7 @@ export default function TaskProductSummaryView({
               const boothExpanded = !collapsed.has(booth.id);
               const isActiveBooth = Boolean(activeBoothId && taskBoothGroup(booth.representativeTask.row) === activeBoothId);
               const containsActive = boothContainsActiveTask(booth, activeTaskId);
-              const code = booth.code || t('commonUnmatchedBooth');
+              const code = displayCode(booth.code) || t('commonUnmatchedBooth');
               const mapped = booth.booth;
               return <li key={booth.id} className="task-management-group-booth tm-booth-card-row tm-product-card-row"
                 data-active-booth={isActiveBooth || undefined} data-contains-active={containsActive || undefined} data-expanded={boothExpanded || undefined}>
@@ -214,7 +216,7 @@ export default function TaskProductSummaryView({
                   <b className="tm-booth-card-code ui-mono" title={code}>{code}</b>
                   <span className="tm-booth-card-name">
                     {booth.boothName && <span className="tm-booth-card-circle" title={booth.boothName}>{booth.boothName}</span>}
-                    {booth.joined && <span className="task-management-joined-tag">{t('commonJoinedBooth')}</span>}
+                    {booth.joined && <span className="task-management-joined-tag" title={booth.representativeTask.row.joinedBoothCodes?.map(displayCode).join(' ＋ ')}>{t('commonJoinedBooth')}</span>}
                     {booth.unmatched && booth.code && <span className="task-management-group-warn">{t('commonUnmapped')}</span>}
                   </span>
                   <span className="tm-booth-card-meta">
@@ -227,7 +229,7 @@ export default function TaskProductSummaryView({
                   </span>
                 </button>
                 <span className="tm-booth-card-end">
-                  <BoothCardActions code={booth.code} infoUrl={booth.boothInfoUrl} onAddCustomer={canAddAtHall && mapped && onQuickAddBooth
+                  <BoothCardActions code={code} infoUrl={booth.boothInfoUrl} onAddCustomer={canAddAtHall && mapped && onQuickAddBooth
                     ? () => onQuickAddBooth(appliedHall, mapped, booth.joined ? booth.code : undefined) : undefined} />
                 </span>
                 {boothExpanded && <ul className="tm-product-lines" aria-label={t('tmProdColProductAlloc')}>

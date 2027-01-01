@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { useRef, type ReactNode } from 'react';
 import { ChevronRight, ImageDown, LockKeyhole, ReceiptText, RotateCcw, Search, TriangleAlert, X } from 'lucide-react';
 import { ledgerMoney, type ReconciliationLine } from '../lib/field-reconciliation.ts';
@@ -137,6 +138,7 @@ function Row({ line, groupBy, status, confirmable, confirming, blocked, open, er
   onOpen: () => void; onConfirm: () => void; onDismissError: () => void;
 }) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const statusLabel = tasksLedgerStatusLabel(status, locale);
   const customer = line.unallocatedItemId ? t('commonUnallocated') : line.boothExpenseId ? t('recBoothFeeItem') : line.customerName?.trim() || t('commonUnspecifiedCustomer');
   const delta = reconciliationLineDelta(line.plannedMinor, line.actualMinor, line.correctionMinor);
@@ -144,9 +146,9 @@ function Row({ line, groupBy, status, confirmable, confirming, blocked, open, er
   const itemLabel = line.itemName.trim() || t('commonPureBoothTask');
   return <div className="field-rec-row mobile-recon-row" role="listitem" data-tone={statusTones[status]} data-open={open || undefined}>
     <button type="button" className="field-rec-row__main" aria-haspopup="dialog"
-      aria-label={t('recMobLineAria', { booth: line.boothCode || t('commonUnlocatedBooth'), item: itemLabel, customer, status: statusLabel })} onClick={onOpen}>
+      aria-label={t('recMobLineAria', { booth: displayCode(line.boothCode) || t('commonUnlocatedBooth'), item: itemLabel, customer, status: statusLabel })} onClick={onOpen}>
       <span className="field-rec-row__line">
-        {groupBy === 'customer' && <span className="field-rec-chip field-rec-chip--booth ui-mono">{line.boothCode || '—'}</span>}
+        {groupBy === 'customer' && <span className="field-rec-chip field-rec-chip--booth ui-mono">{displayCode(line.boothCode) || '—'}</span>}
         <strong className="field-rec-row__name">{itemLabel}</strong>
         {groupBy === 'booth' && <span className="field-rec-chip"
           data-tone={line.unallocatedItemId || !line.customerName?.trim() ? 'warn' : undefined}>{customer}</span>}
@@ -159,10 +161,10 @@ function Row({ line, groupBy, status, confirmable, confirming, blocked, open, er
         <Delta value={delta} />
       </span>
     </button>
-    {groupBy === 'customer' && line.boothInfoUrl && <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? line.boothCode}
+    {groupBy === 'customer' && line.boothInfoUrl && <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? displayCode(line.boothCode)}
       className="field-rec-row__link" />}
     {confirmable && <button type="button" className="field-rec-row__confirm" disabled={blocked || confirming}
-      aria-busy={confirming || undefined} aria-label={t('recMobConfirmActionAria', { action, booth: line.boothCode, item: itemLabel })}
+      aria-busy={confirming || undefined} aria-label={t('recMobConfirmActionAria', { action, booth: displayCode(line.boothCode), item: itemLabel })}
       onClick={event => { event.stopPropagation(); onConfirm(); }}>{confirming ? '…' : t('recMobConfirmShort')}</button>}
     {error && <p className="field-rec-row__error" role="alert">
       <span>{error}</span>
@@ -174,6 +176,7 @@ function Row({ line, groupBy, status, confirmable, confirming, blocked, open, er
 
 /** Phone layout of the management comparison page: the live field card language plus the management-only entries. */
 export default function DesktopReconciliationMobileView(props: DesktopReconciliationMobileViewProps) {
+  const displayCode = useBoothCodeDisplay();
   const { locale, t } = useTasksMessages();
   const { r } = useReconciliationV2Copy();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -290,9 +293,9 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
         const anomalyLabel = localizeMobileAnomaly(group, locale, t);
         const anomaly = anomalyLabel && group.anomalies[0]
           ? <span className="field-rec-badge" data-tone={anomalyTones[group.anomalies[0]]}>{anomalyLabel}</span> : null;
-        const groupTitle = groupBy === 'customer' ? (group.customerName ?? t('commonUnspecifiedCustomer')) : group.title;
+        const groupTitle = groupBy === 'customer' ? (group.customerName ?? t('commonUnspecifiedCustomer')) : displayCode(group.title);
         const label = groupBy === 'booth'
-          ? t('recBoothGroupAria', { title: group.title, suffix: group.boothName ? ' · ' + group.boothName : '' })
+          ? t('recBoothGroupAria', { title: displayCode(group.title), suffix: group.boothName ? ' · ' + group.boothName : '' })
           : t('recCustomerGroupAria', { title: groupTitle });
         const boothLoc = locale === 'zh-CN'
           ? (group.locationLabel ?? group.hallName)
@@ -306,8 +309,8 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
           data-anomaly={group.hasAnomaly || undefined}>
           <div className="field-rec-card__head">
             {groupBy === 'booth' ? <div className="field-rec-card__id">
-              <strong className="field-rec-card__code ui-mono">{group.boothCode ?? t('commonUnlocatedBooth')}</strong>
-              <BoothInfoLink url={group.boothInfoUrl} label={group.boothName ?? group.title} className="field-rec-card__link" />
+              <strong className="field-rec-card__code ui-mono">{displayCode(group.boothCode) || t('commonUnlocatedBooth')}</strong>
+              <BoothInfoLink url={group.boothInfoUrl} label={group.boothName ?? displayCode(group.title)} className="field-rec-card__link" />
               {group.boothName && <span className="field-rec-card__name">{group.boothName}</span>}
               {boothLoc && <span className="field-rec-card__hall">{boothLoc}</span>}
             </div> : <div className="field-rec-card__id">

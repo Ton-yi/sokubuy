@@ -1,3 +1,5 @@
+import { useFieldBoothHyphenation } from './useFieldBoothHyphenation.ts';
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
@@ -100,7 +102,7 @@ type ChatDraftSnapshot = { composer: ChatComposer; selected: Mention[]; kind: Fi
 type OptimisticChatDisplay = {
   kind: FieldChatMessage['kind'];
   taskLabel?: string;
-  markLabel?: string;
+  boothMark?: FieldMarkTarget;
   mentionLabels: readonly string[];
   draft?: ChatDraftSnapshot;
 };
@@ -109,6 +111,7 @@ type OptimisticChatPayload = OptimisticChatDisplay & { attempt: PendingChatSend;
 type OptimisticChatStore = { entries: OptimisticSendEntry[]; payloads: Map<string, OptimisticChatPayload> };
 export type FieldChatImageFailure = { count: number; roomId: string; operationId: string; eventDay?: string | null };
 export type FieldChatProps = FieldChatScope & {
+  mapBoothHyphenated?: boolean;
   onImageFailureChange?: (failure: FieldChatImageFailure | null) => void;
   client: SupabaseClient;
   eventDay: string | null | undefined;
@@ -671,13 +674,22 @@ function ChatRoom({
   sharedDraft, onSharedDraftConsumed, onTaskOpen, taskHref, booths = emptyBooths, onSearchBooths, preferredBoothMapId, onBoothOpen, onMarkOpen,
   markHalls = [],
   resolveBoothReference, eventDay, boothRoomDay, active = true, onMention, onBoothMessages, requestedMessage, onRequestedMessageConsumed,
-  unavailableMessageRoom, imageOutbox,
+  unavailableMessageRoom, imageOutbox, mapBoothHyphenated,
 }: FieldChatProps & {
   imageOutbox: ChatImageOutbox;
   roomId: string; boothRoomDay?: string | null; unavailableMessageRoom: boolean;
   onSendingChange: (sending: boolean) => void;
   onDraftChange: (hasDraft: boolean) => void;
 }) {
+  const hyphenated = useFieldBoothHyphenation(teamId, eventId, mapBoothHyphenated);
+  const displayCode = useBoothCodeDisplay(hyphenated);
+  const taskBadge = useCallback((label: string) => {
+    const end = label.indexOf(' · ');
+    return end < 0 ? displayCode(label) : displayCode(label.slice(0, end)) + label.slice(end);
+  }, [displayCode]);
+  const markBadge = useCallback((mark: FieldMarkTarget) => fieldMarkLabel({
+    ...mark, boothNumber: mark.boothNumber === null ? null : displayCode(mark.boothNumber),
+  }), [displayCode]);
   const { locale, t } = useFieldDeepMessages();
   const tRef = useRef(t);
   tRef.current = t;
@@ -1663,7 +1675,7 @@ function ChatRoom({
     } }, {
       kind,
       taskLabel: task?.label,
-      markLabel: attachmentMark && attachmentMark.boothId !== null ? fieldMarkLabel(attachmentMark) : undefined,
+      boothMark: attachmentMark && attachmentMark.boothId !== null ? attachmentMark : undefined,
       mentionLabels: targets.filter(item => item.kind !== 'hall').map(item => item.label),
       draft: { composer, selected, kind, task, mark },
     });
@@ -1915,14 +1927,14 @@ function ChatRoom({
       if (boothOpenHandler) {
         const openMarkedBooth = target && markOpenHandler ? () => markOpenHandler(target) : undefined;
         if (target && openMarkedBooth) shownInline.add(target);
-        return <ChatBoothLink key={part} booth={piece.booth} text={piece.text} onOpen={boothOpenHandler} onMarkOpen={openMarkedBooth} />;
+        return <ChatBoothLink key={part} booth={piece.booth} text={displayCode(piece.text)} onOpen={boothOpenHandler} onMarkOpen={openMarkedBooth} />;
       }
       if (target && markOpenHandler) {
         shownInline.add(target);
         return <button key={part} type="button" className="field-chat-booth-link" data-status={piece.booth.status}
-          onClick={() => markOpenHandler(target)}>{piece.text}</button>;
+          onClick={() => markOpenHandler(target)}>{displayCode(piece.text)}</button>;
       }
-      return piece.text;
+      return displayCode(piece.text);
     });
     const authorAvatarUrl = !isCustomer && message.authorId ? avatarUrls.get(message.authorId) : undefined;
     const openAuthorProfile = !isCustomer && message.authorId
@@ -1966,7 +1978,7 @@ function ChatRoom({
         {message.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />{t('chatRescueRequest')}</strong>}
         {marks.filter(mark => mark.boothId !== null && !shownInline.has(mark)).map(mark => {
           const key = `${mark.mapId}/${mark.boothId ?? ''}`;
-          const label = <><MapPin size={16} aria-hidden="true" />{fieldMarkLabel(mark)}</>;
+          const label = <><MapPin size={16} aria-hidden="true" />{markBadge(mark)}</>;
           return markOpenHandler
             ? <button key={key} type="button" className="field-chat-task field-chat-mark"
               onClick={() => markOpenHandler(mark)}>{label}</button>
@@ -1977,18 +1989,18 @@ function ChatRoom({
           <ChatHallLink {...ref} onOpen={markOpenHandler} />{(refIndex + 1 < messageHalls.leading.length || message.body) && ' '}
         </span>)}{bodyContent}</p>}
         {attachmentBooth && boothOpenHandler && <ChatBoothLink attachment booth={attachmentBooth}
-          text={message.taskLabel ?? attachmentBooth.code} onOpen={boothOpenHandler} />}
+          text={taskBadge(message.taskLabel ?? attachmentBooth.code)} onOpen={boothOpenHandler} />}
         {message.taskId && !(attachmentBooth && boothOpenHandler) && <a href={taskHrefRef.current?.(message.taskId, message.referenceKind)} className="field-chat-task" onClick={event => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
           onTaskOpenRef.current(message.taskId!, message.referenceKind);
-        }}><Link2 size={16} />{message.taskLabel ?? (message.referenceKind === 'booth' ? t('chatOpenBooth') : t('chatOpenTask'))}</a>}
+        }}><Link2 size={16} />{message.taskLabel ? taskBadge(message.taskLabel) : (message.referenceKind === 'booth' ? t('chatOpenBooth') : t('chatOpenTask'))}</a>}
         {message.taskRestricted && <span className="field-chat-task"><Link2 size={16} />{t('chatTaskRestricted')}</span>}
         {message.images.length > 0 && <FieldAttachmentGallery paths={message.images} label={t('chatImageAttachmentLabel')}
           active={active} loadImage={loadAttachment} />}
       </FieldMessageBubble>
     </article>;
-  }), [visibleMessages, venueByHall, boothLookup, boothRoomDay, hasMarkOpen, hasBoothOpen, userId, teamId, eventId, highlightedMessage, jumpId, avatarUrls, editorDisabled, active, loadAttachment, messageNow, trailingOwnSend, enteringIds, t]);
+  }), [visibleMessages, displayCode, taskBadge, markBadge, venueByHall, boothLookup, boothRoomDay, hasMarkOpen, hasBoothOpen, userId, teamId, eventId, highlightedMessage, jumpId, avatarUrls, editorDisabled, active, loadAttachment, messageNow, trailingOwnSend, enteringIds, t]);
 
   // Optimistic rows share the message array and key (key === operation id === server id), so React keeps
   // the same node when the server row replaces one: the bubble eases from muted to confirmed in place.
@@ -2012,11 +2024,12 @@ function ChatRoom({
         : <span className="field-chat-avatar-space" aria-hidden="true" />}
       <FieldMessageBubble author={ownAuthorName} hideMeta={compactMeta} dateTime={entry.createdAt} timeLabel={sendTimeLabel}>
         {payload?.kind === 'rescue' && <strong className="field-chat-rescue"><TriangleAlert size={17} />{t('chatRescueRequest')}</strong>}
-        {payload?.markLabel && <span className="field-chat-task field-chat-mark"><MapPin size={16} aria-hidden="true" />{payload.markLabel}</span>}
+        {payload?.boothMark && <span className="field-chat-task field-chat-mark"><MapPin size={16} aria-hidden="true" />{markBadge(payload.boothMark)}</span>}
         {payload && payload.mentionLabels.length > 0 && <div className="field-chat-tags">
           {payload.mentionLabels.map((label, tagIndex) => <span key={`${tagIndex}:${label}`}>@{label}</span>)}</div>}
-        {entry.body && <p>{entry.body}</p>}
-        {payload?.taskLabel && <span className="field-chat-task"><Link2 size={16} aria-hidden="true" />{payload.taskLabel}</span>}
+        {entry.body && <p>{splitFieldChatBoothText(entry.body, boothLookup, { eventDay: boothRoomDay })
+          .map(piece => piece.kind === 'booth' ? displayCode(piece.text) : piece.text)}</p>}
+        {payload?.taskLabel && <span className="field-chat-task"><Link2 size={16} aria-hidden="true" />{taskBadge(payload.taskLabel)}</span>}
         {failed && <div className="field-chat-send-failure">
           <span role="alert">{entry.errorMessage || unconfirmedSendText}</span>
           <span className="field-chat-send-actions">
@@ -2162,7 +2175,7 @@ function ChatRoom({
           onSelect: () => insertMention(item),
         }))}
         mentionError={mentionError} onRetryMentions={refreshMentionOptions}
-        booths={boothChoices} activeIndex={boothIndex} boothListId={boothListId} onPickBooth={insertBooth}
+        booths={boothChoices} displayBoothCode={displayCode} activeIndex={boothIndex} boothListId={boothListId} onPickBooth={insertBooth}
         hasMoreBooths={hasMoreBooths} onLoadMore={() => setBoothLimit(boothLimit + boothChoiceStep)}
         ignoreOutsideSelector=".field-chat-avatar" onRequestClose={() => setQuery(undefined)} />}
       topSlot={hasComposerChips ? <div ref={attachmentsRef} className="field-chat-attachments" aria-label={t('chatAttachmentsAria')}>
@@ -2173,13 +2186,13 @@ function ChatRoom({
       {error && <button type="button" className="field-chat-compose-error" title={error} onClick={() => setErrorOpen(true)}><TriangleAlert size={16} /><span role="alert">{error}</span></button>}
       {attachmentMark && <div className={attachmentMark.boothId === null ? 'field-chat-compose-hall' : 'field-chat-compose-chip'}>
         {attachmentMark.boothId === null ? <span className="field-chat-hall-link">{attachmentMark.hallName}</span>
-          : <><MapPin size={16} aria-hidden="true" /><span>{fieldMarkLabel(attachmentMark)}</span></>}
+          : <><MapPin size={16} aria-hidden="true" /><span>{markBadge(attachmentMark)}</span></>}
         <button type="button" className="field-icon-button" aria-label={t('chatRemoveMarkAria')} disabled={editorDisabled} onClick={() => setMark(undefined)}><X size={16} /></button>
       </div>}
       {kind === 'rescue' && <div className="field-chat-compose-chip"><TriangleAlert size={16} />{t('chatRescueChipText')}
         <button type="button" className="field-icon-button" aria-label={t('chatSwitchToNormalAria')} disabled={editorDisabled} onClick={() => setKind('message')}><X size={16} /></button>
       </div>}
-      {task && <div className="field-chat-compose-chip"><Link2 size={16} /><span>{task.label}</span><button type="button" className="field-icon-button"
+      {task && <div className="field-chat-compose-chip"><Link2 size={16} /><span>{taskBadge(task.label)}</span><button type="button" className="field-icon-button"
         aria-label={task.referenceKind === 'booth' ? t('chatRemoveBoothRefAria') : t('chatRemoveTaskLinkAria')} disabled={editorDisabled} onClick={() => setTask(null)}><X size={16} /></button></div>}
       </div> : undefined}
     />}
