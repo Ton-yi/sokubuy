@@ -278,9 +278,21 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
   color: oklch(0.99 0.01 24);
 }
 .field-detail-expand {
-  display: grid; place-items: center; width: 70px; height: 17px; min-height: 17px; margin-inline: auto; padding: 0; border: 0; background: none; cursor: grab;
+  display: grid; place-items: start center; width: 112px; height: 17px; min-height: 17px; margin-inline: auto; padding: 0; border: 0; background: none; cursor: grab;
 }
-.field-detail-expand .field-sheet-handle { display: block; margin: 3px 0 0; }
+/* The handle rests 10px below the top edge, exactly like the bare handle of a Todo drawer, and rises to
+   4px in the slim low bar. Map tiers set its tone and width through the two variables only, so the
+   stronger "being dragged" rules in field-page.css still win. */
+.field-detail-expand .field-sheet-handle {
+  display: block;
+  width: var(--field-detail-handle-width, 32px);
+  margin: calc(4px + 6px * var(--map-header-t, 1)) 0 0;
+  background: var(--field-detail-handle-color, var(--ui-border-subtle));
+}
+/* The sheet clips its edges, so the keyboard ring is drawn inside the button. */
+.field-page .field-detail-expand:focus-visible {
+  outline: 2px solid var(--ui-accent-ring); outline-offset: -2px; border-radius: var(--ui-r-pill);
+}
 .field-detail-sections {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -319,24 +331,18 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
   /* Drawer and gesture measurements share this full-height containing block. */
   --map-sheet-high-height:calc(100% - var(--live-field-safe-top,env(safe-area-inset-top,0px)) - 8px);
   --map-sheet-stop-gap:8px;
-  /* The resting low stop is one fixed compact height for every booth: task or
-     empty, 0/1/2+ product rows, with or without a collapsed note bar. Nothing
-     below keys these variables off data-map-product-rows or :has(), so the
-     drawer and the camera probe agree and route stop changes never jump.
-     Portrait: 10 + 38 + (52 + 4 + 34) + 4 = 142px + safe-bottom. */
-  --map-compact-product-row:1.25rem;
-  --map-compact-handle:10px;
+  /* The resting low stop is one fixed slim height for every booth: handle,
+     header and a single operation row. Products and notes start at middle, so
+     no booth can make this bar taller. Nothing below keys these variables off
+     data-map-product-rows or :has(), so the drawer and the camera probe agree
+     and route stop changes never jump.
+     Portrait: 12 + 38 + (34 + 4) + 6 = 94px + safe-bottom. */
+  --map-compact-handle:12px;
   --map-compact-header:38px;
   --map-compact-action:34px;
   --map-compact-gap:4px;
-  --map-compact-note-bar:24px;
-  --map-compact-product-padding:2px;
-  --map-compact-bottom:calc(4px + var(--live-field-safe-bottom,0px));
-  --map-sheet-product-space:calc(2 * var(--map-compact-product-row));
-  --map-sheet-product-height:calc(var(--map-sheet-product-space) + 2 * var(--map-compact-product-padding));
-  /* Same band with a note bar: the 24px summary strip plus one product row. */
-  --map-sheet-note-slot:calc(var(--map-compact-note-bar) + var(--map-compact-gap) + var(--map-compact-product-row) + 2 * var(--map-compact-product-padding));
-  --map-sheet-content-height:calc(max(var(--map-sheet-product-height),var(--map-sheet-note-slot)) + var(--map-compact-gap) + var(--map-compact-action));
+  --map-compact-bottom:calc(6px + var(--live-field-safe-bottom,0px));
+  --map-sheet-content-height:calc(var(--map-compact-action) + var(--map-compact-gap));
   --map-sheet-low-height:min(calc(var(--map-sheet-high-height) - 2 * var(--map-sheet-stop-gap)),
     calc(var(--map-compact-handle) + var(--map-compact-header) + var(--map-sheet-content-height) + var(--map-compact-bottom)));
   --map-sheet-middle-height:clamp(calc(var(--map-sheet-low-height) + var(--map-sheet-stop-gap)),
@@ -353,72 +359,68 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
   --map-header-t:1;
   --map-body-opacity:1;
   --map-body-shift:0px;
+  /* The one shadow of a Todo drawer. Low and middle replace it below. */
+  --map-sheet-lift:0 -10px 45px var(--ui-shadow-color-deep);
   position:relative;
-  pointer-events:auto; box-sizing:border-box; width:min(100%,640px); max-width:none;
+  /* Same 520px column as the Todo drawer at every tier, so a drag never changes the width. */
+  pointer-events:auto; box-sizing:border-box; width:100%; max-width:520px;
   height:var(--map-sheet-motion-height,var(--map-sheet-rest-height)); min-height:0; max-height:100%; overflow-x:hidden;
   overscroll-behavior-y:contain;
   animation:none; transition:none;
-  /* 12px + safe-bottom at t=1, --map-compact-bottom at t=0, continuous between. */
-  padding-bottom:calc(var(--map-compact-bottom) + 8px * var(--map-header-t));
+  /* 17px + safe-bottom at t=1 (the Todo drawer's own padding), --map-compact-bottom at t=0, continuous between. */
+  padding-bottom:calc(var(--map-compact-bottom) + 11px * var(--map-header-t));
   /* Upward rubber-band past the high stop would otherwise reveal the page
      underneath; a solid 28px box-shadow skirt keeps the sheet surface visually
      continuous. box-shadow is never clipped by the sheet's own overflow, does
      not add to scrollHeight, is cleanly clipped by the backdrop's overflow,
-     and moves with the sheet's GPU transform during rubber-band. */
-  box-shadow:0 -10px 45px var(--ui-shadow-color-deep),0 28px 0 0 var(--ui-surface-lowest);
+     and moves with the sheet's GPU transform during rubber-band. It is listed
+     first so that no edge line shows between the sheet and the skirt. */
+  box-shadow:0 28px 0 0 var(--ui-surface-lowest),var(--map-sheet-lift);
 }
-.field-rehearsal .field-backdrop[data-map-preview] .field-sheet { max-width:520px; }
 @media (orientation:landscape) and (min-width:480px) and (max-height:480px) {
   .field-page :is(.field-backdrop[data-map-preview], .field-map-camera-stop) {
-    --map-compact-product-row:1.15rem;
-    --map-compact-handle:9px;
+    /* Landscape: 10 + 36 + (34 + 4) + 6 = 90px + safe-bottom. */
+    --map-compact-handle:10px;
     --map-compact-header:36px;
-    /* Note bar spans the row; products and the action strip sit side by side. */
-    --map-sheet-content-height:calc(var(--map-compact-note-bar) + var(--map-compact-gap) + max(var(--map-compact-action),var(--map-sheet-product-height)));
   }
 }
+/* Low and middle float over white map paper. A hairline edge and a lit top rim
+   separate white from white, and a tight contact shadow sits inside the wide one. */
+.field-page .field-backdrop[data-map-preview] .field-sheet:is([data-map-level="low"],[data-map-level="middle"]) {
+  --map-sheet-lift:var(--ui-specular-top),0 0 0 1px var(--ui-border-hairline),
+    0 -3px 12px -4px var(--ui-shadow-color),0 -12px 40px -6px var(--ui-shadow-color-deep);
+  --field-detail-handle-width:36px;
+  --field-detail-handle-color:color-mix(in oklab,var(--ui-border-strong) 60%,var(--ui-border-subtle));
+}
+/* The accent-tinted handle is the slim bar's one invitation to swipe up. */
 .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"] {
   --map-sheet-rest-height:var(--map-sheet-low-height);
   --map-header-t:0;
+  --field-detail-handle-color:color-mix(in oklab,var(--ui-accent) 34%,var(--ui-border-strong));
 }
-/* Allow the resting low sheet to expand cleanly around an opened note bar
-   without changing data-map-level or interfering with 3-stop GPU drag motion. */
-.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:has(.field-route-note-bar[data-expanded]):not([data-sheet-motion="dragging"], [data-sheet-motion="settling"], [data-sheet-motion="closing"], [data-map-cross-low="active"]) {
+/* The slim bar has no spare room, so a save error or a notice lengthens the
+   resting sheet instead of being cut off. Motion keeps the measured stop height,
+   and data-map-level never changes. */
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:has(> .field-sheet-content > .field-error, .field-sheet-content .booth-purchase > :is(.field-error, .field-notice)):not([data-sheet-motion="dragging"], [data-sheet-motion="settling"], [data-sheet-motion="closing"], [data-map-cross-low="active"]) {
   height:auto;
   min-height:var(--map-sheet-low-height);
   max-height:min(62%, var(--map-sheet-high-height));
 }
-/* Fixed compact body. The operation area always occupies exactly
-   --map-sheet-content-height, so its contents arrange inside a stable frame:
-   note bar (flex: none) on top, the action strip pinned to the bottom, and the
-   product card taking whatever is left. Free drawers keep their natural flow. */
+/* Fixed compact body: one operation row under the header, aligned to the top so
+   that anything unexpected runs off the bottom edge instead of pushing the row
+   out of view. Free drawers keep their natural flow. */
 .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) > .field-sheet-content {
   display:flex; flex-direction:column;
   box-sizing:border-box; height:var(--map-sheet-content-height); min-height:0;
 }
-.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) > .field-sheet-content > :is(.field-route-note-bar, .live-field-route-sheet-actions, .field-notice) {
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) > .field-sheet-content > :is(.field-detail-sections, .live-field-route-sheet-actions, .field-error, .field-notice) {
   flex:none;
 }
 .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) .field-detail-sections {
-  display:flex; flex-direction:column; flex:1 1 0; min-height:0;
+  padding-top:var(--map-compact-gap);
 }
-.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) .field-detail-sections > .booth-detail-products {
-  box-sizing:border-box; flex:1 1 0; min-height:0; overflow:hidden;
-  display:flex; flex-direction:column; justify-content:center;
-}
-.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) .field-detail-sections > .booth-purchase {
-  flex:none;
-}
-.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) .booth-detail-products > .booth-product-list {
-  flex:0 1 auto; min-height:0;
-}
-/* An opened note bar grows the body in place; the sections below it keep the
-   exact band they had while collapsed, so closing it restores the same frame. */
-.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) > .field-sheet-content:has(> .field-route-note-bar[data-expanded]) {
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) > .field-sheet-content:has(> .field-error, .booth-purchase > :is(.field-error, .field-notice)) {
   height:auto; min-height:var(--map-sheet-content-height);
-}
-.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) > .field-sheet-content:has(> .field-route-note-bar[data-expanded]) > .field-detail-sections {
-  flex:none; height:calc(var(--map-sheet-content-height) - var(--map-compact-note-bar) - var(--map-compact-gap));
 }
 /* An empty booth centres its single operation row in the same frame. The
    route-pick grid variant below keeps display:grid and centres via align-content. */
@@ -462,6 +464,10 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 .field-page .field-backdrop[data-map-preview] .field-sheet-grip {
   position:sticky; top:0; z-index:2; background:var(--ui-surface-lowest); touch-action:none;
 }
+/* Nothing scrolls under the grip at low and middle, so it lets the sheet's lit rim show through. */
+.field-page .field-backdrop[data-map-preview] .field-sheet:is([data-map-level="low"],[data-map-level="middle"]):where(:not([data-map-drag-mode="free"])) > .field-sheet-grip {
+  background:transparent;
+}
 .field-page .field-backdrop[data-map-preview] .field-sheet-grip header > div { flex:1; min-width:0; }
 .field-page .field-backdrop[data-map-preview] .field-sheet-grip header h2 { overflow-wrap:anywhere; }
 
@@ -474,12 +480,17 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 }
 .field-page .field-backdrop[data-map-preview] .field-sheet[data-booth-detail] .field-sheet-grip > .field-booth-detail-header {
   grid-template-columns:calc(36px + 8px * var(--map-header-t)) minmax(0,1fr) auto calc(36px + 8px * var(--map-header-t));
-  /* Keep this track when the low-only estimate was the entire subtitle. */
-  grid-template-rows:calc(15px + 1.5px * var(--map-header-t)) minmax(calc(21px + 9px * var(--map-header-t)),auto);
+  /* Keep this track when the low-only estimate was the entire subtitle. It may
+     grow for a priority pill at t = 1, as the auto row of the Todo header does. */
+  grid-template-rows:minmax(calc(15px + 1.5px * var(--map-header-t)),auto) minmax(calc(21px + 9px * var(--map-header-t)),auto);
   align-content:center;
   min-height:var(--map-compact-header);
   gap:0 calc(3px + 1px * var(--map-header-t));
   padding:0 0 calc(12px * var(--map-header-t));
+}
+/* Middle centres the hairline in the header's 12px foot: equal air above and below it. */
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="middle"] .field-sheet-grip > .field-booth-detail-header::after {
+  inset-block-end:calc(6px * var(--map-header-t));
 }
 .field-page .field-backdrop[data-map-preview] .field-booth-detail-header :is(.field-detail-header-close, .field-detail-more) {
   width:calc(36px + 8px * var(--map-header-t));
@@ -501,9 +512,17 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
   min-width:calc(36px + 8px * var(--map-header-t));
   font-size:calc(12px + 2px * var(--map-header-t));
 }
+/* 11px at every tier; only the line height tightens, so the row fits 15px at low
+   and matches the Todo header at t = 1. */
 .field-page .field-backdrop[data-map-preview] .field-booth-detail-header .field-detail-subtitle {
-  display:flex; align-items:baseline; gap:calc(4px * var(--map-body-opacity)); min-width:0;
-  font-size:calc(10.56px + 0.44px * var(--map-header-t));
+  gap:calc(5px * var(--map-body-opacity));
+  line-height:calc(1.36 + 0.14 * var(--map-header-t));
+}
+/* The pill folds its padding and leading into that 15px row and is the regular pill again at t = 1. */
+.field-page .field-backdrop[data-map-preview] .field-detail-subtitle > .field-priority-pill {
+  padding-block:calc(1px * var(--map-header-t));
+  font-size:calc(0.6875rem + 0.0125rem * var(--map-header-t));
+  line-height:calc(1.18 + 0.12 * var(--map-header-t));
 }
 .field-page .field-backdrop[data-map-preview] .field-detail-subtitle > span {
   min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
@@ -563,6 +582,8 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
   width:calc(36px + 8px * var(--map-header-t));
   min-width:calc(36px + 8px * var(--map-header-t));
   height:calc(36px + 8px * var(--map-header-t));
+  /* Sheet headers ask for 44px everywhere else, which would stretch the 38px compact row. */
+  min-height:calc(36px + 8px * var(--map-header-t));
 }
 .field-page .field-backdrop[data-map-preview] .field-sheet:not([data-booth-detail]) > .field-sheet-grip > header h2 {
   --booth-title-scale:calc(0.86 + 0.14 * var(--map-header-t));
@@ -585,12 +606,25 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 .field-sheet[data-map-level="low"]:not([data-booth-detail]) .field-shared-booth:has([role]) > :is(h3,.field-shared-boundary),
 .field-sheet[data-map-level="low"]:not([data-booth-detail]) .field-empty > :is(svg,p:not([role])) { display:none; }
 .field-sheet[data-map-level="low"]:not([data-booth-detail]) .field-empty h3,
-.field-sheet[data-map-level="low"]:not([data-booth-detail]) .field-task-list > .field-shared-empty,
+.field-sheet[data-map-level="low"]:not([data-booth-detail]) :is(.field-sheet-content,.field-task-list) > .field-shared-empty,
 .field-sheet[data-map-level="low"]:not([data-booth-detail]) .field-shared-booth > p { margin:0; padding:0; font-size:13px; }
 .field-sheet[data-map-level="low"]:not([data-booth-detail]) .field-empty .field-add-rehearsal,
 .field-sheet[data-map-level="low"]:not([data-booth-detail]) .field-task-list > .secondary,
 .field-sheet[data-map-level="low"]:not([data-booth-detail]) > .field-sheet-content > .primary {
-  flex:none; width:auto; min-height:var(--map-compact-action); padding:4px 9px; margin:0;
+  position:relative; flex:none; width:auto; min-height:var(--map-compact-action); padding:4px 14px; margin:0;
+}
+.field-sheet[data-map-level="low"]:not([data-booth-detail]) .field-empty .field-add-rehearsal::after,
+.field-sheet[data-map-level="low"]:not([data-booth-detail]) .field-task-list > .secondary::after,
+.field-sheet[data-map-level="low"]:not([data-booth-detail]) > .field-sheet-content > .primary::after {
+  content:''; position:absolute; inset:-5px 0;
+}
+/* The empty-booth message and its button share one 34px row. The message gives way first and folds into two
+   lines, then a long label (English, narrow phones) does the same, so neither is cut off by the slim bar. */
+.field-sheet[data-map-level="low"]:not([data-booth-detail]) .field-task-list > .field-shared-empty {
+  flex:1 1 0; min-width:120px; font-size:12px; line-height:1.3;
+}
+.field-sheet[data-map-level="low"]:not([data-booth-detail]) .field-task-list > .secondary {
+  flex:0 1 auto; padding-block:2px; line-height:1.15; text-wrap:balance;
 }
 /* Empty route picks place the add button beside the empty-state message,
    including in landscape where the compact body has room for a single row. */
@@ -600,96 +634,48 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 .field-sheet[data-map-level="low"]:not([data-booth-detail]) > .field-sheet-content:has(> .primary + .field-task-list) > :not(.primary,.field-task-list) {
   grid-column:1 / -1;
 }
-.field-sheet[data-map-level="low"] .field-detail-sections { gap:var(--map-compact-gap); }
-.field-sheet[data-map-level="low"] .field-detail-sections > :not(.booth-detail-products, .booth-purchase, .field-route-note-bar) { display:none; }
-.field-sheet[data-map-level="low"] .field-detail-sections > .field-route-note-bar { order:-1; }
+/* Low is for looking at the map. It keeps the booth header and one purchase
+   strip; products, notes, images, comments and deferral start at middle. */
+.field-sheet[data-map-level="low"] .field-detail-sections > :not(.booth-purchase) { display: none; }
+.field-sheet[data-map-level="low"] > .field-sheet-content > .field-route-note-bar { display: none; }
+/* Draft photos and their HD switch wait for more room as well. The editor's own errors and notices always show. */
+.field-sheet[data-map-level="low"] .booth-purchase > :not(.booth-purchase-summary, .booth-purchase-status, .booth-product-saving, .field-error, .field-notice),
+.field-sheet[data-map-level="low"] :is(.booth-purchase-headings, .booth-purchase-amount-reset, .booth-purchase-note-icon) { display:none; }
+.field-sheet[data-map-level="low"] .booth-purchase > :is(.field-error, .field-notice) {
+  margin:8px 0 0; padding:8px 10px; font-size:12px; line-height:1.5;
+}
 .field-sheet-content > .field-route-note-bar { margin-bottom:10px; }
-.field-sheet[data-map-level="low"] > .field-sheet-content > .field-route-note-bar { margin-bottom:var(--map-compact-gap); }
-.field-sheet[data-map-level="low"] .booth-detail-products { order:0; padding:var(--map-compact-product-padding) 9px; border-radius:var(--ui-r-sm); }
-.field-sheet[data-map-level="low"] .booth-purchase { order:1; }
-.field-sheet[data-map-level="low"] .booth-product-list { overflow:clip; }
-/* The list shrinks into the card's fixed band (two rows plus a peek, or one
-   row under a note bar); a soft fade marks rows that continue below. */
-.field-sheet[data-map-level="low"] .booth-product-list[data-product-rows="3"] {
-  mask-image:linear-gradient(to bottom, black 80%, rgba(0,0,0,.5) 94%, transparent);
-}
-.field-sheet[data-map-level="low"]:has(> .field-sheet-content > .field-route-note-bar) .booth-product-list:is([data-product-rows="2"],[data-product-rows="3"]) {
-  mask-image:linear-gradient(to bottom, black 68%, rgba(0,0,0,.42));
-}
-.field-sheet[data-map-level]:not([data-map-level="high"]) .booth-detail-products thead,
-.field-sheet[data-map-level="low"] .booth-detail-products .booth-product-original { display:none; }
-.field-sheet[data-map-level="low"] .booth-detail-products tbody tr { height:var(--map-compact-product-row); }
-.field-sheet[data-map-level="low"] .booth-detail-products td {
-  height:var(--map-compact-product-row); padding-block:0; font-size:.86rem; line-height:1.25; vertical-align:middle;
-}
-.field-sheet[data-map-level="low"] .booth-detail-products td:first-child {
-  max-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap;
-}
-.field-sheet[data-map-level="low"] .booth-detail-products :is(.booth-product-value,.booth-product-name,.booth-product-step) {
-  min-height:0; max-width:100%; padding-block:0; line-height:inherit; white-space:nowrap;
-}
-.field-sheet[data-map-level="low"] .booth-detail-products .booth-product-name {
-  vertical-align:middle; overflow:hidden; text-overflow:ellipsis;
-}
-.field-sheet[data-map-level="low"] .booth-detail-products .booth-product-step {
-  width:20px; height:20px; padding:0;
-}
-.field-sheet[data-map-level="low"] .booth-purchase-headings,
-.field-sheet[data-map-level="low"] .booth-purchase > .booth-purchase-photos { display:none; }
-/* The compact strip keeps its fixed formula height: the purchase card's padding,
-   surface and lift are middle/high only, and the stepper capsule adds no box. */
+/* Below high every row already names its price and quantity, so the column heads
+   go and the card needs less padding: two products and the purchase card fit at middle. */
+.field-sheet[data-map-level]:not([data-map-level="high"]) .booth-detail-products thead { display:none; }
+.field-sheet[data-map-level="middle"] .booth-detail-products { padding-block:6px; }
+/* The strip lies on the bare sheet as three pills of one height. The purchase
+   card's padding, surface and lift belong to middle and high. */
 .field-sheet[data-map-level="low"] .booth-purchase-summary,
 .field-sheet[data-map-level="low"] .booth-purchase-summary[data-outcome] {
-  row-gap:0; column-gap:5px; padding:0; border-radius:0; background:transparent; box-shadow:none;
-}
-.field-sheet[data-map-level="low"] .booth-purchase-summary > .booth-purchase-confirm {
-  box-shadow:0 2px 6px -3px color-mix(in oklch, var(--booth-seal, var(--ui-accent)) 65%, transparent);
+  grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(88px,.95fr);
+  row-gap:0; column-gap:6px; padding:0; border-radius:0; background:transparent; box-shadow:none;
 }
 .field-sheet[data-map-level="low"] .booth-purchase-summary > :is(button, .booth-purchase-amount-wrap),
 .field-sheet[data-map-level="low"] .booth-purchase-amount-wrap > .booth-purchase-amount-entry {
-  min-height:var(--map-compact-action); height:var(--map-compact-action);
+  position:relative; min-height:var(--map-compact-action); height:var(--map-compact-action);
 }
-/* The reset is hidden here, so its 30px [data-has-reset] inset on the amount goes too. */
-.field-sheet[data-map-level="low"] .booth-purchase-summary > button,
-.field-sheet[data-map-level="low"] .booth-purchase-amount-wrap > .booth-purchase-amount-entry,
-.field-sheet[data-map-level="low"] .booth-purchase-amount-wrap[data-has-reset='true'] > .booth-purchase-amount-entry {
-  padding:4px 6px; font-size:.82rem;
+/* 34px pills, 44px targets: the gap above and the foot of the bar belong to each control. */
+.field-sheet[data-map-level="low"] .booth-purchase-summary > button::after,
+.field-sheet[data-map-level="low"] .booth-purchase-amount-wrap > .booth-purchase-amount-entry::after {
+  content:''; position:absolute; inset:-5px 0 -7px;
 }
-.field-sheet[data-map-level="low"] .booth-purchase-note-entry > span,
-.field-sheet[data-map-level="low"] .booth-purchase-amount-entry > :last-child { font-size:inherit; }
-.field-sheet[data-map-level="low"] .booth-purchase-photo-count {
-  min-width:15px; line-height:15px; font-size:10px;
+/* The reset is hidden here, so this also replaces its 30px [data-has-reset] inset on the amount. */
+.field-sheet[data-map-level="low"] .booth-purchase-summary > .booth-purchase-note-entry,
+.field-sheet[data-map-level="low"] .booth-purchase-amount-wrap > .booth-purchase-amount-entry {
+  padding:0 11px; border-radius:var(--ui-r-pill); background:var(--ui-surface-low); font-size:.82rem;
 }
-.field-sheet[data-map-level="low"] :is(.booth-purchase-amount-reset, .booth-purchase-note-icon, .booth-products-filter) {
-  display:none;
+.field-sheet[data-map-level="low"] .booth-purchase-summary > .booth-purchase-confirm { padding:0 6px; font-size:.82rem; }
+.field-sheet[data-map-level="low"] .booth-purchase-summary > .booth-purchase-confirm:not(:disabled) {
+  box-shadow:0 2px 6px -3px color-mix(in oklch, var(--booth-seal, var(--ui-accent)) 65%, transparent);
 }
-.field-sheet[data-map-level="low"] .booth-detail-products .field-shared-empty {
-  margin:0; min-height:var(--map-compact-product-row); font-size:.8rem;
-}
-
-@media (orientation:landscape) and (max-height:480px) and (min-width:480px) {
-  .field-sheet[data-map-level="low"] .field-detail-sections {
-    grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); align-items:center; gap:7px;
-  }
-  .field-sheet[data-map-level="low"] .field-detail-sections > .field-route-note-bar {
-    grid-column:1 / -1;
-  }
-  .field-sheet[data-map-level="low"] .booth-purchase-summary {
-    grid-template-columns:minmax(0,1.12fr) minmax(0,.9fr) minmax(54px,1fr); column-gap:3px;
-  }
-  /* Landscape keeps the side-by-side grid inside the fixed body: one row that
-     fills the band, the card stretched to it, the action strip centred. */
-  .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) .field-detail-sections {
-    display:grid; grid-template-rows:minmax(0,1fr);
-  }
-  .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])) .field-detail-sections > .booth-detail-products {
-    align-self:stretch;
-  }
-  /* Two rows still fit beside the action strip under a note bar here. */
-  .field-sheet[data-map-level="low"]:has(> .field-sheet-content > .field-route-note-bar) .booth-product-list[data-product-rows="2"] {
-    mask-image:none;
-  }
-}
+.field-sheet[data-map-level="low"] :is(.booth-purchase-note-entry, .booth-purchase-amount-entry) > span { font-size:inherit; }
+.field-sheet[data-map-level="low"] .booth-purchase-photo-count { min-width:16px; line-height:16px; }
 
 /* Cross-low transition (low <-> middle/high). The middle/high layout places its
    sections by sectionOrder and content height while the low layout is a fixed

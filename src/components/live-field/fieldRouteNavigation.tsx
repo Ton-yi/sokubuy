@@ -114,7 +114,7 @@ export function useRouteNavigation(
         const prevAliases = routeBoothSheet(previousStop).chatBooth?.aliases;
         if (prevCode && prevCode !== code) routeFrom = { code: prevCode, aliases: prevAliases };
       }
-      focusMapBooth(stop.mapId, code, booth.chatBooth?.aliases, false, false, routeFrom);
+      focusMapBooth(stop.mapId, code, booth.chatBooth?.aliases, false, false, routeFrom, true);
     }
     openSheet(booth, target);
   }

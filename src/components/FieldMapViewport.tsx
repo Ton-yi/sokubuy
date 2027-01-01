@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent, type RefObject } from 'react';
 import { ChevronLeft, ChevronRight, LocateFixed, Minus, Plus } from 'lucide-react';
-import { boothLabelPoint, hitTestBooth, type EventMapSnapshot } from '../domain/index.ts';
+import { boothLabelPoint, hitTestBooth, type EventMapSnapshot, type Rect } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
+import { hitTestFieldMapBooth } from '../lib/field-map-hit-test.ts';
 import { fieldBoothTaskCount } from '../lib/field-map-sparse.ts';
 import { FIELD_MAP_CORNERS, type FieldMapCorner, type FieldMapLocateDragMode, type FieldTeammatePresencePreferences } from '../lib/field-map-preferences.ts';
 import { resolveFieldPresenceZoom, type LiveTeammateMarker } from '../lib/field-live-presence.ts';
@@ -34,7 +35,7 @@ import {
 } from '../lib/field-map-locate-gesture.ts';
 import { defaultMapEditorZoomRule, mapZoomFromScale, type MapEditorSize, type MapEditorZoomRule } from '../lib/map-editor-zoom.ts';
 import { computeBufferedLabelViewport, type LabelViewportBounds } from '../lib/map-label-culling.ts';
-import FieldMapCanvas, { type FieldMapBackground } from './FieldMapCanvas.tsx';
+import FieldMapCanvas, { type FieldMapBackground, type FieldMapFocusEffect } from './FieldMapCanvas.tsx';
 import FieldMapTeammateOverlay from './FieldMapTeammateOverlay.tsx';
 import { suppressReleaseClick } from './useFieldGesture.ts';
 import { useFieldDeepMessages } from '../i18n/field-deep.ts';
@@ -68,6 +69,8 @@ interface Props {
   activeCodes?: ReadonlySet<string>;
   focusRevision?: number;
   focusReadableRevision?: number;
+  /** Bumped on explicit locate / route / todo-double-tap jumps to trigger the converging beacon and 10s crosshair. */
+  focusEffectRevision?: number;
   /** Previous route stop for a route transition; frames both stops when it matches `focusRevision`. */
   focusFromCode?: string;
   focusFromAliases?: readonly string[];
@@ -145,7 +148,7 @@ function typicalPresenceBooth(units: EventMapSnapshot['units']) {
 export default function FieldMapViewport({
   map, published = true, managed = false, background, backgroundOpacity, showPrefixOverride, zoomRule = defaultMapEditorZoomRule,
   joinedBooths, tone, highlight, route, requestCount, requestLabel, focusCode, focusAliases, activeCodes,
-  focusRevision, focusReadableRevision, focusFromCode, focusFromAliases, focusFromRevision, resetRevision, detailLevel, sheetDragMode = 'snap', freeSheetHeight, freeSheetHeightRef, searchOpen, boothProductRows, active = true, controlsVisible = true,
+  focusRevision, focusReadableRevision, focusEffectRevision, focusFromCode, focusFromAliases, focusFromRevision, resetRevision, detailLevel, sheetDragMode = 'snap', freeSheetHeight, freeSheetHeightRef, searchOpen, boothProductRows, active = true, controlsVisible = true,
   showZoomButtons = true, controlsCorner = 'bottom-right', locateDragMode = 'joystick', routeStopAlreadyOpen = false, routeStopKey, routeNav,
   teammateMarkers, teammatePresence, presenceNowMs,
   onBoothSingle, onBoothDouble, onBoothHold, onBackgroundTap, onMapInteraction, onLocateCurrentRouteStop,
@@ -185,6 +188,10 @@ export default function FieldMapViewport({
   locateDockSideRef.current = locateDockSide;
   const [locateDragActive, setLocateDragActive] = useState<'idle' | FieldMapLocateDragMode>('idle');
   const [locateInOverview, setLocateInOverview] = useState(false);
+  const [activeFocusEffect, setActiveFocusEffect] = useState<FieldMapFocusEffect | undefined>();
+  const focusEffectTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const lastConsumedEffectRevision = useRef<number>(0);
+  const locatePulseSeq = useRef<number>(0);
   const prevReadableRevision = useRef<number>(0);
   const selectable = (code: string) => !published || managed || fieldBoothTaskCount(code, requestCount, joinedBooths?.get(code)) > 0;
   // A sync can remove the last task while a tap or a hold is waiting for its timer.
@@ -207,11 +214,11 @@ export default function FieldMapViewport({
     if (joined) return { x: joined.area.x + joined.area.width / 2, y: joined.area.y + joined.area.height / 2 };
     return unit && boothLabelPoint(unit.hitArea);
   }, [map.units, joinedBooths, joinedByHalf]);
-  const boothSize = useCallback((code: string) => {
+  const boothArea = useCallback((code: string): Rect | undefined => {
     const unit = map.units.find(item => item.code === code);
     const joined = joinedBooths?.get(code) ?? (unit && joinedByHalf.get(unit.id));
-    if (joined) return { width: joined.area.width, height: joined.area.height };
-    return unit ? { width: unit.hitArea.width, height: unit.hitArea.height } : undefined;
+    if (joined) return joined.area;
+    return unit?.hitArea;
   }, [map.units, joinedBooths, joinedByHalf]);
   const focusPoint = useMemo(() => {
     for (const code of [focusCode, ...(focusAliases ?? [])]) {
@@ -219,18 +226,31 @@ export default function FieldMapViewport({
       if (point) return point;
     }
   }, [focusCode, focusAliases, boothCenter]);
+  const focusBoothArea = useMemo(() => {
+    for (const code of [focusCode, ...(focusAliases ?? [])]) {
+      const area = code && boothArea(code);
+      if (area) return area;
+    }
+  }, [focusCode, focusAliases, boothArea]);
   const focusFromPoint = useMemo(() => {
     for (const code of [focusFromCode, ...(focusFromAliases ?? [])]) {
       const point = code && boothCenter(code);
       if (point) return point;
     }
   }, [focusFromCode, focusFromAliases, boothCenter]);
-  const focusBoothSize = useMemo(() => {
-    for (const code of [focusCode, ...(focusAliases ?? [])]) {
-      const size = code && boothSize(code);
-      if (size) return size;
-    }
-  }, [focusCode, focusAliases, boothSize]);
+  const focusBoothSize = useMemo(
+    () => focusBoothArea ? { width: focusBoothArea.width, height: focusBoothArea.height } : undefined,
+    [focusBoothArea],
+  );
+  const taskedUnits = useMemo(() => {
+    if (!active || !published || managed) return undefined;
+    return map.units.filter(unit => {
+      const joined = joinedByHalf.get(unit.id);
+      if (joined && unit.id !== joined.halves[0].id) return false;
+      const code = joined?.code ?? unit.code;
+      return fieldBoothTaskCount(code, requestCount, joined) > 0;
+    });
+  }, [active, published, managed, map.units, joinedByHalf, requestCount]);
   const scaleBounds = useCallback(() => {
     const safeCanvasW = Math.max(1, canvas.width);
     const safeCanvasH = Math.max(1, canvas.height);
@@ -601,10 +621,48 @@ export default function FieldMapViewport({
     pointers.current.clear();
   }, [active, map.id, clearTap, cancelFocus, cancelInertia, cancelLocateGesture]);
 
+  const clearFocusEffect = useCallback(() => {
+    clearTimeout(focusEffectTimer.current);
+    focusEffectTimer.current = undefined;
+    setActiveFocusEffect(undefined);
+  }, []);
+  const triggerFocusEffect = useCallback((effect: FieldMapFocusEffect) => {
+    clearTimeout(focusEffectTimer.current);
+    setActiveFocusEffect(effect);
+    focusEffectTimer.current = setTimeout(() => {
+      focusEffectTimer.current = undefined;
+      setActiveFocusEffect(current => current?.key === effect.key ? undefined : current);
+    }, 10_200);
+  }, []);
+
+  useEffect(() => () => {
+    clearTimeout(focusEffectTimer.current);
+    focusEffectTimer.current = undefined;
+  }, []);
+
   useEffect(() => {
     locateState.current = createLocateGestureState();
     setLocateInOverview(false);
-  }, [map.id]);
+    clearFocusEffect();
+  }, [map.id, clearFocusEffect]);
+
+  useEffect(() => {
+    if (!focusCode) clearFocusEffect();
+  }, [focusCode, clearFocusEffect]);
+
+  useEffect(() => {
+    if (!active || !viewport.width || !viewport.height) return;
+    if (!focusEffectRevision || lastConsumedEffectRevision.current === focusEffectRevision) return;
+    if (!focusCode || !focusBoothArea || !focusPoint) return;
+    lastConsumedEffectRevision.current = focusEffectRevision;
+    triggerFocusEffect({
+      key: `${map.id}:${focusCode}:ext:${focusEffectRevision}`,
+      code: focusCode,
+      area: focusBoothArea,
+      point: focusPoint,
+      color: route?.arrowStyle?.color,
+    });
+  }, [active, viewport.width, viewport.height, map.id, focusEffectRevision, focusCode, focusBoothArea, focusPoint, route?.arrowStyle?.color, triggerFocusEffect]);
 
   // Cancel any delayed single-tap locate when external navigation/focus/route state changes
   // so a stale callback from an earlier render cannot reopen a previous route stop.
@@ -617,20 +675,36 @@ export default function FieldMapViewport({
 
   function boothAt(event: PointerEvent<HTMLDivElement>): BoothTarget | undefined {
     if (!(event.target instanceof Element)) return;
+    const svg = event.target.closest<SVGSVGElement>('svg.field-map')
+      ?? surface.current?.querySelector<SVGSVGElement>('svg.field-map');
+    const resolveElement = (code: string, fallback: SVGElement) => {
+      if (!svg || typeof svg.querySelector !== 'function') return fallback;
+      const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(code)
+        : code.replace(/["\\]/g, '\\$&');
+      return svg.querySelector<SVGElement>(`[data-field-booth="${escaped}"]`) ?? fallback;
+    };
     const element = event.target.closest<SVGElement>('[data-field-booth]');
     const code = element?.dataset.fieldBooth;
     if (element && code) {
       const matrix = published && element.ownerSVGElement?.getScreenCTM();
       if (!matrix) return selectable(code) ? { code, element } : undefined;
       const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
-      const booth = hitTestBooth(map, { x: x / canvas.width, y: y / canvas.height });
-      const hitCode = booth ? joinedByHalf.get(booth.id)?.code ?? booth.code : code;
-      return selectable(hitCode) ? { code: hitCode, element } : undefined;
+      const normPoint = { x: x / canvas.width, y: y / canvas.height };
+      const hitCode = hitTestFieldMapBooth({
+        map,
+        point: normPoint,
+        canvas,
+        scale: liveCamera.current.scale,
+        joinedByHalf,
+        selectable,
+        expandForTasked: Boolean(published && !managed),
+        isTasked: candidate => fieldBoothTaskCount(candidate, requestCount, joinedBooths?.get(candidate)) > 0,
+        candidateUnits: taskedUnits,
+      }) ?? (selectable(code) ? code : undefined);
+      return hitCode ? { code: hitCode, element: hitCode === code ? element : resolveElement(hitCode, element) } : undefined;
     }
-    if (!published) return;
-    const svg = event.target.closest<SVGSVGElement>('svg.field-map')
-      ?? surface.current?.querySelector<SVGSVGElement>('svg.field-map');
-    if (!svg) return;
+    if (!published || !svg) return;
     let normX: number;
     let normY: number;
     const matrix = svg.getScreenCTM?.();
@@ -646,10 +720,19 @@ export default function FieldMapViewport({
       normY = (pt.y - cam.y) / (canvas.height * cam.scale);
     }
     if (!Number.isFinite(normX) || !Number.isFinite(normY)) return;
-    const booth = hitTestBooth(map, { x: normX, y: normY });
-    if (!booth) return;
-    const hitCode = joinedByHalf.get(booth.id)?.code ?? booth.code;
-    return selectable(hitCode) ? { code: hitCode, element: svg } : undefined;
+    const hitCode = hitTestFieldMapBooth({
+      map,
+      point: { x: normX, y: normY },
+      canvas,
+      scale: liveCamera.current.scale,
+      joinedByHalf,
+      selectable,
+      expandForTasked: Boolean(published && !managed),
+      isTasked: candidate => fieldBoothTaskCount(candidate, requestCount, joinedBooths?.get(candidate)) > 0,
+      candidateUnits: taskedUnits,
+    });
+    if (!hitCode) return;
+    return { code: hitCode, element: resolveElement(hitCode, svg) };
   }
 
   function pinchPosition() {
@@ -838,6 +921,16 @@ export default function FieldMapViewport({
     locateState.current = result.state;
     setLocateInOverview(false);
     if (result.phase !== 'noop') flyTo(result.target);
+    if (focusCode && focusBoothArea && focusPoint) {
+      locatePulseSeq.current += 1;
+      triggerFocusEffect({
+        key: `${map.id}:${focusCode}:loc:${locatePulseSeq.current}`,
+        code: focusCode,
+        area: focusBoothArea,
+        point: focusPoint,
+        color: route?.arrowStyle?.color,
+      });
+    }
   }
 
   const runLocateSingleClickRef = useRef(runLocateSingleClick);
@@ -1032,7 +1125,7 @@ export default function FieldMapViewport({
       }}>
         <FieldMapCanvas map={map} zoom={1} cameraControlled managed={managed} published={published} background={background} backgroundOpacity={backgroundOpacity}
           showPrefixOverride={showPrefixOverride} labelZoom={mapZoomFromScale(camera.scale, viewport, canvas)} labelScale={measured ? camera.scale : 0}
-          viewportBounds={labelViewport} activeCodes={effectiveActiveCodes}
+          viewportBounds={labelViewport} activeCodes={effectiveActiveCodes} focusEffect={activeFocusEffect}
           joinedBooths={joinedBooths} tone={tone} highlight={highlight} route={route}
           requestCount={requestCount} requestLabel={requestLabel} open={openBooth} />
         {presenceMarkers && teammatePresence && <FieldMapTeammateOverlay markers={presenceMarkers}

@@ -8,6 +8,11 @@
   overscroll-behavior-y:none;
 }
 .field-map-camera {
+  /* The floorplan paper stays white in both modes; a translucent crimson-coral ribbon + crisp red cell
+     frame pops immediately across monochrome and pastel-tinted hall maps without obscuring booth numbers. */
+  --field-map-locate-accent:oklch(0.60 0.215 22);
+  /* Same recipe as the map header controls in live-field-page.css. */
+  --field-map-float-shadow:var(--ui-specular-top),0 2px 10px -2px var(--ui-shadow-color),0 8px 24px -8px var(--ui-shadow-color-deep);
   background:var(--ui-surface-base);
   -webkit-touch-callout:none;
   -webkit-user-select:none;
@@ -101,19 +106,55 @@
   paint-order:stroke fill;
   text-rendering:geometricPrecision;
 }
-/* Next-stop beacon: two rings close in on the current route booth once and end
-   at opacity 0. The initial delay lets most of the 210ms camera flight pass,
-   so the rings land where the runner is already looking. */
-.field-map-target-beacon > circle {
+/* Focus crosshair: the booth's four edges run across the whole map, arrive with the camera and are gone at
+   10s. Band, line and frame strengths are set per element in FieldMapCanvas; only the group fades. */
+.field-map-focus-crosshair {
+  opacity:0;
+  animation:field-map-crosshair-fade 10s cubic-bezier(0.22,1,0.36,1) forwards;
+}
+.field-map-focus-crosshair-frame { stroke-linejoin:miter; }
+/* An animation's easing restarts between every pair of keyframes, which would turn the long fade into
+   visible drops. The easing above therefore shapes the arrival only; after that the opacity walks down in
+   steps of one hundredth. The pace stays even, and the map-sized layer repaints about a dozen times a
+   second instead of on every frame. */
+@keyframes field-map-crosshair-fade {
+  0% { opacity:0; }
+  2.5% { opacity:1; animation-timing-function:steps(8,end); }
+  28% { opacity:.92; animation-timing-function:steps(44,end); }
+  65% { opacity:.48; animation-timing-function:steps(48,end); }
+  100% { opacity:0; }
+}
+/* Target beacon: two rings close in on the booth, then its outline settles onto the cell border. It plays
+   once per trigger and ends transparent. The delays let most of the 210ms camera flight pass, so the rings
+   land where the runner is already looking. */
+.field-map-target-beacon > * {
   opacity:0;
   transform-box:fill-box;
   transform-origin:center;
-  animation:field-map-beacon-ring 480ms cubic-bezier(0.22,1,0.36,1) 120ms forwards;
 }
-.field-map-target-beacon > circle + circle { animation-delay:210ms; }
+.field-map-target-beacon > circle {
+  animation:field-map-beacon-ring 620ms cubic-bezier(0.16,1,0.3,1) 110ms forwards;
+}
+.field-map-target-beacon > circle + circle { animation-name:field-map-beacon-echo; animation-delay:220ms; }
+.field-map-target-beacon > .field-map-beacon-lock {
+  fill:currentColor;
+  fill-opacity:.16;
+  stroke-linejoin:round;
+  animation:field-map-beacon-lock 640ms cubic-bezier(0.16,1,0.3,1) 300ms forwards;
+}
 @keyframes field-map-beacon-ring {
-  from { opacity:0; transform:scale(2.2); }
-  20%,55% { opacity:.95; }
+  from { opacity:0; transform:scale(2.4); }
+  18%,58% { opacity:.95; }
+  to { opacity:0; transform:scale(1); }
+}
+@keyframes field-map-beacon-echo {
+  from { opacity:0; transform:scale(2.4); }
+  22%,54% { opacity:.7; }
+  to { opacity:0; transform:scale(1); }
+}
+@keyframes field-map-beacon-lock {
+  from { opacity:0; transform:scale(1.42); }
+  30%,62% { opacity:1; }
   to { opacity:0; transform:scale(1); }
 }
 .field-map-camera-art > .field-background-note {
@@ -169,15 +210,25 @@
 .field-map-camera[data-detail-open] .field-map-corner-dock[data-map-float-bottom='true'][data-sheet-moving='true'] {
   bottom:10px;
 }
+/* Floating clusters: the glass sits on the cluster and its 44×44 cells stay transparent, so the blur, the
+   hairlines and the lit top edge read as one piece. */
 .field-map-camera-controls,
 .field-map-route-nav {
   display:grid;
   overflow:hidden;
   border:1px solid var(--ui-border-subtle);
-  border-radius:14px;
+  border-radius:16px;
   background:var(--ui-surface-lowest);
-  box-shadow:0 1px 2px var(--ui-shadow-color),0 6px 18px var(--ui-shadow-color);
+  box-shadow:var(--field-map-float-shadow);
   touch-action:manipulation;
+}
+@supports (backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)) {
+  .field-map-camera-controls,
+  .field-map-route-nav {
+    background:var(--ui-surface-glass-strong);
+    -webkit-backdrop-filter:saturate(155%) blur(18px);
+    backdrop-filter:saturate(155%) blur(18px);
+  }
 }
 .field-map-route-nav { grid-auto-flow:column; }
 .field-map-camera-controls > button,
@@ -190,23 +241,39 @@
   margin:0;
   border:0;
   color:var(--ui-ink);
-  background:var(--ui-surface-lowest);
+  background:transparent;
   font:inherit;
   cursor:pointer;
   -webkit-tap-highlight-color:transparent;
   transition:background-color 120ms ease,color 120ms ease,opacity 120ms ease;
 }
-.field-map-camera-controls > button + button { border-top:1px solid var(--ui-border-subtle); }
-.field-map-route-nav > button + button { border-inline-start:1px solid var(--ui-border-subtle); }
+/* Press feedback uses the separate `scale` property, so it never competes with the locate stick's translate.
+   :where() keeps this below the locate glyph's own transition. */
+:where(.field-map-camera-controls,.field-map-route-nav) > button > svg {
+  transition:scale 160ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1));
+}
+.field-map-camera-controls > button + button { border-top:1px solid var(--ui-border-hairline); }
+.field-map-route-nav > button + button { border-inline-start:1px solid var(--ui-border-hairline); }
 .field-map-camera-controls > button:disabled,
 .field-map-route-nav > button:disabled { opacity:.38; cursor:default; }
-.field-map-camera-controls > button:not(:disabled):is(:hover,:focus-visible),
-.field-map-route-nav > button:not(:disabled):is(:hover,:focus-visible) { background:var(--ui-surface-base); }
+/* Hover only where a pointer hovers: a touch :hover would otherwise stick after the tap. */
+@media (hover:hover) {
+  .field-map-camera-controls > button:not(:disabled):hover,
+  .field-map-route-nav > button:not(:disabled):hover { background:color-mix(in oklch,var(--ui-ink) 6%,transparent); }
+}
+/* The cluster clips its overflow, so the focus ring is drawn inside the cell. */
+.field-map-camera-controls > button:not(:disabled):focus-visible,
+.field-map-route-nav > button:not(:disabled):focus-visible {
+  outline:2px solid var(--ui-accent);
+  outline-offset:-5px;
+}
 .field-map-camera-controls > button:not(:disabled):active,
 .field-map-route-nav > button:not(:disabled):active {
-  background:var(--ui-surface-high,var(--ui-surface-base));
+  background:color-mix(in oklch,var(--ui-ink) 11%,transparent);
   transition-duration:0s;
 }
+.field-map-camera-controls > button:not(:disabled,[data-locate-drag]):active > svg,
+.field-map-route-nav > button:not(:disabled):active > svg { scale:.92; }
 /* Locate button doubles as a press-and-drag stick (joystick pan or vertical zoom).
    The button keeps its 44×44 cell; only the glyph moves, clamped inside the cell so
    the group's rounded overflow clip never shows a cut-off icon. */
@@ -218,13 +285,25 @@
   user-select:none;
   transition:background-color 120ms ease,color 120ms ease,opacity 120ms ease,box-shadow 120ms ease;
 }
+/* Locate is the one tinted control: neutral at rest, theme accent under a pointer or a finger. Both rules
+   share the drag states' specificity (0,4,0), so they have to stay above them in this file. */
+@media (hover:hover) {
+  .field-map-camera-controls > .field-map-locate-button:not(:disabled):hover {
+    color:var(--ui-accent);
+    background:color-mix(in oklch,var(--ui-accent-soft) 62%,transparent);
+  }
+}
+.field-map-camera-controls > .field-map-locate-button:not(:disabled):active {
+  color:var(--ui-accent-soft-fg);
+  background:var(--ui-accent-soft);
+}
 .field-map-locate-button > svg {
   transform:translate3d(
     clamp(-10px,var(--locate-joy-x,0px),10px),
     clamp(-10px,var(--locate-joy-y,0px),10px),
     0
   );
-  transition:transform 180ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1));
+  transition:transform 180ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),scale 160ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1));
   pointer-events:none;
 }
 /* Follow the finger 1:1 while dragging; the spring above only runs on release. */
@@ -246,11 +325,13 @@
 }
 .field-map-locate-button::before { top:5px; }
 .field-map-locate-button::after { bottom:5px; }
-/* Active drag states outrank sticky touch :hover/:active (0,3,1). */
+/* Active drag states outrank the generic press tint (0,3,1) and, by order, the locate tints above.
+   The cell takes the cluster's inner radius here, so the ring closes instead of being cut at the corners. */
 .field-map-camera-controls > .field-map-locate-button:not(:disabled)[data-locate-drag='joystick'],
 .field-map-camera-controls > .field-map-locate-button:not(:disabled)[data-locate-drag='zoom'] {
   color:var(--ui-accent-soft-fg,var(--ui-ink));
   background:var(--ui-accent-soft,var(--ui-surface-base));
+  border-radius:15px;
   box-shadow:inset 0 0 0 1.5px var(--ui-accent-ring,currentColor);
   transition-duration:0s;
 }
@@ -259,17 +340,19 @@
 }
 .field-map-locate-button[data-locate-drag='zoom']::before,
 .field-map-locate-button[data-locate-drag='zoom']::after { opacity:.45; }
-/* Overview (zoomed-out) mode: quiet accent tint; double-tap restores. */
+/* Overview (zoomed-out) mode: accent tint plus a hairline ring, which a plain hover does not have; double-tap restores. */
 .field-map-camera-controls > .field-map-locate-button:not(:disabled)[data-locate-overview='true']:not([data-locate-drag]) {
   color:var(--ui-accent-soft-fg,var(--ui-ink));
   background:color-mix(in srgb,var(--ui-accent-soft,var(--ui-surface-base)) 60%,var(--ui-surface-lowest));
+  border-radius:15px;
+  box-shadow:inset 0 0 0 1px var(--ui-accent-soft-border,var(--ui-border-subtle));
 }
 .field-map-camera-controls > .field-map-locate-button:not(:disabled)[data-locate-overview='true']:not([data-locate-drag]):active {
   background:var(--ui-accent-soft,var(--ui-surface-base));
 }
 @media (max-height:500px) and (orientation:landscape) {
   .field-map-camera[data-detail-open] .field-map-camera-controls { grid-auto-flow:column; }
-  .field-map-camera[data-detail-open] .field-map-camera-controls > button + button { border-top:0; border-inline-start:1px solid var(--ui-border-subtle); }
+  .field-map-camera[data-detail-open] .field-map-camera-controls > button + button { border-top:0; border-inline-start:1px solid var(--ui-border-hairline); }
   /* Row layout keeps each cell 44×44, so the clamped glyph travel and the
      absolutely positioned zoom ticks need no landscape override. */
 }
@@ -281,6 +364,11 @@
   .field-map-locate-button > svg,
   .field-map-locate-button::before,
   .field-map-locate-button::after,
-  .field-map-route-nav > button { transition:none; }
+  .field-map-route-nav > button,
+  :where(.field-map-camera-controls,.field-map-route-nav) > button > svg { transition:none; }
+  .field-map-camera-controls > button:not(:disabled,[data-locate-drag]):active > svg,
+  .field-map-route-nav > button:not(:disabled):active > svg { scale:none; }
   .field-map-target-beacon { display:none; }
+  /* No fade: the guides hold still until the map drops them, about ten seconds after the locate. */
+  .field-map-focus-crosshair { animation:none; opacity:.72; }
 }
