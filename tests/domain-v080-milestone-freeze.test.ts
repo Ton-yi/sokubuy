@@ -54,16 +54,18 @@ test('v0.8.0 release manifest, lockfile, release-log, handoff, and roadmap are f
     .filter(name => name.endsWith('.sql'))
     .sort();
   const v070Index = migrations.indexOf(V070_BASELINE_MIGRATION);
+  const v080Index = migrations.indexOf(V080_LATEST_MIGRATION);
   assert.ok(v070Index >= 0, `baseline migration ${V070_BASELINE_MIGRATION} missing`);
-  const postV070Migrations = migrations.slice(v070Index + 1);
+  assert.ok(v080Index > v070Index, `v0.8.0 latest migration ${V080_LATEST_MIGRATION} missing`);
+  const v080Migrations = migrations.slice(v070Index + 1, v080Index + 1);
   assert.equal(
-    postV070Migrations.length,
+    v080Migrations.length,
     EXPECTED_V080_MIGRATION_COUNT,
-    `expected ${EXPECTED_V080_MIGRATION_COUNT} migrations after v0.7.0, got ${postV070Migrations.length}`,
+    `expected ${EXPECTED_V080_MIGRATION_COUNT} v0.8.0 migrations after v0.7.0, got ${v080Migrations.length}`,
   );
-  assert.equal(postV070Migrations.at(-1), V080_LATEST_MIGRATION);
-  for (const migration of postV070Migrations) {
-    assert.ok(handoff.includes(migration), `docs/handoff.md missing post-v0.7.0 migration: ${migration}`);
+  assert.equal(v080Migrations.at(-1), V080_LATEST_MIGRATION);
+  for (const migration of v080Migrations) {
+    assert.ok(handoff.includes(migration), `docs/handoff.md missing v0.8.0 migration: ${migration}`);
   }
 
   const roadmap = read('docs/roadmap.md');

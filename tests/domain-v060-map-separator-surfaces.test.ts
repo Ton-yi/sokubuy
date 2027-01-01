@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
+import { formatBoothCodeForDisplay } from '../src/domain/booths.ts';
 import { readEventPreferences } from '../src/lib/event-preferences.ts';
 import { createRehearsalSupabaseClient } from '../src/lib/rehearsal-field-client.ts';
 import { loadFieldOperations } from '../src/lib/field-operations.ts';
@@ -49,7 +50,7 @@ test('activity separator switch reflects the saved choice and the manager permis
   }
 });
 
-test('rehearsal separator updates the canvas, dictionary and bound task labels in place across reloads', async () => {
+test('rehearsal separator updates the O(1) display preference across reloads without rewriting template versions or booths', async () => {
   const entries = new Map<string, string>();
   const storage: Storage = { get length() { return entries.size; }, key: index => [...entries.keys()][index] ?? null, clear: () => entries.clear(),
     getItem: (key: string) => entries.get(key) ?? null, setItem: (key: string, value: string) => { entries.set(key, value); },
@@ -59,25 +60,29 @@ test('rehearsal separator updates the canvas, dictionary and bound task labels i
   const map = sandbox.getActivity(location.mapId)!.map;
   const unit = map.units.find(item => item.code === 'A-03a')!;
   assert.ok(unit);
-  let previousVersion = map.templateVersionId;
+  const initialVersion = map.templateVersionId;
+  const initialFormat = map.numbering.format;
   for (const enabled of [false, true]) {
-    const expected = enabled ? 'A-03a' : 'A03a';
+    const expectedDisplay = enabled ? 'A-03a' : 'A03a';
     const write = await client.rpc('update_event_preferences', { p_team_id: teamId, p_event_id: eventId, p_preferences: { mapBoothHyphenated: enabled } });
     assert.equal(write.error, null);
     assert.equal(write.data.mapBoothHyphenated, enabled);
     const field = await loadFieldOperations(client, teamId, eventId, new AbortController().signal);
     assert.equal(Reflect.get(field, 'mapBoothHyphenated'), enabled);
     const current = sandbox.getActivity(location.mapId)!.map;
-    assert.equal(current.numbering.format, enabled ? 'hyphenated' : 'compact');
-    assert.equal(current.units.find(item => item.id === unit.id)?.code, expected);
-    assert.notEqual(current.templateVersionId, previousVersion);
-    previousVersion = current.templateVersionId;
+    assert.equal(current.numbering.format, initialFormat);
+    assert.equal(current.units.find(item => item.id === unit.id)?.code, unit.code);
+    assert.equal(current.templateVersionId, initialVersion);
+    assert.equal(formatBoothCodeForDisplay(current.units.find(item => item.id === unit.id)!.code, enabled), expectedDisplay);
     const dict = await client.rpc('get_event_map_booth_dictionary', { p_team_id: teamId, p_event_id: eventId, p_map_ids: [location.mapId] });
-    assert.equal(dict.data[0].templateVersionId, current.templateVersionId);
-    assert.equal(dict.data[0].booths.find((tuple: string[]) => tuple[0] === unit.id)?.[1], expected);
+    assert.equal(dict.data[0].templateVersionId, initialVersion);
+    assert.equal(dict.data[0].booths.find((tuple: string[]) => tuple[0] === unit.id)?.[1], unit.code);
     const tasks = await client.rpc('list_demand_tasks', { p_team_id: teamId, p_event_id: eventId });
     const bound = tasks.data.filter((task: { eventBoothId: string }) => task.eventBoothId === unit.id);
-    assert.ok(bound.length > 0 && bound.every((task: { boothCode: string }) => task.boothCode === expected));
-    assert.deepEqual(createRehearsalSupabaseClient({ storage }).getActivity(location.mapId)!.map, current);
+    assert.ok(bound.length > 0 && bound.every((task: { boothCode: string }) => formatBoothCodeForDisplay(task.boothCode, enabled) === expectedDisplay));
+    const reloaded = createRehearsalSupabaseClient({ storage });
+    assert.deepEqual(reloaded.getActivity(location.mapId)!.map, current);
+    const reloadedField = await loadFieldOperations(reloaded.client, teamId, eventId, new AbortController().signal);
+    assert.equal(Reflect.get(reloadedField, 'mapBoothHyphenated'), enabled);
   }
 });

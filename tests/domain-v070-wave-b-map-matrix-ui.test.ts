@@ -326,51 +326,24 @@ test('B3-4: MapCrossDayMatrix, MapTemplateDropZone, MapReplacementStatusCard, an
       assert.ok(multiHtml.includes('C-03a') && multiHtml.includes('D-09b'), `MapReplacementStatusCard multiDayConflicts (${locale}) missing blocked booth chips`);
       assert.equal(multiHtml.includes('undefined'), false);
 
-      // 4) MapApplyPreferencesPanel renders multi-sample separator preview strip with highlighted separator token
-      const prefsHyphenHtml = renderToStaticMarkup(createElement(MapApplyPreferencesPanel, {
+      // 4) MapApplyPreferencesPanel renders uniform name + multi-day overrides without per-map separator toggles (v0.9.0 O(1) decoupling)
+      const prefsHtml = renderToStaticMarkup(createElement(MapApplyPreferencesPanel, {
         template,
         hall: HALL_UNIV,
         selectedDays: DAYS,
         uniformName: '東123',
         onUniformNameChange() {},
-        uniformHyphenated: true,
-        onUniformHyphenatedChange() {},
-        perDayOverrides: {},
+        perDayOverrides: { '2026-12-30': { mapName: '東123 Day1' } },
         onPerDayOverridesChange() {},
       }));
-      assert.match(
-        prefsHyphenHtml,
-        /map-apply-sep-preview|map-sep-preview|sep-preview-strip/,
-        `MapApplyPreferencesPanel (${locale}) must render multi-sample separator preview strip`,
-      );
-      assert.ok(
-        prefsHyphenHtml.includes('あ') && prefsHyphenHtml.includes('い') && prefsHyphenHtml.includes('05a'),
-        `MapApplyPreferencesPanel (${locale}) must preview multiple distinct booth samples from template.file.cells`,
-      );
-      assert.match(
-        prefsHyphenHtml,
-        /<(?:span|mark|i|em)\b[^>]*class="[^"]*(?:sep-token|sep-highlight|separator)[^"]*"[^>]*>-<\/(?:span|mark|i|em)>/,
-        `MapApplyPreferencesPanel (${locale}) must highlight '-' separator token when uniformHyphenated=true`,
-      );
-      assert.equal(prefsHyphenHtml.includes('undefined'), false);
-
-      const prefsCompactHtml = renderToStaticMarkup(createElement(MapApplyPreferencesPanel, {
-        template,
-        hall: HALL_UNIV,
-        selectedDays: DAYS,
-        uniformName: '東123',
-        onUniformNameChange() {},
-        uniformHyphenated: false,
-        onUniformHyphenatedChange() {},
-        perDayOverrides: {},
-        onPerDayOverridesChange() {},
-      }));
+      assert.ok(prefsHtml.includes('東123'), `MapApplyPreferencesPanel (${locale}) missing uniform map name value`);
+      assert.ok(prefsHtml.includes('map-apply-day-overrides'), `MapApplyPreferencesPanel (${locale}) missing multi-day override controls`);
       assert.doesNotMatch(
-        prefsCompactHtml,
-        /<(?:span|mark|i|em)\b[^>]*class="[^"]*(?:sep-token|sep-highlight|separator)[^"]*"[^>]*>-<\/(?:span|mark|i|em)>/,
-        `MapApplyPreferencesPanel (${locale}) must not highlight '-' token when uniformHyphenated=false`,
+        prefsHtml,
+        /map-apply-sep-preview|map-sep-preview|sep-preview-strip/,
+        `MapApplyPreferencesPanel (${locale}) must not render removed separator controls after v0.9.0 decoupling`,
       );
-      assert.equal(prefsCompactHtml.includes('undefined'), false);
+      assert.equal(prefsHtml.includes('undefined'), false);
     }
   } finally {
     i18n.setLocale('zh-CN');

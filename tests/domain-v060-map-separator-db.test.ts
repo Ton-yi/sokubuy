@@ -29,8 +29,9 @@ test('relocated tasks keep the physical destination across both formats and can 
         set local role authenticated;
         perform public.update_event_preferences(f.team,f.ev,jsonb_build_object('mapBoothHyphenated',requested));
         reset role;
-        assert (select mapped_booth_id=dest.booth and booth_code=case when requested then 'A-01a' else 'A01a' end
-          from private.field_task_locations where task_id=origin.task) is true, 'relocated task lost its mapped destination';
+        assert (select map_booth_hyphenated=requested from public.events where id=f.ev);
+        assert (select mapped_booth_id=dest.booth and booth_code='A01a'
+          from private.field_task_locations where task_id=origin.task) is true, 'relocated task lost its mapped destination or rewrote stored booth code';
       end loop;
       update public.booth_tasks set field_location_code='Replacement' where id=origin.task;
       assert (select mapped_booth_id is null and booth_code='Replacement' from private.field_task_locations where task_id=origin.task);
@@ -48,7 +49,8 @@ test('detaching a legacy team-backed map keeps the current activity separator', 
     perform public.update_event_preferences(f.team,f.ev,'{"mapBoothHyphenated":true}');
     restored:=public.ensure_activity_map_template(f.team,f.ev,source.hall,source.day,gen_random_uuid());
     reset role;
-    assert restored#>>'{draft,file,numbering,format}'='hyphenated';
+    assert (select map_booth_hyphenated from public.events where id=f.ev) is true;
+    assert restored#>>'{draft,file,numbering,format}'='compact';
     assert (select file#>>'{numbering,format}'='compact' from private.map_draft_versions where draft_id=source.template and revision=1);
   end $$`);
 });
@@ -92,10 +94,12 @@ test('upgrading historical unnumbered, hyphenated and mixed events preserves the
   await db.exec(`do $$ begin
     assert not exists(select from historical_maps h join public.events e on e.id=h.ev
       where e.map_booth_hyphenated is distinct from (h.kind='hyphenated'));
-    assert (select count(*)=4 from historical_maps h join public.event_booths b on b.id=h.booth
+    assert (select count(*)=5 from historical_maps h join public.event_booths b on b.id=h.booth
       join public.event_maps m on (m.id,m.event_id,m.hall_id)=(b.event_map_id,h.ev,h.hall)
-      where m.numbering_rules->>'format'=case h.kind when 'hyphenated' then 'hyphenated' else 'compact' end
-        and b.normalized_booth_code=case h.kind when 'hyphenated' then 'A-01' else 'A01' end);
+      where (h.kind='unnumbered' and m.numbering_rules='{}' and b.normalized_booth_code='A01')
+        or (h.kind='hyphenated' and m.numbering_rules->>'format'='hyphenated' and b.normalized_booth_code='A-01')
+        or (h.kind='compact' and m.numbering_rules->>'format'='compact' and b.normalized_booth_code='A01')
+        or (h.kind='mixed' and b.normalized_booth_code in ('A-01','A01')));
     assert exists(select from historical_maps h join public.event_maps m on m.event_id=h.ev
       where h.kind='unnumbered' and m.numbering_rules='{}');
   end $$`);

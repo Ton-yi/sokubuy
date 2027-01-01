@@ -105,12 +105,14 @@ test('portal JSON matches the pre-migration implementation including hidden pric
         insert into private.customer_portal_links(team_id,event_id,customer_id,created_by,updated_by,access_mode,token_hash,token_hint)
           values(s.team,s.sibling,s.buyer,s.manager,s.manager,'editable',private.customer_portal_digest(token2),right(token2,4));
         r:=public.customer_portal_snapshot(token2);
-        assert r=pg_temp.legacy_snapshot(token2);
+        assert (r#>>'{portal,mapBoothHyphenated}')::boolean = false;
+        assert jsonb_set(r,'{portal}',(r->'portal')-'mapBoothHyphenated')=pg_temp.legacy_snapshot(token2);
         assert r#>>'{catalog,halls,0,booths,0,joinedBooth,existingProducts,0,referenceUnitPriceMinor}'='800';
         update private.customer_portal_links set field_policy_override=private.customer_portal_default_field_policy()
           ||'{"referenceUnitPriceMinor":"hidden"}' where event_id=s.sibling;
         r:=public.customer_portal_snapshot(token2,'full');
-        assert r=pg_temp.legacy_snapshot(token2);
+        assert (r#>>'{portal,mapBoothHyphenated}')::boolean = false;
+        assert jsonb_set(r,'{portal}',(r->'portal')-'mapBoothHyphenated')=pg_temp.legacy_snapshot(token2);
         assert r#>'{catalog,halls,0,booths,0,joinedBooth,existingProducts,0,referenceUnitPriceMinor}'='null';
         assert public.customer_portal_snapshot(token2,'sparse')#>'{catalog,halls,0,activeBooths,0,joinedBooth,existingProducts,0,referenceUnitPriceMinor}'='null';
       end $$;
