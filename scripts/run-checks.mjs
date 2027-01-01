@@ -55,6 +55,7 @@ const CHECKS = [
   { name: 'check-v060-wave7-sql', args: ['scripts/check-v060-wave7-sql.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'check-v060-wave8-sql', args: ['scripts/check-v060-wave8-sql.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'check-v060-wave10-sql', args: ['scripts/check-v060-wave10-sql.mjs'], needsSnapshot: true, weight: 1 },
+  { name: 'check-v090-wave1-deferrals-and-separator', args: ['scripts/check-v090-wave1-deferrals-and-separator.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'check-v060-team-customer-assets', args: ['scripts/check-v060-team-customer-assets.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'check-field-route-collinear-style', args: ['scripts/check-field-route-collinear-style.mjs'], needsSnapshot: true, weight: 1 },
   { name: 'check-map-marketplace', args: ['scripts/check-map-marketplace.mjs'], needsSnapshot: true, weight: 1 },
