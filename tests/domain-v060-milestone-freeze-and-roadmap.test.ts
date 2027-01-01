@@ -59,16 +59,18 @@ test('v0.6.0+ #roadmap preserves all milestones and future plans cleanly across 
   const i18n = await server.ssrLoadModule('/src/i18n/index.ts');
   const showcaseMod = await server.ssrLoadModule('/src/components/PublicShowcasePages.tsx');
 
+  assert.equal(showcaseMod.ROADMAP_CHRONICLE_KEYS.length, 8, 'expected 8 roadmap chronicle keys (v0.1..v0.8)');
+
   try {
     for (const locale of ['zh-CN', 'ja', 'en'] as const) {
       i18n.setLocale(locale);
       const html = renderToStaticMarkup(createElement(showcaseMod.RoadmapSection, {
-        appVersion: '0.7.0',
+        appVersion: '0.8.0',
         onNavigate() {},
         initialExpandedKeys: showcaseMod.ROADMAP_CHRONICLE_KEYS,
       }));
       assert.equal(html.includes('undefined'), false, `Roadmap (${locale}) rendered undefined`);
-      for (const marker of ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5', 'v0.6', 'v0.7.0', 'v0.8', 'Gallery View', 'Realtime', '2-Opt', '.xlsx', '33,000+']) {
+      for (const marker of ['v0.1', 'v0.2', 'v0.3', 'v0.4', 'v0.5', 'v0.6', 'v0.7', 'v0.8.0', 'v0.9', 'Gallery View', 'Realtime', '2-Opt', '.xlsx', '33,000+', 'Copilot', 'DESIGN.md']) {
         assert.ok(html.includes(marker), `Roadmap (${locale}) missing expected milestone marker: ${marker}`);
       }
     }

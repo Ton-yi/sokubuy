@@ -191,7 +191,7 @@ test('RESERVED_ROUTE_SLUGS stays untouched, isStandaloneHashRoute covers #promo,
       i18n.setLocale(locale);
 
       const promoHtml = renderToStaticMarkup(createElement(PromoHubPage, {
-        appVersion: '0.7.0',
+        appVersion: '0.8.0',
         onNavigate() {},
       }));
       assert.equal(promoHtml.includes('undefined'), false, `PromoHubPage (${locale}) rendered undefined`);
@@ -207,7 +207,7 @@ test('RESERVED_ROUTE_SLUGS stays untouched, isStandaloneHashRoute covers #promo,
       for (const section of ['overview', 'roadmap'] as const) {
         const showcaseHtml = renderToStaticMarkup(createElement(PublicShowcaseMod.default, {
           section,
-          appVersion: '0.7.0',
+          appVersion: '0.8.0',
           onNavigate() {},
         }));
         assert.equal(showcaseHtml.includes('undefined'), false, `Showcase ${section} (${locale}) rendered undefined`);
@@ -230,13 +230,15 @@ test('RESERVED_ROUTE_SLUGS stays untouched, isStandaloneHashRoute covers #promo,
   }
 });
 
-test('v0.7.0 release manifest, lockfile, and docs are frozen in sync', () => {
+test('v0.7.0 release manifest, lockfile, and docs baseline are preserved across releases', () => {
   const manifest = JSON.parse(read('package.json'));
   const lock = JSON.parse(read('package-lock.json'));
-  assert.deepEqual([manifest.version, lock.version, lock.packages[''].version], ['0.7.0', '0.7.0', '0.7.0']);
+  assert.equal(manifest.version, lock.version);
+  assert.equal(manifest.version, lock.packages[''].version);
+  assert.match(manifest.version, /^0\.[7-9]\.\d+$/);
 
   const releaseLog = read('docs/release-log.md');
-  assert.match(releaseLog, /\| 应用版本 \| 变更 \|\r?\n\|[- |]+\|\r?\n\| v0\.7\.0 \| \S/);
+  assert.match(releaseLog, /\| v0\.7\.0 \| \S/);
 
   for (const docPath of ['docs/handoff.md', 'docs/roadmap.md']) {
     const doc = read(docPath);

@@ -187,9 +187,9 @@ function makeProposal(overrides: Partial<CopilotProposal> = {}): CopilotProposal
 // ============================================================================
 // 1. Freeze & Hot-Table Red-Lines
 // ============================================================================
-test('Wave J1.1: package.json version stays frozen at 0.7.0 and Wave J1 SQL migrations never alter #field hot tables/RPCs', () => {
+test('Wave J1.1: package.json version stays frozen at 0.8.0 and Wave J1 SQL migrations never alter #field hot tables/RPCs', () => {
   const pkg = JSON.parse(readText('package.json')) as { version?: string };
-  assert.equal(pkg.version, '0.7.0', 'package.json version MUST stay frozen at 0.7.0');
+  assert.equal(pkg.version, '0.8.0', 'package.json version MUST stay frozen at 0.8.0');
 
   const migrationsDir = path.join(ROOT, 'supabase/migrations');
   const waveJ1Migrations = fs.readdirSync(migrationsDir)
