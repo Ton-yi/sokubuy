@@ -480,6 +480,15 @@ body.field-document-lock {
 .live-field-notice { position:absolute; left:50%; transform:translateX(-50%); bottom:calc(var(--live-field-visible-nav) + 8px); width:calc(100% - 32px); max-width:488px; background:var(--ui-accent); color:var(--ui-accent-fg); display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px 8px 14px; border-radius:12px; box-shadow:var(--ui-cta-shadow); z-index:10; transition:bottom 180ms ease; }
 .live-field-notice button { background:none; color:var(--ui-accent-fg); padding:8px 2px; min-height:38px; text-align:left; }
 .live-field-notice > button:first-child { flex:1; }
+/* 窄屏下居中通知条与右下控件水平相交时，抬高地图右下控件与添加按钮避免遮挡；宽横屏不抬高以免顶入顶栏。 */
+@media (max-width:620px) {
+  .live-field-workspace:has(> .live-field-notice) .live-field-map-panel { --field-map-controls-bottom:calc(var(--live-field-visible-nav) + 72px); }
+  .live-field-workspace:has(> .live-field-notice) .live-field-add { bottom:calc(var(--live-field-visible-nav) + 74px); }
+  .live-field-workspace:has(> .live-field-notice) > .field-main:has(.field-task-section:not([hidden]) .live-field-add) {
+    padding-bottom:calc(var(--live-field-nav-height) + 138px);
+    scroll-padding-bottom:calc(var(--live-field-nav-height) + 138px);
+  }
+}
 .live-field-mention { position:absolute; z-index:52; top:calc(var(--live-field-top-height) + 7px); left:50%;
   width:calc(100% - 26px); max-width:488px; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:10px;
   padding:6px 8px 6px 13px; color:var(--ui-ink); background:var(--ui-surface-base); border:1px solid var(--ui-border-subtle); border-radius:14px;
