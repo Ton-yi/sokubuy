@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type CSSProperties, type MouseEvent } from 'react';
+import { memo, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { boothHitPolygon, hitTestBooth, type BoothUnit, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { fieldMapCanvasSize } from '../lib/field-map-camera.ts';
@@ -30,6 +30,19 @@ import { useMapSvgSize } from './useMapSvgSize.ts';
 import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 export interface FieldMapBackground { url?: string; width: number; height: number; opacity: number }
+
+export interface FieldMapFocusEffect {
+  /** Unique key per trigger so remounting cleanly replays the converging beacon and 10s crosshair. */
+  key: string;
+  /** Target booth code on this map. */
+  code: string;
+  /** Normalized 0..1 booth bounding box (joined area if joined, unit.hitArea otherwise). */
+  area: { x: number; y: number; width: number; height: number };
+  /** Normalized 0..1 center point for converging beacon rings. */
+  point: { x: number; y: number };
+  /** Optional accent color override (e.g. route arrow color in route mode). */
+  color?: string;
+}
 
 export interface FieldMapHighlightPaint {
   /** Original `#rrggbb` / `#rrggbbaa` fill, kept verbatim so the user opacity is preserved. */
@@ -73,6 +86,7 @@ interface Props {
   showPrefixOverride?: boolean;
   viewportBounds?: LabelViewportBounds;
   activeCodes?: ReadonlySet<string>;
+  focusEffect?: FieldMapFocusEffect;
 }
 
 type BoothTargetsProps = Pick<Props, 'map' | 'published' | 'tone' | 'requestCount' | 'requestLabel' | 'open' | 'managed' | 'cameraControlled' | 'highlight'> & {
@@ -163,8 +177,36 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, units, width, h
       })}</>;
 });
 
+/** One booth cell plus the guide bands and edge lines that continue it to all four sides of the canvas. */
+function focusCrosshairGeometry(area: FieldMapFocusEffect['area'], width: number, height: number) {
+  const left = area.x * width;
+  const top = area.y * height;
+  const cell = { x: left, y: top, width: area.width * width, height: area.height * height };
+  const right = left + cell.width;
+  const bottom = top + cell.height;
+  return {
+    cell,
+    bands: [
+      { x: left, y: 0, width: cell.width, height: Math.max(0, top) },
+      { x: left, y: bottom, width: cell.width, height: Math.max(0, height - bottom) },
+      { x: 0, y: top, width: Math.max(0, left), height: cell.height },
+      { x: right, y: top, width: Math.max(0, width - right), height: cell.height },
+    ],
+    lines: [
+      { x1: left, y1: 0, x2: left, y2: top },
+      { x1: left, y1: bottom, x2: left, y2: height },
+      { x1: right, y1: 0, x2: right, y2: top },
+      { x1: right, y1: bottom, x2: right, y2: height },
+      { x1: 0, y1: top, x2: left, y2: top },
+      { x1: right, y1: top, x2: width, y2: top },
+      { x1: 0, y1: bottom, x2: left, y2: bottom },
+      { x1: right, y1: bottom, x2: width, y2: bottom },
+    ],
+  };
+}
+
 export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, labelScale, published, background, tone, requestCount,
-  requestLabel, joinedBooths, open, managed = false, cameraControlled = false, highlight, route, backgroundOpacity, showPrefixOverride, viewportBounds, activeCodes }: Props) {
+  requestLabel, joinedBooths, open, managed = false, cameraControlled = false, highlight, route, backgroundOpacity, showPrefixOverride, viewportBounds, activeCodes, focusEffect }: Props) {
   const { t } = useFieldDeepMessages();
   const [failedUrl, setFailedUrl] = useState<string>();
   const canvas = useMemo(() => fieldMapCanvasSize(background), [background]);
@@ -197,9 +239,21 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
   const pixelsPerUnit = labelScale ?? svgSize.width / width;
   const arrowStyle = route?.arrowStyle ?? defaultFieldRouteArrowStyle;
   const routeScale = pixelsPerUnit || 1;
+  const stopKey = currentRouteStop && `${map.id}:${currentRouteStop.code}`;
+  // When an effect ends, its finished and invisible beacon stays mounted until the route moves on. Falling back
+  // to the current stop right away would remount the group and replay the rings ten seconds after the locate.
+  const lastFocus = useRef<{ stopKey?: string; target: FieldMapFocusEffect }>(undefined);
+  if (focusEffect) lastFocus.current = { stopKey, target: focusEffect };
+  else if (!stopKey || lastFocus.current?.stopKey !== stopKey) lastFocus.current = undefined;
+  // An explicit locate or stop change wins; a route drawn without one still marks its current stop.
+  const activeTarget = focusEffect ?? lastFocus.current?.target ?? (currentRouteStop && stopKey ? {
+    key: stopKey, area: currentRouteStop.area, point: currentRouteStop.point, color: arrowStyle.color,
+  } : undefined);
+  const focusStyle: CSSProperties = { color: activeTarget?.color ?? 'var(--field-map-locate-accent, var(--ui-accent))' };
+  const crosshair = focusEffect && focusCrosshairGeometry(focusEffect.area, width, height);
   // The beacon rings enclose the booth, but never shrink below 16 screen pixels at overview zoom.
-  const beaconRadius = currentRouteStop
-    ? Math.max(Math.hypot(currentRouteStop.area.width * width, currentRouteStop.area.height * height) / 2, 16 / routeScale) : 0;
+  const beaconRadius = activeTarget
+    ? Math.max(Math.hypot(activeTarget.area.width * width, activeTarget.area.height * height) / 2, 16 / routeScale) : 0;
   const arrowMetrics = fieldRouteArrowMetrics(arrowStyle);
   const routeLines = useMemo(() => {
     if (!routeGeometry) return undefined;
@@ -297,11 +351,23 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
           </g>;
         })}
       </g>}
-      {/* Keyed per stop: a stop change remounts it and plays the pulse once; pan and zoom only re-render it. */}
-      {currentRouteStop && <g key={`${map.id}:${currentRouteStop.code}`} className="field-map-target-beacon" pointerEvents="none" aria-hidden="true"
-        fill="none" stroke={arrowStyle.color} strokeWidth={2.5}>
-        {[beaconRadius, beaconRadius * 0.7].map((r, ring) => <circle key={ring} r={r}
-          cx={currentRouteStop.point.x * width} cy={currentRouteStop.point.y * height} vectorEffect="non-scaling-stroke" />)}
+      {/* Catalog-style crosshair: translucent ribbon bands extend the four booth edges across the whole map
+          and fade out over ten seconds. The cell keeps its own fill, and the booth numbers are painted after this layer. */}
+      {focusEffect && crosshair && <g key={`crosshair:${focusEffect.key}`} className="field-map-focus-crosshair" data-field-focus-crosshair=""
+        pointerEvents="none" aria-hidden="true" style={focusStyle}>
+        {crosshair.bands.map((band, index) => <rect key={index} {...band} fill="currentColor" fillOpacity={0.23} />)}
+        {crosshair.lines.map((line, index) => <line key={index} {...line} stroke="currentColor" strokeWidth={0.75} strokeOpacity={0.16}
+          vectorEffect="non-scaling-stroke" />)}
+        <rect className="field-map-focus-crosshair-frame" {...crosshair.cell} fill="none" stroke="currentColor" strokeWidth={2.2} strokeOpacity={0.95}
+          vectorEffect="non-scaling-stroke" />
+      </g>}
+      {/* Keyed per trigger: a new target or a repeated locate remounts it and plays once; pan and zoom only re-render it. */}
+      {activeTarget && <g key={activeTarget.key} className="field-map-target-beacon" pointerEvents="none" aria-hidden="true"
+        fill="none" stroke="currentColor" style={focusStyle}>
+        <rect className="field-map-beacon-lock" x={activeTarget.area.x * width} y={activeTarget.area.y * height}
+          width={activeTarget.area.width * width} height={activeTarget.area.height * height} strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+        {[beaconRadius, beaconRadius * 0.72].map((r, ring) => <circle key={ring} r={r} strokeWidth={ring ? 1.75 : 2.5}
+          cx={activeTarget.point.x * width} cy={activeTarget.point.y * height} vectorEffect="non-scaling-stroke" />)}
       </g>}
       {visibleUnits.length > 0 && <MapBoothLabels key={map.id} units={labelUnits} canvas={canvas} numbering={map.numbering} labelStyle={map.labelStyle}
         cellLabelStyles={map.cellLabelStyles} showPrefixOverride={showPrefixOverride} zoom={labelZoom}

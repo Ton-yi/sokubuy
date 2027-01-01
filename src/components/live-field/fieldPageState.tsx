@@ -163,6 +163,8 @@ export function useFieldMapChatState(
     revision: number;
     readableRevision: number;
     readableMapId: string;
+    effectRevision: number;
+    effectMapId: string;
     fromRevision: number;
     fromMapId: string;
     fromCode?: string;
@@ -171,6 +173,8 @@ export function useFieldMapChatState(
     revision: 0,
     readableRevision: 0,
     readableMapId: '',
+    effectRevision: 0,
+    effectMapId: '',
     fromRevision: 0,
     fromMapId: '',
   });

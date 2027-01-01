@@ -172,8 +172,12 @@ body.field-document-lock {
   overscroll-behavior:none; overscroll-behavior-y:none;
   isolation:isolate; background:var(--ui-canvas);
   user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;
-  --field-map-search-top:calc(var(--live-field-safe-top) + 72px);
+  --field-map-search-top:calc(var(--live-field-safe-top) + 68px);
   --field-map-controls-bottom:calc(var(--live-field-nav-height) + 12px);
+  /* One lift for every control floating on the map. .field-map-camera declares the same recipe for its corner
+     docks, because that viewport is also used outside this panel. */
+  --field-map-float-shadow:var(--ui-specular-top),0 2px 10px -2px var(--ui-shadow-color),0 8px 24px -8px var(--ui-shadow-color-deep);
+  --field-map-float-shadow-raised:var(--ui-specular-top),0 3px 12px -2px var(--ui-shadow-color),0 12px 30px -8px var(--ui-shadow-color-deep);
 }
 .live-field-page :is(.live-field-map-panel,.live-field-nav,.live-field-route-footer)[hidden] { display:none; }
 .live-field-map-panel :is(input,textarea,[contenteditable]) {
@@ -262,33 +266,101 @@ body.field-document-lock {
 .live-field-map-header[data-search-open]:has(> .live-field-map-search-bar) > .live-field-map-header-actions {
   max-width:0; gap:0; transform:translate3d(10px,0,0) scale(.92);
 }
-.live-field-map-header-actions > .field-icon-button {
-  background:var(--ui-surface-lowest); border:1px solid var(--ui-border-subtle); border-radius:50%; box-shadow:0 2px 10px var(--ui-shadow-color);
-}
-.live-field-map-context { position:relative; z-index:1; display:flex; flex-wrap:wrap; align-items:flex-start; gap:7px; max-width:620px; }
+.live-field-map-header-actions > .field-icon-button { border:1px solid var(--ui-border-subtle); border-radius:50%; }
+.live-field-map-context { position:relative; z-index:1; display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px; max-width:620px; }
 .live-field-map-context > * { pointer-events:auto; }
 .live-field-map-context-button {
-  display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:100%; min-height:40px; padding:0 12px;
-  background:var(--ui-surface-lowest); border:1px solid var(--ui-border-subtle); border-radius:24px; color:var(--ui-ink); box-shadow:0 2px 9px var(--ui-shadow-color);
+  display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:100%; min-height:44px; padding:0 14px;
+  border:1px solid var(--ui-border-subtle); border-radius:22px; color:var(--ui-ink);
   font-size:12px; font-weight:600;
 }
 .live-field-map-context-button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .live-field-map-context-button svg { flex:none; }
 .live-field-route-map-title {
   grid-column:2; display:flex; align-items:center; justify-self:start; gap:7px;
-  min-width:0; max-width:100%; min-height:42px; padding:0 12px;
-  color:var(--ui-ink); background:var(--ui-surface-lowest); border:1px solid var(--ui-border-subtle); border-radius:12px; font-weight:650;
+  min-width:0; max-width:100%; min-height:44px; padding:0 14px;
+  color:var(--ui-ink); border:1px solid var(--ui-border-subtle); border-radius:22px; font-weight:650;
 }
 .live-field-route-map-title svg { flex:none; }
 .live-field-route-map-title > div { min-width:0; padding-block:3px; }
 .live-field-route-map-title > div :is(strong,span) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .live-field-route-map-title > div > span { color:var(--ui-ink-muted); font-size:.76rem; font-weight:500; }
 .live-field-route-preview-actions {
-  padding:8px 10px; border:1px solid var(--ui-border-subtle); border-radius:12px; background:var(--ui-surface-lowest);
-  color:var(--ui-ink); max-width:100%; box-shadow:0 3px 10px var(--ui-shadow-color);
+  padding:7px 8px 7px 14px; border:1px solid var(--ui-border-subtle); border-radius:var(--ui-r-md);
+  color:var(--ui-ink); max-width:100%; font-variant-numeric:tabular-nums;
   display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px;
 }
-.live-field-route-preview-actions button { min-height:40px; }
+.live-field-route-preview-actions button { min-height:44px; white-space:nowrap; }
+/* Floating map chrome. Every top control shares one frosted surface, one hairline, one soft lift and a 44px
+   height. The glass stays on the controls themselves: on the header, the overlay or the event menu wrapper it
+   would become the containing block of the menu's fixed dismiss layer and shrink it to that box. */
+.live-field-map-header > .live-field-map-search-bar {
+  box-sizing:border-box; height:44px; min-height:44px; border:1px solid var(--ui-border-subtle); border-radius:22px;
+}
+.live-field-map-header > .field-event-menu:not([data-open]) .field-event-menu__trigger,
+.live-field-map-header > .live-field-map-search-bar,
+.live-field-map-header-actions > .field-icon-button,
+.live-field-map-header .live-field-route-map-title,
+.live-field-map-context-button,
+.live-field-route-preview-actions {
+  background:var(--ui-surface-lowest);
+  box-shadow:var(--field-map-float-shadow);
+}
+@supports (backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)) {
+  .live-field-map-header > .field-event-menu:not([data-open]) .field-event-menu__trigger,
+  .live-field-map-header > .live-field-map-search-bar,
+  .live-field-map-header-actions > .field-icon-button,
+  .live-field-map-header .live-field-route-map-title,
+  .live-field-map-context-button,
+  .live-field-route-preview-actions {
+    background:var(--ui-surface-glass-strong);
+    -webkit-backdrop-filter:saturate(155%) blur(18px);
+    backdrop-filter:saturate(155%) blur(18px);
+  }
+}
+/* Expanded or focused search: a deeper lift and an accent ring, both outside the box so the bar keeps its size. */
+.live-field-map-header > .live-field-map-search-bar:is([data-expanded],:focus-within) {
+  border-color:var(--ui-accent-soft-border);
+  box-shadow:var(--field-map-float-shadow-raised),0 0 0 1.5px var(--ui-accent-ring);
+}
+/* The offline gear keeps its danger tone and floats like its neighbours. */
+.live-field-map-panel .live-field-map-header-actions > .field-settings-trigger[data-offline] {
+  border-color:var(--ui-danger-border); box-shadow:var(--field-map-float-shadow);
+}
+/* Touch feedback: round controls press firmly, wide pills only a little so their far edges do not jump. */
+.live-field-map-header > .field-event-menu:not([data-open]) .field-event-menu__trigger,
+.live-field-map-header-actions > .field-icon-button,
+.live-field-map-header .live-field-route-map-title,
+.live-field-map-context-button {
+  -webkit-tap-highlight-color:transparent;
+  transition:transform 160ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),box-shadow 180ms var(--ui-ease-snappy,ease),
+    background-color 140ms var(--ui-ease-snappy,ease),border-color 140ms var(--ui-ease-snappy,ease);
+}
+.live-field-map-header > .live-field-map-search-bar {
+  transition:transform 160ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),box-shadow 220ms var(--ui-ease-spring,cubic-bezier(0.22,1,0.36,1)),
+    background-color 140ms var(--ui-ease-snappy,ease),border-color 180ms var(--ui-ease-snappy,ease);
+}
+@media (hover:hover) {
+  .live-field-map-header > .field-event-menu:not([data-open]) .field-event-menu__trigger:hover,
+  .live-field-map-header-actions > .field-icon-button:hover,
+  .live-field-map-header button.live-field-route-map-title:hover,
+  .live-field-map-context-button:hover {
+    background:var(--ui-surface-lowest); box-shadow:var(--field-map-float-shadow-raised); transform:translateY(-1px);
+  }
+}
+.live-field-map-header > .field-event-menu:not([data-open]) .field-event-menu__trigger:active,
+.live-field-map-header-actions > .field-icon-button:active { transform:scale(.94); }
+.live-field-map-context-button:active,
+.live-field-map-header button.live-field-route-map-title:active { transform:scale(.97); }
+.live-field-map-header > .live-field-map-search-bar:has(> .live-field-map-search-trigger:active) {
+  background:var(--ui-surface-base); transform:scale(.985);
+}
+.live-field-map-header > .live-field-map-search-bar > .live-field-map-search-trigger:active { background:transparent; }
+/* On tablets and desktops a full-width search pill would read as a page bar, so it stops at the 600px of the
+   results sheet. Once open, the side controls are gone and both share one centre axis. */
+@media (min-width:860px) {
+  .live-field-map-header > .live-field-map-search-bar { max-width:600px; margin-inline:auto; }
+}
 .live-field-route-navigation { display:flex; gap:8px; }
 .live-field-route-navigation button { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:44px; }
 .live-field-route-sheet-actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
@@ -302,7 +374,8 @@ body.field-document-lock {
   transition:opacity 160ms ease, visibility 0s linear 160ms;
 }
 .live-field-page[data-route-style-open] .field-backdrop[data-map-preview] .field-sheet { pointer-events:none; }
-@media (min-width:641px) {
+/* Wider than the 520px drawer, the bar would show on both sides of it. */
+@media (min-width:521px) {
   .live-field-page[data-map-sheet-level] .live-field-nav { visibility:hidden; }
 }
 .live-field-page .field-sheet:has(.field-preferences) > .field-sheet-grip {
@@ -617,7 +690,17 @@ body > .field-backdrop[data-stacked] {
   .live-field-map-header:has(> .live-field-map-search-bar),
   .live-field-map-header:has(> .live-field-map-search-bar) > :is(.field-event-menu,.live-field-map-header-actions),
   .live-field-map-header[data-search-open]:has(> .live-field-map-search-bar) > :is(.field-event-menu,.live-field-map-header-actions),
+  .live-field-map-header > .field-event-menu:not([data-open]) .field-event-menu__trigger,
+  .live-field-map-header > .live-field-map-search-bar,
+  .live-field-map-header-actions > .field-icon-button,
+  .live-field-map-header .live-field-route-map-title,
+  .live-field-map-context-button,
   .live-field-page :is(.field-topbar,.live-field-nav,.live-field-route-footer,.live-field-mention,.live-field-add,.live-field-notice,.field-backdrop[data-map-preview]) { transition:none; animation:none; }
+  .live-field-map-header > .field-event-menu:not([data-open]) .field-event-menu__trigger:is(:hover,:active),
+  .live-field-map-header > .live-field-map-search-bar:has(> .live-field-map-search-trigger:active),
+  .live-field-map-header-actions > .field-icon-button:is(:hover,:active),
+  .live-field-map-header button.live-field-route-map-title:is(:hover,:active),
+  .live-field-map-context-button:is(:hover,:active) { transform:none; }
   .live-field-page:is([data-viewport-resizing],[data-chat-keyboard],[data-keyboard-transition]) .live-field-nav { will-change:auto; }
 }
 .live-field-page[data-compact-viewport] { --live-field-nav-button-height:36px; --live-field-top-height:calc(44px + var(--live-field-safe-top)); }

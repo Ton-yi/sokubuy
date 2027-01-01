@@ -315,7 +315,7 @@ function createMapFocusAction(
   const { setActiveBooth, setMapFocus, setMapResetRevision } = model.mapChat;
 
   function focusMapBooth(id: string, code: string, aliases?: readonly string[], restoreZoom = false, readable = false,
-    routeFrom?: { code: string; aliases?: readonly string[] }) {
+    routeFrom?: { code: string; aliases?: readonly string[] }, animateLocate = false) {
     setActiveBooth({ mapId: id, code, aliases });
     setMapFocus(previous => {
       const nextRevision = previous.revision + 1;
@@ -323,6 +323,8 @@ function createMapFocusAction(
         revision: nextRevision,
         readableRevision: readable ? nextRevision : 0,
         readableMapId: readable ? id : '',
+        effectRevision: animateLocate ? nextRevision : 0,
+        effectMapId: animateLocate ? id : '',
         // A route transition remembers its previous stop so the map can frame both stops.
         ...(routeFrom
           ? { fromRevision: nextRevision, fromMapId: id, fromCode: routeFrom.code, fromAliases: routeFrom.aliases }
@@ -403,7 +405,7 @@ function createDetailLocationActions(
     clearSheets();
     chooseTab('map');
     setDayWithoutMap(undefined);
-    focusMapBooth(row.eventMapId, row.boothCode, row.joinedBoothCodes, tab !== 'map');
+    focusMapBooth(row.eventMapId, row.boothCode, row.joinedBoothCodes, tab !== 'map', false, undefined, true);
     if (row.eventMapId !== mapId) onMapChange(row.eventMapId);
   }
 
@@ -442,7 +444,7 @@ function createDetailLocationActions(
       }
     }
     setDayWithoutMap(undefined);
-    focusMapBooth(targetMapId, row.boothCode, row.joinedBoothCodes, false, true);
+    focusMapBooth(targetMapId, row.boothCode, row.joinedBoothCodes, false, true, undefined, true);
     if (targetMapId !== mapId) {
       if (routeVisitState?.route.mapId !== targetMapId) setRouteVisit(undefined);
       onMapChange(targetMapId);
@@ -607,7 +609,7 @@ function createFieldSheetRenderer(
       (!detailSheet?.intent || detailSheet.intent === 'detail') && !legacyWithDraft && !detailAttempt?.rejected;
     const sectionOrder = preferences.detailOrder.filter(id => {
       if (id === 'goods' && detailGroup?.summary.products.length === 0) return false;
-      if (!hiddenDetailSections.includes(id) || id === 'purchase' || (compactMapDetail && id === 'goods') || detailSheet?.revealSection === id) return true;
+      if (!hiddenDetailSections.includes(id) || id === 'purchase' || detailSheet?.revealSection === id) return true;
       if (id === 'deferral') return detailSheet?.showDeferral;
       if (id === 'comments') return detailSheet?.kind === 'task' ? Boolean(detailSheet.focusCommentId || detailSheet.showCommentFailure) : detailSheet?.focusComments;
       return false;
@@ -857,7 +859,7 @@ function createFieldSheetRenderer(
           }} /> : <p className="field-notice" role="status">{t('detailLocationUnavailable')}</p>)}
       {detailSheet && detailGroup && <FieldBoothDetailMedia key={detailGroup.id} scope={purchaseScope} rows={detailGroup.rows} showGallery={!hiddenDetailSections.includes('images')}
         revision={photoRevision + ':' + [...new Set(detailGroup.rows.map(row => states.get(row.taskId)?.boothPurchase?.id ?? ''))].join(',')}>
-        {entryMapDetail && !hiddenDetailSections.includes('notes') && (effectiveMapSheetLevel === 'low' || effectiveMapSheetLevel === 'middle') && (
+        {entryMapDetail && !hiddenDetailSections.includes('notes') && effectiveMapSheetLevel === 'middle' && (
           <FieldRouteNoteBar scope={purchaseScope} rows={detailGroup.rows} boothKey={detailGroup.id} />
         )}
         <FieldDetailSections order={sectionOrder} sections={{
@@ -1007,7 +1009,7 @@ function createFieldSheetRenderer(
 function createFieldMapViewport(
   model: Pick<FieldPageModels,
     'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'directory' | 'roster' | 'navigationEffects' |
-    'routeLibrary' | 'routes' | 'chatActions' | 'mapActions' | 'teammatePresence'>,
+    'routeLibrary' | 'routes' | 'chatActions' | 'mapActions' | 'teammatePresence'> & { mapRequestCount: (code: string) => number },
 ) {
   const { activity, mapError, onRetryMap } = model.props;
   const { dayWithoutMap, tab, preferences, busy, batchBusy, mapId, locale } = model.session;
@@ -1017,7 +1019,7 @@ function createFieldMapViewport(
     mapControlsHidden, baseMapDetailOpen, mapAvailable, effectiveMapSheetLevel, mapSheetCoverHeight,
   } = model.viewportState;
   const { boothsById } = model.updates;
-  const { joinedBooths, rowsByBooth } = model.directory;
+  const { joinedBooths } = model.directory;
   const { mapActiveBoothCodes } = model.roster;
   const { toggleMapChrome } = model.navigationEffects;
   const { routeVisit, routeBoothCode, routeDisplayed } = model.routeLibrary;
@@ -1027,14 +1029,13 @@ function createFieldMapViewport(
   } = model.routes;
   const { mapBoothEntry, openMapCell } = model.chatActions;
   const { mapHighlight, performMapBooth } = model.mapActions;
-  const { teammatePresence } = model;
+  const { teammatePresence, mapRequestCount } = model;
 
   function renderMapViewport() {
-    // Only the latest focus counts as a route transition, and only on the map that shows both stops.
-    const routeTransition = mapFocus.fromRevision > 0
-      && mapFocus.fromRevision === mapFocus.revision
-      && mapFocus.fromMapId === mapId
-      && activeBooth?.mapId === mapId;
+    const sameFocusMap = activeBooth?.mapId === mapId;
+    const activeFocusRev = (rev: number, revMapId: string) =>
+      rev > 0 && rev === mapFocus.revision && revMapId === mapId && sameFocusMap ? rev : 0;
+    const routeTransition = activeFocusRev(mapFocus.fromRevision, mapFocus.fromMapId) > 0;
     return activity && !dayWithoutMap ? <FieldMapViewport key={activity.map.id} map={activity.map} background={activity.background}
             active={tab === 'map'} controlsVisible={!mapControlsHidden && !mapSearch && (!baseMapDetailOpen || mapAvailable)}
             showZoomButtons={preferences.map.showZoomButtons}
@@ -1055,7 +1056,7 @@ function createFieldMapViewport(
             zoomRule={activity.map.zoomRule} joinedBooths={joinedBooths} tone={() => 'empty'}
             highlight={mapHighlight} route={routeViewport} backgroundOpacity={preferences.map.backgroundOpacity / 100}
             showPrefixOverride={preferences.map.boothPrefix === 'template' ? undefined : preferences.map.boothPrefix === 'show'}
-            requestCount={code => rowsByBooth.get(code)?.length ?? 0}
+            requestCount={mapRequestCount}
             requestLabel={(code, count) => {
               const booth = mapBoothEntry(code);
               return [booth?.boothName, t('mapBoothRequestCount', { count })].filter(Boolean).join('，');
@@ -1064,14 +1065,8 @@ function createFieldMapViewport(
             focusAliases={activeBooth?.mapId === mapId ? activeBooth.aliases : undefined}
             activeCodes={mapActiveBoothCodes}
             focusRevision={mapFocus.revision}
-            focusReadableRevision={
-              mapFocus.readableRevision > 0
-              && mapFocus.readableRevision === mapFocus.revision
-              && mapFocus.readableMapId === mapId
-              && activeBooth?.mapId === mapId
-                ? mapFocus.readableRevision
-                : 0
-            }
+            focusReadableRevision={sameFocusMap && mapFocus.readableRevision > 0 && mapFocus.readableRevision === mapFocus.revision && mapFocus.readableMapId === mapId ? mapFocus.readableRevision : 0}
+            focusEffectRevision={activeFocusRev(mapFocus.effectRevision, mapFocus.effectMapId)}
             focusFromCode={routeTransition ? mapFocus.fromCode : undefined}
             focusFromAliases={routeTransition ? mapFocus.fromAliases : undefined}
             focusFromRevision={routeTransition ? mapFocus.fromRevision : 0}
@@ -1114,6 +1109,7 @@ export default function LiveFieldPage({ backgroundLoading = false, mapsLoaded = 
   const updates = useFieldTaskUpdates({ props, session, mapChat, viewportState },
     () => sync.refresh());
   const directory = useBoothDirectory({ props, session, mapChat, updates });
+  const mapRequestCount = useCallback((code: string) => directory.rowsByBooth.get(code)?.length ?? 0, [directory.rowsByBooth]);
   const markUpdates = useMapMarkUpdates({ props, session, updates });
   const roster = useDayRosterState({ props, session, mapChat, viewportState, updates, directory, markUpdates });
   const deferralUpdates = useFieldDeferralUpdates({ props, session, updates, roster });
@@ -1190,7 +1186,7 @@ export default function LiveFieldPage({ backgroundLoading = false, mapsLoaded = 
   const menus = createFieldMenus({ ...shared, dayRoutes, routeUpdates, routeLibrary, routes, list, teammatePresence });
   const sheets = createFieldSheetRenderer({ ...shared, dayRoutes, routeLibrary, routeCollab, routes, comparison, list, detailLocation, chatActions,
     mapActions, sharing, draftReader, deferralPanelView, boothActions, menus });
-  const viewport = createFieldMapViewport({ ...shared, routeLibrary, routes, chatActions, mapActions, teammatePresence });
+  const viewport = createFieldMapViewport({ ...shared, routeLibrary, routes, chatActions, mapActions, teammatePresence, mapRequestCount });
   return renderFieldWorkspace({ ...shared, dayRoutes, routeUpdates, routeLibrary, routeCollab, draftBoothCoords, draftMapAspectRatio, routes, taskSearch, comparison, list, chatActions,
     mapActions, boothActions, menus, sheets, viewport });
 }

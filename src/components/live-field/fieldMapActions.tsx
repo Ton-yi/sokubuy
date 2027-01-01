@@ -61,7 +61,7 @@ export function createFieldChatActions(
     if (write.current || batchWriting.current) return;
     if (booth.mapId) {
       setDayWithoutMap(undefined);
-      focusMapBooth(booth.mapId, booth.code, booth.aliases);
+      focusMapBooth(booth.mapId, booth.code, booth.aliases, false, false, undefined, true);
       if (booth.mapId !== mapId) onMapChange(booth.mapId);
     }
     openSheet({ kind: 'booth', code: booth.code, chatBooth: booth }, target);
@@ -85,7 +85,7 @@ export function createFieldChatActions(
       if (cloudRoutes.saving) return;
       const stop = resolveRouteBooth(code);
       if (stop) {
-        focusMapBooth(stop.mapId, stop.boothCode);
+        focusMapBooth(stop.mapId, stop.boothCode, undefined, false, false, undefined, true);
         openSheet({ ...routeBoothSheet(stop), routePick: stop }, target);
       }
       return;
@@ -127,7 +127,7 @@ export function createFieldChatActions(
       chooseTab('map');
       setNotice(undefined);
       setDayWithoutMap(undefined);
-      focusMapBooth(mapped, entry.code, entry.aliases, tab !== 'map');
+      focusMapBooth(mapped, entry.code, entry.aliases, tab !== 'map', false, undefined, true);
       if (mapped !== mapId) onMapChange(mapped);
       return;
     }
@@ -361,7 +361,7 @@ export function useFieldMapActions(
     if (id !== mapId) onMapChange(id);
     if (target.boothNumber) {
       const booth = chatBooths.entries.find(entry => entry.mapId === id && entry.code === target.boothNumber);
-      focusMapBooth(id, target.boothNumber, booth?.aliases, tab !== 'map');
+      focusMapBooth(id, target.boothNumber, booth?.aliases, tab !== 'map', false, undefined, true);
     } else {
       setActiveBooth(undefined);
       setMapResetRevision(previous => previous + 1);
