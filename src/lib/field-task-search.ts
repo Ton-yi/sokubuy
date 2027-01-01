@@ -116,7 +116,7 @@ function rowPurchaseResult(row: Pick<CloudDemandTask, 'resultStatus'>, state?: P
   return state?.purchase?.resultStatus ?? state?.provisional ?? state?.resultStatus ?? row.resultStatus;
 }
 
-function boothPurchaseResult(group: SearchableBooth, states: ReadonlyMap<string, PurchaseState> | undefined) {
+export function boothPurchaseResult(group: SearchableBooth, states: ReadonlyMap<string, PurchaseState> | undefined): CloudDemandTask['resultStatus'] {
   // Reconciliation filters individual customer rows. The booth card classifies the combined goods.
   const results = group.rows.map(row => {
     const state = states?.get(row.taskId);

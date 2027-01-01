@@ -1,3 +1,4 @@
+import type { DeferralRouteSelection } from '../field/DeferralRoutePanel.tsx';
 import type { RefObject } from 'react';
 import type { displayBoothCompletions } from '../../lib/field-booth-actions.ts';
 import type { FieldSyncWatermarkPoller } from '../../lib/field-sync-watermarks.ts';
@@ -52,6 +53,11 @@ export type LiveFieldPageProps = {
 export type MapDetailSection = 'comments' | 'deferral';
 export type BoothSheet = { kind: 'booth'; revealSection?: MapDetailSection; showPurchase?: boolean; intent?: PurchaseIntent; focusComments?: boolean; showDeferral?: boolean; code: string; groupId?: string; chatBooth?: FieldChatBooth; routeVisit?: string; routeTarget?: FieldRouteStop; routePick?: FieldRouteStop };
 export type TaskSheet = { kind: 'task'; revealSection?: MapDetailSection; showPurchase?: boolean; showCommentFailure?: boolean; id: string; intent: PurchaseIntent; showDeferral?: boolean; confirmedVersion?: string; focusCommentId?: string; backToBooth?: BoothSheet };
+export type PendingDeferralRoute = {
+  listId: string;
+  selection: DeferralRouteSelection;
+  action: 'preview' | 'start';
+};
 export type RouteVisit = { route: FieldSavedRoute; index: number; mode: 'practice' | 'live'; previousIndex?: number };
 export type SettlementSheet = { kind: 'settle'; scope: 'day' | 'event'; mode?: 'single' | 'settlement' | 'allocation'; taskId?: string; unallocatedItemId?: string };
 export type Sheet = TaskSheet
@@ -134,8 +140,8 @@ export function landscape() {
   return typeof legacyAngle === 'number' ? Math.abs(legacyAngle) === 90 : window.matchMedia('(orientation: landscape)').matches;
 }
 
-export function NavigationButton({ tab, current, trigger, deferred, onSelect, onDeferred, onHoldDeferred, onNextMap }: {
-  tab: FieldTab; current: boolean; trigger?: 'double' | 'hold'; deferred: boolean;
+export function NavigationButton({ tab, current, trigger, deferred, filterActive, onSelect, onDeferred, onHoldDeferred, onNextMap }: {
+  tab: FieldTab; current: boolean; trigger?: 'double' | 'hold'; deferred: boolean; filterActive?: boolean;
   onSelect: () => void; onDeferred: () => void; onHoldDeferred?: () => void; onNextMap?: () => void;
 }) {
   const { locale, t } = useFieldMessages();
@@ -146,7 +152,9 @@ export function NavigationButton({ tab, current, trigger, deferred, onSelect, on
     onDouble: onNextMap ?? (trigger === 'double' ? onDeferred : undefined),
     onHold: onHoldDeferred ?? (trigger === 'hold' ? onDeferred : undefined),
   });
-  return <button type="button" aria-current={current ? 'page' : undefined} title={onNextMap ? t('navDoubleTapNextMap') : undefined} {...gestures}>
+  const indicator = !current && (tab === 'map' || tab === 'tasks');
+  return <button type="button" data-filter-active={indicator && filterActive || undefined}
+    data-deferred={indicator && deferred || undefined} aria-current={current ? 'page' : undefined} title={onNextMap ? t('navDoubleTapNextMap') : undefined} {...gestures}>
     <Icon size={21} /><span>{deferred && tab === 'tasks' ? t('navDeferred') : label}</span>
   </button>;
 }

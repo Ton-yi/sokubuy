@@ -1,3 +1,9 @@
+import { defaultEventPreferences, readEventPreferences, resolveActiveDeferralLists, type EventPreferencesPatch } from '../../lib/event-preferences.ts';
+import { saveEventPreferences } from '../../lib/event-preference-write.ts';
+import { formatDeferralListDisplayName, getFieldV090Translator } from '../../i18n/field-v090-wave1.ts';
+import type { DeferralPillItem } from '../field/DeferralListPills.tsx';
+import type { DeferralSyncStatus } from '../field/DeferralModeAndListEditor.tsx';
+import { useDeferralCounts } from '../field/useActiveDeferralCounts.ts';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { loadCloudDemandTasks } from '../../lib/cloud-demand.ts';
 import { executeFieldOperation, FieldReadAccessError, loadFieldOperations, withFieldRequestDeadline,
@@ -6,10 +12,10 @@ import { createFieldRefresh } from '../../lib/field-refresh.ts';
 import { isAccessLostError } from '../../lib/field-sync-watermarks.ts';
 import {
   fieldBoothDeferralIndex,
-  fieldDeferralSummaries,
+  fieldDeferralReminder, fieldDeferralSummaries,
   filterPersonalDeferrals,
   resolveVisibleDeferralKinds,
-  type FieldDeferralKind,
+  type FieldDeferralKind, type FieldDeferral,
 } from '../../lib/field-deferrals.ts';
 import { loadEventDayRoster } from '../../lib/event-day-access.ts';
 import {
@@ -42,7 +48,7 @@ export function useFieldDataRefresh(
 ) {
   const { userId, location, client } = model.props;
   const {
-    deferred, preferences, tab, data, teamId, eventId, setData, setReadError, setAccessLost, setBatchBusy,
+    deferred, setDeferred, setSelected, preferences, tab, online, data, teamId, eventId, setData, setReadError, setAccessLost, setBatchBusy,
     visibleSheet, setWriteError, accessLost, setOnline, setHydratedFromCache, locale,
   } = model.session;
   const projectRef = cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local';
@@ -61,27 +67,32 @@ export function useFieldDataRefresh(
   const { rows, pollerRef, handleAccessLost, readsStopRef, refreshDeferralsRef } = model.updates;
   const { deferrals } = model.deferralUpdates;
 
-  const dualDeferralEnabled = preferences.deferral.dualEnabled === true;
-  const selectedKind: FieldDeferralKind = deferred === 'signing' ? 'signing' : 'general';
+  const fallback = useMemo(() => data ? readEventPreferences(data.snapshot) : defaultEventPreferences, [data?.snapshot]);
+  const deferralMode = deferrals.snapshot?.deferralMode ?? fallback.deferralMode;
+  const deferralLists = deferrals.snapshot?.deferralLists ?? fallback.deferralLists;
+  const activeDeferralLists = useMemo(() => resolveActiveDeferralLists({ deferralMode, deferralLists }), [deferralMode, deferralLists]);
+  const selectedKind: FieldDeferralKind = deferred || 'general';
   const inDeferred = Boolean(deferred && preferences.deferral.enabled && tab === 'tasks');
   const personalDeferrals = useMemo(
     () => filterPersonalDeferrals(deferrals.snapshot?.rows ?? [], userId),
     [deferrals.snapshot, userId],
   );
-  const deferralRows = useMemo(() => fieldBoothDeferralIndex(personalDeferrals, rows, inDeferred ? selectedKind : undefined),
-    [personalDeferrals, rows, inDeferred, selectedKind]);
-  const slots = useMemo(() => ({
-    general: fieldBoothDeferralIndex(deferrals.snapshot?.rows ?? [], rows, 'general'),
-    signing: fieldBoothDeferralIndex(deferrals.snapshot?.rows ?? [], rows, 'signing'),
-  }), [deferrals.snapshot, rows]);
-  const personalSigningSlots = useMemo(
-    () => fieldBoothDeferralIndex(personalDeferrals, rows, 'signing'),
-    [personalDeferrals, rows],
-  );
-  const allDeferrals = useMemo(
-    () => new Map([...(dualDeferralEnabled ? slots.signing : personalSigningSlots), ...slots.general]),
-    [slots, personalSigningSlots, dualDeferralEnabled],
-  );
+  const allDeferrals = useMemo(() => fieldBoothDeferralIndex(deferrals.snapshot?.rows ?? [], rows), [deferrals.snapshot, rows]);
+  const [move, setMove] = useState<{
+    fromListId: string; toListId: string; previous: FieldDeferral; revision: string; taskId: string;
+  }>();
+  useEffect(() => {
+    if (!move) return;
+    const timeout = window.setTimeout(() => setMove(undefined), 6000);
+    return () => window.clearTimeout(timeout);
+  }, [move]);
+  const personalIndex = useMemo(() => fieldBoothDeferralIndex(personalDeferrals, rows), [personalDeferrals, rows]);
+  function reminderBody(message: { taskId?: string; body: string }) {
+    const row = message.taskId && personalIndex.get(message.taskId);
+    return row ? fieldDeferralReminder({ ...row, boothCode: model.session.formatBoothCode(row.boothCode) }).body : message.body;
+  }
+  const deferralRows = useMemo(() => inDeferred ? fieldBoothDeferralIndex(personalDeferrals, rows, selectedKind) : personalIndex,
+    [personalDeferrals, rows, inDeferred, selectedKind, personalIndex]);
   const deferralOutcomes = useMemo(() => ({
     general: fieldBoothDeferralIndex(deferrals.snapshot?.outcomes ?? [], rows, 'general'),
     signing: fieldBoothDeferralIndex(deferrals.snapshot?.outcomes ?? [], rows, 'signing'),
@@ -92,16 +103,61 @@ export function useFieldDataRefresh(
     const visibleReminders = new Set(rows.map(row => deferralRows.get(row.taskId)?.taskId));
     return personalDeferrals.filter(row => row.deferralKind === selectedKind && !taskIds.has(row.taskId) && !visibleReminders.has(row.taskId));
   }, [data, inDeferred, selectedKind, rows, personalDeferrals, deferralRows]);
-  const deferredSummary = useMemo(() => fieldDeferralSummaries(personalDeferrals, rows, deferrals.now), [personalDeferrals, rows, deferrals.now]);
-  const visibleDeferralKinds = useMemo(
-    () => resolveVisibleDeferralKinds({
-      dualEnabled: dualDeferralEnabled,
-      signingCount: deferredSummary.signing.count,
-      activeKind: inDeferred ? selectedKind : null,
-      requestedKind: location.view === 'deferred' ? location.deferralKind ?? null : null,
-    }),
-    [dualDeferralEnabled, deferredSummary.signing.count, inDeferred, selectedKind, location.view, location.deferralKind],
-  );
+  const deferredSummary = useMemo(() => fieldDeferralSummaries(personalDeferrals, rows, deferrals.now, deferralLists),
+    [personalDeferrals, rows, deferrals.now, deferralLists]);
+  const visibleDeferralKinds = useMemo(() => resolveVisibleDeferralKinds({
+    deferralMode, deferralLists, countsByKind: deferredSummary,
+    activeKind: inDeferred ? selectedKind : null,
+    requestedKind: location.view === 'deferred' ? location.deferralKind ?? null : null,
+  }), [deferralMode, deferralLists, deferredSummary, inDeferred, selectedKind, location.view, location.deferralKind]);
+  const deferralPills: DeferralPillItem[] = [];
+  for (const list of deferralLists) {
+    const accepting = activeDeferralLists.some(item => item.id === list.id);
+    const summary = deferredSummary[list.id];
+    if (!visibleDeferralKinds.includes(list.id) || !accepting && !summary?.count) continue;
+    deferralPills.push({ ...list, key: list.id, accepting, count: summary?.count ?? 0, dueCount: summary?.dueCount ?? 0 });
+  }
+  const previousLists = useRef(deferralLists);
+  useEffect(() => {
+    if (!deferrals.snapshot) return;
+    const previous = previousLists.current;
+    previousLists.current = deferralLists;
+    if (!deferred || deferralPills.some(item => item.key === deferred)) return;
+    const list = deferralLists.find(item => item.id === deferred);
+    const name = formatDeferralListDisplayName(list ?? previous.find(item => item.id === deferred) ?? { id: deferred }, locale);
+    const general = formatDeferralListDisplayName(deferralLists.find(item => item.id === 'general') ?? { id: 'general' }, locale);
+    setDeferred(false);
+    setSelected(null);
+    setNotice({ body: getFieldV090Translator(locale)(list ? 'deferralViewedListEmpty' : 'deferralListRemovedViewing', { name, general }) });
+  }, [deferrals.snapshot, deferred, deferralLists, locale]);
+
+  const activeCounts = useDeferralCounts(deferrals.snapshot?.rows);
+  const [syncStatus, setSyncStatus] = useState<DeferralSyncStatus>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const retry = useRef<EventPreferencesPatch | null>(null);
+  async function onSavePatch(patch: EventPreferencesPatch) {
+    retry.current = patch;
+    setSyncError(null);
+    setSyncStatus('saving');
+    try {
+      await saveEventPreferences(client, userId, teamId, eventId, patch);
+      pollerRef.current?.recordLocalMutation();
+      deferrals.refresh();
+      await refresh();
+      retry.current = null;
+      setSyncStatus('saved');
+    } catch (cause) {
+      setSyncStatus('error');
+      setSyncError(cause instanceof Error ? cause.message : null);
+      throw cause;
+    }
+  }
+  const eventDeferral = {
+    mode: deferralMode, lists: deferralLists, activeCounts,
+    canManage: deferrals.snapshot?.canManage ?? Boolean(data?.snapshot.canManageEvent),
+    syncStatus: online ? syncStatus : 'offline' as const, syncError, onSavePatch,
+    onRetry: () => { if (retry.current) void onSavePatch(retry.current).catch(() => {}); },
+  };
   const focusedReminder = reminderTask?.id ?? (location.view === 'deferred' ? location.taskId : undefined);
   const taskPreferences = inDeferred ? preferences.deferred : preferences.normal;
 
@@ -256,10 +312,11 @@ export function useFieldDataRefresh(
     };
   }, []);
   return {
-    refresh, reads, inDeferred, focusedReminder, deferralRows, reminderOnly, purchaseQueue, syncedPurchases,
+    refresh, reads, inDeferred, focusedReminder, deferralRows, reminderOnly, reminderBody, purchaseQueue, syncedPurchases,
     canSavePurchase, setSyncedPurchases, refreshAfterMutation, allDeferrals, deferralOutcomes, productEdits,
     taskPreferences, saveTemporaryOrderItem, finishTemporaryOrderBatch, handleTemporaryBusyChange,
-    deferredSummary, slots, dualDeferralEnabled, selectedKind, visibleDeferralKinds,
+    deferredSummary, deferralMode, deferralLists, selectedKind, visibleDeferralKinds, personalIndex,
+    deferralPills, activeDeferralLists, eventDeferral, move, setMove, deferralsLoaded: Boolean(deferrals.snapshot),
   };
 }
 
@@ -272,7 +329,14 @@ export function useFieldRosterRefresh(
   const { setMembers, setAssignmentMembers, assignmentDay } = model.roster;
   const sharedDay = chatDay !== undefined && assignmentDay === chatDay;
   const chatMembers = useRef<{ id: string; name: string }[]>([]);
-  const updateChatMembers = useEffectEvent((members: typeof chatMembers.current) => {
+  const updateChatMembers = useEffectEvent((members: typeof chatMembers.current, loaded = false) => {
+    if (loaded && model.session.sharedBoothFilter?.assigneeUserId) {
+      model.session.setSharedBoothFilter(current => {
+        const id = current.assigneeUserId;
+        return id && id !== userId && !members.some(member => member.id === id)
+          ? { ...current, assigneeEnabled: false, assigneeUserId: null } : current;
+      });
+    }
     chatMembers.current = members;
     setMembers(members);
     if (sharedDay) setAssignmentMembers(members);
@@ -288,7 +352,7 @@ export function useFieldRosterRefresh(
       if (pending) return;
       pending = true;
       void loadEventDayRoster(client, userId, teamId, eventId, chatDay, request.signal).then(roster => {
-        if (!request.signal.aborted) updateChatMembers(roster.map(member => ({ id: member.userId, name: member.displayName })));
+        if (!request.signal.aborted) updateChatMembers(roster.map(member => ({ id: member.userId, name: member.displayName })), true);
       }).catch(() => {
         if (!request.signal.aborted) updateChatMembers([]);
       }).finally(() => { pending = false; });

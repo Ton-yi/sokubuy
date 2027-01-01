@@ -17,7 +17,16 @@ import {
 } from '../i18n/field.ts';
 import { useFieldGesture } from './useFieldGesture.ts';
 import FieldNavDialog from './FieldNavDialog.tsx';
+import { useFieldV090Messages } from '../i18n/field-v090-wave1.ts';
+import {
+  setFieldMapNavAllRoutesExpanded, toggleFieldMapNavSection, type FieldMapNavUiState,
+} from '../lib/field-preferences.ts';
+import { countNonDeferralBoothFilters, type FieldBoothSharedFilter } from './field/field-booth-filter-engine.ts';
 import './field-todo-filter.css';
+import {
+  FieldBoothSectionTitle, FieldSharedBoothFilterSection, useFieldBoothFilterPanel,
+  type FieldBoothFilterChange, type FieldBoothPanelOptions,
+} from './field/FieldSharedBoothFilterSection.tsx';
 import './field-teammate-presence.css';
 
 export type FieldMapNavActiveRoute = {
@@ -27,7 +36,15 @@ export type FieldMapNavActiveRoute = {
   stopDisabled?: boolean;
 };
 
-export type FieldMapNavMenuProps = {
+export type FieldMapNavMenuProps = FieldBoothPanelOptions & {
+  uiState?: FieldMapNavUiState;
+  onToggleSection?: (section: 'maps' | 'filters') => void;
+  onToggleAllRoutes?: (expanded: boolean) => void;
+  boothFilter?: FieldBoothSharedFilter;
+  onBoothFilterChange?: FieldBoothFilterChange;
+  onResetBoothFilter?: () => void;
+  mapMatchCount?: number;
+  formatBoothCode?: (code: string) => string;
   maps: readonly EventMapRow[];
   selectedMapId?: string;
   selectedDay?: string | null;
@@ -87,11 +104,12 @@ function TeammateAvatar({ member }: { member: LiveTeammateMapEntry }) {
   </span>;
 }
 
-function TeammateStackButton({ teammates, mapName, expanded, panelId, onToggle }: {
+function TeammateStackButton({ teammates, mapName, expanded, panelId, onToggle, compact }: {
+  compact: boolean;
   teammates: readonly AgedTeammate[]; mapName: string; expanded: boolean; panelId: string; onToggle: () => void;
 }) {
   const { t } = useFieldMessages();
-  const stack = stackPresenceAvatars(teammates, TEAMMATE_STACK_SLOTS);
+  const stack = stackPresenceAvatars(teammates, compact ? 2 : TEAMMATE_STACK_SLOTS);
   const label = t('mapNavTeammatesAria', {
     mapName,
     total: stack.total,
@@ -108,7 +126,8 @@ function TeammateStackButton({ teammates, mapName, expanded, panelId, onToggle }
   </button>;
 }
 
-function TeammateList({ id, teammates, mapName, hidden }: {
+function TeammateList({ id, teammates, mapName, hidden, formatBoothCode }: {
+  formatBoothCode?: (code: string) => string;
   id: string; teammates: readonly AgedTeammate[]; mapName: string; hidden: boolean;
 }) {
   const { locale, t } = useFieldMessages();
@@ -117,7 +136,7 @@ function TeammateList({ id, teammates, mapName, hidden }: {
     <ul aria-label={t('mapNavTeammatesListAria', { mapName })}>{ordered.map(member => <li key={member.userId} className="field-map-nav-presence__member">
       <TeammateAvatar member={member} />
       <span className="field-map-nav-presence__name">{member.displayName}</span>
-      <span className="field-map-nav-presence__booth">{member.boothCode ?? t('mapNavCurrentHallFallback')}</span>
+      <span className="field-map-nav-presence__booth">{member.boothCode ? formatBoothCode?.(member.boothCode) ?? member.boothCode : t('mapNavCurrentHallFallback')}</span>
       <span className="field-map-nav-presence__age">{fieldFormatPresenceAge(member.secondsAgo, locale)}</span>
     </li>)}</ul>
   </div>;
@@ -132,9 +151,24 @@ export default function FieldMapNavMenu({
   maps, selectedMapId, selectedDay, eventDays, disabled, routes, currentRouteId, activeRoute,
   mapProgress, routeProgress, routeError, onRouteRetry, onMapChange, onRouteSelect, onRouteAdd, onRouteEdit,
   onRouteDuplicate, onHold, onOpen, mapTeammates, nowMs, onPresenceRefresh, children,
+  uiState, onToggleSection, onToggleAllRoutes, boothFilter, onBoothFilterChange, onResetBoothFilter,
+  deferralPills, onSelectDeferral, assigneeOptions, customerOptions, mapMatchCount, formatBoothCode,
 }: FieldMapNavMenuProps) {
   const { locale, t } = useFieldMessages();
   const [open, setOpen] = useState(false);
+  const { t: t90 } = useFieldV090Messages();
+  const panel = useFieldBoothFilterPanel({
+    open, onClose: closeMenu, filter: boothFilter, onChange: onBoothFilterChange, onReset: onResetBoothFilter,
+    deferralPills, onSelectDeferral, assigneeOptions, customerOptions,
+  });
+  const [localUi, setLocalUi] = useState<FieldMapNavUiState>(() => uiState ?? {
+    collapsedSections: { maps: false, filters: false }, allRoutesExpanded: false,
+  });
+  const collapsedSections = uiState && onToggleSection ? uiState.collapsedSections : localUi.collapsedSections;
+  const allRoutesExpanded = uiState && onToggleAllRoutes ? uiState.allRoutesExpanded : localUi.allRoutesExpanded;
+  const [expandedRoutes, setExpandedRoutes] = useState<ReadonlySet<string>>(() => new Set());
+  const mapsId = useId();
+  const mapsCollapsed = Boolean(collapsedSections.maps);
   const [expandedMapId, setExpandedMapId] = useState<string | null>(null);
   const [pickerNowMs, setPickerNowMs] = useState(() => nowMs ?? Date.now());
   const navGuard = useRef(createFieldNavGestureGuard());
@@ -155,6 +189,7 @@ export default function FieldMapNavMenu({
     if (!open) {
       // Each opening starts with every teammate list folded.
       setExpandedMapId(null);
+      setExpandedRoutes(previous => previous.size ? new Set() : previous);
       return;
     }
     opened.current?.();
@@ -169,7 +204,9 @@ export default function FieldMapNavMenu({
   }, [open, nowMs, mapTeammates]);
 
   const halls = useMemo(() => groupCurrentDayFieldMaps(maps, selectedDay), [maps, selectedDay]);
-  const title = t('mapNavTitle');
+  const title = t90('mapNavTitle');
+  const filterCount = boothFilter ? countNonDeferralBoothFilters(boothFilter) : 0;
+  const deferredActive = Boolean(boothFilter?.deferralListId);
   const defaultMapName = t('mapNavDefaultMapName');
   const dayLabel = fieldFormatEventDayLabel(selectedDay, eventDays, locale);
   const routesByMap = useMemo(() => {
@@ -184,11 +221,37 @@ export default function FieldMapNavMenu({
   const current = halls.flatMap(group => group.maps).find(map => map.id === selectedMapId);
   const routeShown = Boolean(activeRoute || currentRouteId);
   const presenceNow = nowMs ?? pickerNowMs;
-  const hint = activeRoute
+  const hasRoutes = halls.some(group => group.maps.some(map => routesByMap.has(map.id)));
+  const routeName = activeRoute?.name ?? routes?.find(route => route.id === currentRouteId)?.name;
+  const summary = [current && (current.name || defaultMapName), routeName].filter(Boolean).join(' · ');
+  const mapHint = activeRoute
     ? t(activeRoute.practice ? 'mapNavHintPractice' : 'mapNavHintLive', { name: activeRoute.name })
     : current
       ? t('mapNavHintCurrent', { label: [current.hall?.name, current.name || defaultMapName].filter(Boolean).join(' · ') })
       : t('mapNavHintDefault', { day: dayLabel });
+
+  const hint = activeRoute || current ? [dayLabel, mapHint].filter(Boolean).join(' · ') : mapHint;
+
+  function toggleSection(section: 'maps' | 'filters') {
+    if (!uiState || !onToggleSection) setLocalUi(current => toggleFieldMapNavSection(current, section));
+    onToggleSection?.(section);
+  }
+
+  function toggleAllRoutes() {
+    const expanded = !allRoutesExpanded;
+    setExpandedRoutes(new Set());
+    if (!uiState || !onToggleAllRoutes) setLocalUi(current => setFieldMapNavAllRoutesExpanded(current, expanded));
+    onToggleAllRoutes?.(expanded);
+  }
+
+  function toggleRoutes(mapId: string) {
+    setExpandedRoutes(current => {
+      const next = new Set(current);
+      if (next.has(mapId)) next.delete(mapId);
+      else next.add(mapId);
+      return next;
+    });
+  }
 
   function closeMenu() {
     setOpen(false);
@@ -240,15 +303,15 @@ export default function FieldMapNavMenu({
 
   function routeOptions(mapId: string) {
     const mapRoutes = routesByMap.get(mapId);
-    if (!onRouteSelect || !mapRoutes?.length) return null;
+    if (!mapRoutes?.length) return null;
     return <ul className="live-field-map-nav__routes" aria-label={t('mapNavSavedRoutesAria')}>{mapRoutes.map(route => {
       const applied = route.id === currentRouteId && mapId === selectedMapId;
       const visibility = route.visibility ?? 'shared';
       const rp = routeProgress?.get(route.id);
       return <li key={route.id} className="live-field-map-nav__route">
         <button type="button" className="live-field-map-nav__option live-field-map-nav__option--route"
-          aria-current={applied ? 'true' : undefined} disabled={disabled || !route.stops.length}
-          onClick={() => { closeMenu(); onRouteSelect(route); }}>
+          aria-current={applied ? 'true' : undefined} disabled={disabled || !onRouteSelect || !route.stops.length}
+          onClick={() => { closeMenu(); onRouteSelect?.(route); }}>
           <Route size={15} aria-hidden="true" />
           <span className="live-field-map-nav__name">{route.name}</span>
           <small className="live-field-map-nav__vis" data-visibility={visibility}>{visibility === 'private' ? t('mapNavVisPrivate') : t('mapNavVisShared')}</small>
@@ -289,25 +352,31 @@ export default function FieldMapNavMenu({
     }}
   >
     {children(openMenu, open)}
-    <span className="live-field-task-nav__filter" data-active={routeShown || undefined}>
-      <button type="button" className="live-field-task-nav__trigger" aria-label={title} aria-haspopup="dialog" aria-expanded={open}
+    <span className="live-field-task-nav__filter" data-active={routeShown || filterCount > 0 || undefined}
+      data-deferred={deferredActive || undefined}>
+      <button type="button" className="live-field-task-nav__trigger" aria-label={filterCount ? t90('mapNavTriggerActiveAria', { count: filterCount }) : title} aria-haspopup="dialog" aria-expanded={open}
         {...triggerGestures}>
         <ChevronUp size={13} aria-hidden="true" />
-        {routeShown && <span className="live-field-task-nav__dot" aria-hidden="true" />}
+        {(routeShown || filterCount > 0 || deferredActive) && (
+          <span className="live-field-task-nav__dot" data-deferred={deferredActive || undefined} aria-hidden="true" />
+        )}
       </button>
     </span>
 
-    {open && <PickerLayer title={title} onDismiss={dismissFromDialog}>
-      <div className="field-filter-dialog field-filter-dialog--main live-field-map-nav">
+    {open && <PickerLayer title={panel.pickerTitle || title} onDismiss={dismissFromDialog}>
+      {panel.picker}
+      <div ref={panel.panelRef} hidden={Boolean(panel.picker)}
+        className="field-filter-dialog field-filter-dialog--main live-field-map-nav field-booth-panel">
         <div className="field-filter-dialog__head">
           <div className="field-filter-dialog__title-group">
             <h2>{title}</h2>
             <p className="field-filter-dialog__hint" data-active={routeShown || undefined} title={hint}>{hint}</p>
           </div>
           <div className="field-filter-dialog__actions">
-            {onRouteAdd && <button type="button" className="field-filter-dialog__reset live-field-map-nav__add" disabled={disabled}
+            {onRouteAdd && <button type="button" className="field-filter-dialog__reset live-field-map-nav__add whitespace-nowrap"
+              aria-label={t90('mapNavAddRoute')} disabled={disabled}
               onClick={() => { closeMenu(); onRouteAdd(); }}>
-              <Plus size={14} aria-hidden="true" />{t('mapNavAddRoute')}
+              <Plus size={14} aria-hidden="true" /><span>{t90('mapNavAddRoute')}</span>
             </button>}
             <button type="button" className="field-filter-dialog__close" aria-label={t('closeAction')} onClick={closeMenu}>
               <X size={16} aria-hidden="true" />
@@ -321,7 +390,7 @@ export default function FieldMapNavMenu({
             <small>{activeRoute.practice ? t('mapNavActivePractice') : t('mapNavActiveRoute')}</small>
             <strong>{activeRoute.name}</strong>
           </span>
-          <button type="button" className="live-field-map-nav__stop" disabled={activeRoute.stopDisabled}
+          <button type="button" className="live-field-map-nav__stop" disabled={disabled || activeRoute.stopDisabled}
             onClick={() => { closeMenu(); activeRoute.onStop(); }}>
             {activeRoute.practice ? t('mapNavStopPractice') : t('mapNavStopRoute')}
           </button>
@@ -332,43 +401,86 @@ export default function FieldMapNavMenu({
           {onRouteRetry && <button type="button" className="text-button" disabled={disabled} onClick={onRouteRetry}>{t('retryAction')}</button>}
         </p>}
 
-        {halls.length ? <section className="live-field-map-nav__day" aria-label={dayLabel}>
-          <h3 className="field-filter-section__label">{dayLabel}</h3>
-          {halls.map(group => <div key={group.key} className="live-field-map-nav__hall">
-            <h4>{group.key === '' && group.name === '未指定展厅' ? t('hallUndated') : group.name}{group.venueName && <small>{group.venueName}</small>}</h4>
-            <ul className="live-field-map-nav__list">{group.maps.map((map, index) => {
-              const currentMap = map.id === selectedMapId && !currentRouteId;
-              const mp = mapProgress?.get(map.id);
-              const mapName = map.name || defaultMapName;
-              const option = <button type="button" className="live-field-map-nav__option" aria-current={currentMap ? 'true' : undefined}
-                disabled={disabled} onClick={() => { closeMenu(); if (!currentMap) onMapChange(map.id); }}>
-                <MapIcon size={16} aria-hidden="true" />
-                <span className="live-field-map-nav__name">{mapName}</span>
-                {group.maps.some(candidate => candidate.id !== map.id && candidate.name === map.name)
-                  && <small className="live-field-map-nav__count">#{index + 1}</small>}
-                {mp && <small className="live-field-map-nav__progress" data-tone={mp.tone}>{fieldFormatMapProgressText(mp, locale)}</small>}
-                {currentMap && <Check className="live-field-map-nav__check" size={16} aria-hidden="true" />}
-              </button>;
-              const members = mapTeammates?.get(map.id);
-              // Maps without teammates keep the original compact row, with no empty stack chrome.
-              if (!members?.length) return <li key={map.id}>{option}{routeOptions(map.id)}</li>;
-              const teammates = members.map(member => ({ ...member, secondsAgo: Math.max(0, (presenceNow - member.atMs) / 1000) }));
-              const expanded = expandedMapId === map.id;
-              const panelId = `${presenceIdBase}-teammates-${map.id}`;
-              return <li key={map.id}>
-                <div className="live-field-map-nav__map-row" data-map-teammates={map.id}>
-                  {option}
-                  <TeammateStackButton teammates={teammates} mapName={mapName} expanded={expanded} panelId={panelId}
-                    onToggle={() => setExpandedMapId(previous => previous === map.id ? null : map.id)} />
-                </div>
-                <TeammateList id={panelId} teammates={teammates} mapName={mapName} hidden={!expanded} />
-                {routeOptions(map.id)}
-              </li>;
-            })}</ul>
-          </div>)}
-        </section> : <p className="live-field-map-nav__empty" role="status">
-          {maps.length ? t('mapNavEmptyDay') : t('mapNavEmptyEvent')}
-        </p>}
+        <section className="field-booth-maps">
+          <div className="field-booth-heading-row">
+            <FieldBoothSectionTitle
+              title={t90('mapSectionTitle')} controls={mapsId}
+              collapse={{ collapsed: mapsCollapsed, onToggle: () => toggleSection('maps'), summary }}
+            />
+            {hasRoutes && !mapsCollapsed && (
+              <button type="button" className="field-booth-action field-booth-route-toggle whitespace-nowrap"
+                onClick={toggleAllRoutes} disabled={disabled}>
+                <Route size={14} aria-hidden="true" />
+                {t90(allRoutesExpanded ? 'mapRoutesCollapse' : 'mapRoutesExpand')}
+              </button>
+            )}
+          </div>
+          <div id={mapsId} className="live-field-map-nav__day" hidden={mapsCollapsed} aria-label={dayLabel}>
+            {halls.length ? halls.map(group => <div key={group.key} className="live-field-map-nav__hall">
+              <h4>{group.key === '' && group.name === '未指定展厅' ? t('hallUndated') : group.name}{group.venueName && <small>{group.venueName}</small>}</h4>
+              <ul className="live-field-map-nav__list">{group.maps.map((map, index) => {
+                const currentMap = map.id === selectedMapId && !currentRouteId;
+                const mp = mapProgress?.get(map.id);
+                const mapName = map.name || defaultMapName;
+                const routeCount = routesByMap.get(map.id)?.length ?? 0;
+                const showToggle = !allRoutesExpanded && routeCount > 0;
+                const routesId = `${mapsId}-routes-${map.id}`;
+                const members = mapTeammates?.get(map.id) ?? [];
+                const option = <button type="button" className="live-field-map-nav__option" aria-current={currentMap ? 'true' : undefined}
+                  disabled={disabled} onClick={() => { closeMenu(); if (!currentMap) onMapChange(map.id); }}>
+                  <MapIcon size={16} aria-hidden="true" />
+                  <span className="field-booth-map-text">
+                    <span className="live-field-map-nav__name">{mapName}</span>
+                    {group.maps.some(candidate => candidate.id !== map.id && candidate.name === map.name)
+                      && <small className="live-field-map-nav__count">#{index + 1}</small>}
+                    {mp && <small className="live-field-map-nav__progress" data-tone={mp.tone}>{fieldFormatMapProgressText(mp, locale)}</small>}
+                  </span>
+                  {currentMap && <Check className="live-field-map-nav__check" size={16} aria-hidden="true" />}
+                </button>;
+                const teammates = members.map(member => ({ ...member, secondsAgo: Math.max(0, (presenceNow - member.atMs) / 1000) }));
+                const expanded = expandedMapId === map.id;
+                const panelId = `${presenceIdBase}-teammates-${map.id}`;
+                return <li key={map.id}>
+                  <div className="live-field-map-nav__map-row" data-map-teammates={members.length ? map.id : undefined}
+                    data-route-toggle={showToggle || undefined}>
+                    {option}
+                    {showToggle && (
+                      <button type="button" className="field-booth-action field-booth-map-routes whitespace-nowrap"
+                        aria-expanded={expandedRoutes.has(map.id)} aria-controls={routesId}
+                        aria-label={t90('mapRouteCountAria', { map: mapName, count: routeCount })}
+                        data-active={routesByMap.get(map.id)?.some(route => route.id === currentRouteId) || undefined}
+                        disabled={disabled} onClick={() => toggleRoutes(map.id)}>
+                        {t90('mapRouteCount', { count: routeCount })}
+                        <ChevronDown size={13} className="field-booth-chevron" aria-hidden="true" />
+                      </button>
+                    )}
+                    {members.length > 0 && (
+                      <TeammateStackButton compact={showToggle} teammates={teammates} mapName={mapName} expanded={expanded} panelId={panelId}
+                        onToggle={() => setExpandedMapId(previous => previous === map.id ? null : map.id)} />
+                    )}
+                  </div>
+                  {members.length > 0 && <TeammateList id={panelId} teammates={teammates} mapName={mapName}
+                    formatBoothCode={formatBoothCode} hidden={!expanded} />}
+                  {routeCount > 0 && (
+                    <div id={routesId} hidden={!allRoutesExpanded && !expandedRoutes.has(map.id)}>
+                      {routeOptions(map.id)}
+                    </div>
+                  )}
+                </li>;
+              })}</ul>
+            </div>) : <p className="live-field-map-nav__empty" role="status">
+              {maps.length ? t('mapNavEmptyDay') : t('mapNavEmptyEvent')}
+            </p>}
+          </div>
+        </section>
+        {boothFilter && (
+          <FieldSharedBoothFilterSection
+            {...panel.section} host="map" filter={boothFilter}
+            collapse={{ collapsed: Boolean(collapsedSections.filters), onToggle: () => toggleSection('filters') }}
+            onReset={panel.reset} mapMatchCount={mapMatchCount}
+          />
+        )}
+        {panel.resetHint && <p className="field-booth-note" role="status">{panel.resetHint}</p>}
       </div>
     </PickerLayer>}
   </div>;

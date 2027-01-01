@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
 import { ArrowLeft, Building2, ChevronDown, ChevronRight, CircleCheck, Download, ExternalLink, Image as ImageIcon, ImageDown, Pencil,
   ReceiptText, RotateCcw, Search, TriangleAlert, User, X } from 'lucide-react';
@@ -447,6 +448,7 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
   onBackToSummary?: () => void;
 }) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const [report, setReport] = useState<ReconciliationReport>();
   const [formal, setFormal] = useState<FormalReport>();
   const [formalError, setFormalError] = useState('');
@@ -671,16 +673,16 @@ function LedgerReview({ client, userId, teamId, eventId, eventDay, revision, foc
         const buyers = new Map(lines.flatMap(line => line.buyerId && line.buyerName ? [[line.buyerId, line.buyerName]] : []));
         const taskIds = lines.flatMap(line => line.taskId ?? []);
         const infoUrl = lines.map(line => resolveBoothInfoUrl(line)).find(Boolean) ?? null;
-        return <section className="field-ledger-booth" key={key} aria-label={ledgerBoothLabel({ boothCode: first.boothCode, boothName })}>
+        return <section className="field-ledger-booth" key={key} aria-label={ledgerBoothLabel({ boothCode: displayCode(first.boothCode), boothName })}>
           <div className="field-ledger-booth-head" data-has-link={infoUrl ? '' : undefined}>
           <button type="button" className="field-ledger-booth-trigger" aria-expanded={opened} onClick={() => setExpanded(opened ? null : key)}>
-            <span><strong>{first.boothCode}</strong>
+            <span><strong>{displayCode(first.boothCode)}</strong>
               {boothName && <small className="field-ledger-circle-name">{boothName}</small>}
               <small>{boothLocation(first, t)}</small></span>
             <span><strong>{ledgerMoney(group.amount)}</strong><small>{group.unknown > 0 && t('fsrPendingShortSuffix', { count: group.unknown }).trim()}</small></span>
             <ChevronDown size={18} aria-hidden />
           </button>
-          <BoothInfoLink url={infoUrl} label={boothName ?? first.boothCode} />
+          <BoothInfoLink url={infoUrl} label={boothName ?? displayCode(first.boothCode)} />
           </div>
           {opened && <div className="field-ledger-booth-body">
             {buyers.size > 1 && <p className="field-ledger-caption">{t('fsrBuyerDotPrefix')} {[...buyers.values()].join('、')}</p>}
@@ -827,14 +829,15 @@ function RecRow({ item, thumbScope, confirming, blocked, error, onOpen, onConfir
   onDismissError: () => void;
 }) {
   const { t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const customer = item.unallocated ? t('commonUnallocated') : item.customerName?.trim() || t('commonUnspecifiedCustomer');
   const action = item.line?.proposal ? t('recMobConfirmCorrection') : t('recMobConfirmRecord');
   const itemLabel = item.itemName.trim() || t('commonPureBoothTask');
   return <div className="field-rec-row" role="listitem"
     data-chat-focused={item.focused || undefined} data-out-of-scope={item.outOfScope || undefined} data-tone={item.status.tone}>
-    {thumbScope && <FieldRecThumb scope={thumbScope} path={item.thumbnail?.path} url={item.thumbnail?.url} label={`${item.boothCode} · ${itemLabel}`} />}
+    {thumbScope && <FieldRecThumb scope={thumbScope} path={item.thumbnail?.path} url={item.thumbnail?.url} label={`${displayCode(item.boothCode)} · ${itemLabel}`} />}
     <button type="button" className="field-rec-row__main" onClick={event => onOpen(item.target, event.currentTarget)}
-      aria-label={t('recMobLineAria', { booth: item.boothCode, item: itemLabel, customer, status: item.status.label })}>
+      aria-label={t('recMobLineAria', { booth: displayCode(item.boothCode), item: itemLabel, customer, status: item.status.label })}>
       <span className="field-rec-row__line">
         <strong className="field-rec-row__name">{itemLabel}</strong>
         <span className="field-rec-chip" data-tone={item.unallocated || !item.customerName?.trim() ? 'warn' : undefined}>{customer}</span>
@@ -847,7 +850,7 @@ function RecRow({ item, thumbScope, confirming, blocked, error, onOpen, onConfir
       </span>
     </button>
     {item.confirmable && item.line && <button type="button" className="field-rec-row__confirm" disabled={blocked || confirming}
-      aria-busy={confirming || undefined} aria-label={t('recMobConfirmActionAria', { action, booth: item.boothCode, item: itemLabel })}
+      aria-busy={confirming || undefined} aria-label={t('recMobConfirmActionAria', { action, booth: displayCode(item.boothCode), item: itemLabel })}
       onClick={event => {
         event.stopPropagation();
         if (item.line) onConfirm(item.line);
@@ -918,6 +921,7 @@ function ScopedMobileReconciliationPanel({
   onChangeFilters, onOpenShare, onOpenSettlement, onOpenAllocation, onOpenItem, onRevision,
 }: MobileReconciliationPanelProps) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   const [groupBy, setGroupBy] = useState<ReconciliationGroupBy>('booth');
   const reportKey = JSON.stringify([userId, teamId, eventId, eventDay]);
   const [loadedReport, setLoadedReport] = useState<{ key: string; report: ReconciliationReport }>();
@@ -1269,7 +1273,7 @@ function ScopedMobileReconciliationPanel({
     <div className="field-list-motion field-rec-list" data-list-content="differences">
       {comparisonFocus && !comparisonFocusId && <div className="live-field-booth-empty-focus" ref={claimFocus(true) ? comparisonFocusTarget : undefined}
         tabIndex={-1}>
-        <p role="status">{t('fsrBoothNoReconcile', { code: comparisonFocus.code })}</p>
+        <p role="status">{t('fsrBoothNoReconcile', { code: displayCode(comparisonFocus.code) })}</p>
         <button type="button" className="text-button" onClick={onClearComparisonFocus}>{t('fsrCancelLocate')}</button>
       </div>}
       {!groupable.length && loaded && !comparisonFocus && <p className="field-empty" role="status">
@@ -1278,19 +1282,19 @@ function ScopedMobileReconciliationPanel({
         checks={bagChecks} checkedCount={checkedBagCount} scope={mediaScope} shareDisabled={!loaded}
         focusedKeys={new Set(groupable.flatMap(entry => entry.item.focused ? [entry.item.key] : []))} focusRef={comparisonFocusTarget}
         onToggleCheck={toggleBag} onOpenItem={(target, opener) => onOpenItem(target, opener)} onOpenShare={target => onOpenShare(target)}
-        renderBoothLink={item => item.boothInfoUrl && <BoothInfoLink url={item.boothInfoUrl} label={item.boothName ?? item.boothCode}
+        renderBoothLink={item => item.boothInfoUrl && <BoothInfoLink url={item.boothInfoUrl} label={item.boothName ?? displayCode(item.boothCode)}
           className="field-rec-row__link" />} />}
       {groups.map(group => {
         const anomalyLabel = localizedGroupAnomaly(group, locale, t);
         const focusedCard = claimFocus(group.items.some(item => item.focused));
-        const label = group.boothName ? `${group.title} · ${group.boothName}` : group.title;
+        const label = group.boothName ? `${displayCode(group.title)} · ${group.boothName}` : displayCode(group.title);
         return <div key={group.key} className="field-rec-card" data-group-by="booth" role="group" aria-label={label}
           ref={focusedCard ? comparisonFocusTarget : undefined} tabIndex={focusedCard ? -1 : undefined}
           data-chat-focused={group.items.some(item => item.focused) || undefined}>
           <div className="field-rec-card__head">
             <div className="field-rec-card__id">
-              <strong className="field-rec-card__code ui-mono">{group.title}</strong>
-              <BoothInfoLink url={group.boothInfoUrl} label={group.boothName ?? group.title} className="field-rec-card__link" />
+              <strong className="field-rec-card__code ui-mono">{displayCode(group.title)}</strong>
+              <BoothInfoLink url={group.boothInfoUrl} label={group.boothName ?? displayCode(group.title)} className="field-rec-card__link" />
               {group.boothName && <span className="field-rec-card__name">{group.boothName}</span>}
               {group.hallName && <span className="field-rec-card__hall">{group.hallName}</span>}
             </div>
@@ -1358,6 +1362,7 @@ const statusTones: Record<string, RecTone> = {
 function SingleReconciliation({ client, userId, teamId, eventId, eventDay, taskId, unallocatedItemId, revision, eventDays,
   onRevision, onBusyChange, onEditTask, onOpenAllocation, catalogImages, mediaScope }: FieldSingleReconciliationDrawerProps) {
   const { locale, t } = useTasksMessages();
+  const displayCode = useBoothCodeDisplay();
   // 父层每次渲染都会生成新数组；以内容为键保持条目稳定，避免重复签名。
   const catalogKey = JSON.stringify((catalogImages ?? []).map(image => [image.path ?? null, image.url, image.alt]));
   const catalogEntries = useMemo(() => catalogGalleryEntries((JSON.parse(catalogKey) as [string | null, string, string][])
@@ -1524,8 +1529,8 @@ function SingleReconciliation({ client, userId, teamId, eventId, eventDay, taskI
     {line && <>
       <header className="field-rec-single__head" data-catalog={catalogEntries.length ? '' : undefined}>
         <div className="field-rec-single__booth">
-          <strong className="ui-mono">{line.boothCode || t('commonUnlocatedBooth')}</strong>
-          <BoothInfoLink url={resolveBoothInfoUrl(line)} label={line.boothName ?? line.boothCode} />
+          <strong className="ui-mono">{displayCode(line.boothCode) || t('commonUnlocatedBooth')}</strong>
+          <BoothInfoLink url={resolveBoothInfoUrl(line)} label={line.boothName ?? displayCode(line.boothCode)} />
           {line.boothName && <span className="field-rec-single__circle">{line.boothName}</span>}
         </div>
         {catalogEntries.length > 0 && <button type="button" className="field-rec-single__catalog-btn" data-no-swipe=""

@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { memo, useMemo, useState } from 'react';
 import {
   countSplitBoothLabels, defaultMapLabelStyle, layoutMapBoothLabels,
@@ -28,6 +29,7 @@ export default memo(function MapBoothLabels({
   units, numbering, canvas, labelStyle = defaultMapLabelStyle, cellLabelStyles, showPrefixOverride, zoom, pixelsPerUnit, viewportBounds, priorityCodes, renderedCodes, className, tone,
   minPriorityReadablePx,
 }: Props) {
+  const displayCode = useBoothCodeDisplay();
   const { width, height } = canvas;
   const layout = useMemo(() => layoutMapBoothLabels(units, numbering, { width, height }, labelStyle, cellLabelStyles, showPrefixOverride),
     [units, numbering, width, height, labelStyle, cellLabelStyles, showPrefixOverride]);
@@ -71,7 +73,7 @@ export default memo(function MapBoothLabels({
       const haloWidth = computeBoothLabelStrokeWidth(label.fontSize, pixelsPerUnit);
       return <text key={label.key} className={labelTone ? `map-booth-label ${labelTone}` : 'map-booth-label'}
         x={label.x} y={label.y} fontSize={label.fontSize} fontWeight={600} textAnchor="middle" dominantBaseline="central"
-        stroke={haloWidth <= 0 ? 'none' : undefined} strokeWidth={haloWidth > 0 ? haloWidth : undefined}>{label.text}</text>;
+        stroke={haloWidth <= 0 ? 'none' : undefined} strokeWidth={haloWidth > 0 ? haloWidth : undefined}>{displayCode(label.text)}</text>;
     })}
-  </g>, [visibleLabels, className, tone, pixelsPerUnit]);
+  </g>, [visibleLabels, className, tone, pixelsPerUnit, displayCode]);
 });

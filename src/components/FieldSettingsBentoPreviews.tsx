@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { ArrowLeft, ArrowRight, ChevronRight, ChevronsUpDown, Clock, Pencil, PenTool } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronRight, ChevronsUpDown, Pencil } from 'lucide-react';
 import {
   FIELD_TASK_DENSITIES,
   FIELD_TASK_DENSITY_HEIGHTS,
@@ -17,7 +17,8 @@ import {
   type FieldMapSheetDragMode,
   type FieldTeammatePresencePreferences,
 } from '../lib/field-map-preferences.ts';
-import { deferralKinds, type FieldDeferralIcon } from '../lib/field-deferrals.ts';
+import { DEFAULT_DEFERRAL_LISTS, type EventDeferralListConfig } from '../lib/event-preferences.ts';
+import { DeferralIconGlyph } from './field/DeferralListPills.tsx';
 import { resolveFieldRouteSegmentOpacities, type FieldRouteArrowStyle } from '../lib/field-route-arrow-style.ts';
 import { fieldRouteArrowMetrics } from '../lib/field-route-map.ts';
 import { isEffectiveSwipeActive } from '../lib/field-settings-presets.ts';
@@ -220,13 +221,10 @@ export function QuickAdjustBento({ preferences, onChange, customized }: Pick<Fie
 
 // ── Gesture & swipe map ─────────────────────────────────────────────────────
 
-function DeferralGlyph({ icon, size }: { icon: FieldDeferralIcon; size: number }) {
-  const Icon = icon === 'pen' ? PenTool : Clock;
-  return <Icon size={size} strokeWidth={2.25} aria-hidden="true" />;
-}
 
 /** The current to-do card bindings in one glance; the whole card opens the task-card subpage. */
-export function GestureMapCard({ preferences, customized, onOpen }: {
+export function GestureMapCard({ preferences, lists = DEFAULT_DEFERRAL_LISTS, customized, onOpen }: {
+  lists?: readonly EventDeferralListConfig[];
   preferences: FieldPreferencesValue; customized: boolean; onOpen: (opener: HTMLButtonElement) => void;
 }) {
   const { locale, t } = useFieldDeepMessages();
@@ -253,7 +251,7 @@ export function GestureMapCard({ preferences, customized, onOpen }: {
         {side === 'right' && <ArrowRight size={12} strokeWidth={2.5} aria-hidden="true" />}
       </span>
       {mode !== 'none' && <span className="field-settings-gesture-icons" aria-hidden="true">
-        {mode === 'defer' ? <DeferralGlyph icon={deferral.icons.general} size={15} /> : actions.map(action => {
+        {mode === 'defer' ? <DeferralIconGlyph icon={lists.find(list => list.id === deferral.recentListKey)?.icon ?? lists[0]?.icon ?? 'clock'} size={15} /> : actions.map(action => {
           const Icon = swipeActionIcons[action] ?? Pencil;
           return <Icon key={action} size={14} />;
         })}
@@ -323,11 +321,12 @@ export function PresenceHaloMini({ presence }: { presence: FieldTeammatePresence
   </span>;
 }
 
-/** Regular and signing deferral icons; the signing half stays faint until dual deferral is on. */
-export function DeferralIconPair({ deferral }: { deferral: FieldPreferencesValue['deferral'] }) {
+export function DeferralIconPair({ deferral, lists = DEFAULT_DEFERRAL_LISTS }: {
+  deferral: FieldPreferencesValue['deferral']; lists?: readonly EventDeferralListConfig[];
+}) {
   return <span className="field-settings-mini-deferral" data-off={deferral.enabled ? undefined : ''} aria-hidden="true">
-    {deferralKinds.map(kind => <i key={kind} data-kind={kind} data-idle={kind === 'signing' && !deferral.dualEnabled ? '' : undefined}>
-      <DeferralGlyph icon={deferral.icons[kind]} size={12} />
+    {lists.slice(0, 4).map(list => <i key={list.id} data-deferral-color={list.color} style={{ color: 'var(--dl-fg)' }}>
+      <DeferralIconGlyph icon={list.icon} size={12} />
     </i>)}
   </span>;
 }

@@ -47,7 +47,6 @@ export function useFieldNavigationEffects(
       // Rotation never opens a tab the member hid from the bottom navigation.
       if (!fieldNavPreference.current.some(row => row.tab === target && row.visible)) return;
       setChromeHidden(false);
-      setDeferred(false);
       setTab(target);
     }
     orientation?.addEventListener('change', rotated);
@@ -65,7 +64,7 @@ export function useFieldNavigationEffects(
     setReminderRoom(undefined);
     setReminderTask(undefined);
     setChromeHidden(false);
-    if (location.view === 'chat') { setTab('chat'); setDeferred(false); }
+    if (location.view === 'chat') setTab('chat');
     if (location.view === 'deferred') { setTab('tasks'); setDeferred(location.deferralKind ?? 'general'); }
   }, [mapId, location.view, location.taskId, location.chatRoomId, location.deferralKind]);
 
@@ -83,7 +82,6 @@ export function useFieldNavigationEffects(
     setChromeHidden(false);
     setMapChromeHidden(false);
     setEventMenuOpen(false);
-    if (next !== 'tasks') setDeferred(false);
     setTab(next);
   }, [visibleNavKey, tab]);
 
@@ -159,7 +157,6 @@ export function createSheetNavigation(
     setMapChromeHidden(false);
     setEventMenuOpen(false);
     setTab(next);
-    setDeferred(false);
     setSelected(null);
     setFocusedTodoBooth(undefined);
     setFocusedComparisonBooth(undefined);

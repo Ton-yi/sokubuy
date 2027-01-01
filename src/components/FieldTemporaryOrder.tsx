@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { ImageHdToggle } from './ImageHdToggle.tsx';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Check, ImagePlus, Plus, X } from 'lucide-react';
@@ -241,6 +242,7 @@ export default function FieldTemporaryOrder({
   /** Existing products already recorded for a booth (preserving price conflict metadata), used for product-name autocomplete. */
   getBoothExistingProducts?: (boothId: string) => readonly BoothExistingProduct[];
 }) {
+  const displayCode = useBoothCodeDisplay();
   const { t } = useFieldDeepMessages();
   const defaultCustomerLabel = t('tempDefaultCustomer');
   const defaultCustomerKey = DEFAULT_PERSISTED_CUSTOMER_KEY;
@@ -559,13 +561,13 @@ export default function FieldTemporaryOrder({
       locationMismatched = true;
       setBoothId('');
       targetBoothId = '';
-      const aiLocLabel = [payload.eventDay, payload.hallName, payload.boothCode].filter(Boolean).join(' · ') || t('tempAiOtherLocation');
+      const aiLocLabel = [payload.eventDay, payload.hallName, displayCode(payload.boothCode)].filter(Boolean).join(' · ') || t('tempAiOtherLocation');
       const activeLocLabel = [activity.eventDay, activity.hallName].filter(Boolean).join(' · ');
       if (!switchedHall) notices.push(t('tempAiLocationMismatch', { aiLoc: aiLocLabel, activeLoc: activeLocLabel }));
     } else if (payload.boothCode) {
       setBoothId('');
       targetBoothId = '';
-      if (!switchedHall) notices.push(t('tempAiBoothNotInHall', { code: payload.boothCode, hall: activity.hallName }));
+      if (!switchedHall) notices.push(t('tempAiBoothNotInHall', { code: displayCode(payload.boothCode), hall: activity.hallName }));
     }
 
     // Track backend boothMatch state if it corresponds to this booth.
