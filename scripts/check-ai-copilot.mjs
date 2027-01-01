@@ -10,6 +10,7 @@ const migrationFiles = [
   '20261226163000_copilot_preview.sql',
   '20261226164000_copilot_commit.sql',
   '20261227040000_copilot_summary_fast.sql',
+  '20270101030000_copilot_reply_index.sql',
 ];
 const verifications = [
   ['verify-ai-copilot.sql', 'ai_copilot_cloud_sync_verified'],

@@ -189,7 +189,7 @@ test('Wave J1.2: PGlite SQL tolerant suffix, joined formats, hall-strip, homogly
     await db.exec('set local role authenticated');
     await q("select set_config('request.jwt.claim.sub', $1, true)", [USER_ID]);
     await q("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: USER_ID, is_anonymous: false })]);
-    await q("select public.set_event_days($1, $2, array[date '2026-12-30', date '2026-12-31'], 0)", [TEAM_ID, EVENT_ID]);
+    await q("select public.set_event_days($1, $2, array[date '2099-12-30', date '2099-12-31'], 0)", [TEAM_ID, EVENT_ID]);
 
     const loc = (hallId: string, hallName: string) => JSON.stringify({ venueId, venueName: 'Big Sight', hallId, hallName });
     await q('select public.save_map_draft($1,null,$2,0,$3::jsonb,$4::jsonb,null,gen_random_uuid())', [
@@ -215,14 +215,14 @@ test('Wave J1.2: PGlite SQL tolerant suffix, joined formats, hall-strip, homogly
       ])), loc(hallLiteralEast, '特別'),
     ]);
 
-    await q("select public.apply_activity_map_copy_for_day($1,$2,$3,$4,1,0,gen_random_uuid(),'2026-12-30')", [TEAM_ID, EVENT_ID, hallEast123, draft1]);
-    await q("select public.apply_activity_map_copy_for_day($1,$2,$3,$4,1,0,gen_random_uuid(),'2026-12-30')", [TEAM_ID, EVENT_ID, hallEast7, draft2]);
-    await q("select public.apply_activity_map_copy_for_day($1,$2,$3,$4,1,0,gen_random_uuid(),'2026-12-30')", [TEAM_ID, EVENT_ID, hallWest1, draft3]);
-    await q("select public.apply_activity_map_copy_for_day($1,$2,$3,$4,1,0,gen_random_uuid(),'2026-12-31')", [TEAM_ID, EVENT_ID, hallLiteralEast, draft4]);
+    await q("select public.apply_activity_map_copy_for_day($1,$2,$3,$4,1,0,gen_random_uuid(),'2099-12-30')", [TEAM_ID, EVENT_ID, hallEast123, draft1]);
+    await q("select public.apply_activity_map_copy_for_day($1,$2,$3,$4,1,0,gen_random_uuid(),'2099-12-30')", [TEAM_ID, EVENT_ID, hallEast7, draft2]);
+    await q("select public.apply_activity_map_copy_for_day($1,$2,$3,$4,1,0,gen_random_uuid(),'2099-12-30')", [TEAM_ID, EVENT_ID, hallWest1, draft3]);
+    await q("select public.apply_activity_map_copy_for_day($1,$2,$3,$4,1,0,gen_random_uuid(),'2099-12-31')", [TEAM_ID, EVENT_ID, hallLiteralEast, draft4]);
     await db.exec('reset role');
 
-    // Grant runner access ONLY to day 1 (2026-12-30), NOT day 2 (2026-12-31)
-    await q("insert into private.event_day_members(team_id, event_id, user_id, day) values ($1,$2,$3,'2026-12-30')", [TEAM_ID, EVENT_ID, RUNNER_ID]);
+    // Grant runner access ONLY to day 1 (2099-12-30), NOT day 2 (2099-12-31)
+    await q("insert into private.event_day_members(team_id, event_id, user_id, day) values ($1,$2,$3,'2099-12-30')", [TEAM_ID, EVENT_ID, RUNNER_ID]);
 
     // Attach circle name "70年式悠久機関" to A-04a
     const a04aId = (await q("select id from public.event_booths where event_id=$1 and normalized_booth_code='A-04a'", [EVENT_ID])).rows[0].id as string;
@@ -236,7 +236,7 @@ test('Wave J1.2: PGlite SQL tolerant suffix, joined formats, hall-strip, homogly
 
     // Service-role tweet_ai_match_booth tests
     await db.exec('set local role service_role');
-    const matchRpc = async (code: string | null, circle: string | null = null, day: string | null = '2026-12-30') =>
+    const matchRpc = async (code: string | null, circle: string | null = null, day: string | null = '2099-12-30') =>
       (await q('select public.tweet_ai_match_booth($1,$2,null,$3,$4,\'member\',$5,$6) as r', [TEAM_ID, EVENT_ID, day, code, USER_ID, circle])).rows[0].r as Record<string, unknown>;
 
     for (const joined of ['ア49AB', 'ア-49a・b', 'ア-49a/b', 'ア-49A/49B', '東ア-49ab', '東地区“ア”49ab', '東2 ア-49ab']) {
@@ -268,7 +268,7 @@ test('Wave J1.2: PGlite SQL tolerant suffix, joined formats, hall-strip, homogly
     assert.equal(westHit.hallName, '西1');
 
     // Literal prefix '東' must NEVER be stripped
-    const literalEast = await matchRpc('東-01', null, '2026-12-31');
+    const literalEast = await matchRpc('東-01', null, '2099-12-31');
     assert.equal(literalEast.matched, true);
     assert.equal(literalEast.boothCode, '東-01');
     assert.equal(literalEast.hallName, '特別');
@@ -299,7 +299,7 @@ test('Wave J1.2: PGlite SQL tolerant suffix, joined formats, hall-strip, homogly
     await q("select set_config('request.jwt.claim.sub', $1, true)", [RUNNER_ID]);
     await q("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: RUNNER_ID, is_anonymous: false })]);
 
-    const runnerDay1 = (await q("select public.ai_copilot_lookup_booth($1,$2,'2026-12-30','東7','A-04A',null) as r", [TEAM_ID, EVENT_ID])).rows[0].r as Record<string, unknown>;
+    const runnerDay1 = (await q("select public.ai_copilot_lookup_booth($1,$2,'2099-12-30','東7','A-04A',null) as r", [TEAM_ID, EVENT_ID])).rows[0].r as Record<string, unknown>;
     assert.equal(runnerDay1.matched, true);
     assert.equal((runnerDay1.match as Record<string, unknown>).boothCode, 'A-04a');
 
@@ -312,7 +312,7 @@ test('Wave J1.2: PGlite SQL tolerant suffix, joined formats, hall-strip, homogly
     await q("select set_config('request.jwt.claim.sub', $1, true)", [OUTSIDER_ID]);
     await q("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: OUTSIDER_ID, is_anonymous: false })]);
     await assert.rejects(
-      q("select public.ai_copilot_lookup_booth($1,$2,'2026-12-30',null,'A-04a',null)", [TEAM_ID, EVENT_ID]),
+      q("select public.ai_copilot_lookup_booth($1,$2,'2099-12-30',null,'A-04a',null)", [TEAM_ID, EVENT_ID]),
       (err: unknown) => typeof err === 'object' && err !== null && (err as { code?: string }).code === '42501',
     );
 
@@ -900,4 +900,18 @@ test('Wave J1.9: review regressions — preserve numbered circle names, literal 
   );
   assert.equal(day2Draft.eventDay, '2026-12-31');
   assert.notEqual(day2Draft.hallId, 'h-d1');
+});
+
+test('numbered circle names alone are not evidence of a booth or an OCR swap', () => {
+  for (const circleName of ['A-1', 'Ａ－１', 'C2機関', '5pb.', 'AK47 工房', 'Project D51']) {
+    for (const boothCode of [null, 'B-23b']) {
+      const clean = sanitizeBoothAndCircleFields({ boothCode, circleName, hallName: null });
+      assert.equal(clean.circleName, circleName);
+      assert.equal(clean.boothCode, boothCode);
+      assert.equal(clean.swapped, false);
+    }
+  }
+  const mixed = sanitizeBoothAndCircleFields({ boothCode: null, circleName: 'A-1 (B-23b)', hallName: null });
+  assert.equal(mixed.circleName, 'A-1');
+  assert.equal(mixed.boothCode, 'B-23b');
 });

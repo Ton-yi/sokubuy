@@ -65,9 +65,12 @@ function isLegacyAttachmentLimitError(cause: unknown): boolean {
 function isMissingReplyRpcError(cause: unknown): boolean {
   const root = (cause as { cause?: unknown } | null)?.cause ?? cause;
   const rec = root as { code?: unknown; message?: unknown } | null;
-  if (rec?.code === 'PGRST202' || rec?.code === '42883') return true;
+  // A timeout can mention the RPC name even when the original write committed.
+  // Only an absent linked-reply function permits a legacy, uncorrelated insert.
+  if (rec?.code === 'PGRST202') return true;
   const msg = typeof rec?.message === 'string' ? rec.message : '';
-  return /ai_copilot_append_reply(?:_batch)?|could not find the function|does not exist/i.test(msg);
+  return (!rec?.code || rec.code === '42883') &&
+    /(?:could not find the function (?:public\.)?ai_copilot_append_reply(?:_batch)?\b|function (?:public\.)?ai_copilot_append_reply(?:_batch)?\([^)]*\) does not exist)/i.test(msg);
 }
 
 /**
@@ -143,7 +146,8 @@ export function swapOptimisticRows(
 }
 
 /** One key per proposal, so a reply matches whether it is stored as one packed row or as one row per proposal. */
-function replyFingerprints(row: CopilotMessage): string[] {
+function replyFingerprints(row: CopilotMessage, indexed: boolean): string[] {
+  if (indexed) return [JSON.stringify([row.sourceMessageId, row.replyIndex])];
   const proposals = row.proposals && row.proposals.length > 0 ? row.proposals : (row.proposal ? [row.proposal] : []);
   if (proposals.length === 0) return [JSON.stringify([row.sourceMessageId, row.content.trim()])];
   return proposals.map(({ boothCode, items }) =>
@@ -160,16 +164,19 @@ export function matchPersistedRows(
   rows: readonly CopilotMessage[],
   accountedIds: ReadonlySet<string>,
 ): Set<string> {
+  // A synced reply can arrive before a different batch's save fails. Only legacy
+  // servers need content matching. Current servers expose the unique source/slot pair.
+  const indexed = new Set(rows.filter(row => row.replyIndex !== undefined).map(row => row.sourceMessageId));
   let available = new Map<string, number>();
   for (const row of rows) {
     if (row.role !== 'assistant' || !row.sourceMessageId || accountedIds.has(row.id)) continue;
-    for (const key of replyFingerprints(row)) available.set(key, (available.get(key) ?? 0) + 1);
+    for (const key of replyFingerprints(row, indexed.has(row.sourceMessageId))) available.set(key, (available.get(key) ?? 0) + 1);
   }
   const matched = new Set<string>();
   for (const row of optimistic) {
     if (!row.sourceMessageId) continue;
     const rest = new Map(available);
-    const found = replyFingerprints(row).every(key => {
+    const found = replyFingerprints(row, indexed.has(row.sourceMessageId)).every(key => {
       const left = rest.get(key) ?? 0;
       rest.set(key, left - 1);
       return left > 0;
@@ -184,8 +191,7 @@ export function matchPersistedRows(
 /**
  * Confirming a card can sync the thread while later batches are still running. Keep unsaved optimistic rows, and during
  * a run also the newest rows the fetched snapshot predates. Optimistic rows the snapshot already holds are dropped.
- * With `unsavedIds` (the cards of known failed saves), an idle sync also drops any other optimistic row whose turn has
- * saved replies, which covers a saved card that no longer reads the same.
+ * On legacy servers without slot indexes, an idle sync can also drop edited cards without a known failed save.
  */
 export function mergeSyncedRows(
   rows: CopilotMessage[],
@@ -197,10 +203,10 @@ export function mergeSyncedRows(
   const ids = new Set(rows.map(row => row.id));
   const lastKnown = current.reduce((last, row, index) => (ids.has(row.id) ? index : last), -1);
   const optimistic = current.filter(row => isOptimisticCopilotMessage(row));
-  const matched = matchPersistedRows(optimistic, rows, new Set(current.map(row => row.id)));
+  const matched = matchPersistedRows(optimistic, rows, new Set(current.filter(row => row.replyIndex === undefined).map(row => row.id)));
   const isSaved = (row: CopilotMessage) => matched.has(row.id) || (
     !running && unsavedIds !== undefined && !unsavedIds.has(row.id) && Boolean(row.sourceMessageId)
-    && rows.some(item => item.role === 'assistant' && item.sourceMessageId === row.sourceMessageId));
+    && rows.some(item => item.role === 'assistant' && item.replyIndex === undefined && item.sourceMessageId === row.sourceMessageId));
   const carried = current.filter((row, index) => row.threadId === threadId && !ids.has(row.id)
     && (isOptimisticCopilotMessage(row) ? !isSaved(row) : running && index > lastKnown));
   return carried.length > 0 ? [...rows, ...carried] : rows;

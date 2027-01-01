@@ -5,11 +5,13 @@
  * Gemini Vision structured JSON output to label numbered hall booth islands & wall strips.
  */
 
+import { refundAiReservation } from '../tweet-ai-autofill/quota.ts';
 import {
   buildGeminiThinkingConfig,
   encodeGeminiModelPath,
   extractGeminiContentText,
   normalizePlatformAiSettings,
+  queueModelFallback,
   readAllowlistedUpstreamErrorCode,
   resolvePlatformFeatureConfig,
 } from '../tweet-ai-autofill/providers.ts';
@@ -258,7 +260,6 @@ export function createMapAiDraftHandler({
     if (request.method !== 'POST') return reply({ error: 'method_not_allowed', message: 'Use POST.' }, 405);
 
     let reservationId: string | null = null;
-    let providerBilled = false;
     try {
       if (!service) throw new HttpError(503, 'unavailable', 'AI map studio service is unavailable.');
 
@@ -342,6 +343,7 @@ export function createMapAiDraftHandler({
       if (ctxData.canUseAi !== true || ctxData.allowVision !== true || !teamAllowsGemini) {
         throw new HttpError(403, 'policy_disabled', 'AI vision is disabled by team or platform policy.');
       }
+      request.signal.throwIfAborted();
       const { data: resv, error: resvErr } = await safeRpc(service, 'tweet_ai_reserve_quota', {
         p_actor_kind: 'member',
         p_actor_user_id: user.id,
@@ -414,14 +416,14 @@ export function createMapAiDraftHandler({
               generationConfig,
             }),
             redirect: 'error',
-            signal: controller.signal,
+            signal: AbortSignal.any([request.signal, controller.signal]),
           });
           if (!response.ok) {
             const errCode = await readAllowlistedUpstreamErrorCode(response);
+            queueModelFallback(routes, route, response.status, errCode);
             console.error(`map-ai-draft upstream ${route.channel} status=${response.status}${errCode ? ` code=${errCode}` : ''}`);
             continue;
           }
-          providerBilled = true;
           const json = await response.json();
           const text = extractGeminiContentText(json).trim();
           if (!text) continue;
@@ -436,23 +438,23 @@ export function createMapAiDraftHandler({
         }
       }
 
+      request.signal.throwIfAborted();
       if (!parsedLabels) {
         throw new HttpError(502, 'provider_failed', 'Gemini vision request failed.');
       }
 
-      if (reservationId) {
-        const resId = reservationId;
-        reservationId = null;
-        await safeRpc(service, 'tweet_ai_finalize_quota', { p_reservation_id: resId });
+      const fin = await safeRpc(service, 'tweet_ai_finalize_quota', { p_reservation_id: reservationId });
+      if (fin.error || !isRecord(fin.data) || fin.data.reservationId !== reservationId || fin.data.status !== 'committed') {
+        throw new HttpError(503, 'unavailable', 'Unable to finalize AI quota.');
       }
+      reservationId = null;
       return reply({ labels: parsedLabels, modelUsed: usedModel, channelUsed: usedChannel, degraded: false });
     } catch (failure) {
-      if (service && reservationId) {
-        const resId = reservationId;
-        reservationId = null;
-        // Finalize if upstream billed a response; refund only when no upstream call succeeded.
-        await safeRpc(service, providerBilled ? 'tweet_ai_finalize_quota' : 'tweet_ai_refund_quota', { p_reservation_id: resId });
+      if (service && reservationId && !await refundAiReservation(reservationId,
+        () => service.rpc('tweet_ai_refund_quota', { p_reservation_id: reservationId }))) {
+        return reply({ error: 'quota_refund_pending', message: 'AI quota refund could not be confirmed.' }, 503);
       }
+      if (request.signal.aborted) return reply({ error: 'request_aborted', message: 'Request was cancelled.' }, 499);
       if (failure instanceof HttpError) {
         return reply({ error: failure.code, message: failure.message }, failure.status);
       }

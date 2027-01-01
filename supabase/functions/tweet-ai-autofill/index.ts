@@ -1,4 +1,5 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.118.0';
+import { refundAiReservation } from './quota.ts';
 import {
   fetchTweetImagesSafe,
   parseStrictTweetUrl,
@@ -552,21 +553,17 @@ async function bestEffortMatchBooth(
       p_actor_kind: actor.kind,
       p_actor_user_id: actor.kind === 'member' ? actor.userId : null,
     };
-    let result = await service.rpc('tweet_ai_match_booth', portal ? { ...args, p_portal_link_id: portalLinkId } : args);
-    if (portal && isMissingRpc(result.error?.code)) {
-      result = await service.rpc('tweet_ai_match_booth', args);
-    }
+    // A stale PostgREST schema must not downgrade a scoped portal request to an unscoped match.
+    const result = await service.rpc('tweet_ai_match_booth', portal ? { ...args, p_portal_link_id: portalLinkId } : args);
     return result.error || !result.data ? null : normalizeBoothMatch(result.data);
   } catch {
     return null;
   }
 }
 
-async function bestEffortRefundQuota(service: SupabaseClient, reservationId: string): Promise<void> {
-  try {
-    await service.rpc('tweet_ai_refund_quota', { p_reservation_id: reservationId });
-  } catch {
-    // Best effort refund must never mask the primary error response.
+async function refundQuota(service: SupabaseClient, reservationId: string): Promise<void> {
+  if (!await refundAiReservation(reservationId, () => service.rpc('tweet_ai_refund_quota', { p_reservation_id: reservationId }))) {
+    throw new HttpError(503, 'quota_refund_pending', 'AI quota refund could not be confirmed.');
   }
 }
 
@@ -869,9 +866,10 @@ export function createTweetAiAutofillHandler({
       }
 
       const platformSettings = resolvePlatformAiSettingsResult(rawSettings, context.hasPlatformGovernance);
+      const routes = resolveTweetAiAutofillRoutes(modelId, env, { platformSettings });
       if (!context.allowedModels.includes(modelId)
         || (platformSettings && !platformSettings.enabledModels.includes(modelId))
-        || !resolveTweetAiAutofillRoutes(modelId, env, { platformSettings }).length) {
+        || !routes.length) {
         throw new HttpError(400, 'model_unavailable', 'Selected AI model is not available.');
       }
 
@@ -1054,9 +1052,11 @@ export function createTweetAiAutofillHandler({
       const validHallIds = context.halls.map((hall) => hall.id);
       const validDays = context.days;
       const fetchedSourceUrls = fetchedImages.map((img) => img.sourceUrl);
-      // The initial database settings still use the old routes and can reuse their cache.
-      const parseContextHash = canUseParseCache && platformSettings && !platformSettings.inheritsEnvironmentChannelOrder
-        ? await sha256Hex(JSON.stringify([context.contextHash, platformSettings.version]))
+      // Slots can change upstream model through environment settings alone.
+      // The database already keys on modelId and effectiveIncludeVision.
+      const parseContextHash = canUseParseCache
+        ? await sha256Hex(JSON.stringify([context.contextHash, platformSettings?.version,
+          routes.map(({ channel, model, baseUrl }) => [channel, model, baseUrl])]))
         : context.contextHash;
 
       if (canUseParseCache && parsedTweetUrl) {
@@ -1134,10 +1134,12 @@ export function createTweetAiAutofillHandler({
       }
 
       let draft: TweetAiParsedDraft;
+      let usedFallback = false;
       try {
         // The reservation can wait on the database. Start the provider only with the time still available.
         const providerTimeoutMs = remainingBudgetMs(MAX_PROVIDER_TIMEOUT_MS);
         draft = await callTweetAiProvider({
+          onFallback: () => { usedFallback = true; },
           modelId,
           env,
           eventName: context.eventName,
@@ -1157,7 +1159,7 @@ export function createTweetAiAutofillHandler({
           signal: request.signal,
         });
       } catch (providerErr) {
-        await bestEffortRefundQuota(service, reservationId);
+        await refundQuota(service, reservationId);
         if (providerErr instanceof HttpError) throw providerErr;
         const diagnostics = providerErr instanceof TweetAiProviderError
           ? providerErr.diagnostics
@@ -1170,11 +1172,11 @@ export function createTweetAiAutofillHandler({
       }
 
       if (request.signal?.aborted) {
-        await bestEffortRefundQuota(service, reservationId);
+        await refundQuota(service, reservationId);
         throw new HttpError(499, 'request_aborted', 'Request was cancelled.');
       }
 
-      const cachedPayload = canUseParseCache
+      const cachedPayload = canUseParseCache && !usedFallback
         ? {
           ...draft,
           _imageSourceUrls: fetchedSourceUrls,
@@ -1182,7 +1184,7 @@ export function createTweetAiAutofillHandler({
         }
         : null;
 
-      const finalizeRes = await service.rpc('tweet_ai_finalize_quota', {
+      const finalizeRes = await Promise.resolve().then(() => service.rpc('tweet_ai_finalize_quota', {
         p_reservation_id: reservationId,
         p_tweet_status_id: canUseParseCache && parsedTweetUrl ? parsedTweetUrl.statusId : null,
         p_has_user_note: hasUserNote,
@@ -1190,9 +1192,10 @@ export function createTweetAiAutofillHandler({
         p_parse_payload: cachedPayload,
         p_cache_ttl_seconds: CACHE_TTL_SECONDS,
         p_context_hash: parseContextHash,
-      });
-      if (finalizeRes.error) {
-        await bestEffortRefundQuota(service, reservationId);
+      })).catch(() => null);
+      if (!finalizeRes || finalizeRes.error || !isRecord(finalizeRes.data)
+          || finalizeRes.data.reservationId !== reservationId || finalizeRes.data.status !== 'committed') {
+        await refundQuota(service, reservationId);
         throw new HttpError(503, 'unavailable', MSG_UNAVAILABLE);
       }
 

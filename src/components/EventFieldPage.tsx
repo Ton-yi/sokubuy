@@ -25,6 +25,7 @@ import {
 import { isAccessLostError } from '../lib/field-sync-watermarks.ts';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
 import type { FieldActivity } from './live-field/FieldSheet.tsx';
+import { saveLoginHash } from '../lib/login-return-hash.ts';
 import type { FieldReminderLocation } from '../lib/field-reminder-location.ts';
 import LiveFieldPage from './LiveFieldPage.tsx';
 import type { LiveFieldPageProps } from './live-field/fieldPageShared.tsx';
@@ -43,7 +44,7 @@ import { CopilotWorkspaceHost, useCopilotEntryState } from './copilot/CopilotWor
 import { resolveFieldCopilotNavigation, type CopilotNavAction } from '../lib/copilot-nav.ts';
 
 type LoadError = { error: string; retryable: boolean };
-type Account = { userId: string; unverifiedOffline?: boolean } | LoadError;
+type Account = { userId: string; unverifiedOffline?: boolean } | (LoadError & { needsLogin?: boolean });
 type Directory = { userId: string; teamId: string; eventId: string } & ({ maps: EventMapRow[] } | LoadError);
 type MapLoad = { userId: string; teamId: string; eventId: string; mapId: string } & ({ activity: FieldActivity; backgroundRef?: EventMapBackgroundDownloadRef } | LoadError);
 type BackgroundLoad = { key: string; url?: string; loading?: boolean; error?: string };
@@ -239,7 +240,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
             setCalendar(undefined);
             setMapLoad(undefined);
             setBackgroundLoad(undefined);
-            setAccount({ error: tRef.current('eventFieldSignInErr'), retryable: false });
+            setAccount({ error: tRef.current('eventFieldSignInErr'), retryable: false, needsLogin: true });
             return;
           }
           if (!await tryOfflineColdStart() && active) {
@@ -748,7 +749,17 @@ export default function EventFieldPage({ client: providedClient, location, prior
       <h1>{t('eventFieldTitle')}</h1>
       {error ? <p role="alert">{error}</p> : <p role="status">{t('eventFieldVerifyingAuth')}</p>}
       <div className="map-draft-actions">
-        <button type="button" className="secondary" onClick={onBack}>{t('eventFieldBackWorkspace')}</button>
+        <button type="button" className="secondary" onClick={() => {
+          if (authFailure?.needsLogin) {
+            try {
+              if (saveLoginHash(window.sessionStorage, window.location.hash)) {
+                window.location.hash = '#login';
+                return;
+              }
+            } catch { /* Fall back to the event workspace. */ }
+          }
+          onBack();
+        }}>{t('eventFieldBackWorkspace')}</button>
         {!currentAccessLost && authFailure?.retryable && <button type="button" className="primary" onClick={() => retryAuth.current?.()}>{t('allocReloadBtn')}</button>}
       </div>
     </section>

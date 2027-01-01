@@ -75,6 +75,8 @@ function normalizeMessage(raw: Record<string, unknown>): CopilotMessage {
     role: raw.role === 'assistant' ? 'assistant' : 'user',
     content: typeof raw.content === 'string' ? raw.content : '',
     sourceMessageId: typeof raw.sourceMessageId === 'string' ? raw.sourceMessageId : undefined,
+    ...(typeof raw.replyIndex === 'number' && Number.isInteger(raw.replyIndex) && raw.replyIndex >= 0 && raw.replyIndex <= 31
+      ? { replyIndex: raw.replyIndex } : {}),
     sourceAttachments: asArray<CopilotAttachment>(raw.sourceAttachments),
     attachments: asArray<CopilotAttachment>(raw.attachments),
     navActions: normalizeNavActions(raw.navActions),

@@ -92,6 +92,9 @@ begin
   assert second_batch = public.ai_copilot_append_reply_batch(thread,question,1,'Retry','[]','[]');
   history := public.ai_copilot_list_messages(thread,60)->'messages';
   assert jsonb_array_length(history) = 5 and history#>>'{0,id}' = question::text;
+  assert history#>'{1,replyIndex}' = '0'::jsonb and history#>'{2,replyIndex}' = '1'::jsonb
+    and history#>'{3,replyIndex}' = '8'::jsonb and history#>'{4,replyIndex}' = '9'::jsonb,
+    'history must identify replies by batch and proposal even when all contents match';
   assert (history - 0) = ((first_batch->'messages') || (second_batch->'messages'));
   assert history#>>'{1,content}' = 'First' and history#>>'{2,content}' = '';
   assert history#>>'{3,content}' = 'Second' and history#>>'{4,content}' = '';
@@ -135,6 +138,11 @@ begin
   begin
     perform public.ai_copilot_append_reply_batch(thread,question,1,'Bad','[]',drafts);
     raise exception 'Cross-user replay accepted';
+  exception when sqlstate '42501' then null;
+  end;
+  begin
+    perform public.ai_copilot_list_messages(thread,60);
+    raise exception 'Cross-user history read accepted';
   exception when sqlstate '42501' then null;
   end;
 end

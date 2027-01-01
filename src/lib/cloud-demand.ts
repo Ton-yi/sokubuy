@@ -397,6 +397,8 @@ export function buildCloudDemandPreviewDocument(
         ...(fillDay ? { day: legacyDayNumber } : {}),
         ...(rewrite ? {
           boothCode: rewrite.boothCode,
+          // Keep the selected source half in the preview snapshot for exact replay.
+          alignedFromBoothCode: booth.boothCode,
           ...(rewrite.syncLocation && rewrite.match.venueName ? { venueName: rewrite.match.venueName } : {}),
           ...(rewrite.syncLocation && rewrite.match.hallName ? { hallName: rewrite.match.hallName } : {}),
         } : {}),

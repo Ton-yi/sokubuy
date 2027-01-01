@@ -1319,9 +1319,16 @@ function fieldUnitIndex(units: readonly FieldUnit[]) {
   return index;
 }
 
-function fieldUnitByCode(units: readonly FieldUnit[], code: string) {
+function fieldUnitByCode(units: readonly FieldUnit[], code: string, occupied?: ReadonlySet<string>) {
   const key = normalizeBoothCodeInput(code).replace(/-/gu, '');
-  return fieldUnitIndex(units).byCode.get(key);
+  const exact = fieldUnitIndex(units).byCode.get(key);
+  if (exact || !occupied || !units[0] || !('cellId' in units[0])) return exact;
+  // Full map units include the physical cell and numbering. Chat names alone never prove occupancy.
+  const { joined } = taskEntryBoothCandidates(units as readonly TaskEntryBooth[], code);
+  if (!joined) return undefined;
+  const left = occupied.has(joined.left.id), right = occupied.has(joined.right.id);
+  if (left === right) return null; // Do not fall back to an arbitrary half from a server hint.
+  return left ? joined.left : joined.right;
 }
 
 function sameLooseBoothCode(a: string, b: string): boolean {
@@ -1421,6 +1428,7 @@ function checkFieldLocationMismatch(options: {
 export function resolveFieldTempBoothStateForAi(options: {
   booths: readonly { id: string; code: string }[];
   joinedBooths: ReadonlyMap<string, FieldJoinedBooth>;
+  authoritativeBoothIds?: ReadonlySet<string>;
   boothMetaIndex?: ReadonlyMap<string, FieldBoothExistingMeta>;
   activeEventDay?: string | null;
   activeHallId?: string | null;
@@ -1440,7 +1448,7 @@ export function resolveFieldTempBoothStateForAi(options: {
   }
 
   const joinedByHalf = indexJoinedHalves(options.joinedBooths);
-  const matchedBooth = fieldUnitByCode(options.booths, rawCode);
+  const matchedBooth = fieldUnitByCode(options.booths, rawCode, options.authoritativeBoothIds);
   const joined = (matchedBooth && joinedByHalf.get(matchedBooth.id))
     ?? joinedByHalf.get(normalizeBoothCodeInput(rawCode).replace(/-/gu, ''))
     ?? Array.from(options.joinedBooths.values()).find(pair => sameLooseBoothCode(pair.code, rawCode));
@@ -1476,6 +1484,7 @@ export type FieldTempTargetBoothResolution =
 export function matchFieldTempTargetBooth(options: {
   units: readonly { id: string; code: string }[];
   joinedBooths: ReadonlyMap<string, FieldJoinedBooth>;
+  authoritativeBoothIds?: ReadonlySet<string>;
   payload: TweetAiAdapterApplyPayload;
   activeEventDay?: string | null;
   activeHallId?: string | null;
@@ -1504,7 +1513,8 @@ export function matchFieldTempTargetBooth(options: {
       }
     }
 
-    const matchedUnit = fieldUnitByCode(options.units, rawCode);
+    const matchedUnit = fieldUnitByCode(options.units, rawCode, options.authoritativeBoothIds);
+    if (matchedUnit === null) return { status: 'unmatched' };
     if (matchedUnit) {
       const joined = joinedByHalf.get(matchedUnit.id);
       if (joined) return { status: 'matched', boothId: joined.id, code: joined.code, isJoined: true };
@@ -1538,6 +1548,7 @@ export function matchFieldTempTargetBooth(options: {
 export function resolveFieldTempTargetBooth(options: {
   units: readonly { id: string; code: string }[];
   joinedBooths: ReadonlyMap<string, FieldJoinedBooth>;
+  authoritativeBoothIds?: ReadonlySet<string>;
   payload: TweetAiAdapterApplyPayload;
   activeEventDay?: string | null;
   activeHallId?: string | null;

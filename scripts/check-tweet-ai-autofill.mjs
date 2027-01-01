@@ -901,10 +901,10 @@ async function verifyEdgeFunctions() {
             const key = `${EVENT_ID}:${args.p_tweet_status_id}:${lastReserve.args.p_model_id}:${lastReserve.args.p_include_vision}`;
             parseCache.set(key, { hit: true, payload: args.p_parse_payload, draft: args.p_parse_payload });
           }
-          return Promise.resolve({ data: { committed: true }, error: null });
+          return Promise.resolve({ data: { reservationId: RESERVATION_ID, status: 'committed' }, error: null });
         }
         if (name === 'tweet_ai_refund_quota') {
-          return Promise.resolve({ data: { refunded: true }, error: null });
+          return Promise.resolve({ data: { reservationId: RESERVATION_ID, status: 'refunded' }, error: null });
         }
         if (name === 'tweet_ai_match_booth') {
           return Promise.resolve({

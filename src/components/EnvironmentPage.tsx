@@ -39,6 +39,7 @@ import {
   savePendingCleanRoute,
   type CleanRoute,
 } from '../lib/clean-routes.ts';
+import { consumeLoginHash, saveLoginHash } from '../lib/login-return-hash.ts';
 import { getLocale, setLocale } from '../i18n/index.ts';
 import { getWorkspaceTranslator, useWorkspaceMessages, workspaceActivityStatusLabel, workspaceEventRoleLabel } from '../i18n/workspace.ts';
 import { carryActivityHallSelections } from '../lib/activity-locations.ts';
@@ -462,7 +463,14 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
           return;
         }
         lastDirectoryCheck = performance.now();
-        await readDirectory(confirmed.id, current, request.signal);
+        const workspace = await readDirectory(confirmed.id, current, request.signal);
+        if (workspace && !workspace.platformSuspended && current() && !cleanRoute &&
+          (wasAuthReturn || window.location.hash === '#login')) {
+          try {
+            const hash = consumeLoginHash(window.sessionStorage);
+            if (hash && ['', '#', '#login', '#environment'].includes(window.location.hash)) window.location.hash = hash;
+          } catch { /* Storage can be disabled. Stay on the authenticated workspace. */ }
+        }
       } catch (cause) {
         if (!current() || isAbortError(cause)) return;
         console.error('[sokubuy] Failed to load workspace directory:', describeAccessReadFailure(cause));
@@ -505,7 +513,10 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
         if (cloudConfig.status === 'configured') {
           try { clearPendingInviteToken(window.sessionStorage, cloudConfig.projectRef); } catch { /* Clear the visible invitation even if storage is unavailable. */ }
         }
-        try { clearPendingCleanRoute(window.sessionStorage); } catch { /* Clear pending clean route on explicit sign-out. */ }
+        try {
+          clearPendingCleanRoute(window.sessionStorage);
+          consumeLoginHash(window.sessionStorage);
+        } catch { /* Clear pending routes on explicit sign-out. */ }
         onClearCleanRouteRef.current?.();
         setInviteToken(null);
         setInviteNotice('');
@@ -1012,9 +1023,15 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
   }, [cleanRoute?.lang]);
 
   const prepareAuthRedirect = useCallback(() => {
-    if (!cleanRoute) return;
-    const routeToSave: CleanRoute = cleanRoute.lang ? { ...cleanRoute, lang: getLocale() } : cleanRoute;
-    try { savePendingCleanRoute(window.sessionStorage, routeToSave); } catch { /* Best-effort save before OAuth/signup redirect. */ }
+    try {
+      if (cleanRoute) {
+        consumeLoginHash(window.sessionStorage);
+        savePendingCleanRoute(window.sessionStorage, cleanRoute.lang ? { ...cleanRoute, lang: getLocale() } : cleanRoute);
+      } else if (window.location.hash !== '#login') {
+        consumeLoginHash(window.sessionStorage);
+        saveLoginHash(window.sessionStorage, window.location.hash);
+      }
+    } catch { /* Best-effort save before OAuth/signup redirect. */ }
   }, [cleanRoute]);
 
   const openFieldForEvent = useCallback(async (

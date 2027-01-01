@@ -1337,7 +1337,7 @@ test('Edge Function tweet-ai-autofill and demand-images catalog verification run
         return { data: { reservationId: OP_ID, usedCalls: 2, remainingCalls: 498, monthlyLimit: 500, usageYm: '2026-12' }, error: null };
       }
       if (name === 'tweet_ai_finalize_quota') {
-        return { data: { committed: true, cached: true }, error: null };
+        return { data: { reservationId: OP_ID, status: 'committed', cached: true }, error: null };
       }
       return { data: null, error: null };
     },

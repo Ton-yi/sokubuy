@@ -372,6 +372,7 @@ export default function FieldTemporaryOrder({
     ? joinedBooths.get(currentBoothId)?.code ?? activity.map.units.find(unit => unit.id === currentBoothId)?.code ?? null
     : null, [activity.map.units, joinedBooths, currentBoothId]);
   const aiBoothContext = useMemo<TweetAiBoothContext>(() => ({
+    strictScope: true,
     days: [...new Set(availableMaps.map(map => map.eventDay))],
     halls: availableMaps.map(map => ({
       id: map.hallId ?? map.id, day: map.eventDay, name: map.hallName, venueName: map.venueName ?? undefined, canAdd: true,
@@ -382,12 +383,13 @@ export default function FieldTemporaryOrder({
     resolveBoothState: query => resolveFieldTempBoothStateForAi({
       booths: activity.map.units,
       joinedBooths,
+      authoritativeBoothIds,
       boothMetaIndex,
       activeEventDay: activity.eventDay ?? null,
       activeHallId,
       query,
     }),
-  }), [availableMaps, activity.eventDay, activity.hallName, activity.map.units, activeHallId, currentBoothCode, joinedBooths, boothMetaIndex]);
+  }), [availableMaps, activity.eventDay, activity.hallName, activity.map.units, activeHallId, currentBoothCode, joinedBooths, authoritativeBoothIds, boothMetaIndex]);
 
   function revokePreview(preview: string) {
     urls.current.delete(preview);
@@ -535,6 +537,7 @@ export default function FieldTemporaryOrder({
     const matchResult = matchFieldTempTargetBooth({
       units: activity.map.units,
       joinedBooths,
+      authoritativeBoothIds,
       payload,
       activeEventDay: activity.eventDay ?? null,
       activeHallId,
@@ -559,8 +562,10 @@ export default function FieldTemporaryOrder({
       const aiLocLabel = [payload.eventDay, payload.hallName, payload.boothCode].filter(Boolean).join(' · ') || t('tempAiOtherLocation');
       const activeLocLabel = [activity.eventDay, activity.hallName].filter(Boolean).join(' · ');
       if (!switchedHall) notices.push(t('tempAiLocationMismatch', { aiLoc: aiLocLabel, activeLoc: activeLocLabel }));
-    } else if (payload.boothCode && !switchedHall) {
-      notices.push(t('tempAiBoothNotInHall', { code: payload.boothCode, hall: activity.hallName }));
+    } else if (payload.boothCode) {
+      setBoothId('');
+      targetBoothId = '';
+      if (!switchedHall) notices.push(t('tempAiBoothNotInHall', { code: payload.boothCode, hall: activity.hallName }));
     }
 
     // Track backend boothMatch state if it corresponds to this booth.

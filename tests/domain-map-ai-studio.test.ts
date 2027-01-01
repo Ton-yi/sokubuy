@@ -257,6 +257,7 @@ test('Wave E4 Stage 2: map-ai-draft Edge Function verifies JWT, team map capabil
         }
         return promiseLike({ data: { reservationId: 'resv-1' }, error: null });
       }
+      if (fn === 'tweet_ai_finalize_quota') return promiseLike({ data: { reservationId: 'resv-1', status: 'committed' }, error: null });
       return promiseLike({ data: { ok: true }, error: null });
     },
   }) as never;

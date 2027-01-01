@@ -7,8 +7,12 @@ import { FULL_SNAPSHOT_ENV } from './pglite-snapshot.mjs';
 
 const serial = process.argv.includes('--serial');
 const tscEntry = join(projectRoot, 'node_modules', 'typescript', 'bin', 'tsc');
+// These suites have named CI jobs below. Keep npm test's full glob unchanged.
+const standaloneSuites = new Set([
+  'domain-wave-j1-acceptance.test.ts', 'domain-booth-info-url.test.ts', 'domain-comiket-30k-frontend-perf.test.ts',
+]);
 const domainTestFiles = readdirSync(join(projectRoot, 'tests'))
-  .filter(file => file.startsWith('domain') && file.endsWith('.test.ts'))
+  .filter(file => file.startsWith('domain') && file.endsWith('.test.ts') && !standaloneSuites.has(file))
   .sort()
   .map(file => join('tests', file));
 
@@ -31,6 +35,11 @@ const CHECKS = [
   { name: 'typecheck', args: [tscEntry, '--noEmit'], needsSnapshot: false, weight: 1 },
   { name: 'test', args: ['--experimental-strip-types', '--test', `--test-concurrency=${testConcurrency}`, ...domainTestFiles], needsSnapshot: true, weight: Math.min(threadBudget, testConcurrency) },
   { name: 'check-large-map-performance-db', args: ['scripts/check-large-map-performance-db.mjs'], needsSnapshot: false, weight: Math.min(threadBudget, 2) },
+  // Wave J1.2c executes database/verify-wave-j1-booth-match.sql on an isolated snapshot.
+  { name: 'check-wave-j1-booth-match', args: ['--experimental-strip-types', '--test', 'tests/domain-wave-j1-acceptance.test.ts'], needsSnapshot: true, weight: 1 },
+  { name: 'check-tweet-ai-autofill', args: ['--experimental-strip-types', 'scripts/check-tweet-ai-autofill.mjs'], needsSnapshot: false, weight: 1 },
+  { name: 'check-booth-info-url', args: ['scripts/check-booth-info-url.mjs'], needsSnapshot: false, weight: 1 },
+  // check-event-maps also calls check-map-groups-upgrade.mjs with its pre-upgrade database.
   { name: 'test:event-maps', args: ['--experimental-strip-types', 'scripts/check-event-maps.mjs'], needsSnapshot: false, weight: 1 },
   { name: 'check-conflict-pt409', args: ['scripts/check-conflict-pt409.mjs'], needsSnapshot: false, weight: 1 },
   { name: 'test:access', args: ['scripts/check-access-passphrases.mjs'], needsSnapshot: false, weight: 1 },
@@ -65,6 +74,9 @@ const CHECKS = [
   { name: 'test:field:operations', args: ['scripts/check-field-operations.mjs'], needsSnapshot: false, weight: 1 },
   { name: 'test:field:presence', args: ['scripts/check-field-presence.mjs'], needsSnapshot: false, weight: 1 },
   { name: 'test:field:deferrals', args: ['scripts/check-field-deferrals.mjs'], needsSnapshot: false, weight: 1 },
+  // Run the two 30k fixtures separately so CPU-heavy test workers cannot skew their wall-clock budgets.
+  { name: 'check-comiket-30k-frontend-perf', args: ['--experimental-strip-types', '--test', 'tests/domain-comiket-30k-frontend-perf.test.ts'], needsSnapshot: false, weight: threadBudget },
+  { name: 'check-portal-intake-scope', args: ['scripts/check-portal-intake-scope.mjs'], needsSnapshot: true, weight: threadBudget },
 ];
 
 const activeChildren = new Set();

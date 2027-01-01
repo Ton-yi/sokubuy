@@ -348,7 +348,7 @@ function request(body: Record<string, unknown>, options: {
           case scrapeRpc: return ok({ text: 'A12a Book 500' });
           case 'tweet_ai_get_parse_cache': return ok(null);
           case 'tweet_ai_reserve_quota': return ok({ reservationId: 'test-reservation' });
-          case 'tweet_ai_finalize_quota': return ok({});
+          case 'tweet_ai_finalize_quota': return ok({ reservationId: 'test-reservation', status: 'committed' });
           case 'tweet_ai_match_booth': return ok({ matched: true, boothCode: parsed.boothCode });
           default: throw new Error('Unexpected RPC ' + name);
         }
@@ -477,7 +477,7 @@ for (const cached of [false, true]) {
   });
 }
 
-test('only a missing portal RPC signature retries with the seven legacy arguments', async () => {
+test('portal lookup fails closed on either missing signatures or denied access', async () => {
   for (const code of ['PGRST202', '42883', '42501']) {
     const { response, matches } = request(parseBody, {
       portal: true, rpc: (name, args) => name === 'tweet_ai_match_booth' && 'p_portal_link_id' in args ? failure(code) : undefined,
@@ -486,15 +486,8 @@ test('only a missing portal RPC signature retries with the seven legacy argument
     assert.equal(result.status, 200);
     const data = await result.json();
     assert.equal(matches[0].p_portal_link_id, portalLinkId);
-    if (code === '42501') {
-      assert.equal(matches.length, 1);
-      assert.equal(data.boothMatch, null);
-    } else {
-      assert.equal(matches.length, 2);
-      assert.equal(Object.keys(matches[1]).length, 7);
-      assert.deepEqual({ ...matches[1], p_portal_link_id: portalLinkId }, matches[0]);
-      assert.equal(data.boothMatch.matched, true);
-    }
+    assert.equal(matches.length, 1);
+    assert.equal(data.boothMatch, null);
   }
 });
 
@@ -514,7 +507,7 @@ test('excluded explicit AI day is preserved across cache/JSON without remapping 
       if (name === contextRpc) return scopedContext(args);
       if (name === 'tweet_ai_finalize_quota') {
         stored.payload = args.p_parse_payload as Record<string, unknown>;
-        return ok({});
+        return ok({ reservationId: 'test-reservation', status: 'committed' });
       }
       return undefined;
     },
@@ -627,4 +620,40 @@ test('FeatureRoutingSection renders the tweet card and feature-specific Gemini p
   } finally {
     await server.close();
   }
+});
+
+test('a missing scoped match RPC never exposes a different hall through the legacy portal signature', async () => {
+  const { response, matches } = request(parseBody, {
+    portal: true,
+    rpc(name, args) {
+      if (name === contextRpc) return ok({ ...context, actorKind: 'customer_portal', portalLinkId,
+        days: ['2026-12-30'], halls: [{ id: userId, name: '東1', day: '2026-12-30' }] });
+      if (name === 'tweet_ai_match_booth') return 'p_portal_link_id' in args
+        ? failure('PGRST202') : ok({ matched: true, hallId: 'outside', existingBoothName: 'private' });
+    },
+  });
+  const result = await response;
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).boothMatch, null);
+  assert.equal(matches.length, 1);
+});
+
+test('parse cache follows environment model changes even when platform settings inherit routing', async () => {
+  const hashes = new Set<unknown>();
+  for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
+    const { response } = request(parseBody, {
+      env: environment({ GEMINI_TWEET_AUTOFILL_MODEL: model }),
+      rpc(name, args) {
+        if (name === settingsRpc) return ok({ inheritsEnvironmentChannelOrder: true });
+        if (name === 'tweet_ai_get_parse_cache') hashes.add(args.p_context_hash);
+      },
+    });
+    assert.equal((await response).status, 200);
+  }
+  assert.equal(hashes.size, 2);
+});
+
+test('unknown override slots cannot pass their model names to the default Gemini slot', () => {
+  const settings = settingsFor({ modelId: 'old-vendor', directModel: 'old-vision-v1', tokenRouterModel: 'old/vision-v1' });
+  assert.deepEqual(resolvePlatformFeatureConfig(feature, env, settings).routes.map(r => r.model), defaultModels);
 });
