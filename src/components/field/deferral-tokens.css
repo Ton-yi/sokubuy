@@ -1,0 +1,337 @@
+/* Deferral lists (v0.9.0): ten-color palette, pills and the +N menu.
+   Colors share nearly the same lightness steps, so no list looks heavier than another. In light mode, amber and
+   orange get a less saturated soft fill than --ui-warn-bg and a firmer border, so they do not read as "due".
+   Hand-computed contrast: on-solid/solid >= 5.5 light and >= 8.4 dark; fg/soft >= 6.9 in both modes. */
+:root,
+[data-ui-resolved-mode='light'] {
+  --dl-menu-bg: var(--ui-surface-lowest);
+  --dl-amber-solid: oklch(0.49 0.103 74);
+  --dl-amber-on-solid: oklch(0.99 0.004 74);
+  --dl-amber-soft: oklch(0.948 0.026 76);
+  --dl-amber-fg: oklch(0.42 0.088 74);
+  --dl-amber-border: oklch(0.80 0.075 74);
+  --dl-violet-solid: oklch(0.50 0.16 300);
+  --dl-violet-on-solid: oklch(0.99 0.004 300);
+  --dl-violet-soft: oklch(0.945 0.03 300);
+  --dl-violet-fg: oklch(0.42 0.135 300);
+  --dl-violet-border: oklch(0.84 0.05 300);
+  --dl-rose-solid: oklch(0.50 0.155 8);
+  --dl-rose-on-solid: oklch(0.99 0.004 8);
+  --dl-rose-soft: oklch(0.94 0.03 8);
+  --dl-rose-fg: oklch(0.42 0.13 8);
+  --dl-rose-border: oklch(0.84 0.05 8);
+  --dl-sky-solid: oklch(0.50 0.11 238);
+  --dl-sky-on-solid: oklch(0.99 0.004 238);
+  --dl-sky-soft: oklch(0.945 0.028 238);
+  --dl-sky-fg: oklch(0.42 0.092 238);
+  --dl-sky-border: oklch(0.84 0.05 238);
+  --dl-emerald-solid: oklch(0.50 0.105 157);
+  --dl-emerald-on-solid: oklch(0.99 0.004 157);
+  --dl-emerald-soft: oklch(0.945 0.032 157);
+  --dl-emerald-fg: oklch(0.42 0.088 157);
+  --dl-emerald-border: oklch(0.84 0.05 157);
+  --dl-indigo-solid: oklch(0.50 0.16 272);
+  --dl-indigo-on-solid: oklch(0.99 0.004 272);
+  --dl-indigo-soft: oklch(0.94 0.028 272);
+  --dl-indigo-fg: oklch(0.42 0.135 272);
+  --dl-indigo-border: oklch(0.84 0.05 272);
+  --dl-orange-solid: oklch(0.50 0.135 45);
+  --dl-orange-on-solid: oklch(0.99 0.004 45);
+  --dl-orange-soft: oklch(0.94 0.03 45);
+  --dl-orange-fg: oklch(0.42 0.11 45);
+  --dl-orange-border: oklch(0.82 0.075 45);
+  --dl-teal-solid: oklch(0.50 0.082 192);
+  --dl-teal-on-solid: oklch(0.99 0.004 192);
+  --dl-teal-soft: oklch(0.945 0.03 192);
+  --dl-teal-fg: oklch(0.42 0.068 192);
+  --dl-teal-border: oklch(0.84 0.05 192);
+  --dl-pink-solid: oklch(0.50 0.16 340);
+  --dl-pink-on-solid: oklch(0.99 0.004 340);
+  --dl-pink-soft: oklch(0.945 0.03 340);
+  --dl-pink-fg: oklch(0.42 0.13 340);
+  --dl-pink-border: oklch(0.84 0.05 340);
+  --dl-slate-solid: oklch(0.46 0.03 255);
+  --dl-slate-on-solid: oklch(0.99 0.004 255);
+  --dl-slate-soft: oklch(0.945 0.01 255);
+  --dl-slate-fg: oklch(0.42 0.026 255);
+  --dl-slate-border: oklch(0.84 0.014 255);
+}
+
+[data-ui-resolved-mode='dark'] {
+  --dl-menu-bg: var(--ui-surface-base);
+  --dl-amber-solid: oklch(0.76 0.125 74);
+  --dl-amber-on-solid: oklch(0.17 0.02 74);
+  --dl-amber-soft: oklch(0.27 0.036 74);
+  --dl-amber-fg: oklch(0.84 0.105 76);
+  --dl-amber-border: oklch(0.46 0.065 74);
+  --dl-violet-solid: oklch(0.76 0.12 300);
+  --dl-violet-on-solid: oklch(0.17 0.02 300);
+  --dl-violet-soft: oklch(0.27 0.045 300);
+  --dl-violet-fg: oklch(0.84 0.09 300);
+  --dl-violet-border: oklch(0.42 0.06 300);
+  --dl-rose-solid: oklch(0.76 0.12 8);
+  --dl-rose-on-solid: oklch(0.17 0.02 8);
+  --dl-rose-soft: oklch(0.27 0.042 8);
+  --dl-rose-fg: oklch(0.84 0.09 8);
+  --dl-rose-border: oklch(0.42 0.06 8);
+  --dl-sky-solid: oklch(0.76 0.11 238);
+  --dl-sky-on-solid: oklch(0.17 0.02 238);
+  --dl-sky-soft: oklch(0.27 0.042 238);
+  --dl-sky-fg: oklch(0.84 0.085 238);
+  --dl-sky-border: oklch(0.42 0.06 238);
+  --dl-emerald-solid: oklch(0.76 0.12 157);
+  --dl-emerald-on-solid: oklch(0.17 0.02 157);
+  --dl-emerald-soft: oklch(0.27 0.042 157);
+  --dl-emerald-fg: oklch(0.84 0.10 157);
+  --dl-emerald-border: oklch(0.42 0.06 157);
+  --dl-indigo-solid: oklch(0.76 0.12 272);
+  --dl-indigo-on-solid: oklch(0.17 0.02 272);
+  --dl-indigo-soft: oklch(0.27 0.045 272);
+  --dl-indigo-fg: oklch(0.84 0.075 272);
+  --dl-indigo-border: oklch(0.42 0.06 272);
+  --dl-orange-solid: oklch(0.76 0.13 45);
+  --dl-orange-on-solid: oklch(0.17 0.02 45);
+  --dl-orange-soft: oklch(0.27 0.042 45);
+  --dl-orange-fg: oklch(0.84 0.09 45);
+  --dl-orange-border: oklch(0.42 0.06 45);
+  --dl-teal-solid: oklch(0.76 0.105 192);
+  --dl-teal-on-solid: oklch(0.17 0.02 192);
+  --dl-teal-soft: oklch(0.27 0.038 192);
+  --dl-teal-fg: oklch(0.84 0.09 192);
+  --dl-teal-border: oklch(0.42 0.06 192);
+  --dl-pink-solid: oklch(0.76 0.12 340);
+  --dl-pink-on-solid: oklch(0.17 0.02 340);
+  --dl-pink-soft: oklch(0.27 0.042 340);
+  --dl-pink-fg: oklch(0.84 0.10 340);
+  --dl-pink-border: oklch(0.42 0.06 340);
+  --dl-slate-solid: oklch(0.76 0.025 255);
+  --dl-slate-on-solid: oklch(0.17 0.02 255);
+  --dl-slate-soft: oklch(0.27 0.014 255);
+  --dl-slate-fg: oklch(0.84 0.018 255);
+  --dl-slate-border: oklch(0.42 0.02 255);
+}
+
+/* Components only read these five roles. Unknown color keys fall back to slate. */
+[data-deferral-color], [data-deferral-color='slate'] { --dl-solid: var(--dl-slate-solid); --dl-on-solid: var(--dl-slate-on-solid); --dl-soft: var(--dl-slate-soft); --dl-fg: var(--dl-slate-fg); --dl-border: var(--dl-slate-border); }
+[data-deferral-color='amber'] { --dl-solid: var(--dl-amber-solid); --dl-on-solid: var(--dl-amber-on-solid); --dl-soft: var(--dl-amber-soft); --dl-fg: var(--dl-amber-fg); --dl-border: var(--dl-amber-border); }
+[data-deferral-color='violet'] { --dl-solid: var(--dl-violet-solid); --dl-on-solid: var(--dl-violet-on-solid); --dl-soft: var(--dl-violet-soft); --dl-fg: var(--dl-violet-fg); --dl-border: var(--dl-violet-border); }
+[data-deferral-color='rose'] { --dl-solid: var(--dl-rose-solid); --dl-on-solid: var(--dl-rose-on-solid); --dl-soft: var(--dl-rose-soft); --dl-fg: var(--dl-rose-fg); --dl-border: var(--dl-rose-border); }
+[data-deferral-color='sky'] { --dl-solid: var(--dl-sky-solid); --dl-on-solid: var(--dl-sky-on-solid); --dl-soft: var(--dl-sky-soft); --dl-fg: var(--dl-sky-fg); --dl-border: var(--dl-sky-border); }
+[data-deferral-color='emerald'] { --dl-solid: var(--dl-emerald-solid); --dl-on-solid: var(--dl-emerald-on-solid); --dl-soft: var(--dl-emerald-soft); --dl-fg: var(--dl-emerald-fg); --dl-border: var(--dl-emerald-border); }
+[data-deferral-color='indigo'] { --dl-solid: var(--dl-indigo-solid); --dl-on-solid: var(--dl-indigo-on-solid); --dl-soft: var(--dl-indigo-soft); --dl-fg: var(--dl-indigo-fg); --dl-border: var(--dl-indigo-border); }
+[data-deferral-color='orange'] { --dl-solid: var(--dl-orange-solid); --dl-on-solid: var(--dl-orange-on-solid); --dl-soft: var(--dl-orange-soft); --dl-fg: var(--dl-orange-fg); --dl-border: var(--dl-orange-border); }
+[data-deferral-color='teal'] { --dl-solid: var(--dl-teal-solid); --dl-on-solid: var(--dl-teal-on-solid); --dl-soft: var(--dl-teal-soft); --dl-fg: var(--dl-teal-fg); --dl-border: var(--dl-teal-border); }
+[data-deferral-color='pink'] { --dl-solid: var(--dl-pink-solid); --dl-on-solid: var(--dl-pink-on-solid); --dl-soft: var(--dl-pink-soft); --dl-fg: var(--dl-pink-fg); --dl-border: var(--dl-pink-border); }
+
+.field-deferral-pills {
+  --dl-due-edge: color-mix(in oklch, var(--ui-warn-border) 68%, var(--ui-warn-fg));
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* 36px to look at, 44px to touch: ::before carries the extra hit area and meets its neighbor mid-gap. */
+.field-deferral-pills :is(.field-deferral-pill, .field-deferral-overflow-btn) {
+  --dl-face: var(--dl-soft);
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 40px;
+  height: 36px;
+  padding: 0 6px;
+  border: 1px solid var(--dl-border);
+  border-radius: var(--ui-r-pill, 999px);
+  background: var(--dl-face);
+  color: var(--dl-fg);
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1;
+  white-space: nowrap;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: transform var(--ui-dur-fast) var(--ui-ease-spring),
+    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    border-color var(--ui-dur-fast) var(--ui-ease-snappy),
+    color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.field-deferral-pills :is(.field-deferral-pill, .field-deferral-overflow-btn)::before {
+  content: '';
+  position: absolute;
+  inset: -5px -3px;
+}
+
+.field-deferral-pills .field-deferral-pill > svg,
+.field-deferral-pill__count { flex: none; }
+
+.field-deferral-pills .field-deferral-pill[data-named] { flex: 0 1 auto; gap: 5px; padding-inline: 9px; }
+.field-deferral-pill__name { min-width: 0; overflow: hidden; line-height: 1.5; text-overflow: ellipsis; }
+
+.field-deferral-pills .field-deferral-overflow-btn {
+  --dl-face: var(--ui-surface-high);
+  width: 38px;
+  min-width: 38px;
+  padding: 0;
+  border-color: var(--ui-border-subtle);
+  color: var(--ui-ink-secondary);
+}
+.field-deferral-pills .field-deferral-overflow-btn::before { inset: -5px -4px; }
+.field-deferral-pills .field-deferral-overflow-btn[aria-expanded='true'] { border-color: var(--ui-border-strong); }
+
+.field-deferral-pills .field-deferral-pill[data-empty] {
+  --dl-face: var(--ui-surface-low);
+  border-color: var(--ui-border-hairline);
+  color: var(--ui-ink-muted);
+}
+
+/* Due replaces the list color. Its 2px edge keeps it apart from a resting amber list without relying on hue. */
+.field-deferral-pills :is(.field-deferral-pill, .field-deferral-overflow-btn)[data-due] {
+  --dl-face: var(--ui-warn-bg);
+  border-color: var(--dl-due-edge);
+  color: var(--ui-warn-fg);
+  box-shadow: inset 0 0 0 1px var(--dl-due-edge);
+}
+.field-deferral-pills .field-deferral-pill[data-due] > svg { color: var(--dl-fg); }
+
+/* Selected outranks due; the corner dot keeps the due hint. */
+.field-deferral-pills .field-deferral-pill[aria-pressed='true'] {
+  --dl-face: var(--dl-solid);
+  border-color: var(--dl-solid);
+  color: var(--dl-on-solid);
+  box-shadow: none;
+}
+.field-deferral-pills .field-deferral-pill[aria-pressed='true'] > svg { color: inherit; }
+
+/* The ring matches the surface behind the pills. Set --field-deferral-surface when that is not the panel. */
+.field-deferral-dot {
+  position: absolute;
+  inset-block-start: -2px;
+  inset-inline-end: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ui-warn-fg);
+  box-shadow: 0 0 0 2px var(--field-deferral-surface, var(--ui-surface-lowest));
+  pointer-events: none;
+}
+/* Full-round pills curve further in, so the dot follows the edge. */
+[data-ui-scene='expressive'] .field-deferral-dot { inset-block-start: 0; inset-inline-end: 0; }
+
+@media (hover: hover) {
+  .field-deferral-pills :is(.field-deferral-pill, .field-deferral-overflow-btn):hover { background: color-mix(in oklch, var(--dl-face) 92%, currentColor); }
+  .field-deferral-pills .field-deferral-pill[aria-pressed='true']:hover { background: color-mix(in oklch, var(--dl-solid) 80%, var(--dl-fg)); }
+}
+
+.field-deferral-pills :is(.field-deferral-pill, .field-deferral-overflow-btn):active { transform: scale(var(--ui-press-scale, 0.96)); }
+
+/* The attribute selectors outrank the picker's generic, much fainter button focus ring. */
+.field-deferral-pills :is(.field-deferral-pill[data-deferral-color], .field-deferral-overflow-btn[aria-haspopup]):focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+/* The menu sits beside the picker's scroll body, so that body cannot clip it. The transparent scrim takes
+   outside taps, so nothing underneath is pressed by accident. */
+.field-deferral-overflow-scrim { position: absolute; inset: 0; z-index: 20; }
+.field-deferral-overflow-scrim[data-inline] { position: fixed; }
+
+.field-deferral-overflow-menu {
+  position: absolute;
+  inset: auto 14px auto auto;
+  z-index: 21;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  inline-size: min(264px, calc(100% - 28px));
+  padding: 4px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md, 11px);
+  background: var(--dl-menu-bg);
+  box-shadow: var(--ui-popup-shadow);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  outline: none;
+  transform-origin: 100% 0;
+  animation: field-deferral-menu-in var(--ui-dur-fast, 140ms) var(--ui-ease-spring);
+}
+.field-deferral-overflow-menu[data-inline] { inset: calc(100% + 6px) 0 auto auto; inline-size: min(264px, calc(100vw - 28px)); }
+.field-deferral-overflow-menu[data-side='up'] { --dl-menu-shift: 6px; transform-origin: 100% 100%; }
+
+@keyframes field-deferral-menu-in {
+  from { opacity: 0; transform: translateY(var(--dl-menu-shift, -6px)) scale(0.97); }
+}
+
+.field-deferral-overflow-option {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto 16px;
+  align-items: center;
+  column-gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 3px 8px 3px 6px;
+  border-radius: calc(var(--ui-r-md, 11px) - 5px);
+  background: transparent;
+  color: var(--ui-ink);
+  font-size: 0.84rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.3;
+  text-align: start;
+  white-space: nowrap;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+
+.field-deferral-overflow-option__icon {
+  display: grid;
+  place-items: center;
+  height: 28px;
+  border-radius: var(--ui-r-sm, 8px);
+  background: var(--dl-soft);
+  color: var(--dl-fg);
+}
+
+.field-deferral-overflow-option__text { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.field-deferral-overflow-option__name,
+.field-deferral-overflow-option__meta { overflow: hidden; text-overflow: ellipsis; }
+.field-deferral-overflow-option__meta { color: var(--ui-ink-muted); font-size: 0.6875rem; }
+.field-deferral-overflow-option__meta > b { color: var(--ui-warn-fg); font-weight: 600; }
+.field-deferral-overflow-option__meta > b + span { margin-inline-start: 6px; }
+.field-deferral-overflow-option__total { color: var(--ui-ink-secondary); font-weight: 600; }
+.field-deferral-overflow-option > svg { color: var(--dl-fg); }
+
+@media (hover: hover) {
+  .field-deferral-overflow-option:hover { background: color-mix(in oklch, var(--dl-menu-bg) 92%, var(--ui-ink)); }
+}
+.field-deferral-overflow-option:active { background: color-mix(in oklch, var(--dl-menu-bg) 88%, var(--ui-ink)); }
+
+.field-deferral-overflow-menu .field-deferral-overflow-option[aria-checked='true'] { background: var(--dl-soft); font-weight: 600; }
+.field-deferral-overflow-option[aria-checked='true'] > .field-deferral-overflow-option__icon { background: var(--dl-solid); color: var(--dl-on-solid); }
+
+.field-deferral-overflow-menu .field-deferral-overflow-option[role='menuitemradio']:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field-deferral-pills :is(.field-deferral-pill, .field-deferral-overflow-btn),
+  .field-deferral-overflow-menu,
+  .field-deferral-overflow-option { animation: none; transition: none; }
+  .field-deferral-pills :is(.field-deferral-pill, .field-deferral-overflow-btn):active { transform: none; }
+}
+
+@media (forced-colors: active) {
+  .field-deferral-pills .field-deferral-pill[aria-pressed='true'] { border-color: Highlight; background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .field-deferral-dot { background: CanvasText; forced-color-adjust: none; }
+}

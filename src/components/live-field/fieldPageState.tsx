@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import type { FieldDeferralKind } from '../../lib/field-deferrals.ts';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -20,7 +21,13 @@ import { type FieldRouteDraft, type FieldSavedRoute } from '../../lib/field-rout
 import { type FieldChatBoothCatalogEntry } from '../../lib/field-chat-booth-catalog.ts';
 import { clearFieldMediaCache, releaseFieldMediaCache } from '../../lib/field-media-cache.ts';
 import { useSelectionExitGuard } from '../useSelectionExitGuard.ts';
-import { type PurchaseStatusFilter } from '../../lib/field-task-search.ts';
+import {
+  readFieldBoothSharedFilter, writeFieldBoothSharedFilter, sanitizeFieldBoothSharedFilter, type FieldBoothSharedFilter,
+} from '../field/field-booth-filter-engine.ts';
+import {
+  readFieldMapNavUiState, writeFieldMapNavUiState, toggleFieldMapNavSection, setFieldMapNavAllRoutesExpanded,
+  type FieldMapNavUiState, type FieldMapNavSectionId,
+} from '../../lib/field-preferences.ts';
 import type { MapSheetLevel } from '../../lib/field-map-sheet-motion.ts';
 import { useFieldImagePreload } from '../FieldImagePreload.tsx';
 import { type SettingsExitGuard, type SettingsExitKind } from '../FieldSettingsPanel.tsx';
@@ -50,6 +57,7 @@ export function useFieldSessionState(
   const { teamId, eventId, mapId } = location;
   const [preferences, setPreferences] = useFieldPreferences('stallrun:' + userId);
   const [data, setData] = useState<Data>();
+  const formatBoothCode = useBoothCodeDisplay(data?.snapshot.mapBoothHyphenated ?? false);
   const [hydratedFromCache, setHydratedFromCache] = useState(false);
   const [readError, setReadError] = useState('');
   const [accessLost, setAccessLost] = useState(false);
@@ -73,7 +81,48 @@ export function useFieldSessionState(
   const fieldNavPreference = useRef(preferences.nav);
   fieldNavPreference.current = preferences.nav;
   const [dayWithoutMap, setDayWithoutMap] = useState<string>();
-  const [deferred, setDeferred] = useState<FieldDeferralKind | false>(location.view === 'deferred' ? location.deferralKind ?? 'general' : false);
+  const filterScope = [userId, teamId, eventId].join(':');
+  const [sharedBoothFilter, updateFilter] = useState<FieldBoothSharedFilter>(() => {
+    const saved = readFieldBoothSharedFilter(filterScope);
+    return {
+      ...saved,
+      assigneeUserId: saved.assigneeUserId ?? preferences.boothFilter.lastAssigneeUserId,
+      deferralListId: location.view === 'deferred' ? location.deferralKind ?? 'general' : saved.deferralListId,
+    };
+  });
+  const deferred = preferences.deferral.enabled && (sharedBoothFilter.deferralListId || false);
+  const setSharedBoothFilter = useCallback((update: (current: FieldBoothSharedFilter) => FieldBoothSharedFilter) => {
+    updateFilter(current => {
+      const next = update(current);
+      return next === current ? current : sanitizeFieldBoothSharedFilter(next);
+    });
+  }, []);
+  const setDeferred = useCallback((next: FieldDeferralKind | false | ((current: FieldDeferralKind | false) => FieldDeferralKind | false)) => {
+    setSharedBoothFilter(current => {
+      const id = (typeof next === 'function' ? next(current.deferralListId || false) : next) || null;
+      return current.deferralListId === id ? current : { ...current, deferralListId: id };
+    });
+  }, [setSharedBoothFilter]);
+  useEffect(() => {
+    writeFieldBoothSharedFilter(filterScope, sharedBoothFilter);
+    const lastAssigneeUserId = sharedBoothFilter.assigneeUserId;
+    if (lastAssigneeUserId !== preferences.boothFilter.lastAssigneeUserId) {
+      setPreferences(prev => ({ ...prev, boothFilter: { lastAssigneeUserId } }));
+    }
+  }, [filterScope, sharedBoothFilter]);
+  useEffect(() => {
+    if (!preferences.deferral.enabled) setDeferred(false);
+  }, [preferences.deferral.enabled, setDeferred]);
+  useEffect(() => {
+    const mapNav = readFieldMapNavUiState(filterScope);
+    setPreferences(prev => ({ ...prev, mapNav }));
+  }, [filterScope]);
+  function saveMapNav(mapNav: FieldMapNavUiState) {
+    writeFieldMapNavUiState(filterScope, mapNav);
+    setPreferences(prev => ({ ...prev, mapNav }));
+  }
+  const onToggleSection = (section: FieldMapNavSectionId) => saveMapNav(toggleFieldMapNavSection(preferences.mapNav, section));
+  const onToggleAllRoutes = (expanded: boolean) => saveMapNav(setFieldMapNavAllRoutesExpanded(preferences.mapNav, expanded));
   const [sheetStack, setSheetStack] = useState<SheetEntry[]>([]);
   const topEntry = sheetStack.at(-1);
   const sheet = topEntry?.sheet;
@@ -104,11 +153,9 @@ export function useFieldSessionState(
     return true;
   }, []);
   const [query, setQuery] = useState('');
-  const [purchaseFilter, setPurchaseFilter] = useState<PurchaseStatusFilter | undefined>();
   const [comparisonFilters, setComparisonFilters] = useState<ComparisonFilters>(DEFAULT_COMPARISON_FILTERS);
   const [comparisonShareTarget, setComparisonShareTarget] = useState<null | { customerKey?: string; customerLabel?: string }>(null);
   const { theme: appearanceTheme } = useAppearance();
-  const [assignedToMe, setAssignedToMe] = useState(false);
   const [todoIncompleteFirst, setTodoIncompleteFirst] = useState(false);
   const [todoPrioritySort, setTodoPrioritySort] = useState<FieldTodoPrioritySort>('off');
   const [todoRouteSort, setTodoRouteSort] = useState<FieldTodoRouteSortState>({ mode: 'auto' });
@@ -124,16 +171,16 @@ export function useFieldSessionState(
   const [openTaskSwipe, setOpenTaskSwipe] = useState<{ groupId: string; direction: FieldSide; list: string }>();
   const [showCombinedDemand, setShowCombinedDemand] = useState(false);
   return {
-    teamId, eventId, accessLost, tab, sheet, baseEntry, preferences, hasStackedOverlay, deferred, sheetStack,
+    teamId, eventId, formatBoothCode, accessLost, tab, sheet, baseEntry, preferences, hasStackedOverlay, deferred, sheetStack,
     setSettleBusy, mapId, data, setData, setSheetStack, setWriteError, setSelected, setAccessLost, online,
     readError, dayWithoutMap, setReadError, setBatchBusy, visibleSheet, setOnline, fieldNavPreference,
     setDeferred, setTab, setDayWithoutMap, setOpenTaskSwipe, setBusy, setPreparingMark, setPhotoRevision,
     setShowCombinedDemand, armSelectionExit, markOpen, setTodoRouteSort, busy, batchBusy, navigationRevision,
-    originNavigationRevision, setSettingsSubpage, query, purchaseFilter, assignedToMe, comparisonFilters,
+    originNavigationRevision, setSettingsSubpage, query, sharedBoothFilter, setSharedBoothFilter, comparisonFilters,
     setComparisonFilters, todoRouteSort, todoIncompleteFirst, todoPrioritySort, setTodoPrioritySort, selected, openTaskSwipe, writeError,
     showCombinedDemand, navigation, settingsOpen, guardSettingsExit, setQuery, settingsExitGuardRef,
     settleBusy, setPreferences, markCommands, settingsSubpage, photoRevision, preparingMark, setNavDialogs,
-    navDialogs, setComparisonShareTarget, setPurchaseFilter, setAssignedToMe, setTodoIncompleteFirst,
+    navDialogs, setComparisonShareTarget, onToggleSection, onToggleAllRoutes, setTodoIncompleteFirst,
     comparisonShareTarget, appearanceTheme, offlineUi, dismissOfflineToast, hydratedFromCache, setHydratedFromCache, locale,
   };
 }

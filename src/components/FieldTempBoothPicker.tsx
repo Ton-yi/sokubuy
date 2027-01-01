@@ -1,11 +1,10 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Check, X } from 'lucide-react';
 import type { BoothUnit, NumberingRule } from '../domain/types.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
 import { observeSoftKeyboardDismiss } from '../lib/field-search-keyboard.ts';
-import {
-  buildFieldTempEntryBooths, computeMobileBoothDockMetrics, resolveFieldTempBoothSearch, type FieldTempBoothOption,
-} from '../lib/field-temp-booth-picker.ts';
+import { buildFieldTempEntryBooths, computeMobileBoothDockMetrics, resolveFieldTempBoothSearch, type FieldTempBoothOption } from '../lib/field-temp-booth-picker.ts';
 import { useFieldDeepMessages } from '../i18n/field-deep.ts';
 
 export type FieldTempBoothPickerProps = {
@@ -43,6 +42,7 @@ function fixedContainingBlockTop(element: HTMLElement): number {
 export default function FieldTempBoothPicker({
   id, hallName, units, joinedBooths, numbering, boothMetaIndex, value, disabled, required, onChange,
 }: FieldTempBoothPickerProps) {
+  const displayCode = useBoothCodeDisplay();
   const { locale, t } = useFieldDeepMessages(), autoId = useId();
   const inputId = id ?? `${autoId}-booth`;
   const listId = `${autoId}-booth-list`;
@@ -333,7 +333,7 @@ export default function FieldTempBoothPicker({
                     onMouseDown={event => event.preventDefault()}
                     onClick={() => commit(option)}
                   >
-                    <span className="field-temp-booth-picker__code">{option.code}</span>
+                    <span className="field-temp-booth-picker__code">{displayCode(option.code)}</span>
                     {option.isJoined && <span className="field-temp-booth-picker__tag">{t('tempPickerJoinedTag')}</span>}
                     <span className="field-temp-booth-picker__name">{option.boothName ?? ''}</span>
                     {option.id === value && <Check className="field-temp-booth-picker__check" size={15} aria-hidden="true" />}

@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { memo, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { boothHitPolygon, hitTestBooth, type BoothUnit, type EventMapSnapshot } from '../domain/index.ts';
 import type { FieldJoinedBooth } from '../lib/field-joined-booths.ts';
@@ -121,6 +122,7 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, units, width, h
     if (managed || fieldBoothTaskCount(hitCode, requestCount, joined) > 0) open(hitCode, event.currentTarget);
   }
 
+  const displayCode = useBoothCodeDisplay();
   function shape(unit: BoothUnit, fill: string | undefined, paint: FieldMapHighlightPaint | undefined, outlineLod: boolean) {
     const area = unit.hitArea;
     const polygon = boothHitPolygon(area);
@@ -164,7 +166,7 @@ const FieldBoothTargets = memo(function FieldBoothTargets({ map, units, width, h
           className={`field-booth field-booth-${tone(code)}${joined ? ' field-booth-joined' : ''}`}
           {...(interactive ? {
             role: 'button', tabIndex: 0,
-            'aria-label': `${code}${joined ? t('mapCanvasJoinedAria') : ''}，${requestLabel?.(code, count) ?? t('mapCanvasDemandCount', { count })}`,
+            'aria-label': `${displayCode(code)}${joined ? t('mapCanvasJoinedAria') : ''}，${requestLabel?.(code, count) ?? t('mapCanvasDemandCount', { count })}`,
             onClick: event => clickBooth(event, code),
             onKeyDown: event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(code, event.currentTarget); } },
           } : { pointerEvents: 'none', 'aria-hidden': true })}>
@@ -216,6 +218,7 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
   const hasBackground = Boolean(imageUrl && failedUrl !== imageUrl && effectiveBgOpacity > 0);
   const [svgRef, svgSize] = useMapSvgSize(!cameraControlled);
   const live = published && !managed;
+  const labelTone = useMemo(() => (code: string) => tone(code) === 'filter-dimmed' ? 'field-booth-filter-dimmed' : '', [tone]);
   const joinedByHalf = useMemo(() => {
     const result = new Map<string, FieldJoinedBooth>();
     for (const joined of joinedBooths?.values() ?? []) {
@@ -373,7 +376,7 @@ export default memo(function FieldMapCanvas({ map, zoom, labelZoom = zoom, label
         cellLabelStyles={map.cellLabelStyles} showPrefixOverride={showPrefixOverride} zoom={labelZoom}
         pixelsPerUnit={pixelsPerUnit} viewportBounds={viewportBounds} priorityCodes={partition.sparse || (live && hasBackground) ? partition.activeCodes : undefined}
         renderedCodes={renderedCodes} minPriorityReadablePx={live && hasBackground ? MIN_READABLE_PRIORITY_LABEL_PX : 0}
-        className="field-map-labels" />}
+        tone={labelTone} className="field-map-labels" />}
       {!published && <text className="field-map-exit" x="500" y="895" textAnchor="middle">{t('mapCanvasEntrance')}</text>}
     </svg>
   </>;

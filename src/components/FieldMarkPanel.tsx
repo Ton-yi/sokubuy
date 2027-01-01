@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { normalizeFieldChatBoothCode } from '../lib/field-chat-booths.ts';
@@ -71,8 +72,9 @@ function FieldMarkAction({ target, label, onMark, busy, command, description }: 
 export function FieldMarkCommandPreview({ command, boothCode, hallLabel }: {
   command: FieldMarkCommand; boothCode?: string; hallLabel?: string;
 }) {
+  const displayCode = useBoothCodeDisplay();
   const { t } = useFieldDeepMessages();
-  const previewPrefix = boothCode ? `@@${boothCode} ` : hallLabel ? `@${hallLabel} ` : '';
+  const previewPrefix = boothCode ? `@@${displayCode(boothCode)} ` : hallLabel ? `@${hallLabel} ` : '';
   return <div className="field-mark-command-preview" role="status" aria-live="polite" aria-label={t('markPreviewAria')}>
     <small>{t('markPreviewHeading')}</small>
     <p>{previewPrefix + command.template}</p>
@@ -80,6 +82,7 @@ export function FieldMarkCommandPreview({ command, boothCode, hallLabel }: {
 }
 
 export default function FieldMarkPanel({ halls, booths, initialHallId, initialBoothId, commands, busy, error, onMark }: Props) {
+  const displayCode = useBoothCodeDisplay();
   const { t } = useFieldDeepMessages();
   const id = useId();
   const boothInput = useRef<HTMLInputElement>(null);
@@ -181,7 +184,7 @@ export default function FieldMarkPanel({ halls, booths, initialHallId, initialBo
           {menu && matches.map((booth, index) => <li id={`${id}-option-${index}`} key={booth.id} role="option"
             aria-selected={selectedBooth?.id === booth.id} data-active={activeIndex === index || undefined}
             onMouseDown={event => event.preventDefault()} onClick={() => selectBooth(booth)}>
-            <strong>{booth.code}</strong>
+            <strong>{displayCode(booth.code)}</strong>
             {(booth.name || booth.mapName) && <span>{[booth.name, booth.mapName].filter(Boolean).join(' · ')}</span>}
           </li>)}
         </ul>

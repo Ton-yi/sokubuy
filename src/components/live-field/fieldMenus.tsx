@@ -18,7 +18,8 @@ import type { FieldPagePorts } from './fieldPageShared.tsx';
 import type { useFieldViewportState, useFieldSessionState, useFieldMapChatState } from './fieldPageState.tsx';
 import type { createSheetNavigation, useFieldNavigationEffects } from './fieldNavigation.tsx';
 import type { useFieldDataRefresh } from './fieldDataRefresh.tsx';
-import type { useFieldListSummary } from './fieldComparison.tsx';
+import type { FieldBoothFilterChange } from '../field/FieldSharedBoothFilterSection.tsx';
+import type { useFieldListSummary, useFieldTaskSearch } from './fieldComparison.tsx';
 import type { useRouteLibraryActions, useDayRoutes } from './fieldRouteLibrary.tsx';
 import type { useRouteNavigation } from './fieldRouteNavigation.tsx';
 import type { useLiveTeammatePresence } from './fieldTeammatePresence.tsx';
@@ -30,6 +31,7 @@ type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'routeUpdates'
   session: ReturnType<typeof useFieldSessionState>;
   mapChat: ReturnType<typeof useFieldMapChatState>;
   sync: ReturnType<typeof useFieldDataRefresh>;
+  taskSearch: ReturnType<typeof useFieldTaskSearch>;
   list: ReturnType<typeof useFieldListSummary>;
   routeLibrary: ReturnType<typeof useRouteLibraryActions>;
   dayRoutes: ReturnType<typeof useDayRoutes>;
@@ -42,7 +44,7 @@ export function createFieldMenus(
   model: Pick<FieldPageModels,
     'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'deferralUpdates' | 'sync' |
     'navigationEffects' | 'sheetNavigation' | 'dayRoutes' | 'routeUpdates' | 'routeLibrary' | 'routes' |
-    'list' | 'teammatePresence'>,
+    'list' | 'taskSearch' | 'teammatePresence'>,
 ) {
   const { maps, activity, onBack, eventDays, eventDayHours } = model.props;
   const {
@@ -167,7 +169,29 @@ export function createFieldMenus(
     }
   }
   const mapMenuDisabled = busy || batchBusy || cloudRoutes.saving || Boolean(routeDraft);
+  const { effectiveFilter, assigneeOptions, customerOptions, mapMatchCount } = model.taskSearch;
+  const { setSharedBoothFilter, preferences, setSelected, onToggleSection, onToggleAllRoutes, formatBoothCode } = model.session;
+  const changeFilter: FieldBoothFilterChange = update => {
+    clearListFocus();
+    setSelected(null);
+    setSharedBoothFilter(update);
+  };
+  const resetBoothFilter = () => changeFilter(current => ({
+    ...current, statuses: {}, assigneeEnabled: false, customerNames: [],
+  }));
+  const filterOptions = {
+    assigneeOptions, customerOptions,
+    deferralPills: preferences.deferral.enabled && !routeDraft ? model.sync.deferralPills : undefined,
+    onSelectDeferral: (deferralListId: string | null) => changeFilter(current => ({ ...current, deferralListId })),
+  };
+  const purchaseFilterProps = {
+    ...filterOptions, sharedFilter: effectiveFilter, onSharedFilterChange: changeFilter,
+    onResetSharedFilter: tab === 'differences' ? () => changeFilter(current => ({ ...current, statuses: {} })) : resetBoothFilter,
+  };
   const routeMenuProps = {
+    ...filterOptions, mapMatchCount, formatBoothCode,
+    uiState: preferences.mapNav, onToggleSection, onToggleAllRoutes,
+    boothFilter: effectiveFilter, onBoothFilterChange: changeFilter, onResetBoothFilter: resetBoothFilter,
     routes: availableRoutes,
     currentRouteId: routeVisit?.mode === 'live' ? routeVisit.route.id : loadingRoute?.id,
     onRouteSelect: (route: FieldSavedRoute) => startRoute(route, 'live'),
@@ -288,7 +312,7 @@ export function createFieldMenus(
   return {
     pageFeedback, singleSettleCatalogImages, routeEditingTasks, hideNavigation, coveredNavigation, topbar,
     settingsTrigger, offlineToast, listPanel, pageStatus, queueHasAttention, purchaseSyncButton, eventMenu, queueTitle, selectFromNavigation,
-    mapMenuDisabled, routeMenuProps, changeMapFromMenu, showDayWithoutMap, clearListFocus, openFailedComment,
+    mapMenuDisabled, routeMenuProps, purchaseFilterProps, changeMapFromMenu, showDayWithoutMap, clearListFocus, openFailedComment,
     openFailedChat,
   };
 }

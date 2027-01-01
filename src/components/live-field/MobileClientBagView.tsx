@@ -1,3 +1,4 @@
+import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
 import { useId, useMemo, useState, type ReactNode, type Ref } from 'react';
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Circle, Image as ImageIcon, ImageDown, RefreshCw } from 'lucide-react';
 import type { SupportedLocale } from '../../i18n/index.ts';
@@ -110,16 +111,17 @@ function BagRow({ item, scope, focused, focusRef, boothLink, onOpenItem }: {
   boothLink?: ReactNode;
   onOpenItem: (target: MobileReconciliationItemTarget, opener: HTMLElement) => void;
 }) {
+  const displayCode = useBoothCodeDisplay();
   const { t } = useTasksMessages();
   const itemLabel = item.itemName.trim() || t('commonPureBoothTask');
   const target = item.unallocatedItemId ? { unallocatedItemId: item.unallocatedItemId } : { taskId: item.taskId };
   return <div className="field-bag-row" role="listitem" ref={focusRef} tabIndex={focusRef ? -1 : undefined}
     data-chat-focused={focused || undefined} data-sold-out={item.soldOut || undefined}>
-    <FieldRecThumb scope={scope} path={item.thumbnailPath} url={item.thumbnailUrl} label={`${item.boothCode} · ${itemLabel}`} />
+    <FieldRecThumb scope={scope} path={item.thumbnailPath} url={item.thumbnailUrl} label={`${displayCode(item.boothCode)} · ${itemLabel}`} />
     <button type="button" className="field-bag-row__main" aria-haspopup="dialog" onClick={event => onOpenItem(target, event.currentTarget)}>
       <span className="field-bag-row__text">
         <span className="field-bag-row__booth">
-          <b className="ui-mono">{item.boothCode || '—'}</b>
+          <b className="ui-mono">{displayCode(item.boothCode) || '—'}</b>
           {item.unallocatedItemId && <span className="field-bag-tag" data-tone="warn">{t('commonUnallocated')}</span>}
         </span>
         <span className="field-bag-row__name">{itemLabel}</span>

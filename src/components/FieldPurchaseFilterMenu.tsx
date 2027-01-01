@@ -13,6 +13,14 @@ import {
 import { useFieldGesture } from './useFieldGesture.ts';
 import FieldNavDialog from './FieldNavDialog.tsx';
 import './field-todo-filter.css';
+import { useFieldV090Messages } from '../i18n/field-v090-wave1.ts';
+import DeferralListPills from './field/DeferralListPills.tsx';
+import {
+  countNonDeferralBoothFilters, sanitizeFieldBoothStatusFilter, type FieldBoothSharedFilter,
+} from './field/field-booth-filter-engine.ts';
+import {
+  FieldSharedBoothFilterSection, useFieldBoothFilterPanel, type FieldBoothFilterChange, type FieldBoothPanelOptions,
+} from './field/FieldSharedBoothFilterSection.tsx';
 
 export type FieldPurchaseFilterSortProps = {
   incompleteFirst: boolean;
@@ -44,11 +52,15 @@ export type FieldPurchaseFilterDeferredProps = {
   onToggle: () => void;
 };
 
-export type FieldPurchaseFilterMenuProps = {
+export type FieldPurchaseFilterMenuProps = FieldBoothPanelOptions & {
+  host?: 'tasks' | 'differences';
+  sharedFilter?: FieldBoothSharedFilter;
+  onSharedFilterChange?: FieldBoothFilterChange;
+  onResetSharedFilter?: () => void;
   label: string;
   statusFilter?: PurchaseStatusFilter;
-  onToggleStatus: (status: PurchaseStatusKey) => void;
-  onClearStatus: () => void;
+  onToggleStatus?: (status: PurchaseStatusKey) => void;
+  onClearStatus?: () => void;
   mine?: { active: boolean; toggle: () => void };
   sort?: FieldPurchaseFilterSortProps;
   deferred?: FieldPurchaseFilterDeferredProps[];
@@ -59,6 +71,14 @@ export type FieldPurchaseFilterMenuProps = {
 
 export default function FieldPurchaseFilterMenu({
   label,
+  host,
+  sharedFilter,
+  onSharedFilterChange,
+  onResetSharedFilter,
+  deferralPills,
+  onSelectDeferral,
+  assigneeOptions,
+  customerOptions,
   statusFilter,
   onToggleStatus,
   onClearStatus,
@@ -70,11 +90,19 @@ export default function FieldPurchaseFilterMenu({
   children,
 }: FieldPurchaseFilterMenuProps) {
   const { locale, t } = useFieldMessages();
+  const { t: t90 } = useFieldV090Messages();
+  const filterHost = host ?? (sort ? 'tasks' : 'differences');
+  const statusOnly = filterHost === 'differences';
   const statusChipLabels = fieldStatusChipLabels(locale);
   const prioritySortCopy = fieldPrioritySortCopy(locale);
   const deferralLabels = fieldDeferralKindLabels(locale);
   const [open, setOpen] = useState(false);
   const [routePickerOpen, setRoutePickerOpen] = useState(false);
+  const panel = useFieldBoothFilterPanel({
+    open, onClose: closeMenu, filter: sharedFilter, onChange: onSharedFilterChange, onReset: onResetSharedFilter,
+    deferralPills, onSelectDeferral, assigneeOptions, customerOptions, statusOnly,
+  });
+  const pickerEl = panel.pickerEl;
   const navGuard = useRef(createFieldNavGestureGuard());
 
   useEffect(() => subscribeFieldPointerHeld((pointerId, at) => {
@@ -93,18 +121,26 @@ export default function FieldPurchaseFilterMenu({
   );
   const activeStatusCount = Object.values(statusFilter ?? {}).filter(mode => mode === 'include' || mode === 'exclude').length;
   const prioritySort: FieldTodoPrioritySort = sort?.prioritySort ?? 'off';
-  const activeFilterCount = activeStatusCount
-    + (mine?.active ? 1 : 0)
-    + (sort?.incompleteFirst ? 1 : 0)
-    + (sort?.prioritySort && sort.prioritySort !== 'off' ? 1 : 0)
-    + (sort?.activeRouteId ? 1 : 0);
-  const hasActiveFilter = activeFilterCount > 0;
-
+  const filterCount = sharedFilter
+    ? statusOnly ? Object.keys(sanitizeFieldBoothStatusFilter(sharedFilter.statuses)).length
+      : countNonDeferralBoothFilters(sharedFilter)
+    : activeStatusCount + Number(Boolean(mine?.active));
+  const sortCount = Number(Boolean(sort?.incompleteFirst))
+    + Number(prioritySort !== 'off') + Number(Boolean(sort?.activeRouteId));
+  const hasActiveFilter = filterCount + sortCount > 0;
   const dialogTitle = sort ? t('filterDialogTitle') : label;
-  const dialogHint = isMultiDimension
-    ? (hasActiveFilter ? t('filterHintActive', { count: activeFilterCount }) : t('filterHintDefault'))
-    : null;
-  const deferredActive = deferred?.some(slot => slot.active) ?? false;
+  let dialogHint: string | null = null;
+  if (sharedFilter && !statusOnly) {
+    dialogHint = hasActiveFilter
+      ? t90('boothFilterSortActive', { filters: filterCount, sorts: sortCount })
+      : t90('boothFilterHint');
+  } else if (sharedFilter) {
+    if (filterCount) dialogHint = t90('boothFilterActive', { count: filterCount });
+  } else if (isMultiDimension) {
+    dialogHint = hasActiveFilter ? t('filterHintActive', { count: filterCount + sortCount }) : t('filterHintDefault');
+  }
+  const activeKey = sharedFilter ? sharedFilter.deferralListId : deferred?.find(slot => slot.active)?.kind ?? null;
+  const deferredActive = Boolean(activeKey && (!sharedFilter || !statusOnly));
   const triggerLabel = deferredActive ? t('filterTriggerDeferredSuffix', { title: dialogTitle }) : dialogTitle;
 
   function closeMenu() {
@@ -114,8 +150,11 @@ export default function FieldPurchaseFilterMenu({
 
   // Resets filters and sort only; the deferred view is a separate list mode.
   function handleResetAll() {
-    if (activeStatusCount > 0) onClearStatus();
-    if (mine?.active) mine.toggle();
+    if (sharedFilter) panel.reset();
+    else {
+      if (activeStatusCount > 0) onClearStatus?.();
+      if (mine?.active) mine.toggle();
+    }
     if (sort?.incompleteFirst) sort.onToggleIncompleteFirst();
     if (sort && prioritySort !== 'off') {
       if (sort.onClearPrioritySort) sort.onClearPrioritySort();
@@ -195,7 +234,7 @@ export default function FieldPurchaseFilterMenu({
       <span
         className="live-field-task-nav__filter"
         data-active={hasActiveFilter || undefined}
-        data-assigned={mine?.active || undefined}
+        data-assigned={(sharedFilter ? !statusOnly && sharedFilter.assigneeEnabled : mine?.active) || undefined}
         data-deferred={deferredActive || undefined}
       >
         <button
@@ -220,9 +259,10 @@ export default function FieldPurchaseFilterMenu({
       {open && (
         <FieldNavDialog
           className="live-field-task-nav__picker"
-          title={routePickerOpen ? t('filterRouteSortTitle') : dialogTitle}
+          title={routePickerOpen ? t('filterRouteSortTitle') : panel.pickerTitle || dialogTitle}
           onDismiss={closeMenu}
         >
+          {panel.picker}
           {routePickerOpen && sort && hasRoutes ? (
             <div className="field-filter-dialog field-filter-dialog--subview">
               <div className="field-filter-dialog__head field-filter-dialog__head--subview">
@@ -300,90 +340,102 @@ export default function FieldPurchaseFilterMenu({
               </div>
             </div>
           ) : (
-            <div className="field-filter-dialog field-filter-dialog--main">
-              <div className="field-filter-dialog__head">
-                <div className="field-filter-dialog__title-group">
-                  <h2>{dialogTitle}</h2>
-                  {dialogHint && (
-                    <p
-                      className="field-filter-dialog__hint"
-                      data-active={hasActiveFilter || undefined}
-                    >
-                      {dialogHint}
-                    </p>
-                  )}
-                </div>
-                <div className="field-filter-dialog__actions">
-                  {hasActiveFilter && (
+            <div ref={panel.panelRef} hidden={Boolean(panel.picker)}
+              className="field-filter-dialog field-filter-dialog--main field-booth-panel">
+              <header className="field-booth-header">
+                <div className="field-filter-dialog__head">
+                  <div className="field-filter-dialog__title-group">
+                    <h2 title={dialogTitle}>{dialogTitle}</h2>
+                  </div>
+                  <div className="field-filter-dialog__actions">
+                    {deferralPills ? (
+                      <DeferralListPills
+                        items={deferralPills} activeKey={activeKey} slots={3} menuHost={pickerEl}
+                        onSelect={key => {
+                          closeMenu();
+                          panel.selectDeferral(key);
+                        }}
+                      />
+                    ) : deferred?.map(slot => {
+                      const Icon = slot.icon === 'pen' ? PenTool : Clock;
+                      return <button type="button" key={slot.kind} className="field-filter-deferred-entry"
+                        data-deferral-kind={slot.kind} data-due={Boolean(slot.dueCount) || undefined} aria-pressed={slot.active}
+                        aria-label={t('filterDeferredSlotAria', {
+                          label: deferralLabels[slot.kind],
+                          count: slot.count,
+                          dueCount: slot.dueCount ?? 0,
+                        })}
+                        onClick={() => { closeMenu(); slot.onToggle(); }}>
+                        <Icon size={15} aria-hidden="true" /><span>{slot.count > 999 ? '999+' : slot.count}</span>
+                      </button>;
+                    })}
                     <button
                       type="button"
-                      className="field-filter-dialog__reset"
-                      onClick={handleResetAll}
+                      className="field-filter-dialog__close"
+                      aria-label={t('closeAction')}
+                      onClick={closeMenu}
                     >
-                      {t('filterReset')}
+                      <X size={16} aria-hidden="true" />
                     </button>
-                  )}
-                  {deferred?.map(slot => {
-                    const Icon = slot.icon === 'pen' ? PenTool : Clock;
-                    return <button type="button" key={slot.kind} className="field-filter-deferred-entry"
-                      data-deferral-kind={slot.kind} data-due={Boolean(slot.dueCount) || undefined} aria-pressed={slot.active}
-                      aria-label={t('filterDeferredSlotAria', {
-                        label: deferralLabels[slot.kind],
-                        count: slot.count,
-                        dueCount: slot.dueCount ?? 0,
-                      })}
-                      onClick={() => { closeMenu(); slot.onToggle(); }}>
-                      <Icon size={15} aria-hidden="true" /><span>{slot.count > 999 ? '999+' : slot.count}</span>
-                    </button>;
-                  })}
-                  <button
-                    type="button"
-                    className="field-filter-dialog__close"
-                    aria-label={t('closeAction')}
-                    onClick={closeMenu}
-                  >
-                    <X size={16} aria-hidden="true" />
-                  </button>
+                  </div>
                 </div>
-              </div>
-
-              <div className="field-filter-section">
-                <div className="field-filter-section__head">
-                  <span className="field-filter-section__label">{t('filterStatusSection')}</span>
-                  <span className="field-filter-section__hint" aria-hidden="true">{t('filterStatusHint')}</span>
-                </div>
-                <div className="field-filter-status-grid" role="group" aria-label={t('filterStatusSection')}>
-                  {purchaseFilters.map(([value]) => {
-                    const mode = value === 'all' ? (activeStatusCount === 0 ? 'include' : 'off') : statusFilter?.[value] ?? 'off';
-                    const chipLabel = statusChipLabels[value];
-                    const ariaLabel = value === 'all'
-                      ? chipLabel
-                      : mode === 'include'
-                        ? t('filterStatusIncludedAria', { label: chipLabel })
-                        : mode === 'exclude'
-                          ? t('filterStatusExcludedAria', { label: chipLabel })
-                          : chipLabel;
-                    return (
-                      <button
-                        key={value}
-                        type="button"
-                        className="field-filter-chip"
-                        aria-pressed={mode === 'exclude' ? 'mixed' : mode === 'include'}
-                        aria-label={ariaLabel}
-                        data-value={value}
-                        data-mode={mode}
-                        onClick={() => value === 'all' ? onClearStatus() : onToggleStatus(value)}
-                      >
-                        <span className="field-filter-chip__label">{chipLabel}</span>
-                        {mode === 'include' && <Check className="field-filter-chip__check" size={13} aria-hidden="true" />}
-                        {mode === 'exclude' && <Ban className="field-filter-chip__check field-filter-chip__check--exclude" size={13} aria-hidden="true" />}
+                {(dialogHint || hasActiveFilter || panel.resetHint) && (
+                  <div className="field-booth-hint-row">
+                    <p className="field-filter-dialog__hint" data-active={hasActiveFilter || undefined} role="status">
+                      {panel.resetHint || dialogHint}
+                    </p>
+                    {hasActiveFilter && (
+                      <button type="button" className="field-booth-action field-booth-reset whitespace-nowrap" onClick={handleResetAll}>
+                        {t90('filterReset')}
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
+                    )}
+                  </div>
+                )}
+              </header>
 
-              {mine && (
+              {sharedFilter ? (
+                <FieldSharedBoothFilterSection
+                  {...panel.section} host={filterHost} filter={sharedFilter}
+                />
+              ) : (
+                <div className="field-filter-section">
+                  <div className="field-filter-section__head">
+                    <span className="field-filter-section__label">{t('filterStatusSection')}</span>
+                    <span className="field-filter-section__hint" aria-hidden="true">{t('filterStatusHint')}</span>
+                  </div>
+                  <div className="field-filter-status-grid" role="group" aria-label={t('filterStatusSection')}>
+                    {purchaseFilters.map(([value]) => {
+                      const mode = value === 'all' ? (activeStatusCount === 0 ? 'include' : 'off') : statusFilter?.[value] ?? 'off';
+                      const chipLabel = statusChipLabels[value];
+                      const ariaLabel = value === 'all'
+                        ? chipLabel
+                        : mode === 'include'
+                          ? t('filterStatusIncludedAria', { label: chipLabel })
+                          : mode === 'exclude'
+                            ? t('filterStatusExcludedAria', { label: chipLabel })
+                            : chipLabel;
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          className="field-filter-chip"
+                          aria-pressed={mode === 'exclude' ? 'mixed' : mode === 'include'}
+                          aria-label={ariaLabel}
+                          data-value={value}
+                          data-mode={mode}
+                          onClick={() => value === 'all' ? onClearStatus?.() : onToggleStatus?.(value)}
+                        >
+                          <span className="field-filter-chip__label">{chipLabel}</span>
+                          {mode === 'include' && <Check className="field-filter-chip__check" size={13} aria-hidden="true" />}
+                          {mode === 'exclude' && <Ban className="field-filter-chip__check field-filter-chip__check--exclude" size={13} aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {!sharedFilter && mine && (
                 <div className="field-filter-section field-filter-section--divided">
                   <div className="field-filter-section__label">{t('filterScopeSection')}</div>
                   <button

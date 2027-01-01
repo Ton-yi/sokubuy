@@ -1,3 +1,4 @@
+import { BoothCodeDisplayContext } from './BoothCodeDisplay.ts';
 import { highestPriority } from '../domain/priority.ts';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
@@ -62,7 +63,7 @@ import { useBoothDirectory, useDayRosterState } from './live-field/boothDirector
 import { useFieldDataRefresh, useFieldRosterRefresh } from './live-field/fieldDataRefresh.tsx';
 import { useFieldNavigationEffects, createSheetNavigation } from './live-field/fieldNavigation.tsx';
 import { useFieldPurchaseActions, createBoothDraftReader, createDeferralPanel } from './live-field/fieldPurchases.tsx';
-import { useDayRoutes, useRouteLibraryActions } from './live-field/fieldRouteLibrary.tsx';
+import { useDayRoutes, useRouteLibraryActions, useDeferralRoutes } from './live-field/fieldRouteLibrary.tsx';
 import { useRouteNavigation } from './live-field/fieldRouteNavigation.tsx';
 import { useFieldTaskSearch, useFieldComparison, useFieldListSummary } from './live-field/fieldComparison.tsx';
 import { createFieldChatActions, useFieldMapActions, createChatShareAction } from './live-field/fieldMapActions.tsx';
@@ -530,6 +531,7 @@ function createFieldSheetRenderer(
   const { share } = model.sharing;
   const { purchaseScope, groupDraftKey } = model.draftReader;
   const { deferralPanel } = model.deferralPanelView;
+  const { formatBoothCode } = model.session;
   const { groupAction, setBoothCompletion, stepInlineQuantity, storeBoothPurchase } = model.boothActions;
   const { pageFeedback, singleSettleCatalogImages } = model.menus;
   const buildSettingsOutbox = () => buildFieldSettingsOutboxModel({
@@ -711,7 +713,7 @@ function createFieldSheetRenderer(
       header = { subtitle: [anchor.hallName, [...new Set(members.map(row => row.customerName).filter(Boolean))].join(' ')].filter(Boolean).join(' · '),
         subtitleEnd: compactMapDetail ? <span className="field-detail-estimate" ref={setEstimateTarget} /> : undefined,
         status: <span ref={setStatusTarget} />,
-        titleCode: anchor.boothCode,
+        titleCode: formatBoothCode(anchor.boothCode),
         priority: priorityMode === 'off' ? undefined : highestPriority(members.map(row => row.priority)),
         titleCircleName: boothCircleName,
         titleHref: boothInfoUrl,
@@ -737,9 +739,9 @@ function createFieldSheetRenderer(
         : sheet.kind === 'settings'
           ? <span className="inline-flex" ref={guardSheetHeaderControls} data-no-swipe=""><FieldSettingsAppearanceTrigger /></span>
           : undefined}
-      title={detailGroup ? [detailGroup.task.boothCode, detailGroup.rows.find(row => row.boothName?.trim())?.boothName].filter(Boolean).join(' · ')
+      title={detailGroup ? [formatBoothCode(detailGroup.task.boothCode), detailGroup.rows.find(row => row.boothName?.trim())?.boothName].filter(Boolean).join(' · ')
       : sheet.kind === 'task' ? t('sheetTitleTaskDetail')
-      : sheet.kind === 'booth' ? [sheet.code, boothSheetName].filter(Boolean).join(' · ')
+      : sheet.kind === 'booth' ? [formatBoothCode(sheet.code), boothSheetName].filter(Boolean).join(' · ')
         : sheet.kind === 'mark' ? t('sheetTitleMark')
         : sheet.kind === 'booth-tools' ? sheet.view === 'edit' ? t('sheetTitleEditBoothAndImages') : sheet.view === 'product-images' ? t('sheetTitleEditProductImages') : sheet.view === 'assign' ? t('sheetTitleAssignBooth') : t('sheetTitleCancelBoothTasks')
         : sheet.kind === 'legacy-purchase' ? t('sheetTitleLegacyPurchase')
@@ -780,7 +782,7 @@ function createFieldSheetRenderer(
         {completionEntries.length > 0 && <ul>{completionEntries.map(entry => {
           const group = boothsById.get(entry.groupId);
           return <li key={entry.id}>
-            <strong>{entry.rows[0].boothCode} · {entry.completed ? t('syncMarkDone') : t('syncUndoDone')}</strong>
+            <strong>{formatBoothCode(entry.rows[0].boothCode)} · {entry.completed ? t('syncMarkDone') : t('syncUndoDone')}</strong>
             <small>{entry.rejected ?? entry.error ?? (online ? t('syncWaiting') : t('syncWaitingOnline'))}</small>
             {entry.rejected && <>
               {group && <button type="button" className="secondary" disabled={!canWrite || busy || batchBusy}
@@ -791,7 +793,7 @@ function createFieldSheetRenderer(
           </li>;
         })}</ul>}
         {boothEntries.length > 0 && <ul>{boothEntries.map(entry => <li key={entry.id}>
-          <button className="text-button" onClick={() => openSheet({ kind: 'booth', code: entry.rows[0].boothCode, groupId: entry.groupId })}>{entry.rows[0].boothCode}</button>
+          <button className="text-button" onClick={() => openSheet({ kind: 'booth', code: entry.rows[0].boothCode, groupId: entry.groupId })}>{formatBoothCode(entry.rows[0].boothCode)}</button>
           <small>{entry.rejected ?? entry.error ?? (online ? t('syncWaiting') : t('syncWaitingOnline'))}</small></li>)}</ul>}
         {recoveryRows.length > 0 ? <ul>{recoveryRows.map(([taskId, item]) => {
           const row = rows.find(candidate => candidate.taskId === taskId);
@@ -799,7 +801,7 @@ function createFieldSheetRenderer(
           const label = item.pending ? !online ? t('syncWaitingOnline') : purchaseQueue.syncingTaskIds.has(taskId) ? t('syncInProgress')
             : item.pending.error ? t('syncRetryNeeded') : t('syncWaitingSend') : item.rejected ? t('syncReviewNeeded') : t('syncDraft');
           return <li key={taskId}>
-            {row ? <button type="button" className="text-button" onClick={() => openSheet({ kind: 'legacy-purchase', id: taskId })}>{row.boothCode} · {row.itemName}</button>
+            {row ? <button type="button" className="text-button" onClick={() => openSheet({ kind: 'legacy-purchase', id: taskId })}>{formatBoothCode(row.boothCode)} · {row.itemName}</button>
               : <strong>{t('syncPurchaseRecordFallback')}</strong>}
             <small>{label}</small>
             {draft && <p>{row?.eventDay && `${row.eventDay} · `}{t('syncDraftSummary', { quantity: draft.quantity || '—', price: draft.price.trim() ? `¥${draft.price.trim()}` : t('syncPricePending') })}</p>}
@@ -810,7 +812,7 @@ function createFieldSheetRenderer(
         {pendingCount > 0 && <button type="button" className="secondary" disabled={!online} onClick={() => { pollerRef.current?.resetBackoff(); purchaseQueue.retry(); boothQueue.retry(); productEdits.retryAll(); }}>{t('syncNow')}</button>}
         <button type="button" className="secondary" onClick={() => void buildSettingsOutbox().onExportBackup()}>{t('syncExportBackupBtn')}</button>
       </section>}
-      {sheet.kind === 'settings' && <FieldSettingsPanel
+      {sheet.kind === 'settings' && <FieldSettingsPanel eventDeferral={model.sync.eventDeferral}
         key={JSON.stringify([userId, teamId, eventId])}
         markDraftScopeKey={JSON.stringify([userId, teamId, eventId])}
         preferences={preferences} onChange={setPreferences}
@@ -835,7 +837,7 @@ function createFieldSheetRenderer(
             setLastTaskMark(previous => previous?.eventId === eventId && previous.mapId === mapId &&
               previous.code === focusedMarkBooth.code ? undefined : previous);
             closeEntry();
-          }}>{t('mapUnmarkMyBooth', { code: focusedMarkBooth.code })}</button>}
+          }}>{t('mapUnmarkMyBooth', { code: formatBoothCode(focusedMarkBooth.code) })}</button>}
         <FieldTeamTools key={selectedDay ?? 'undated'} client={client} teamId={teamId} eventId={eventId} userId={userId} eventDay={selectedDay} />
       </div>}
       {sheet.kind === 'log' && <FieldTaskActivityLog assignmentEnabled={assignmentEnabled} client={client} userId={userId} teamId={teamId} eventId={eventId}
@@ -947,7 +949,7 @@ function createFieldSheetRenderer(
           key={toolGroup.id} state={{ ...states.get(toolGroup.task.taskId)!, assigneeIds: [...new Set(toolGroup.rows.flatMap(row => states.get(row.taskId)?.assigneeIds ?? []))] }}
           members={assignmentMembers} currentUserId={userId} avatarUrls={assignmentAvatarUrls} busy={busy}
           onSave={command => void groupAction(toolGroup, { type: 'assign', assigneeIds: command.assigneeIds })} />}
-        {sheet.view === 'cancel' && <button type="button" className="primary" disabled={!canWrite || busy} onClick={() => void groupAction(toolGroup, { type: 'cancel' })}>{t('detailCancelIncompleteConfirm', { code: toolGroup.task.boothCode })}</button>}
+        {sheet.view === 'cancel' && <button type="button" className="primary" disabled={!canWrite || busy} onClick={() => void groupAction(toolGroup, { type: 'cancel' })}>{t('detailCancelIncompleteConfirm', { code: formatBoothCode(toolGroup.task.boothCode) })}</button>}
         <button type="button" className="text-button" onClick={closeEntry}>{t('detailBackToBooth')}</button>
       </div>}
       {sheet.kind === 'image' && task && sheet.image === 'actual' &&
@@ -1053,7 +1055,7 @@ function createFieldMapViewport(
               onNext: () => stepRoute(1),
               disabled: busy || batchBusy,
             } : undefined}
-            zoomRule={activity.map.zoomRule} joinedBooths={joinedBooths} tone={() => 'empty'}
+            zoomRule={activity.map.zoomRule} joinedBooths={joinedBooths} tone={model.mapActions.mapBoothTone}
             highlight={mapHighlight} route={routeViewport} backgroundOpacity={preferences.map.backgroundOpacity / 100}
             showPrefixOverride={preferences.map.boothPrefix === 'template' ? undefined : preferences.map.boothPrefix === 'show'}
             requestCount={mapRequestCount}
@@ -1160,6 +1162,7 @@ export default function LiveFieldPage({ backgroundLoading = false, mapsLoaded = 
   const taskSearch = useFieldTaskSearch({ ...shared, dayRoutes });
   const comparison = useFieldComparison({ ...shared, dayRoutes, taskSearch });
   const list = useFieldListSummary({ ...shared, dayRoutes, routeLibrary, taskSearch, comparison });
+  const deferralRoutes = useDeferralRoutes({ ...shared, dayRoutes, routeUpdates, routeLibrary, routes, list, taskSearch });
   const detailLocation = createDetailLocationActions(shared);
   const chatActions = createFieldChatActions({ ...shared, routeUpdates, routeLibrary, routes });
   const mapActions = useFieldMapActions({ ...shared, dayRoutes, routeLibrary, routes, taskSearch, list, chatActions });
@@ -1183,10 +1186,11 @@ export default function LiveFieldPage({ backgroundLoading = false, mapsLoaded = 
     </section>
   </main>;
 
-  const menus = createFieldMenus({ ...shared, dayRoutes, routeUpdates, routeLibrary, routes, list, teammatePresence });
+  const menus = createFieldMenus({ ...shared, dayRoutes, routeUpdates, routeLibrary, routes, list, taskSearch, teammatePresence });
   const sheets = createFieldSheetRenderer({ ...shared, dayRoutes, routeLibrary, routeCollab, routes, comparison, list, detailLocation, chatActions,
     mapActions, sharing, draftReader, deferralPanelView, boothActions, menus });
   const viewport = createFieldMapViewport({ ...shared, routeLibrary, routes, chatActions, mapActions, teammatePresence, mapRequestCount });
-  return renderFieldWorkspace({ ...shared, dayRoutes, routeUpdates, routeLibrary, routeCollab, draftBoothCoords, draftMapAspectRatio, routes, taskSearch, comparison, list, chatActions,
-    mapActions, boothActions, menus, sheets, viewport });
+  const mapBoothHyphenated = session.data?.snapshot.mapBoothHyphenated ?? false;
+  return <BoothCodeDisplayContext.Provider value={mapBoothHyphenated}>{renderFieldWorkspace({ ...shared, deferralRoutes, dayRoutes, routeUpdates, routeLibrary, routeCollab, draftBoothCoords, draftMapAspectRatio, routes, taskSearch, comparison, list, chatActions,
+    mapActions, boothActions, menus, sheets, viewport })}</BoothCodeDisplayContext.Provider>;
 }
