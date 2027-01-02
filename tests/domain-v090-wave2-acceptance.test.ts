@@ -230,11 +230,32 @@ test('rehearsal client parity: deleting list cancels active deferrals back to un
     1,
   );
 
-  // Delete custom_vip -> active deferral MUST BE CANCELLED (0 active rows for that booth, NOT moved to general!)
+  // Round 1 P1 CAS regression in rehearsal: stale expectedDeferralListIds returns PT409 without cancelling active deferrals
+  const staleDelete = await client.rpc('update_event_preferences', {
+    p_team_id: teamId,
+    p_event_id: eventId,
+    p_preferences: {
+      expectedDeferralListIds: ['general', 'signing'],
+      deferralLists: [
+        { id: 'general', name: '', icon: 'clock', color: 'amber' },
+        { id: 'signing', name: '改名', icon: 'pen', color: 'violet' },
+      ],
+    },
+  });
+  assert.equal(staleDelete.error?.code, 'PT409', 'Stale expectedDeferralListIds must reject with PT409');
+  const stillActive = await deferralsMod.requestSnapshot(client, { teamId, eventId, userId }, signal);
+  assert.equal(
+    stillActive.rows.filter(r => r.boothId === sample.boothId && r.deferralKind === 'custom_vip').length,
+    1,
+    'Rejected PT409 write must not cancel active deferrals',
+  );
+
+  // Delete custom_vip with matching expectedDeferralListIds -> active deferral MUST BE CANCELLED (0 active rows for that booth, NOT moved to general!)
   const afterDelete = await client.rpc('update_event_preferences', {
     p_team_id: teamId,
     p_event_id: eventId,
     p_preferences: {
+      expectedDeferralListIds: ['general', 'signing', 'custom_vip'],
       deferralLists: [
         { id: 'general', name: '', icon: 'clock', color: 'amber' },
         { id: 'signing', name: '', icon: 'pen', color: 'violet' },
@@ -515,6 +536,15 @@ test('bottom nav supports custom icon/color/label/cross-tab long-press actions, 
   assert.equal(mapAfterHide.color, 'sky');
   assert.equal(mapAfterHide.label, '场馆');
   assert.deepEqual(mapAfterHide.longPress, { kind: 'open-deferral', listKey: 'custom_vip' });
+
+  // Round 1 P2 regression: updateFieldNavItem hides when other tabs remain, and refuses hiding the last visible tab
+  let navGuard = updateNavItem(edited, 'differences', { visible: false });
+  assert.equal(navGuard.find(x => x.tab === 'differences')?.visible, false, 'updateFieldNavItem must allow hiding non-last tab');
+  navGuard = updateNavItem(navGuard, 'chat', { visible: false });
+  navGuard = updateNavItem(navGuard, 'tasks', { visible: false });
+  assert.equal(navGuard.filter(x => x.visible).length, 1);
+  const blockedLast = updateNavItem(navGuard, 'map', { visible: false });
+  assert.equal(blockedLast.find(x => x.tab === 'map')?.visible, true, 'updateFieldNavItem must refuse hiding the last visible tab');
 
   // Deferral key resolution falls back to general if target list was deleted
   assert.equal(resolveDeferralKey({ kind: 'open-deferral', listKey: 'custom_vip' }, ['general', 'custom_vip']), 'custom_vip');

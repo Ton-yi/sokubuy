@@ -372,10 +372,32 @@ try {
         exception when unique_violation then null;
         end;
 
-        -- Delete custom_vip -> Booth B active deferral MUST be cancelled (resolution='cancelled'), NOT moved to general!
+        -- Round 1 P1 CAS regression: stale expectedDeferralListIds rejected with PT409 BEFORE cancelling active reminders!
+        set local role authenticated;
+        perform pg_temp.login(f.owner_id);
+        begin
+          perform public.update_event_preferences(f.team, f.ev, jsonb_build_object(
+            'expectedDeferralListIds', jsonb_build_array('general', 'signing'),
+            'deferralLists', jsonb_build_array(
+              jsonb_build_object('id', 'general', 'name', '', 'icon', 'clock', 'color', 'amber'),
+              jsonb_build_object('id', 'signing', 'name', '改名', 'icon', 'pen', 'color', 'violet')
+            )
+          ));
+          raise exception 'Stale expectedDeferralListIds must be rejected with PT409';
+        exception when sqlstate 'PT409' then null;
+        end;
+        reset role;
+        assert exists (
+          select 1 from public.field_booth_deferrals
+          where (team_id, event_id, booth_id, deferral_kind) = (f.team, f.ev, f.booth_b, 'custom_vip')
+            and resolution is null and revision = rev_b
+        ), 'Stale PT409 rejection must NOT cancel active deferrals in concurrent lists';
+
+        -- Delete custom_vip with matching expectedDeferralListIds -> Booth B active deferral MUST be cancelled (resolution='cancelled'), NOT moved to general!
         set local role authenticated;
         perform pg_temp.login(f.owner_id);
         r := public.update_event_preferences(f.team, f.ev, jsonb_build_object(
+          'expectedDeferralListIds', jsonb_build_array('general', 'signing', 'custom_vip', 'custom_pack'),
           'deferralLists', jsonb_build_array(
             jsonb_build_object('id', 'general', 'name', '', 'icon', 'clock', 'color', 'amber'),
             jsonb_build_object('id', 'signing', 'name', '', 'icon', 'pen', 'color', 'violet'),
