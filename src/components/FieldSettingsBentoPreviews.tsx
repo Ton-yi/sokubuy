@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { ArrowLeft, ArrowRight, ChevronRight, ChevronsUpDown, Pencil } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronRight, ChevronsUpDown, Pencil, Plus } from 'lucide-react';
 import {
   FIELD_TASK_DENSITIES,
   FIELD_TASK_DENSITY_HEIGHTS,
@@ -251,7 +251,9 @@ export function GestureMapCard({ preferences, lists = DEFAULT_DEFERRAL_LISTS, cu
         {side === 'right' && <ArrowRight size={12} strokeWidth={2.5} aria-hidden="true" />}
       </span>
       {mode !== 'none' && <span className="field-settings-gesture-icons" aria-hidden="true">
-        {mode === 'defer' ? <DeferralIconGlyph icon={lists.find(list => list.id === deferral.recentListKey)?.icon ?? lists[0]?.icon ?? 'clock'} size={15} /> : actions.map(action => {
+        {/* With three or more lists the card's rail shows one add button, otherwise one button per list. */}
+        {mode === 'defer' ? (lists.length > 2 ? <Plus size={15} />
+          : lists.map(list => <DeferralIconGlyph key={list.id} icon={list.icon} size={15} />)) : actions.map(action => {
           const Icon = swipeActionIcons[action] ?? Pencil;
           return <Icon key={action} size={14} />;
         })}

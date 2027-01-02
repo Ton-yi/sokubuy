@@ -24,6 +24,33 @@ export type FieldTodoSortPreferences = {
   routeSort: FieldTodoRouteSortState;
 };
 
+export const DEFAULT_FIELD_TODO_INCOMPLETE_FIRST = true as const;
+
+export function defaultFieldTodoSortPreferences(): FieldTodoSortPreferences {
+  return {
+    incompleteFirst: DEFAULT_FIELD_TODO_INCOMPLETE_FIRST,
+    prioritySort: 'off',
+    routeSort: { mode: 'auto' },
+  };
+}
+
+/** Resets priority and route sort while preserving `incompleteFirst`. */
+export function resetFieldTodoSortPreferences(current: FieldTodoSortPreferences): FieldTodoSortPreferences {
+  return {
+    incompleteFirst: current.incompleteFirst,
+    prioritySort: 'off',
+    routeSort: { mode: 'off' },
+  };
+}
+
+/** Counts active resettable sort rules, deliberately excluding `incompleteFirst`. */
+export function countResettableFieldTodoSorts(opts: {
+  prioritySort?: FieldTodoPrioritySort;
+  activeRouteId: string | null;
+}): number {
+  return Number((opts.prioritySort ?? 'off') !== 'off') + Number(Boolean(opts.activeRouteId));
+}
+
 export type SortFieldTodoBoothsOptions = {
   inDeferred: boolean;
   deferralRows?: ReadonlyMap<string, { dueAt: string }>;

@@ -1,13 +1,12 @@
-import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Check, ChevronLeft, Search, X } from 'lucide-react';
+import {
+  useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent,
+} from 'react';
+import { ChevronLeft, X } from 'lucide-react';
 import { useFieldV090Messages } from '../../i18n/field-v090-wave1.ts';
+import { useFieldV090Wave2Messages } from '../../i18n/field-v090-wave2.ts';
+import { SearchBox } from '../../ui/SearchBox.tsx';
 import { FIELD_BOOTH_NO_CUSTOMER_TOKEN, normalizeFilterCustomerKey } from './field-booth-filter-engine.ts';
 import './field-shared-booth-filter.css';
-
-export type FieldAssigneeOptions = {
-  selfId: string;
-  members: readonly { id: string; name: string; boothCount: number }[];
-};
 
 export type FieldCustomerOption = {
   key: string;
@@ -15,138 +14,8 @@ export type FieldCustomerOption = {
   boothCount: number;
 };
 
-type Navigation = {
-  onBack: () => void;
-  onClose: () => void;
-};
-
-type PickerFrameProps = Navigation & {
-  title: string;
-  searchLabel: string;
-  query: string;
-  onQuery: (query: string) => void;
-  children: ReactNode;
-  footer?: ReactNode;
-};
-
 function searchText(value: string) {
   return value.normalize('NFKC').trim().toLowerCase();
-}
-
-function PickerFrame({
-  title, searchLabel, query, onQuery, onBack, onClose, children, footer,
-}: PickerFrameProps) {
-  const { t } = useFieldV090Messages();
-  const backRef = useRef<HTMLButtonElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-
-  // Keep the software keyboard closed until the user taps the search field.
-  useLayoutEffect(() => {
-    backRef.current?.focus({ preventScroll: true });
-  }, []);
-
-  return (
-    <div
-      className="field-filter-dialog field-filter-dialog--subview field-booth-picker"
-      data-ui-root=""
-      onKeyDown={event => {
-        if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
-        event.preventDefault();
-        event.stopPropagation();
-        onBack();
-      }}
-    >
-      <div className="field-booth-picker__head">
-        <button
-          type="button" ref={backRef} className="field-booth-action whitespace-nowrap"
-          aria-label={t('boothFilterBackAria')} onClick={onBack}
-        >
-          <ChevronLeft size={18} aria-hidden="true" />
-        </button>
-        <h2>{title}</h2>
-        <button
-          type="button" className="field-booth-action whitespace-nowrap"
-          aria-label={t('closeAction')} onClick={onClose}
-        >
-          <X size={18} aria-hidden="true" />
-        </button>
-      </div>
-      <label className="field-booth-picker__search">
-        <Search size={16} aria-hidden="true" />
-        <input
-          type="search"
-          aria-label={searchLabel}
-          placeholder={searchLabel}
-          autoComplete="off"
-          value={query}
-          onChange={event => {
-            onQuery(event.currentTarget.value);
-            if (listRef.current) listRef.current.scrollTop = 0;
-          }}
-        />
-      </label>
-      <div ref={listRef} className="field-booth-picker__list" data-no-nav-swipe="">
-        {children}
-      </div>
-      {footer && <div className="field-booth-picker__footer">{footer}</div>}
-    </div>
-  );
-}
-
-export type FieldAssigneeFilterPickerProps = Navigation & FieldAssigneeOptions & {
-  selectedId: string | null;
-  onSelect: (userId: string | null) => void;
-};
-
-export function FieldAssigneeFilterPicker({
-  selfId, members, selectedId, onSelect, onBack, onClose,
-}: FieldAssigneeFilterPickerProps) {
-  const { locale, t } = useFieldV090Messages();
-  const [query, setQuery] = useState('');
-  const needle = searchText(query);
-  const me = t('boothFilterMe');
-  const options = useMemo(() => {
-    const self = members.find(member => member.id === selfId);
-    const others = members
-      .filter(member => member.id !== selfId)
-      .sort((a, b) => a.name.localeCompare(b.name, locale));
-    return [
-      { id: selfId, name: me, boothCount: self?.boothCount ?? 0, search: searchText(me + ' ' + (self?.name ?? '')) },
-      ...others.map(member => ({ ...member, search: searchText(member.name) })),
-    ];
-  }, [locale, me, members, selfId]);
-  const visible = options.filter(option => option.search.includes(needle));
-
-  return (
-    <PickerFrame
-      title={t('boothFilterAssignee')}
-      searchLabel={t('boothFilterAssigneeSearch')}
-      query={query}
-      onQuery={setQuery}
-      onBack={onBack}
-      onClose={onClose}
-    >
-      {visible.length === 0 && <p role="status">{t('boothFilterAssigneeEmpty')}</p>}
-      {visible.map(({ id, name, boothCount }) => {
-        const selected = id === (selectedId ?? selfId);
-        return (
-          <button
-            key={id}
-            type="button"
-            className="field-booth-picker__row whitespace-nowrap"
-            title={name}
-            aria-pressed={selected}
-            aria-label={t('boothFilterClientRowAria', { name, count: boothCount })}
-            onClick={() => onSelect(id === selfId ? null : id)}
-          >
-            <span className="field-booth-ellipsis">{name}</span>
-            {selected && <Check size={16} aria-hidden="true" />}
-            <span className="field-booth-picker__count tabular-nums">{boothCount}</span>
-          </button>
-        );
-      })}
-    </PickerFrame>
-  );
 }
 
 export function fieldCustomerLabel(key: string, name: string | undefined, unnamed: string) {
@@ -154,10 +23,14 @@ export function fieldCustomerLabel(key: string, name: string | undefined, unname
   return name === undefined ? key : name.trim() || unnamed;
 }
 
-export type FieldCustomerFilterPickerProps = Navigation & {
+export type FieldCustomerFilterPickerProps = {
   customers: readonly FieldCustomerOption[];
   selectedKeys: readonly string[];
   onChange: (keys: string[]) => void;
+  /** Back to the filter panel. */
+  onBack: () => void;
+  /** Closes the whole dialog. */
+  onClose: () => void;
 };
 
 function customerRows(
@@ -182,6 +55,12 @@ export function FieldCustomerFilterPicker({
   customers, selectedKeys, onChange, onBack, onClose,
 }: FieldCustomerFilterPickerProps) {
   const { t, locale } = useFieldV090Messages();
+  const { t: t2 } = useFieldV090Wave2Messages();
+  const titleId = useId();
+  const backRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [scrolled, setScrolled] = useState(false);
   const [query, setQuery] = useState('');
   const needle = useDeferredValue(searchText(query));
   const unnamed = t('boothFilterClientNone');
@@ -207,21 +86,108 @@ export function FieldCustomerFilterPicker({
   }, [customers, initial, unnamed]);
   const visible = useMemo(() => needle ? rows.filter(row => row.search.includes(needle)) : rows, [rows, needle]);
 
+  // Keep the software keyboard closed until the user taps the search field.
+  useLayoutEffect(() => {
+    backRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  function changeQuery(next: string) {
+    setQuery(next);
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }
+
   function toggle(key: string, id: string) {
     onChange(selected.has(id)
       ? selectedKeys.filter(value => normalizeFilterCustomerKey(value) !== id)
       : [...selectedKeys, key]);
   }
 
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    const { key } = event;
+    if (key === 'Escape') {
+      // A search box with text has already used this key to clear itself. The dialog listens on `document`.
+      event.preventDefault();
+      event.stopPropagation();
+      onBack();
+      return;
+    }
+    if (key !== 'ArrowDown' && key !== 'ArrowUp') return;
+    const boxes = [...(listRef.current?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [])];
+    const current = boxes.indexOf(event.target as HTMLInputElement);
+    // Arrows walk the rows; from the search box, only Down leads into the list.
+    if (current < 0 && (event.target !== searchRef.current || key !== 'ArrowDown')) return;
+    event.preventDefault();
+    boxes[current < 0 ? 0 : current + (key === 'ArrowDown' ? 1 : -1)]?.focus();
+  }
+
   return (
-    <PickerFrame
-      title={t('boothFilterClients')}
-      searchLabel={t('boothFilterClientsSearch')}
-      query={query}
-      onQuery={setQuery}
-      onBack={onBack}
-      onClose={onClose}
-      footer={<>
+    <div
+      className="field-filter-dialog field-filter-dialog--subview field-booth-picker"
+      data-ui-root=""
+      onKeyDown={handleKeyDown}
+    >
+      <div className="field-booth-picker__head">
+        <button
+          type="button" ref={backRef} className="field-booth-action whitespace-nowrap"
+          aria-label={t('boothFilterBackAria')} onClick={onBack}
+        >
+          <ChevronLeft size={18} aria-hidden="true" />
+        </button>
+        <div className="field-booth-picker__title">
+          <h2 id={titleId}>{t('boothFilterClients')}</h2>
+          {/* The live region stays mounted, so the first selection is announced too. */}
+          <span aria-live="polite">
+            {selected.size > 0 && (
+              <span className="field-booth-count">
+                <span aria-hidden="true">{selected.size}</span>
+                <span className="sr-only">{t('boothFilterClientsSelected', { count: selected.size })}</span>
+              </span>
+            )}
+          </span>
+        </div>
+        <button
+          type="button" className="field-booth-action whitespace-nowrap"
+          aria-label={t('closeAction')} onClick={onClose}
+        >
+          <X size={18} aria-hidden="true" />
+        </button>
+      </div>
+      <SearchBox
+        className="field-booth-picker__search"
+        inputRef={searchRef}
+        value={query}
+        onValueChange={changeQuery}
+        aria-label={t('boothFilterClientsSearch')}
+        placeholder={t('boothFilterClientsSearch')}
+        clearLabel={t2('searchClearAria')}
+      />
+      <div
+        ref={listRef}
+        className="field-booth-picker__list"
+        role="group"
+        aria-labelledby={titleId}
+        data-scrolled={scrolled ? '' : undefined}
+        data-no-nav-swipe=""
+        onScroll={event => setScrolled(event.currentTarget.scrollTop > 0)}
+      >
+        {visible.length === 0 && (
+          <p role="status">{rows.length ? t2('boothFilterClientsEmpty') : t2('boothFilterClientsNone')}</p>
+        )}
+        {visible.map(({ id, key, name, boothCount }) => (
+          <label key={id} className="field-booth-picker__row" title={name}>
+            <input
+              type="checkbox"
+              checked={selected.has(id)}
+              aria-label={t('boothFilterClientRowAria', { name, count: boothCount })}
+              onChange={() => toggle(key, id)}
+            />
+            <span className="field-booth-ellipsis">{name}</span>
+            <span className="field-booth-picker__count tabular-nums">{boothCount}</span>
+          </label>
+        ))}
+      </div>
+      <div className="field-booth-picker__footer">
         <button
           type="button" className="field-booth-action whitespace-nowrap"
           disabled={!selected.size} onClick={() => onChange([])}
@@ -231,21 +197,7 @@ export function FieldCustomerFilterPicker({
         <button type="button" className="field-booth-action whitespace-nowrap" onClick={onBack}>
           {t('boothFilterDone')}
         </button>
-      </>}
-    >
-      {visible.length === 0 && <p role="status">{t('boothFilterClientsEmpty')}</p>}
-      {visible.map(({ id, key, name, boothCount }) => (
-        <label key={id} className="field-booth-picker__row" title={name}>
-          <input
-            type="checkbox"
-            checked={selected.has(id)}
-            aria-label={t('boothFilterClientRowAria', { name, count: boothCount })}
-            onChange={() => toggle(key, id)}
-          />
-          <span className="field-booth-ellipsis">{name}</span>
-          <span className="field-booth-picker__count tabular-nums">{boothCount}</span>
-        </label>
-      ))}
-    </PickerFrame>
+      </div>
+    </div>
   );
 }

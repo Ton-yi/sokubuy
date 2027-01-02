@@ -709,6 +709,8 @@ function TaskCard({
     data-just-completed={justCompleted || undefined} aria-busy={busy || undefined}
     onKeyDown={event => {
       if (event.key !== 'Escape' || !(activeDirection || menuVisible)) return;
+      // Events from a portaled panel, such as the deferral list sheet, bubble here through the React tree.
+      if (!event.currentTarget.contains(event.target as Node)) return;
       event.preventDefault();
       event.stopPropagation();
       collapse(true);
@@ -722,7 +724,7 @@ function TaskCard({
         data-swipe-direct={railDirection && !activeDirection && isDirectSwipe(railDirection) ? 'true' : undefined}
         style={{ '--task-rail-width': railWidth, '--task-face-peek': `${facePeekWidth}px` } as CSSProperties}
         onPointerDownCapture={event => {
-          if (!activeDirection || !canDragRail(event.target)) return;
+          if (!activeDirection || !event.currentTarget.contains(event.target as Node) || !canDragRail(event.target)) return;
           if (rail.current?.contains(event.target) || collapseButton.current?.contains(event.target)) {
             railGesture.onPointerDown?.(event);
           }

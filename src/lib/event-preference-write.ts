@@ -1,7 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { isConflictCode } from './conflict-code.ts';
 import { rpcAsMember } from './member-operations.ts';
 import {
-  isEventPreferencesPatch, readEventPreferences, validateDeferralLists,
+  isEventPreferencesPatch, readEventPreferences, validateDeferralLists, validateEventDeferralDefaults,
   type BooleanEventPreferenceKey, type EventPreferencesPatch, type ResolvedEventPreferences,
 } from './event-preferences.ts';
 
@@ -20,13 +21,20 @@ export async function saveEventPreferences(
     p_team_id: teamId, p_event_id: eventId, p_preferences: patch,
   });
   if (error || !data || Object.entries(patch).some(([key, value]) => {
+    if (key === 'expectedDeferralListIds') return false;
+    if (key === 'deferralDefaults') {
+      const sent = validateEventDeferralDefaults(value);
+      const saved = validateEventDeferralDefaults(data.deferralDefaults);
+      return !sent.ok || !saved.ok || JSON.stringify(sent.defaults) !== JSON.stringify(saved.defaults);
+    }
     if (key !== 'deferralLists') return data[key] !== value;
     const sent = validateDeferralLists(value);
     const saved = validateDeferralLists(data.deferralLists);
     return !sent.ok || !saved.ok || JSON.stringify(sent.lists) !== JSON.stringify(saved.lists);
   })) {
-    throw new Error(error?.code === '42501'
-      ? '当前账号没有权限修改活动首选项。' : '活动首选项未能保存，请刷新后重试。');
+    if (error?.code === '42501') throw new Error('当前账号没有权限修改活动首选项。');
+    if (isConflictCode(error?.code)) throw new Error('滞后列表已被其他管理者修改，请刷新后重试。');
+    throw new Error('活动首选项未能保存，请刷新后重试。');
   }
   return readEventPreferences(data);
 }

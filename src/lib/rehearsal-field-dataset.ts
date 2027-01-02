@@ -1,4 +1,7 @@
-import type { ResolvedEventPreferences } from './event-preferences.ts';
+import {
+  DEFAULT_EVENT_DEFERRAL_DEFAULTS, DEFAULT_GENERAL_DEFERRAL_LIST, DEFAULT_SIGNING_DEFERRAL_LIST,
+  readEventPreferences, type ResolvedEventPreferences,
+} from './event-preferences.ts';
 import { createEventMapSnapshot, publishTemplate } from '../domain/booths.ts';
 import {
   DEFAULT_PRIORITY_DISPLAY_STYLE,
@@ -2758,6 +2761,11 @@ export function createInitialRehearsalState(meta: RehearsalDatasetMeta): Rehears
 
   return {
     seedFeaturesVersion: REHEARSAL_V060_SEED_VERSION,
+    eventPreferences: readEventPreferences({
+      deferralMode: 'dual', dualDeferralEnabled: true,
+      deferralLists: [{ ...DEFAULT_GENERAL_DEFERRAL_LIST }, { ...DEFAULT_SIGNING_DEFERRAL_LIST }],
+      mapBoothHyphenated: true, deferralDefaults: { ...DEFAULT_EVENT_DEFERRAL_DEFAULTS },
+    }),
     priorityMode: 'five_tier',
     priorityDisplayStyle: { ...DEFAULT_PRIORITY_DISPLAY_STYLE },
     teamPriorityDisplayStyles: buildV060SeededPriorityStyles(meta.teamId, SEED_CREATED_AT),
@@ -3026,6 +3034,9 @@ export function createPrivateRehearsalDataset(pkg: PrivateRehearsal): {
 
     return {
       ...baseState,
+      eventPreferences: readEventPreferences({
+        mapBoothHyphenated: halls.length > 0 && halls.every(hall => hall.numbering.format === 'hyphenated'),
+      }),
       seedFeaturesVersion: REHEARSAL_V060_SEED_VERSION,
       priorityMode: 'five_tier',
       priorityDisplayStyle: { ...DEFAULT_PRIORITY_DISPLAY_STYLE },

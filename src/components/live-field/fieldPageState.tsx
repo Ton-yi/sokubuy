@@ -15,7 +15,7 @@ import { resolveVisibleFieldTab, useFieldPreferences, type FieldSide, type Field
 import { useFieldScreenWakeLock } from '../../lib/field-wake-lock.ts';
 import { cloudConfig } from '../../lib/supabase.ts';
 import { type FieldChatBooth } from '../../lib/field-chat-booths.ts';
-import { type FieldTodoPrioritySort, type FieldTodoRouteSortState } from '../../lib/field-todo-sort.ts';
+import { DEFAULT_FIELD_TODO_INCOMPLETE_FIRST, type FieldTodoPrioritySort, type FieldTodoRouteSortState } from '../../lib/field-todo-sort.ts';
 import { useFieldRouteArrowStyle } from '../../lib/field-route-arrow-style.ts';
 import { type FieldRouteDraft, type FieldSavedRoute } from '../../lib/field-route-library.ts';
 import { type FieldChatBoothCatalogEntry } from '../../lib/field-chat-booth-catalog.ts';
@@ -160,7 +160,7 @@ export function useFieldSessionState(
   const [comparisonFilters, setComparisonFilters] = useState<ComparisonFilters>(DEFAULT_COMPARISON_FILTERS);
   const [comparisonShareTarget, setComparisonShareTarget] = useState<null | { customerKey?: string; customerLabel?: string }>(null);
   const { theme: appearanceTheme } = useAppearance();
-  const [todoIncompleteFirst, setTodoIncompleteFirst] = useState(false);
+  const [todoIncompleteFirst, setTodoIncompleteFirst] = useState<boolean>(DEFAULT_FIELD_TODO_INCOMPLETE_FIRST);
   const [todoPrioritySort, setTodoPrioritySort] = useState<FieldTodoPrioritySort>('off');
   const [todoRouteSort, setTodoRouteSort] = useState<FieldTodoRouteSortState>({ mode: 'auto' });
   const [selected, setSelected] = useState<Set<string> | null>(null);

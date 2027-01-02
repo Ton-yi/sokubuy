@@ -141,6 +141,32 @@
 .field-settings-card-body > .field-settings-drill:last-child,
 .field-settings-card-body > .field-settings-toggle:last-child { margin-bottom: -6px; }
 
+/* A row that belongs to the toggle above it. The hairline sits inside, so nothing is left when it is closed. */
+.field-settings-reveal {
+  display: grid; grid-template-rows: 0fr;
+  margin-block-start: -12px;
+  margin-inline: -8px;
+  opacity: 0; visibility: hidden;
+  transition:
+    grid-template-rows var(--ui-dur-base) var(--ui-ease-spring),
+    opacity var(--ui-dur-base) var(--ui-ease-snappy),
+    visibility 0s var(--ui-dur-base);
+}
+.field-settings-reveal[data-open] {
+  grid-template-rows: 1fr;
+  opacity: 1; visibility: visible;
+  transition-delay: 0s;
+}
+.field-settings-reveal > div { position: relative; min-width: 0; min-height: 0; overflow: clip; padding-inline: 8px; }
+.field-settings-reveal > div::before {
+  content: '';
+  position: absolute; inset: 0 8px auto 52px;
+  height: 1px;
+  background: var(--ui-border-hairline);
+  pointer-events: none;
+}
+.field-settings-reveal .field-settings-drill { width: calc(100% + 16px); }
+.field-settings-reveal:last-child { margin-block-end: -6px; }
 .field-settings-row-icon {
   display: inline-grid; place-items: center; flex: none;
   width: 32px; height: 32px;
@@ -511,7 +537,6 @@
   color: var(--ui-ink-muted);
   font-size: 15px; font-weight: 500;
 }
-.field-settings-reminder textarea { min-height: 72px; }
 
 /* ── Appearance strip ───────────────────────────────────────────────────── */
 .field-settings-appearance { display: grid; gap: 16px; min-width: 0; }
@@ -1606,66 +1631,6 @@
 }
 .field-settings-reset-button:disabled > svg { color: currentColor; }
 
-/* ── Variables ──────────────────────────────────────────────────────────── */
-.field-settings-reminder-head {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0;
-}
-.field-settings-reminder-count {
-  font-size: 11.5px; font-weight: 600;
-  color: var(--ui-ink-subtle);
-  font-variant-numeric: tabular-nums;
-  transition: color var(--ui-dur-fast);
-}
-.field-settings-reminder-count[data-near-limit] { color: var(--ui-warn-fg); }
-.field-settings-reminder:focus-within .field-settings-reminder-count:not([data-near-limit]) { color: var(--ui-accent); }
-.field-settings-variables { display: flex; flex-wrap: wrap; gap: 8px; margin-top: -4px; }
-.field-settings-variable {
-  display: inline-flex; align-items: center; gap: 5px;
-  min-height: 38px; padding: 4px 12px 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--ui-accent-soft-border);
-  background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg);
-  font: inherit; font-size: 12.5px; font-weight: 600; line-height: 1.2;
-  cursor: pointer;
-  transition:
-    background-color var(--ui-dur-fast) var(--ui-ease-snappy),
-    transform var(--ui-dur-base) var(--ui-ease-spring);
-}
-.field-settings-variable > svg { flex: none; opacity: 0.85; }
-.field-settings-variable > code {
-  padding: 1px 5px;
-  border-radius: 6px;
-  background: color-mix(in oklab, var(--ui-accent-soft-fg) 10%, transparent);
-  font-family: var(--ui-font-mono); font-size: 10.5px; font-weight: 500;
-  opacity: 0.8;
-}
-@media (hover: hover) { .field-settings-variable:hover:not(:disabled) { background: var(--ui-accent-soft-hover); } }
-.field-settings-variable:active:not(:disabled) { transform: scale(var(--ui-press-scale)); }
-:is(.field-settings-root, .field-settings-subpage) .field-settings-variable:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
-.field-settings-variable:disabled { opacity: 0.4; cursor: default; }
-
-/* ── Wheel card (deferral) ──────────────────────────────────────────────── */
-.field-settings-wheel-card {
-  display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  min-width: 0;
-  border: 1px solid var(--ui-border-hairline);
-  border-radius: var(--ui-r-md);
-  background: var(--field-settings-inset-bg);
-  overflow: hidden;
-}
-.field-settings-wheel-col { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 12px; }
-.field-settings-wheel-col + .field-settings-wheel-col { border-left: 1px solid var(--ui-border-hairline); }
-.field-settings-wheel-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  min-height: 24px; min-width: 0;
-}
-.field-settings-wheel-head > .field-settings-status-pill { max-width: none; }
-/* The single wheel already carries a column header; keep its listbox name, hide the duplicate caption. */
-.field-settings-wheel-col[data-single-wheel] .field-wheel-label {
-  position: absolute; width: 1px; height: 1px; overflow: hidden;
-  clip-path: inset(50%); white-space: nowrap;
-}
-
 /* ── Percentage slider row ──────────────────────────────────────────────── */
 .field-settings-percentage { display: grid; gap: 2px; min-width: 0; }
 .field-settings-percentage-head {
@@ -2530,13 +2495,12 @@
   .field-settings-card-title { padding-inline: 12px; }
   .field-settings-card-body { padding-inline: 12px; }
   .field-settings-card-body > :is(.field-settings-drill, .field-settings-toggle)[data-has-icon]::before { left: 50px; }
+  .field-settings-reveal > div::before { left: 50px; }
   .field-settings-drill, .field-settings-toggle { gap: 10px; }
   .field-settings-theme { gap: 8px; padding-left: 8px; }
   .field-settings-preview-row { gap: 4px; }
   .field-settings-preview-thumb { width: 50px; height: 50px; }
   .field-settings-preview-check { width: 32px; }
-  .field-settings-wheel-card { grid-template-columns: 1fr; }
-  .field-settings-wheel-col + .field-settings-wheel-col { border-left: 0; border-top: 1px solid var(--ui-border-hairline); }
   .field-settings-highlight-main { gap: 7px; }
   .field-settings-highlight-main small { min-width: 40px; padding: 0 6px; }
   .field-highlights-preview { padding: 8px 8px 6px; }
@@ -2583,13 +2547,14 @@
   .field-sheet-head-actions .field-icon-button.field-settings-appearance-trigger:active,
   .field-settings-appearance-popover .field-icon-button.field-settings-appearance-close:active { transform: none; }
   .field-settings-highlight-editor { animation: none; }
+  .field-settings-reveal { transition: none; }
   .field-highlights-preview,
   .field-highlights-preview-tile { transition: none; }
   .field-settings-warning-spin { animation-duration: 2.4s; }
   .field-settings-sheet-preview .drawer-area { transition: none; }
   :is(.field-settings-drill, .field-settings-chip, .field-settings-theme, .field-settings-preset,
     .field-settings-preview-body, .field-settings-preview-check, .field-settings-preview-thumb,
-    .field-settings-preview-swipe, .field-settings-reset-button, .field-settings-variable,
+    .field-settings-preview-swipe, .field-settings-reset-button,
     .field-settings-opacity-action, .field-settings-warning-actions > button,
     .field-settings-slot-action, .field-settings-preview-trigger, .field-detail-preview-back):active { transform: none; }
   .field-settings-slot-bar .field-settings-slot-action:active:not(:disabled) { transform: none; }
@@ -2608,7 +2573,6 @@
 .field-settings-toggle,
 .field-settings-reset-button,
 .field-settings-percentage-reset,
-.field-settings-variable,
 .field-settings-highlight-main,
 .field-settings-slot-action,
 .field-settings-preview-trigger,

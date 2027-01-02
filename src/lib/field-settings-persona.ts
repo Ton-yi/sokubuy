@@ -206,7 +206,7 @@ export function diffFieldSettingsFromDefault(prefs: FieldPreferencesValue): Fiel
     keys.push('taskSwipe');
     sections.add('tasks');
   }
-  if (!shallowJsonEqual(prefs.deferral, defaults.deferral)) {
+  if (prefs.deferral.enabled !== defaults.deferral.enabled) {
     keys.push('deferral');
     sections.add('tasks');
   }

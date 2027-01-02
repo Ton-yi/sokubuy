@@ -132,57 +132,13 @@
   gap: 10px;
 }
 
+/* Frame, ring and clear button come from `.ui-search-box`. The explicit row guards against the legacy
+   `label` column, should this host ever become a <label> or a flex box again. */
 .glossary-search {
-  position: relative;
-  display: flex;
-  align-items: center;
+  flex-direction: row;
   max-width: 440px;
   width: 100%;
-  color: var(--ui-ink-muted);
-}
-
-.glossary-search > svg {
-  position: absolute;
-  left: 11px;
-  pointer-events: none;
-}
-
-.glossary-search input {
-  width: 100%;
-  height: 36px;
-  padding: 0 34px;
-  border-radius: var(--ui-r-sm);
-  border: 1px solid var(--ui-border-subtle);
   background: var(--ui-surface-lowest);
-  color: var(--ui-ink);
-  font: inherit;
-  font-size: 0.84rem;
-}
-
-.glossary-search input:focus {
-  outline: none;
-  border-color: var(--ui-accent);
-  box-shadow: 0 0 0 3px var(--ui-accent-ring);
-}
-
-.glossary-search__clear {
-  position: absolute;
-  right: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ui-ink-muted);
-  cursor: pointer;
-}
-
-.glossary-search__clear:hover {
-  background: var(--ui-surface-high);
-  color: var(--ui-ink);
 }
 
 .glossary-domains {

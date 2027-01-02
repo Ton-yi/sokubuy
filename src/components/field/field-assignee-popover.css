@@ -1,0 +1,109 @@
+/* Member menu of the "assigned to" row. Placement comes from `placeDeferralMenu`, the scrim from
+   `deferral-tokens.css`. It sits beside the panel's scroll body, so that body cannot clip it. */
+.field-assignee-menu {
+  position: absolute;
+  inset: auto 14px auto auto;
+  z-index: 21;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  box-sizing: border-box;
+  inline-size: min(220px, calc(100% - 28px));
+  max-block-size: 260px;
+  padding: 4px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-r-md);
+  background: var(--dl-menu-bg);
+  box-shadow: var(--ui-popup-shadow);
+  color: var(--ui-ink);
+  font-family: var(--ui-font-sans);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  touch-action: pan-y;
+  outline: none;
+  transform-origin: 100% 0;
+  animation: field-assignee-in var(--ui-dur-fast) var(--ui-ease-spring);
+}
+.field-assignee-menu[data-detached] { position: fixed; }
+.field-assignee-menu[data-side='up'] { --menu-shift: 6px; transform-origin: 100% 100%; }
+.field-assignee-menu[data-state='closing'] {
+  animation: none;
+  opacity: 0;
+  transform: translateY(var(--menu-shift, -6px)) scale(0.95);
+  transition: opacity 100ms var(--ui-ease-snappy), transform 100ms var(--ui-ease-snappy);
+  pointer-events: none;
+}
+
+@keyframes field-assignee-in {
+  from { opacity: 0; transform: translateY(var(--menu-shift, -6px)) scale(0.95); }
+}
+
+.field-assignee-option {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: calc(var(--ui-r-md) - 5px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+/* Fixed columns keep every name on the same edge, with or without the check mark. */
+.field-assignee-option > svg { grid-column: 1; }
+.field-assignee-option__name { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.field-assignee-option > :is(svg, .field-assignee-option__name, .field-assignee-option__count) { grid-row: 1; }
+.field-assignee-option__count {
+  grid-column: 3;
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.field-assignee-option[aria-checked='true'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-weight: 600;
+}
+.field-assignee-option[aria-checked='true'] > .field-assignee-option__count { color: inherit; }
+
+@media (hover: hover) {
+  .field-assignee-option:hover { background: color-mix(in oklch, var(--dl-menu-bg) 92%, var(--ui-ink)); }
+  .field-assignee-option[aria-checked='true']:hover { background: var(--ui-accent-soft-hover); }
+}
+.field-assignee-option:not([aria-checked='true']):active { background: color-mix(in oklch, var(--dl-menu-bg) 88%, var(--ui-ink)); }
+
+/* The extra class and attribute outrank the picker's generic, much fainter button focus ring. */
+.field-assignee-menu .field-assignee-option[role='menuitemradio']:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+/* Not `.field-booth-chevron`: that one points sideways while collapsed. */
+.field-booth-choice__caret { transition: transform var(--ui-dur-fast) var(--ui-ease-spring); }
+[aria-expanded='true'] > .field-booth-choice__caret { transform: rotate(180deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  /* `[data-state]` matches the weight of the closing rule above, which sets its own transition. */
+  .field-assignee-menu[data-state],
+  .field-assignee-option,
+  .field-booth-choice__caret { animation: none; transition: none; }
+}
+
+@media (forced-colors: active) {
+  .field-assignee-option[aria-checked='true'] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+}

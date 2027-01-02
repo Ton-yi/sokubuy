@@ -124,7 +124,8 @@ test('event-preferences exposes single/dual/multi modes, built-in protection, an
   assert.equal(defaults.deferralMode, 'single');
   assert.equal(defaults.dualDeferralEnabled, false);
   assert.ok(Array.isArray(defaults.deferralLists));
-  assert.equal((defaults.deferralLists as unknown[]).length, 2);
+  // Wave 2: default deferralLists starts with single [general] list
+  assert.equal((defaults.deferralLists as unknown[]).length, 1);
 
   const legacyDual = eventPrefsMod.readEventPreferences({ dualDeferralEnabled: true }) as unknown as Record<string, unknown>;
   assert.equal(legacyDual.deferralMode, 'dual');
@@ -156,8 +157,8 @@ test('event-preferences exposes single/dual/multi modes, built-in protection, an
   ];
   assert.equal(validate(validLists).ok, true);
 
-  // Missing built-in rejected
-  assert.equal(validate([validLists[0]!, validLists[2]!]).ok, false);
+  // Missing general rejected (Wave 2: signing is deletable, general stays required & first)
+  assert.equal(validate([validLists[0]!, validLists[2]!]).ok, true);
   assert.equal(validate([validLists[1]!, validLists[2]!]).ok, false);
   // Empty custom name rejected
   assert.equal(validate([validLists[0]!, validLists[1]!, { id: 'custom_a', name: '   ', icon: 'star', color: 'rose' }]).ok, false);
@@ -282,7 +283,7 @@ test('rehearsal client supports multi-deferral lists, single-active-queue mutex,
   assert.equal(activeForBooth.length, 1, 'rehearsal must maintain single active deferral per booth');
   assert.equal(activeForBooth[0]!.deferralKind, 'custom_vip');
 
-  // Delete custom_vip -> active deferral must migrate smoothly to general
+  // Delete custom_vip -> Wave 2: active deferral is cancelled directly (back to un-deferred, 0 active rows)
   const afterDelete = await client.rpc('update_event_preferences', {
     p_team_id: teamId,
     p_event_id: eventId,
@@ -296,10 +297,8 @@ test('rehearsal client supports multi-deferral lists, single-active-queue mutex,
   });
   assert.equal(afterDelete.error, null);
   const reread = await deferralsMod.requestSnapshot(client, { teamId, eventId, userId }, signal);
-  const migrated = reread.rows.filter(r => r.boothId === sample.boothId);
-  assert.equal(migrated.length, 1);
-  assert.equal(migrated[0]!.deferralKind, 'general');
-  assert.equal(migrated[0]!.signingNote, 'rehearsal-vip');
+  const remaining = reread.rows.filter(r => r.boothId === sample.boothId);
+  assert.equal(remaining.length, 0);
 });
 
 /* ============================================================================
@@ -363,20 +362,18 @@ type FilterEngineModule = {
 
 const filterEngineModulePath = '../src/components/field/field-booth-filter-engine.ts';
 
-test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legacy pending/cancelled cleanup, deferral, assignee, and multi-customer filters', async () => {
+test('shared booth filter engine supports include-only statuses, legacy exclude/pending/cancelled cleanup, deferral, assignee, and multi-customer filters', async () => {
   const engine = (await import(filterEngineModulePath)) as FilterEngineModule;
 
   assert.deepEqual([...engine.FIELD_BOOTH_FILTER_STATUS_OPTIONS], ['all', 'partial', 'unavailable', 'purchased']);
 
-  // Tri-state cycle: off -> include -> exclude -> off
+  // Wave 2 binary toggle: off -> include -> off (tri-state exclude removed)
   const s1 = engine.cycleFieldBoothStatusFilter({}, 'partial');
   assert.deepEqual(s1, { partial: 'include' });
   const s2 = engine.cycleFieldBoothStatusFilter(s1, 'partial');
-  assert.deepEqual(s2, { partial: 'exclude' });
-  const s3 = engine.cycleFieldBoothStatusFilter(s2, 'partial');
-  assert.deepEqual(s3, {});
+  assert.deepEqual(s2, {});
 
-  // Smooth cleanup of legacy pending & cancelled keys from local storage
+  // Smooth cleanup of legacy exclude, pending & cancelled keys from local storage
   const cleanedStatuses = engine.sanitizeFieldBoothStatusFilter({
     pending: 'include',
     cancelled: 'exclude',
@@ -384,9 +381,10 @@ test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legac
     purchased: 'exclude',
     bogus: 'include',
   });
-  assert.deepEqual(cleanedStatuses, { partial: 'include', purchased: 'exclude' });
+  assert.deepEqual(cleanedStatuses, { partial: 'include' });
   assert.equal('pending' in cleanedStatuses, false);
   assert.equal('cancelled' in cleanedStatuses, false);
+  assert.equal('purchased' in cleanedStatuses, false);
 
   const mem = new Map<string, string>();
   const storage = {
@@ -396,7 +394,7 @@ test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legac
   mem.set(
     `${engine.FIELD_BOOTH_FILTER_STORAGE_PREFIX}scope-1`,
     JSON.stringify({
-      statuses: { pending: 'include', cancelled: 'include', unavailable: 'exclude' },
+      statuses: { pending: 'include', cancelled: 'include', unavailable: 'exclude', partial: 'include' },
       deferralListId: 'custom_vip',
       assigneeEnabled: true,
       assigneeUserId: null,
@@ -404,7 +402,7 @@ test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legac
     }),
   );
   const restored = engine.readFieldBoothSharedFilter('scope-1', storage);
-  assert.deepEqual(restored.statuses, { unavailable: 'exclude' });
+  assert.deepEqual(restored.statuses, { partial: 'include' });
   assert.equal(restored.deferralListId, 'custom_vip');
   assert.equal(restored.assigneeEnabled, true);
   assert.equal(restored.assigneeUserId, null);
@@ -421,7 +419,7 @@ test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legac
   assert.equal(engine.resolveEffectiveAssigneeFilterId({ assigneeEnabled: true, assigneeUserId: null }, 'u-me'), 'u-me');
   assert.equal(engine.resolveEffectiveAssigneeFilterId({ assigneeEnabled: true, assigneeUserId: 'u-2' }, 'u-me'), 'u-2');
 
-  // Compound filtering across all 4 rows
+  // Compound filtering across statuses, deferral, assignee, and customers
   const entries = [
     { boothId: 'b1', purchaseStatus: 'partial' as const, activeDeferralKind: 'custom_vip', assigneeIds: ['u-me'], customerNames: ['客户甲'] },
     { boothId: 'b2', purchaseStatus: 'purchased' as const, activeDeferralKind: 'custom_vip', assigneeIds: ['u-me'], customerNames: ['客户甲'] },
@@ -433,11 +431,11 @@ test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legac
   // Empty filter returns all
   assert.equal(engine.filterFieldBoothEntries(entries, engine.resetFieldBoothSharedFilter(), 'u-me').length, 5);
 
-  // Status include partial + exclude purchased
+  // Status include partial
   assert.deepEqual(
     engine.filterFieldBoothEntries(
       entries,
-      { ...engine.defaultFieldBoothSharedFilter(), statuses: { partial: 'include', purchased: 'exclude' } },
+      { ...engine.defaultFieldBoothSharedFilter(), statuses: { partial: 'include' } },
       'u-me',
     ).map(e => e.boothId),
     ['b1', 'b3'],
@@ -448,7 +446,7 @@ test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legac
     engine.filterFieldBoothEntries(
       entries,
       {
-        statuses: { unavailable: 'exclude' },
+        statuses: {},
         deferralListId: 'custom_vip',
         assigneeEnabled: true,
         assigneeUserId: null,

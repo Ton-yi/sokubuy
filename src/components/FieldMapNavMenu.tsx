@@ -475,7 +475,7 @@ export default function FieldMapNavMenu({
         </section>
         {boothFilter && (
           <FieldSharedBoothFilterSection
-            {...panel.section} host="map" filter={boothFilter}
+            {...panel.section} deferral={panel.deferral} host="map" filter={boothFilter}
             collapse={{ collapsed: Boolean(collapsedSections.filters), onToggle: () => toggleSection('filters') }}
             onReset={panel.reset} mapMatchCount={mapMatchCount}
           />

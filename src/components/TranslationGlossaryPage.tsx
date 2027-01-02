@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, BookOpen, Languages, Search, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, Languages } from 'lucide-react';
 import {
   DOUJIN_GLOSSARY,
   GLOSSARY_LANGUAGES,
@@ -8,7 +8,9 @@ import {
   type GlossaryLanguageMeta,
 } from '../i18n/glossary.ts';
 import { useLocale, type SupportedLocale } from '../i18n/index.ts';
-import { AppearanceSwitcher, Button } from '../ui/index.ts';
+import { AppearanceSwitcher } from '../ui/AppearanceSwitcher.tsx';
+import { Button } from '../ui/Button.tsx';
+import { SearchBox } from '../ui/SearchBox.tsx';
 import LanguageSwitcher from './LanguageSwitcher.tsx';
 import './translation-glossary.css';
 
@@ -235,26 +237,14 @@ export default function TranslationGlossaryPage({ onBack }: { onBack: () => void
         </section>
 
         <section className="glossary-toolbar" aria-label={copy.filterAria}>
-          <label className="glossary-search">
-            <Search size={15} aria-hidden="true" />
-            <input
-              type="search"
-              value={query}
-              placeholder={copy.searchPlaceholder}
-              aria-label={copy.searchAria}
-              onChange={event => setQuery(event.currentTarget.value)}
-            />
-            {query && (
-              <button
-                type="button"
-                className="glossary-search__clear"
-                aria-label={copy.clearSearchAria}
-                onClick={() => setQuery('')}
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
-            )}
-          </label>
+          <SearchBox
+            className="glossary-search"
+            value={query}
+            onValueChange={setQuery}
+            placeholder={copy.searchPlaceholder}
+            aria-label={copy.searchAria}
+            clearLabel={copy.clearSearchAria}
+          />
           <div className="glossary-domains" role="group" aria-label={copy.filterAria}>
             {DOMAIN_ORDER.map(item => (
               <button

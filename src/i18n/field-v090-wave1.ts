@@ -32,7 +32,7 @@ const rows = {
   // List editor
   deferralListNameGeneral: ['一般滞后', '後回し', 'Regular'],
   deferralListNameSigning: ['签名滞后', 'サイン待機', 'Signing'],
-  deferralListAdd: ['新增列表', 'リストを追加', 'Add list'],
+  deferralListAdd: ['添加列表', 'リストを追加', 'Add list'],
   deferralListEditAria: ['编辑「{name}」', '「{name}」を編集', 'Edit {name}'],
   deferralListBuiltIn: ['内建', '標準', 'Built-in'],
   deferralListBuiltInHint: ['内建列表不能删除。名称留空就显示默认名，也可以换图标和颜色', '標準リストは削除できません。名前を空にすると既定の名前で表示します。アイコンと色も変更できます', 'Built-in lists can’t be deleted. Leave the name blank to use the default. You can also change the icon and color'],

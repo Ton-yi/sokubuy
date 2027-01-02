@@ -208,14 +208,13 @@ try {
       begin
         select * into strict f from v090_fx;
 
-        -- Default state
+        -- Default state (Wave 2: single general list)
         assert (select deferral_mode = 'single' and not dual_deferral_enabled from public.events where id = f.ev);
         assert (
-          select jsonb_array_length(deferral_lists) = 2
+          select jsonb_array_length(deferral_lists) = 1
             and deferral_lists->0->>'id' = 'general'
-            and deferral_lists->1->>'id' = 'signing'
           from public.events where id = f.ev
-        ), 'Default deferral_lists must contain general and signing';
+        ), 'Default deferral_lists must contain general';
 
         -- Non-manager and outsider rejected with 42501
         set local role authenticated;
@@ -305,7 +304,7 @@ try {
         perform pg_temp.login(f.owner_id);
         perform public.update_event_preferences(f.team, f.ev, '{"deferralMode":"multi"}');
 
-        -- Deleting general or signing must be rejected with 22023
+        -- Deleting general must be rejected with 22023 (Wave 2: signing is deletable)
         begin
           perform public.update_event_preferences(f.team, f.ev, jsonb_build_object(
             'deferralLists', jsonb_build_array(
@@ -313,16 +312,6 @@ try {
             )
           ));
           raise exception 'Omitting general must fail';
-        exception when sqlstate '22023' then null;
-        end;
-
-        begin
-          perform public.update_event_preferences(f.team, f.ev, jsonb_build_object(
-            'deferralLists', jsonb_build_array(
-              jsonb_build_object('id', 'general', 'name', '', 'icon', 'clock', 'color', 'amber')
-            )
-          ));
-          raise exception 'Omitting signing must fail';
         exception when sqlstate '22023' then null;
         end;
 
@@ -561,7 +550,7 @@ try {
         assert (select removed_at is not null from public.field_deferrals where task_id = f.task_c),
           'Legacy field_deferrals row must be cancelled when moving to a custom deferral list';
 
-        -- Now delete custom_vip -> active rows on Booth A and Booth B MUST migrate smoothly to general!
+        -- Now delete custom_vip -> Wave 2 invariant: active rows on Booth A and Booth B are cancelled directly (not moved to general)
         set local role authenticated;
         perform pg_temp.login(f.owner_id);
         perform public.update_event_preferences(f.team, f.ev, jsonb_build_object(
@@ -581,17 +570,26 @@ try {
 
         assert exists (
           select 1 from public.field_booth_deferrals
-          where (team_id, event_id, booth_id, deferral_kind) = (f.team, f.ev, f.booth_a, 'general')
-            and resolution is null and id = v_booth_a_custom_id and signing_note = 'keep-a-vip'
-        ), 'Booth A active deferral must be preserved in general after custom_vip deletion';
+          where (team_id, event_id, booth_id, deferral_kind) = (f.team, f.ev, f.booth_a, 'custom_vip')
+            and resolution = 'cancelled' and resolved_at is not null and id = v_booth_a_custom_id
+        ), 'Booth A active deferral must be cancelled when custom_vip is deleted';
+
+        assert not exists (
+          select 1 from public.field_booth_deferrals
+          where (team_id, event_id, booth_id) = (f.team, f.ev, f.booth_a) and resolution is null
+        ), 'Booth A must return to un-deferred state after custom_vip deletion';
 
         assert exists (
           select 1 from public.field_booth_deferrals
-          where (team_id, event_id, booth_id, deferral_kind) = (f.team, f.ev, f.booth_b, 'general')
-            and resolution is null and id = v_booth_b_custom_id
-            and signing_note = 'keep-b-vip' and audience_kind = 'all'
-            and revision > greatest(v_booth_b_general_rev, v_booth_b_custom_rev)
-        ), 'Booth B active deferral must migrate cleanly into general despite historical resolved general row';
+          where (team_id, event_id, booth_id, deferral_kind) = (f.team, f.ev, f.booth_b, 'custom_vip')
+            and resolution = 'cancelled' and resolved_at is not null and id = v_booth_b_custom_id
+            and revision = v_booth_b_custom_rev + 1
+        ), 'Booth B active deferral must be cancelled cleanly when custom_vip is deleted';
+
+        assert not exists (
+          select 1 from public.field_booth_deferrals
+          where (team_id, event_id, booth_id) = (f.team, f.ev, f.booth_b) and resolution is null
+        ), 'Booth B must return to un-deferred state after custom_vip deletion';
 
         -- Booth C in surviving custom_pack stays untouched
         assert exists (

@@ -1,5 +1,7 @@
-import type { EventDeferralMode, EventDeferralListConfig, EventPreferencesPatch } from '../lib/event-preferences.ts';
-import type { DeferralSyncStatus } from './field/DeferralModeAndListEditor.tsx';
+import type {
+  EventDeferralDefaults, EventDeferralMode, EventDeferralListConfig, EventPreferencesPatch,
+} from '../lib/event-preferences.ts';
+import type { DeferralSyncStatus } from './field/DeferralListPanel.tsx';
 import { useId, type CSSProperties, type MutableRefObject, type ReactNode, type RefObject } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -49,6 +51,8 @@ export type FieldSettingsProps = {
   eventDeferral?: {
     mode: EventDeferralMode;
     lists: readonly EventDeferralListConfig[];
+    /** Shared starting values for new deferrals. They replace the copies stored in `preferences.deferral`. */
+    defaults?: EventDeferralDefaults;
     canManage: boolean;
     activeCounts: ReadonlyMap<string, number>;
     syncStatus: DeferralSyncStatus;
@@ -197,8 +201,10 @@ export function DrillRow({ id, title, summary, extra, icon, onClick }: {
   </button>;
 }
 
-export function PillToggle({ label, description, icon, checked, disabled, onChange }: {
+/** `expanded` and `controls` belong to toggles that also open and close the block below them. */
+export function PillToggle({ label, description, icon, checked, disabled, expanded, controls, onChange }: {
   label: string; description?: string; icon?: ReactNode; checked: boolean; disabled?: boolean;
+  expanded?: boolean; controls?: string;
   onChange: (checked: boolean) => void;
 }) {
   const descriptionId = useId();
@@ -212,6 +218,7 @@ export function PillToggle({ label, description, icon, checked, disabled, onChan
     <input type="checkbox" role="switch" checked={checked} disabled={disabled}
       aria-label={description ? label : undefined}
       aria-describedby={description ? descriptionId : undefined}
+      aria-expanded={expanded} aria-controls={controls}
       onChange={event => onChange(event.currentTarget.checked)} />
   </label>;
 }

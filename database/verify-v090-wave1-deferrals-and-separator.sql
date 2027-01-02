@@ -38,6 +38,7 @@ declare
   booth uuid;
   task uuid;
   portal_token text;
+  single_default jsonb := '[{"id":"general","name":"","icon":"clock","color":"amber"}]';
   defaults jsonb := '[{"id":"general","name":"","icon":"clock","color":"amber"},
                       {"id":"signing","name":"","icon":"pen","color":"violet"}]';
   lists jsonb := '[{"id":"general","name":" Later ","icon":"bell","color":"sky","builtIn":true},
@@ -53,7 +54,7 @@ declare
   after_marks jsonb;
   old_gen_rev bigint;
   prior public.field_booth_deferrals%rowtype;
-  moved public.field_booth_deferrals%rowtype;
+  cancelled public.field_booth_deferrals%rowtype;
   saved_op uuid := gen_random_uuid();
   baseline jsonb;
   enabled boolean;
@@ -70,7 +71,7 @@ begin
   insert into public.team_members(team_id, user_id, role, display_name) values
     (team, manager, 'owner', 'Owner'), (team, runner, 'member', 'Runner'), (team, other_runner, 'member', 'Other');
   insert into public.events(team_id, id, name, membership_mode) values (team, ev, 'Wave 1', 'selected');
-  assert (select deferral_mode = 'single' and not dual_deferral_enabled and deferral_lists = defaults
+  assert (select deferral_mode = 'single' and not dual_deferral_enabled and deferral_lists = single_default
     from public.events where id = ev);
   insert into public.event_members(team_id, event_id, user_id, role) values
     (team, ev, manager, 'owner'), (team, ev, runner, 'runner'), (team, ev, other_runner, 'runner');
@@ -110,7 +111,7 @@ begin
   perform pg_temp.login(manager);
   prefs := public.update_event_preferences(team, ev, '{"deferralMode":"dual"}');
   assert prefs @> '{"deferralMode":"dual","dualDeferralEnabled":true}' and prefs->'deferralLists' = defaults;
-  assert (select count(*) = 7 from jsonb_object_keys(prefs));
+  assert (select count(*) = 8 from jsonb_object_keys(prefs));
   before_marks := public.get_field_sync_watermarks(team, ev);
   prefs := public.update_event_preferences(team, ev, '{"deferralMode":"multi","dualDeferralEnabled":true}');
   assert prefs @> '{"deferralMode":"multi","dualDeferralEnabled":true}';
@@ -138,7 +139,7 @@ begin
   end loop;
   for invalid in
     select bad from (values
-      (lists - 0), (lists - 1), (defaults - 1), (defaults || '[null]'::jsonb),
+      ('[]'::jsonb), (lists - 0), (jsonb_build_array(defaults->1, defaults->0)), (defaults || '[null]'::jsonb),
       (jsonb_set(lists,'{0,name}','"12345678901"')), (jsonb_set(lists,'{2,name}','"12345678901"')),
       (jsonb_set(lists,'{2,name}','"   "')), (jsonb_set(lists,'{2,name}','null')),
       (jsonb_set(lists,'{2,name}',to_jsonb(E'bad\nname'::text))), (jsonb_set(lists,'{2,id}','"X!"')),
@@ -153,26 +154,25 @@ begin
       perform public.update_event_preferences(team, ev, jsonb_build_object('deferralLists', invalid));
       raise exception 'Invalid lists accepted: %', invalid;
     exception when sqlstate '22023' then
-      if invalid in (lists - 0, lists - 1, defaults - 1) then assert sqlerrm = 'Built-in deferral lists cannot be deleted.'; end if;
+      if invalid in ('[]'::jsonb, lists - 0) then assert sqlerrm = 'Built-in deferral lists cannot be deleted.'; end if;
+      if invalid = jsonb_build_array(defaults->1, defaults->0) then assert sqlerrm = 'General deferral list must be first.'; end if;
     end;
   end loop;
-  before_marks := public.get_field_sync_watermarks(team, ev);
-  prefs := public.update_event_preferences(team, ev, jsonb_build_object('deferralLists', lists));
-  lists := jsonb_set(lists #- '{0,builtIn}', '{0,name}', '"Later"');
-  assert prefs->'deferralLists' = lists and prefs->>'deferralMode' = 'single';
-  after_marks := public.get_field_sync_watermarks(team, ev);
-  assert before_marks->>'deferrals_watermark' <> after_marks->>'deferrals_watermark', 'List change invisible';
-  assert before_marks->>'field_data_watermark' <> after_marks->>'field_data_watermark';
-
   cmd := jsonb_build_object('kind','save','boothId',booth,'taskId',task,'eventDay',day,
     'dueAt',(day + time '11:00') at time zone 'Asia/Tokyo','leadMinutes',5,
     'messageTemplate','{booth}','signingNote','Preserve me','audience',jsonb_build_object('kind','all'));
   begin
     perform public.write_field_booth_deferral(team, ev, gen_random_uuid(), cmd || '{"deferralKind":"urgent"}');
-    raise exception 'Custom list used in single mode';
+    raise exception 'Unconfigured custom list accepted in single mode';
   exception when sqlstate '22023' then null;
   end;
-  perform public.update_event_preferences(team, ev, '{"deferralMode":"multi"}');
+  before_marks := public.get_field_sync_watermarks(team, ev);
+  prefs := public.update_event_preferences(team, ev, jsonb_build_object('deferralLists', lists));
+  lists := jsonb_set(lists #- '{0,builtIn}', '{0,name}', '"Later"');
+  assert prefs->'deferralLists' = lists and prefs->>'deferralMode' = 'multi' and (prefs->>'dualDeferralEnabled')::boolean;
+  after_marks := public.get_field_sync_watermarks(team, ev);
+  assert before_marks->>'deferrals_watermark' <> after_marks->>'deferrals_watermark', 'List change invisible';
+  assert before_marks->>'field_data_watermark' <> after_marks->>'field_data_watermark';
   foreach kind in array array['general','signing','urgent','preorder'] loop
     perform pg_temp.login(runner);
     snap := public.write_field_booth_deferral(team, ev, case when kind = 'preorder' then saved_op else gen_random_uuid() end,
@@ -200,19 +200,19 @@ begin
   perform pg_temp.login(manager);
   lists := lists - 3;
   prefs := public.update_event_preferences(team, ev, jsonb_build_object('deferralLists', lists));
-  assert prefs->'deferralLists' = lists;
+  assert prefs->'deferralLists' = lists and prefs->>'deferralMode' = 'multi';
   reset role;
-  select * into strict moved from public.field_booth_deferrals where booth_id = booth and resolution is null;
-  assert moved.deferral_kind = 'general' and moved.revision = greatest(old_gen_rev, prior.revision) + 1;
-  assert (to_jsonb(moved) - array['revision','deferral_kind']) = (to_jsonb(prior) - array['revision','deferral_kind']),
-    'List deletion changed delivery identity, timing, audience or note';
+  select * into strict cancelled from public.field_booth_deferrals where id = prior.id;
+  assert cancelled.deferral_kind = 'preorder' and cancelled.resolution = 'cancelled'
+    and cancelled.resolved_at is not null and cancelled.revision = prior.revision + 1;
   assert not exists (select from public.field_booth_deferrals
-    where event_id = ev and resolution is null and deferral_kind = 'preorder');
+    where event_id = ev and resolution is null);
   set local role authenticated;
   perform pg_temp.login(runner);
   snap := public.write_field_booth_deferral(team, ev, saved_op, cmd || '{"deferralKind":"preorder"}');
-  assert jsonb_array_length(snap->'rows') = 1 and snap#>>'{rows,0,deferralKind}' = 'general';
-  assert snap#>>'{rows,0,revision}' = moved.revision::text;
+  assert jsonb_array_length(snap->'rows') = 0;
+  assert snap->'outcomes' @> jsonb_build_array(jsonb_build_object(
+    'boothId', booth, 'deferralKind', 'preorder', 'resolution', 'cancelled', 'deferralId', prior.id));
   foreach kind in array array['preorder','unknown','BAD'] loop
     begin
       perform public.write_field_booth_deferral(team, ev, gen_random_uuid(), cmd || jsonb_build_object('deferralKind',kind));
@@ -262,12 +262,11 @@ begin
   end loop;
 
   -- Verify P1/P2 Round 1 hardening: source revision guard, preserveRecipient on manager move,
-  -- and residual active custom-list deferral updates after downgrading from multi mode.
+  -- and cancelling removed custom-list deferrals on downgrade from multi to dual.
   set local role authenticated;
   perform pg_temp.login(runner);
   snap := public.write_field_booth_deferral(team, ev, gen_random_uuid(), cmd || jsonb_build_object(
     'deferralKind','general',
-    'revision',moved.revision::text,
     'audience',jsonb_build_object('kind','self'),
     'signingNote','Runner self note'));
   assert snap#>>'{rows,0,recipientId}' = runner::text;
@@ -307,23 +306,13 @@ begin
     and snap#>>'{rows,0,recipientId}' = runner::text,
     'preserveRecipient must keep original runner recipient_id';
 
-  -- Downgrade from multi to dual: updating the active residual custom-list deferral succeeds,
-  -- while creating a brand-new custom-list deferral after resolving it is rejected with 22023.
+  -- Downgrade from multi to dual removes urgent from deferral_lists, cancels its active row,
+  -- and rejects new writes to the removed custom list with 22023.
   perform public.update_event_preferences(team, ev, '{"deferralMode":"dual"}');
-  snap := public.write_field_booth_deferral(team, ev, gen_random_uuid(), cmd || jsonb_build_object(
-    'deferralKind','urgent',
-    'revision',snap#>>'{rows,0,revision}',
-    'preserveRecipient',true,
-    'audience',jsonb_build_object('kind','self'),
-    'signingNote','Updated while downgraded'));
-  assert snap#>>'{rows,0,deferralKind}' = 'urgent'
-    and snap#>>'{rows,0,signingNote}' = 'Updated while downgraded'
-    and snap#>>'{rows,0,recipientId}' = runner::text;
-
-  snap := public.write_field_booth_deferral(team, ev, gen_random_uuid(), jsonb_build_object(
-    'kind','resolve','deferralKind','urgent','boothId',booth,'taskId',task,'eventDay',day,
-    'revision',snap#>>'{rows,0,revision}','resolution','cancelled'));
+  snap := public.get_field_booth_deferrals(team, ev);
   assert jsonb_array_length(snap->'rows') = 0;
+  assert snap->'outcomes' @> jsonb_build_array(jsonb_build_object(
+    'boothId', booth, 'deferralKind', 'urgent', 'resolution', 'cancelled'));
 
   begin
     perform public.write_field_booth_deferral(team, ev, gen_random_uuid(), cmd || '{"deferralKind":"urgent"}');

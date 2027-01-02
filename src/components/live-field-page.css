@@ -771,7 +771,6 @@ body > .field-backdrop[data-stacked] {
 }
 .field-comp-layout-toggle button[data-active='true'] { background: var(--ui-seg-active-bg); color: var(--ui-seg-active-fg); box-shadow: var(--ui-seg-active-shadow); }
 .field-comp-edit-embed { display: grid; gap: 10px; min-width: 0; }
-.live-field-nav button[aria-current='page'][data-long-pressing] { box-shadow: 0 0 0 3px var(--ui-accent-ring); }
 .live-field-comparison-circle { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .field-difference-card-wrap { position: relative; }
 .field-difference-card-wrap > .booth-info-jump { position: absolute; inset-block-start: 10px; inset-inline-end: 10px; }
@@ -781,8 +780,6 @@ body > .field-backdrop[data-stacked] {
   .field-comp-longpress-ring { transition: opacity 0ms; }
   .field-comp-mode-rail__dot { animation: none; }
 }
-.live-field-nav-press { display: contents; }
-.live-field-nav-press[data-long-pressing] button[aria-current='page'] { box-shadow: 0 0 0 3px var(--ui-accent-ring); }
 
 .field-comp-scope-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 8px 12px; border-radius: var(--ui-r-md); background: var(--ui-warn-bg); color: var(--ui-warn-fg); font-size: 12px; }
 .field-comp-scope-note .text-button { min-height: 30px; padding: 0 8px; }
@@ -927,7 +924,35 @@ body > .field-backdrop[data-stacked] {
     box-shadow var(--ui-dur-fast, 140ms) var(--ui-ease-snappy, ease);
 }
 .live-field-page .field-sheet-grip > header .field-icon-button { flex: none; min-width: 44px; min-height: 44px; }
+
+/* Bottom-nav colors and the hold ring. The settings preview (`.field-nav-preview__bar`) shares them, so it cannot drift.
+   Custom colors stay muted until the button is selected. The ring uses `::before` because `::after` is the filter dot. */
+.live-field-page .live-field-nav > * { min-width: 0; }
+:is(.live-field-page .live-field-nav, .field-nav-preview__bar) button {
+  --nav-bg: var(--ui-accent-soft); --nav-fg: var(--ui-accent-soft-fg); --nav-ring: var(--ui-accent);
+  position: relative; min-width: 0;
+}
+:is(.live-field-page .live-field-nav, .field-nav-preview__bar) button[data-deferral-color] {
+  --nav-bg: var(--dl-soft); --nav-fg: var(--dl-fg); --nav-ring: var(--dl-solid);
+}
+:is(.live-field-page .live-field-nav, .field-nav-preview__bar) button[aria-current='page'] { background: var(--nav-bg); color: var(--nav-fg); }
+:is(.live-field-page .live-field-nav, .field-nav-preview__bar) button[data-deferral-color]:not([aria-current]) > svg {
+  color: color-mix(in oklch, var(--dl-fg) 45%, var(--ui-ink-muted));
+}
+:is(.live-field-page .live-field-nav, .field-nav-preview__bar) button > span {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+:is(.live-field-page .live-field-nav, .field-nav-preview__bar) button::before {
+  content: ''; position: absolute; inset: 1px; border: 2px solid var(--nav-ring); border-radius: inherit;
+  opacity: 0; transform: scale(0.92); pointer-events: none;
+}
+:is(.live-field-page .live-field-nav, .field-nav-preview__bar) button[data-long-pressing]::before {
+  opacity: 1; transform: none;
+  transition: opacity 120ms linear, transform 400ms linear;
+}
 @media (prefers-reduced-motion: reduce) {
+  :is(.live-field-page .live-field-nav, .field-nav-preview__bar) button::before,
+  :is(.live-field-page .live-field-nav, .field-nav-preview__bar) button[data-long-pressing]::before { transform: none; transition: none; }
   .live-field-page .live-field-nav button { transition: none; }
   .live-field-page :is(.live-field-map-nav__option, .live-field-map-nav__icon, .live-field-map-nav__stop) { transition: none; }
   .live-field-page :is(.live-field-map-nav__option, .live-field-map-nav__icon, .live-field-map-nav__stop):active { transform: none; }

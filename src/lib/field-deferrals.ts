@@ -8,10 +8,13 @@ import type { FieldTaskState } from './field-operations.ts';
 import { isAccessLostError } from './field-sync-watermarks.ts';
 import {
   isEventDeferralMode, isValidDeferralListId, normalizeDeferralLists, resolveActiveDeferralLists,
-  type EventDeferralListConfig, type EventDeferralMode,
+  validateEventDeferralDefaults, type EventDeferralDefaults, type EventDeferralListConfig, type EventDeferralMode,
 } from './event-preferences.ts';
 export {
   BUILTIN_DEFERRAL_LIST_IDS, DEFERRAL_LIST_COLORS, DEFERRAL_LIST_ICONS,
+  DEFAULT_EVENT_DEFERRAL_DEFAULTS, DEFAULT_GENERAL_DEFERRAL_LIST, DEFAULT_SIGNING_DEFERRAL_LIST,
+  appendNextDeferralList, deriveDeferralModeFromLists, isDeletableDeferralListId, readEventDeferralDefaults,
+  type EventDeferralDefaults, type EventDeferralLeadMinutes, type EventDeferralTimeStep,
   type EventDeferralListConfig, type EventDeferralMode, type FieldDeferralColor, type FieldDeferralIcon,
 } from './event-preferences.ts';
 
@@ -175,6 +178,7 @@ export type FieldDeferralOutcome = BoothDeferralIdentity & {
 export type FieldDeferralSnapshot = FieldDeferralScope & {
   deferralMode?: EventDeferralMode;
   deferralLists?: EventDeferralListConfig[];
+  deferralDefaults?: EventDeferralDefaults;
   mapBoothHyphenated?: boolean;
   startsAt: string | null;
   endsAt: string | null;
@@ -322,11 +326,13 @@ function decodeSnapshot(value: unknown, scope: FieldDeferralScope): FieldDeferra
   if (!value || typeof value !== 'object') throw new Error('无法核对滞后列表，请刷新重试。');
   const result = value as Partial<FieldDeferralSnapshot>;
   const outcomes = result.outcomes ?? [];
+  const defaults = result.deferralDefaults === undefined ? undefined : validateEventDeferralDefaults(result.deferralDefaults);
   if (result.teamId !== scope.teamId || result.eventId !== scope.eventId || result.userId !== scope.userId
     || (result.startsAt !== null && !isDate(result.startsAt)) || (result.endsAt !== null && !isDate(result.endsAt))
     || !isDate(result.serverNow) || typeof result.scheduleRevision !== 'string' || !revisionPattern.test(result.scheduleRevision)
     || typeof result.canManage !== 'boolean' || typeof result.canWrite !== 'boolean'
     || (result.deferralMode !== undefined && !isEventDeferralMode(result.deferralMode))
+    || (defaults !== undefined && !defaults.ok)
     || (result.mapBoothHyphenated !== undefined && typeof result.mapBoothHyphenated !== 'boolean')
     || !Array.isArray(result.rows) || !result.rows.every(isRow) || new Set(result.rows.map(row => row.deferralId ?? row.taskId)).size !== result.rows.length
     || !Array.isArray(outcomes) || !outcomes.every(isOutcome) || new Set(outcomes.map(row => row.deferralId ?? row.taskId)).size !== outcomes.length) {
@@ -334,6 +340,7 @@ function decodeSnapshot(value: unknown, scope: FieldDeferralScope): FieldDeferra
   }
   return { ...result,
     ...(result.deferralLists === undefined ? {} : { deferralLists: normalizeDeferralLists(result.deferralLists) }),
+    ...(defaults === undefined ? {} : { deferralDefaults: defaults.defaults }),
     rows: result.rows.map(row => ({ ...row, deferralKind: row.deferralKind ?? 'general' })),
     outcomes: outcomes.map(row => ({ ...row, deferralKind: row.deferralKind ?? 'general' })) } as FieldDeferralSnapshot;
 }

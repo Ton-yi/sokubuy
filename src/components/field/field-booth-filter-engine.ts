@@ -1,8 +1,8 @@
 /**
- * Shared 4-row booth filter engine (DOM-free, pure TS).
+ * Shared booth filter engine (DOM-free, pure TS).
  * Single source of truth for both FieldMapNavMenu and FieldPurchaseFilterMenu:
- *   1. Purchase status (4-state: all / partial / unavailable / purchased, tri-state include/exclude)
- *   2. Deferral list filter
+ *   1. Purchase status (4-state: all / partial / unavailable / purchased, include-only toggle)
+ *   2. Deferral list filter (shown in header pills, treated as a filter dimension)
  *   3. Assigned-to (self or chosen teammate + switch toggle)
  *   4. Multi-select customers
  *
@@ -13,7 +13,7 @@
 export const FIELD_BOOTH_FILTER_STATUS_OPTIONS = ['all', 'partial', 'unavailable', 'purchased'] as const;
 export type FieldBoothFilterStatusOption = typeof FIELD_BOOTH_FILTER_STATUS_OPTIONS[number];
 export type FieldBoothPurchaseStatusKey = 'partial' | 'unavailable' | 'purchased';
-export type FieldBoothStatusMode = 'include' | 'exclude';
+export type FieldBoothStatusMode = 'include';
 export type FieldBoothStatusFilter = Partial<Record<FieldBoothPurchaseStatusKey, FieldBoothStatusMode>>;
 
 export interface FieldBoothSharedFilter {
@@ -90,15 +90,14 @@ export function normalizeFilterCustomerKey(name: string): string {
   return trimmed.normalize('NFKC').toLowerCase();
 }
 
-/** Smoothly strips legacy `pending`, `cancelled`, `all`, or malformed keys. */
+/** Smoothly strips legacy `exclude`, `pending`, `cancelled`, `all`, or malformed keys. */
 export function sanitizeFieldBoothStatusFilter(raw: unknown): FieldBoothStatusFilter {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const record = raw as Record<string, unknown>;
   const result: FieldBoothStatusFilter = {};
   for (const key of VALID_STATUS_KEYS) {
-    const mode = record[key];
-    if (mode === 'include' || mode === 'exclude') {
-      result[key] = mode;
+    if (record[key] === 'include') {
+      result[key] = 'include';
     }
   }
   return result;
@@ -141,40 +140,34 @@ export function sanitizeFieldBoothSharedFilter(raw: unknown): FieldBoothSharedFi
   };
 }
 
-export function cycleFieldBoothStatusFilter(
+export function toggleFieldBoothStatusFilter(
   current: FieldBoothStatusFilter,
   status: FieldBoothPurchaseStatusKey,
 ): FieldBoothStatusFilter {
   const next: FieldBoothStatusFilter = sanitizeFieldBoothStatusFilter(current);
-  const prevMode = next[status];
-  if (prevMode === 'exclude') {
+  if (next[status] === 'include') {
     delete next[status];
-  } else if (prevMode === 'include') {
-    next[status] = 'exclude';
   } else {
     next[status] = 'include';
   }
   return next;
 }
 
+/** @deprecated Alias kept for callers migrating from Wave 1; toggles include on/off without exclude. */
+export const cycleFieldBoothStatusFilter = toggleFieldBoothStatusFilter;
+
 export function matchesFieldBoothStatusFilter(
   status: FieldBoothPurchaseStatusKey | 'not_recorded' | 'cancelled',
   filter: FieldBoothStatusFilter,
 ): boolean {
   let includeMask = 0;
-  let excludeMask = 0;
   if (filter.partial === 'include') includeMask |= BIT_PARTIAL;
-  else if (filter.partial === 'exclude') excludeMask |= BIT_PARTIAL;
   if (filter.unavailable === 'include') includeMask |= BIT_UNAVAILABLE;
-  else if (filter.unavailable === 'exclude') excludeMask |= BIT_UNAVAILABLE;
   if (filter.purchased === 'include') includeMask |= BIT_PURCHASED;
-  else if (filter.purchased === 'exclude') excludeMask |= BIT_PURCHASED;
 
-  if (includeMask === 0 && excludeMask === 0) return true;
+  if (includeMask === 0) return true;
   const bit = statusCodeToBit(statusToCode(status));
-  if (includeMask !== 0 && (includeMask & bit) === 0) return false;
-  if (excludeMask !== 0 && (excludeMask & bit) !== 0) return false;
-  return true;
+  return (includeMask & bit) !== 0;
 }
 
 export function resolveEffectiveAssigneeFilterId(
@@ -189,8 +182,7 @@ export function resolveEffectiveAssigneeFilterId(
 export function countActiveFieldBoothFilters(filter: FieldBoothSharedFilter): number {
   let count = 0;
   for (const key of VALID_STATUS_KEYS) {
-    const mode = filter.statuses[key];
-    if (mode === 'include' || mode === 'exclude') count++;
+    if (filter.statuses[key] === 'include') count++;
   }
   if (filter.deferralListId) count++;
   if (filter.assigneeEnabled) count++;
@@ -202,8 +194,7 @@ export function countActiveFieldBoothFilters(filter: FieldBoothSharedFilter): nu
 export function countNonDeferralBoothFilters(filter: FieldBoothSharedFilter): number {
   let count = 0;
   for (const key of VALID_STATUS_KEYS) {
-    const mode = filter.statuses[key];
-    if (mode === 'include' || mode === 'exclude') count++;
+    if (filter.statuses[key] === 'include') count++;
   }
   if (filter.assigneeEnabled) count++;
   if (filter.customerNames.length > 0) count++;
@@ -312,19 +303,15 @@ export function buildFieldBoothFilterIndex(entries: readonly FieldBoothFilterEnt
     totalCount: n,
     match(filter: FieldBoothSharedFilter, currentUserId: string): Set<string> | null {
       let includeMask = 0;
-      let excludeMask = 0;
       if (filter.statuses.partial === 'include') includeMask |= BIT_PARTIAL;
-      else if (filter.statuses.partial === 'exclude') excludeMask |= BIT_PARTIAL;
       if (filter.statuses.unavailable === 'include') includeMask |= BIT_UNAVAILABLE;
-      else if (filter.statuses.unavailable === 'exclude') excludeMask |= BIT_UNAVAILABLE;
       if (filter.statuses.purchased === 'include') includeMask |= BIT_PURCHASED;
-      else if (filter.statuses.purchased === 'exclude') excludeMask |= BIT_PURCHASED;
 
       const deferralTarget = filter.deferralListId?.trim() || null;
       const assigneeTarget = resolveEffectiveAssigneeFilterId(filter, currentUserId);
       const hasCustomers = filter.customerNames.length > 0;
 
-      if (includeMask === 0 && excludeMask === 0 && !deferralTarget && !assigneeTarget && !hasCustomers) {
+      if (includeMask === 0 && !deferralTarget && !assigneeTarget && !hasCustomers) {
         return null;
       }
 
@@ -386,7 +373,7 @@ export function buildFieldBoothFilterIndex(entries: readonly FieldBoothFilterEnt
         let singleBucket: number[] | null = null;
         let nonEmptyCount = 0;
         for (const bit of [BIT_PARTIAL, BIT_UNAVAILABLE, BIT_PURCHASED]) {
-          if ((includeMask & bit) === 0 || (excludeMask & bit) !== 0) continue;
+          if ((includeMask & bit) === 0) continue;
           const bucket = byStatusBit.get(bit);
           if (bucket && bucket.length > 0) {
             totalEst += bucket.length;
@@ -402,7 +389,7 @@ export function buildFieldBoothFilterIndex(entries: readonly FieldBoothFilterEnt
           const merged = new Array<number>(totalEst);
           let pos = 0;
           for (const bit of [BIT_PARTIAL, BIT_UNAVAILABLE, BIT_PURCHASED]) {
-            if ((includeMask & bit) === 0 || (excludeMask & bit) !== 0) continue;
+            if ((includeMask & bit) === 0) continue;
             const bucket = byStatusBit.get(bit);
             if (!bucket) continue;
             for (let k = 0; k < bucket.length; k++) merged[pos++] = bucket[k]!;
@@ -416,7 +403,6 @@ export function buildFieldBoothFilterIndex(entries: readonly FieldBoothFilterEnt
       const checkIndex = (idx: number) => {
         const bit = statusBits[idx]!;
         if (includeMask !== 0 && (includeMask & bit) === 0) return;
-        if (excludeMask !== 0 && (excludeMask & bit) !== 0) return;
         if (deferralTarget && deferralIds[idx] !== deferralTarget) return;
         if (assigneeTarget) {
           const list = assigneeLists[idx];

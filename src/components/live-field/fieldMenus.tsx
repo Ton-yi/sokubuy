@@ -2,12 +2,18 @@ import { flushSync } from 'react-dom';
 import { AlertCircle, Map as MapIcon, RotateCw, Settings, Sparkles, WifiOff } from 'lucide-react';
 import { orderFieldEventMaps } from '../../lib/field-event-menu.ts';
 import type { FieldOfflineUiState } from '../../lib/field-offline-notice.ts';
-import { type FieldTab } from '../../lib/field-preferences.ts';
+import {
+  resolveFieldNavLongPressDeferralKey, type FieldNavItem, type FieldTab,
+} from '../../lib/field-preferences.ts';
+import { DEFAULT_COMPARISON_FILTERS, isComparisonFiltersClean } from '../../lib/comparison-filters.ts';
 import { fieldBoothTodoKey } from '../../lib/field-booth-todos.ts';
 import { type FieldSavedRoute } from '../../lib/field-route-library.ts';
 import { taskCatalogImages } from '../../lib/field-task-images.ts';
 import { fieldFormatTokyoDate, getFieldTranslator } from '../../i18n/field.ts';
+import { getFieldV090Wave2Translator } from '../../i18n/field-v090-wave2.ts';
 import { getWorkspaceTranslator } from '../../i18n/workspace.ts';
+import { countNonDeferralBoothFilters } from '../field/field-booth-filter-engine.ts';
+import { fieldNavHoldLabel } from '../field/FieldNavButtonEditor.tsx';
 import FieldEventMenu from '../FieldEventMenu.tsx';
 import FieldMapNavMenu from '../FieldMapNavMenu.tsx';
 import FieldMentionToast from '../FieldMentionToast.tsx';
@@ -23,6 +29,7 @@ import type { useFieldListSummary, useFieldTaskSearch } from './fieldComparison.
 import type { useRouteLibraryActions, useDayRoutes } from './fieldRouteLibrary.tsx';
 import type { useRouteNavigation } from './fieldRouteNavigation.tsx';
 import type { useLiveTeammatePresence } from './fieldTeammatePresence.tsx';
+import type { useBoothDirectory } from './boothDirectory.tsx';
 import '../field-offline-resilience.css';
 
 type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'routeUpdates' | 'deferralUpdates'> & {
@@ -38,39 +45,44 @@ type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'routeUpdates'
   routes: ReturnType<typeof useRouteNavigation>;
   navigationEffects: ReturnType<typeof useFieldNavigationEffects>;
   teammatePresence: ReturnType<typeof useLiveTeammatePresence>;
+  directory: ReturnType<typeof useBoothDirectory>;
 };
 
 export function createFieldMenus(
   model: Pick<FieldPageModels,
     'props' | 'session' | 'mapChat' | 'viewportState' | 'updates' | 'deferralUpdates' | 'sync' |
     'navigationEffects' | 'sheetNavigation' | 'dayRoutes' | 'routeUpdates' | 'routeLibrary' | 'routes' |
-    'list' | 'taskSearch' | 'teammatePresence'>,
+    'list' | 'taskSearch' | 'teammatePresence' | 'directory'>,
 ) {
   const { maps, activity, onBack, eventDays, eventDayHours } = model.props;
   const {
     setDayWithoutMap, offlineUi, dismissOfflineToast, readError, writeError, tab, sheet, navigationRevision, navigation, settingsOpen,
     guardSettingsExit, mapId, busy, batchBusy, data, dayWithoutMap, query, setQuery, online, hydratedFromCache, locale,
+    comparisonFilters, setComparisonFilters,
   } = model.session;
   const t = getFieldTranslator(locale);
+  const t90w2 = getFieldV090Wave2Translator(locale);
   const {
     setRequestedMessage, setReminderRoom, commentImageFailure, chatImageFailure, failedPhotos, viewportBounds,
     setMapChromeHidden, setFocusedComparisonBooth, setFocusedTodoBooth, setRouteVisit, setLoadingRoute,
     setRouteDraft, setActiveBooth, loadingRoute, eventMenuOpen, mapSearch, setEventMenuOpen,
     setChatRoomMembersTarget, setChatRoomControlsTarget, setRouteSearchTarget,
+    activeBooth, focusedTodoBooth, focusedComparisonBooth, setSharedDraft, setNotice,
   } = model.mapChat;
   const {
     write, batchWriting, chatKeyboardVisible, mapKeyboardVisible, setChromeHidden, baseMapDetailOpen,
     listSearchInputRef,
   } = model.viewportState;
-  const { chatDay, selectedDay, activeMap, pollerRef, rows, tasksById, boothsById, states } = model.updates;
+  const { chatDay, selectedDay, activeMap, orderedMaps, pollerRef, rows, tasksById, boothsById, states } = model.updates;
   const { deferrals } = model.deferralUpdates;
-  const { purchaseQueue, refresh } = model.sync;
+  const { purchaseQueue, refresh, activeDeferralLists } = model.sync;
   const { closeMapSearch } = model.navigationEffects;
-  const { clearSheets, selectFieldMap, chooseTab, openSheet } = model.sheetNavigation;
+  const { clearSheets, selectFieldMap, selectNextFieldMap, showDeferred, chooseTab, openSheet } = model.sheetNavigation;
   const { dayName, dayMaps, selectableDays, dayHoursLabel, dayRows } = model.dayRoutes;
   const { cloudRoutes } = model.routeUpdates;
-  const { routeDraft, availableRoutes, routeVisit, editRoute, duplicateRoute, useCloudRoutes } = model.routeLibrary;
+  const { routeDraft, routeDisplayed, availableRoutes, routeVisit, editRoute, duplicateRoute, useCloudRoutes } = model.routeLibrary;
   const { startRoute, stopRoute } = model.routes;
+  const { chatBooths } = model.directory;
   const {
     failedCount, reviewCount, pendingCount, draftCount, syncLabel, activeDate,
     activeNav, daySummaries, mapProgress, routeProgress, settingsOutboxIndicator,
@@ -179,6 +191,73 @@ export function createFieldMenus(
   const resetBoothFilter = () => changeFilter(current => ({
     ...current, statuses: {}, assigneeEnabled: false, customerNames: [],
   }));
+  function resetTodoEmptyFilters(listEl?: HTMLElement | null) {
+    resetBoothFilter();
+    clearListFocus();
+    setQuery('');
+    setNotice({ body: t90w2('filterResetDone') });
+    requestAnimationFrame(() => listEl?.focus({ preventScroll: true }));
+  }
+  function navHoldDescription(item: FieldNavItem): string | undefined {
+    if (item.longPress.kind === 'none') return undefined;
+    return t90w2('navHoldSummary', { action: fieldNavHoldLabel(item.longPress, activeDeferralLists, locale) });
+  }
+  function navHoldFor(item: FieldNavItem): (() => void) | undefined {
+    if (sheet || item.longPress.kind === 'none') return undefined;
+    const action = item.longPress;
+    return () => {
+      if (action.kind === 'switch-map') {
+        if (routeDisplayed) { setNotice({ body: t90w2('navHoldRouteShown') }); return; }
+        if (orderedMaps.length <= 1 && !(dayWithoutMap && orderedMaps.length > 0)) {
+          setNotice({ body: t90w2('navHoldSingleMap') });
+          return;
+        }
+        selectNextFieldMap();
+        return;
+      }
+      if (action.kind === 'open-deferral') {
+        if (!preferences.deferral.enabled) { setNotice({ body: t90w2('navHoldDeferralOff') }); return; }
+        const listKey = resolveFieldNavLongPressDeferralKey(action, activeDeferralLists.map(list => list.id)) ?? 'general';
+        showDeferred(true, listKey);
+        return;
+      }
+      if (action.kind === 'reset-filters') {
+        if (tab === 'differences') {
+          const hasDiff = !isComparisonFiltersClean(comparisonFilters) || Boolean(query.trim()) || Object.keys(effectiveFilter.statuses).length > 0;
+          if (!hasDiff) { setNotice({ body: t90w2('navHoldNoFilters') }); return; }
+          setComparisonFilters(DEFAULT_COMPARISON_FILTERS);
+          changeFilter(current => ({ ...current, statuses: {} }));
+          setQuery('');
+          setNotice({ body: t90w2('filterResetDone') });
+          return;
+        }
+        const hasFilters = countNonDeferralBoothFilters(effectiveFilter) > 0 || Boolean(query.trim());
+        if (!hasFilters) { setNotice({ body: t90w2('navHoldNoFilters') }); return; }
+        resetBoothFilter();
+        setQuery('');
+        setNotice({ body: t90w2('filterResetDone') });
+        return;
+      }
+      if (action.kind === 'mention-focused-booth') {
+        const focused = tab === 'map'
+          ? (activeBooth ?? focusedTodoBooth ?? focusedComparisonBooth)
+          : tab === 'tasks'
+            ? (focusedTodoBooth ?? activeBooth ?? focusedComparisonBooth)
+            : tab === 'differences'
+              ? (focusedComparisonBooth ?? activeBooth ?? focusedTodoBooth)
+              : (activeBooth ?? focusedTodoBooth ?? focusedComparisonBooth);
+        if (!focused?.code) { setNotice({ body: t90w2('navHoldNoBooth') }); return; }
+        const token = '@@' + formatBoothCode(focused.code);
+        const matchBooth = chatBooths.entries.find(entry => entry.code === focused.code && (!focused.mapId || entry.mapId === focused.mapId));
+        setSharedDraft({
+          body: token + ' ',
+          caret: token.length + 1,
+          boothPick: matchBooth ? { booth: matchBooth, start: 0, end: token.length } : undefined,
+        });
+        chooseTab('chat');
+      }
+    };
+  }
   const filterOptions = {
     assigneeOptions, customerOptions,
     deferralPills: preferences.deferral.enabled && !routeDraft ? model.sync.deferralPills : undefined,
@@ -313,6 +392,6 @@ export function createFieldMenus(
     pageFeedback, singleSettleCatalogImages, routeEditingTasks, hideNavigation, coveredNavigation, topbar,
     settingsTrigger, offlineToast, listPanel, pageStatus, queueHasAttention, purchaseSyncButton, eventMenu, queueTitle, selectFromNavigation,
     mapMenuDisabled, routeMenuProps, purchaseFilterProps, changeMapFromMenu, showDayWithoutMap, clearListFocus, openFailedComment,
-    openFailedChat,
+    openFailedChat, resetTodoEmptyFilters, navHoldFor, navHoldDescription,
   };
 }
