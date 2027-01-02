@@ -62,21 +62,24 @@ function PreferenceEditor({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
   // The field settings sheet can edit the same event while the rehearsal dock stays open.
   useEffect(() => {
     if (!deferrals?.deferralMode || !deferrals.deferralLists) return;
-    const { deferralMode, deferralLists } = deferrals;
-    setPreferences(current => current && readEventPreferences({ ...current, deferralMode, deferralLists }));
+    const { deferralMode, deferralLists, deferralDefaults } = deferrals;
+    setPreferences(current => current && readEventPreferences({
+      ...current, deferralMode, deferralLists, deferralDefaults: deferralDefaults ?? current.deferralDefaults,
+    }));
   }, [deferrals]);
 
   async function savePreferencePatch(patch: EventPreferencesPatch) {
-    if (saving || !preferences) return;
+    if (saving || !preferences) return false;
     setSaving(true);
-    const editingLists = Boolean(patch.deferralMode || patch.deferralLists);
-    setSyncStatus(editingLists ? 'saving' : 'idle');
+    const editingDeferral = Boolean(patch.deferralMode || patch.deferralLists || patch.deferralDefaults);
+    setSyncStatus(editingDeferral ? 'saving' : 'idle');
     setError('');
     try {
       setPreferences(await saveEventPreferences(client, userId, teamId, eventId, patch));
-      if (editingLists) setSyncStatus('saved');
+      if (editingDeferral) setSyncStatus('saved');
+      return true;
     } catch (cause) {
-      if (editingLists) setSyncStatus('error');
+      if (editingDeferral) setSyncStatus('error');
       setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('rehearsalPrefSaveErr'));
       throw cause;
     } finally {

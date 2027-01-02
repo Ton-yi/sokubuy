@@ -459,7 +459,7 @@
 .excel-io-file-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .excel-io-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-width: 0; }
 .excel-io-controls-hint { flex-basis: 100%; }
-.excel-io-check { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; color: var(--ui-ink); font-size: 14px; overflow-wrap: anywhere; cursor: pointer; }
+.excel-io-check { display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0; min-height: 36px; color: var(--ui-ink); font-size: 14px; overflow-wrap: anywhere; cursor: pointer; }
 
 /* Callouts and global note card */
 .excel-io-callout { display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 12px 14px; border: 1px solid; border-radius: var(--ui-r-md); font-size: 13px; line-height: 1.55; }

@@ -25,8 +25,7 @@
 .field-booth-filter button,
 .field-booth-picker button { white-space: nowrap; }
 :is(.field-booth-panel, .field-booth-filter, .field-booth-picker) svg { flex-shrink: 0; }
-.field-booth-action,
-.field-booth-picker__row {
+.field-booth-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -46,13 +45,15 @@
   transition: transform var(--ui-dur-fast) var(--ui-ease-snappy), background-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 .field-booth-action:disabled { opacity: 0.5; cursor: default; }
-.field-booth-action:focus-visible,
-.field-booth-picker__row:focus-visible,
-.field-booth-picker__row:has(input:focus-visible),
-.field-booth-picker__search:focus-within {
-  outline: 2px solid var(--ui-accent-ring);
+/* The root and `[type]` outrank the picker's generic, much fainter button focus ring. */
+:is(.field-booth-panel, .field-booth-filter, .field-booth-picker) .field-booth-action[type='button']:focus-visible,
+.field-booth-picker__list > .field-booth-picker__row:has(input:focus-visible) {
+  outline: 2px solid var(--ui-accent);
   outline-offset: -2px;
 }
+/* These already carry the accent at their edge, so the ring sits outside. */
+.field-booth-filter .field-booth-status[type='button']:focus-visible { outline-offset: 1px; }
+.field-booth-picker__footer .field-booth-action[type='button']:last-child:focus-visible { outline-offset: 2px; }
 @media (hover: hover) {
   .field-booth-action:enabled:hover,
   .field-booth-picker__row:hover { background-color: var(--ui-surface-high); }
@@ -75,7 +76,7 @@
 .field-booth-note { overflow-wrap: anywhere; font-size: 12px; }
 .field-booth-note { margin: 8px 0 0; color: var(--ui-ink-secondary); }
 .field-booth-heading {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   margin: 0;
   color: var(--ui-ink-secondary);
@@ -84,33 +85,42 @@
   line-height: 1.4;
   white-space: nowrap;
 }
-.field-booth-heading-row { min-height: 32px; }
+/* Title, deferral pills and reset share one line at every width; only the title gives way. */
+.field-booth-heading-row { flex-wrap: nowrap; gap: 6px; min-height: 32px; }
+.field-booth-heading-row > .field-deferral-pills { flex: none; }
+.field-booth-heading-row .field-deferral-pill:not([data-named]) { padding-inline: 4px; }
 .field-booth-collapse {
   width: 100%;
   justify-content: flex-start;
-  gap: 6px;
   border-radius: var(--ui-r-sm);
 }
-.field-booth-collapse > .field-booth-ellipsis { flex: none; max-width: calc(100% - 22px); }
+.field-booth-collapse > .field-booth-ellipsis { flex: none; max-width: calc(100% - 20px); }
+.field-booth-collapse:has(> .field-booth-count) > .field-booth-ellipsis { flex: 0 1 auto; }
+.field-booth-count {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 20px;
+  padding-inline: 5px;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1;
+}
 .field-booth-summary {
   margin-inline-start: auto;
   font-size: 12px;
   font-weight: 500;
   color: var(--ui-ink-muted);
 }
-.field-booth-summary svg { vertical-align: middle; margin-inline-end: 4px; color: var(--ui-warn-fg); }
 .field-booth-chevron { transition: transform var(--ui-dur-base) var(--ui-ease-spring); }
 [aria-expanded="false"] > .field-booth-chevron { transform: rotate(-90deg); }
-.field-booth-legend {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--ui-ink-muted);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.field-booth-legend svg:first-child { color: var(--ui-accent); }
-.field-booth-legend svg:last-child { margin-inline-start: 4px; color: var(--ui-danger-fg); }
 .field-booth-reset,
 .field-booth-route-toggle,
 .field-booth-map-routes {
@@ -125,6 +135,9 @@
   font-weight: 600;
 }
 .field-booth-reset { min-height: 32px; background: var(--ui-accent-soft); }
+/* Text by default; the container query below swaps it for the icon when the line gets short. */
+.field-booth-heading-row .field-booth-reset { padding-inline: 8px; }
+.field-booth-heading-row .field-booth-reset > svg { display: none; }
 .field-booth-reset::before,
 .field-booth-route-toggle::before,
 .field-booth-map-routes::before,
@@ -150,19 +163,14 @@
   font-size: 12px;
   font-weight: 600;
 }
-.field-booth-status[data-mode="include"],
-.field-booth-picker__footer .field-booth-action:last-child {
-  background: var(--ui-accent);
-  color: var(--ui-accent-fg);
+.field-booth-status[aria-pressed='true'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
-.field-booth-status[data-mode="include"]:enabled:hover,
-.field-booth-picker__footer .field-booth-action:last-child:hover { background: var(--ui-accent-hover); }
-.field-booth-status[data-mode="exclude"] {
-  background: var(--ui-danger-bg);
-  color: var(--ui-danger-fg);
-  box-shadow: inset 0 0 0 1px var(--ui-danger-border);
+@media (hover: hover) {
+  .field-booth-status[aria-pressed='true']:enabled:hover { background: var(--ui-accent-soft-hover); }
 }
-.field-booth-status[data-mode="exclude"] span { text-decoration: line-through; }
 .field-booth-rows {
   background: var(--ui-surface-low);
   border-radius: var(--ui-r-md);
@@ -187,8 +195,6 @@
   white-space: nowrap;
   color: var(--ui-ink-secondary);
 }
-.field-booth-row .field-deferral-pill:not([data-named]) { padding-inline: 4px; }
-.field-booth-row .field-deferral-pills,
 .field-booth-header .field-deferral-pills { padding-inline-end: 4px; }
 .field-booth-choice {
   position: relative;
@@ -285,94 +291,122 @@
   block-size: min(540px, 72dvh);
   color: var(--ui-ink);
 }
-.field-booth-picker__head,
-.field-booth-picker__search,
-.field-booth-picker__footer {
-  display: flex;
+.field-booth-picker__head {
+  display: grid;
   flex: none;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
   align-items: center;
   gap: 8px;
 }
-.field-booth-picker__head { justify-content: space-between; }
 .field-booth-picker__head .field-booth-action { width: 44px; background: var(--ui-surface-low); }
-.field-booth-picker__search {
-  height: 44px;
-  padding-inline: 12px;
-  border-radius: var(--ui-r-md);
-  color: var(--ui-ink-muted);
-  background: var(--ui-surface-low);
-}
-.field-booth-picker__search input[type="search"] {
-  width: 100%;
+.field-booth-picker__title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.field-booth-picker__title > span { display: inline-flex; flex: none; }
+.field-booth-picker .field-booth-picker__title h2 {
   min-width: 0;
-  height: 44px;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  box-shadow: none;
-  color: var(--ui-ink);
-  font-size: 16px;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.field-booth-picker__search input::placeholder { color: var(--ui-ink-muted); }
+/* The frame comes from `.ui-search-box`. `row` is spelled out because the legacy sheet stacks every <label>. */
+.field-booth-picker__search { flex: none; flex-direction: row; }
 .field-booth-picker__list {
   flex: 1 1 auto;
   min-height: 0;
   overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  border-top: 1px solid transparent;
+  transition: border-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
-.field-booth-picker__list p { font-size: 13px; text-align: center; color: var(--ui-ink-muted); }
+.field-booth-picker__list[data-scrolled] { border-top-color: var(--ui-border-hairline); }
+.field-booth-picker__list > p {
+  margin: 0;
+  padding: 40px 12px;
+  color: var(--ui-ink-muted);
+  font-size: 13px;
+  text-align: center;
+}
 .field-booth-picker__row {
-  display: flex;
-  height: 44px;
+  display: grid;
+  flex-direction: row;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
   width: 100%;
-  gap: 8px;
+  min-height: 44px;
+  margin: 0;
   padding-inline: 12px;
   border-radius: var(--ui-r-sm);
-  font-size: 14px;
   text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
   content-visibility: auto;
   contain-intrinsic-size: auto 44px;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
-.field-booth-picker__row[aria-pressed="true"],
-.field-booth-picker__row:has(:checked) { background: var(--ui-accent-soft); color: var(--ui-accent-soft-fg); }
-.field-booth-picker__row input[type="checkbox"] {
-  flex: none;
+/* The list prefix outranks `.field-page :where(label)`. */
+.field-booth-picker__list > .field-booth-picker__row { color: var(--ui-ink); font-size: 14px; font-weight: 500; }
+.field-booth-picker__list > .field-booth-picker__row:has(:checked) {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+}
+/* The row shows the focus ring; the checkbox's own halo (`--ui-accent-ring`) would double it. */
+.field-booth-picker__row input[type='checkbox'] {
+  --ui-accent-ring: transparent;
   width: 18px;
   height: 18px;
   margin: 0;
-  accent-color: var(--ui-accent);
 }
-.field-booth-picker__row .field-booth-ellipsis { flex: 1 1 auto; }
 .field-booth-picker__count {
-  flex: none;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 24px;
+  height: 20px;
+  padding-inline: 6px;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-base);
   color: var(--ui-ink-secondary);
   font-size: 12px;
-  font-variant-numeric: tabular-nums lining-nums;
-}
-.field-booth-picker__footer .field-booth-action {
-  flex: 1;
-  height: 44px;
-  font-size: 14px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1;
 }
+.field-booth-picker__row:has(:checked) > .field-booth-picker__count { background: transparent; color: inherit; }
+.field-booth-picker__footer {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-border-hairline);
+}
+.field-booth-picker__footer .field-booth-action { height: 44px; font-size: 14px; font-weight: 600; }
 .field-booth-picker__footer .field-booth-action:first-child { background: var(--ui-surface-low); }
+.field-booth-picker__footer .field-booth-action:last-child { background: var(--ui-accent); color: var(--ui-accent-fg); }
+@media (hover: hover) {
+  .field-booth-picker__list > .field-booth-picker__row:has(:checked):hover { background: var(--ui-accent-soft-hover); }
+  .field-booth-picker__footer .field-booth-action:first-child:enabled:hover { background: var(--ui-surface-high); }
+  .field-booth-picker__footer .field-booth-action:last-child:hover { background: var(--ui-accent-hover); }
+}
 
 @container booth-panel (width < 320px) {
   .field-booth-header .field-filter-dialog__head h2 { font-size: 15px; }
   .field-booth-header .field-deferral-pill { padding-inline: 2px; }
   .field-booth-header .field-filter-dialog__actions { gap: 4px; }
-  .field-booth-legend { gap: 2px; }
-  .field-booth-heading-row { gap: 4px; }
   .field-booth-reset { padding-inline: 6px; }
-  .field-booth-row .field-deferral-pill:not([data-named]) { gap: 2px; padding-inline: 2px; }
+  .field-booth-heading-row .field-booth-reset { width: 36px; min-width: 36px; min-height: 36px; padding: 0; }
+  .field-booth-heading-row .field-booth-reset::before { inset-inline: -4px; }
+  .field-booth-heading-row .field-booth-reset > svg { display: block; }
+  .field-booth-heading-row .field-booth-reset > span { display: none; }
   [data-route-toggle][data-map-teammates] .field-map-nav-presence__chevron { display: none; }
   .field-booth-maps .live-field-map-nav__route .live-field-map-nav__option { padding-inline: 4px; gap: 4px; }
 }
 @container booth-panel (width < 290px) {
-  .field-booth-legend,
   .field-booth-panel .live-field-map-nav__add span { display: none; }
   .field-booth-statuses { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .field-booth-panel .field-filter-dialog__head h2 { font-size: 15px; }
@@ -388,9 +422,14 @@
 @media (prefers-reduced-motion: reduce) {
   .field-booth-chevron,
   .field-booth-action,
+  .field-booth-picker__row,
+  .field-booth-picker__list,
   .field-booth-switch > span::after { transition: none; }
   .field-booth-action:enabled:active { transform: none; }
   .field-booth-panel, .field-booth-picker { animation: none; }
+}
+@media (forced-colors: active) {
+  .field-booth-status[aria-pressed='true'] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
 }
 
 /* Only fade the SVG targets and labels. The paper layer and hit areas stay intact. */

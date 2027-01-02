@@ -1,19 +1,17 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Ban, Check, ChevronDown, ChevronRight, CircleCheck, CircleMinus, CircleX,
-  Clock3, LayoutGrid, UserRound, Users, X,
+  ChevronDown, ChevronRight, CircleCheck, CircleMinus, CircleX, LayoutGrid, RotateCcw, UserRound, Users, X,
 } from 'lucide-react';
 import { formatDeferralListDisplayName, useFieldV090Messages } from '../../i18n/field-v090-wave1.ts';
-import DeferralListPills, { DeferralIconGlyph, type DeferralPillItem } from './DeferralListPills.tsx';
+import { useFieldV090Wave2Messages } from '../../i18n/field-v090-wave2.ts';
+import DeferralListPills, { visibleDeferralPills, type DeferralPillItem } from './DeferralListPills.tsx';
+import FieldAssigneePopover, { type FieldAssigneeOptions } from './FieldAssigneePopover.tsx';
 import {
-  FIELD_BOOTH_FILTER_STATUS_OPTIONS, countNonDeferralBoothFilters, cycleFieldBoothStatusFilter,
-  isFieldBoothSharedFilterActive, normalizeFilterCustomerKey, sanitizeFieldBoothStatusFilter,
+  FIELD_BOOTH_FILTER_STATUS_OPTIONS, countNonDeferralBoothFilters, isFieldBoothSharedFilterActive,
+  normalizeFilterCustomerKey, sanitizeFieldBoothStatusFilter, toggleFieldBoothStatusFilter,
   type FieldBoothSharedFilter,
 } from './field-booth-filter-engine.ts';
-import {
-  FieldAssigneeFilterPicker, FieldCustomerFilterPicker, fieldCustomerLabel,
-  type FieldAssigneeOptions, type FieldCustomerOption,
-} from './FieldBoothFilterPickers.tsx';
+import { FieldCustomerFilterPicker, fieldCustomerLabel, type FieldCustomerOption } from './FieldBoothFilterPickers.tsx';
 import './field-shared-booth-filter.css';
 
 export type FieldBoothFilterChange = (update: (current: FieldBoothSharedFilter) => FieldBoothSharedFilter) => void;
@@ -26,28 +24,35 @@ export type FieldSharedBoothFilterSectionProps = {
   collapse?: Collapse;
   onReset?: () => void;
   showReset?: boolean;
+  /** Map only: the to-do dialog already shows these pills in its own header. */
   deferral?: {
     items: readonly DeferralPillItem[];
     onSelect: (key: string | null) => void;
     menuHost?: HTMLElement | null;
   };
-  assignee?: FieldAssigneeOptions & { onOpen: () => void };
+  assignee?: FieldAssigneeOptions & { menuHost?: HTMLElement | null };
   customers?: { items: readonly FieldCustomerOption[]; onOpen: () => void };
   mapMatchCount?: number;
 };
 
-export function FieldBoothSectionTitle({ title, controls, collapse }: {
+export function FieldBoothSectionTitle({ title, controls, collapse, count = 0 }: {
   title: string; controls: string; collapse?: Collapse;
+  /** Active filters. Shown as a badge while collapsed, when the controls themselves are out of sight. */
+  count?: number;
 }) {
+  const { t } = useFieldV090Messages();
+  const badge = collapse?.collapsed && count > 0;
   return <h3 className="field-booth-heading">
     {collapse ? (
       <button
         type="button" className="field-booth-action field-booth-collapse whitespace-nowrap"
-        aria-expanded={!collapse.collapsed} aria-controls={controls} aria-label={title}
+        aria-expanded={!collapse.collapsed} aria-controls={controls}
+        aria-label={badge ? `${title} · ${t('boothFilterActive', { count })}` : title}
         onClick={collapse.onToggle}
       >
         <ChevronDown className="field-booth-chevron" size={16} aria-hidden="true" />
         <span className="field-booth-ellipsis">{title}</span>
+        {badge && <span className="field-booth-count" aria-hidden="true">{count}</span>}
         {collapse.collapsed && collapse.summary && (
           <span className="field-booth-summary" aria-hidden="true">{collapse.summary}</span>
         )}
@@ -63,6 +68,7 @@ const statusOptions = {
   purchased: [CircleCheck, 'boothStatusPurchased'],
 } as const;
 
+/** Include-only and multi-select. "All" means no status filter, which also covers booths nobody has bought from yet. */
 function PurchaseStatuses({ filter, onChange }: Pick<FieldSharedBoothFilterSectionProps, 'filter' | 'onChange'>) {
   const { t } = useFieldV090Messages();
   const statuses = sanitizeFieldBoothStatusFilter(filter.statuses);
@@ -70,22 +76,17 @@ function PurchaseStatuses({ filter, onChange }: Pick<FieldSharedBoothFilterSecti
     <div className="field-booth-statuses" role="group" aria-label={t('filterStatusSection')}>
       {FIELD_BOOTH_FILTER_STATUS_OPTIONS.map(value => {
         const mode = value === 'all' ? (Object.keys(statuses).length ? 'off' : 'include') : statuses[value] ?? 'off';
-        const [Glyph, message] = statusOptions[value];
-        const Icon = mode === 'exclude' ? Ban : Glyph;
-        const label = t(message);
-        const aria = value === 'all' || mode === 'off' ? label
-          : t(mode === 'include' ? 'filterStatusIncludedAria' : 'filterStatusExcludedAria', { label });
+        const [Icon, message] = statusOptions[value];
         return (
           <button
             key={value} type="button" className="field-booth-action field-booth-status whitespace-nowrap"
-            data-value={value} data-mode={mode} aria-label={aria}
-            aria-pressed={mode === 'exclude' ? 'mixed' : mode === 'include'}
+            data-value={value} data-mode={mode} aria-pressed={mode === 'include'}
             onClick={() => onChange(current => ({
-              ...current, statuses: value === 'all' ? {} : cycleFieldBoothStatusFilter(current.statuses, value),
+              ...current, statuses: value === 'all' ? {} : toggleFieldBoothStatusFilter(current.statuses, value),
             }))}
           >
             <Icon size={13} aria-hidden="true" />
-            <span>{label}</span>
+            <span>{t(message)}</span>
           </button>
         );
       })}
@@ -97,6 +98,7 @@ export function FieldSharedBoothFilterSection({
   host, filter, onChange, collapse, onReset, showReset, deferral, assignee, customers, mapMatchCount,
 }: FieldSharedBoothFilterSectionProps) {
   const { t } = useFieldV090Messages();
+  const { t: t2 } = useFieldV090Wave2Messages();
   const contentId = useId();
   const count = countNonDeferralBoothFilters(filter);
   const member = assignee?.members.find(item => item.id === filter.assigneeUserId);
@@ -109,55 +111,44 @@ export function FieldSharedBoothFilterSection({
   const customerName = selected.length === 0 ? t('boothFilterClientsAll')
     : selected.length === 1 ? fieldCustomerLabel(key, customer?.name, t('boothFilterClientNone'))
     : t('boothFilterClientsSelected', { count: selected.length });
-  const hasRows = host !== 'differences' && Boolean(deferral?.items.length || assignee || customers);
-  const activeList = deferral?.items.find(item => item.key === filter.deferralListId);
-  const summary = isFieldBoothSharedFilterActive(filter) ? <>
-    {filter.deferralListId && <DeferralIconGlyph icon={activeList?.icon} />}
-    {count > 0 && <span className="field-booth-ellipsis">{t('boothFilterActive', { count })}</span>}
-  </> : undefined;
+  const hasRows = host !== 'differences' && Boolean(assignee || customers);
 
   return (
     <section className="field-booth-filter" data-ui-root="" data-host={host}>
+      {/* Pills and reset are siblings of the collapse button: a button must not contain other buttons. */}
       <div className="field-booth-heading-row">
-        <FieldBoothSectionTitle
-          title={t('boothFilterTitle')} controls={contentId}
-          collapse={collapse && { ...collapse, summary: collapse.summary ?? summary }}
-        />
-        {!collapse?.collapsed && <>
-          <span className="field-booth-legend">
-            <Check size={12} aria-hidden="true" />{t('boothFilterInclude')}
-            <Ban size={12} aria-hidden="true" />{t('boothFilterExclude')}
-          </span>
-          {onReset && (showReset ?? count > 0) && (
-            <button type="button" className="field-booth-action field-booth-reset whitespace-nowrap" onClick={onReset}>
-              {t('filterReset')}
-            </button>
-          )}
-        </>}
+        <FieldBoothSectionTitle title={t('boothFilterTitle')} controls={contentId} collapse={collapse} count={count} />
+        {host === 'map' && deferral && (
+          <DeferralListPills
+            items={visibleDeferralPills(deferral.items, filter.deferralListId)} activeKey={filter.deferralListId}
+            slots={3} showNames={false} menuHost={deferral.menuHost} onSelect={deferral.onSelect}
+          />
+        )}
+        {!collapse?.collapsed && onReset && (showReset ?? count > 0) && (
+          <button
+            type="button" className="field-booth-action field-booth-reset whitespace-nowrap"
+            aria-label={t2('filterResetAria')}
+            onClick={event => {
+              // This button unmounts once nothing is filtered; keep keyboard focus in the same row.
+              event.currentTarget.parentElement?.querySelector('button')?.focus({ preventScroll: true });
+              onReset();
+            }}
+          >
+            <RotateCcw size={16} aria-hidden="true" />
+            <span>{t2('filterReset')}</span>
+          </button>
+        )}
       </div>
       <div id={contentId} hidden={collapse?.collapsed}>
         <PurchaseStatuses filter={filter} onChange={onChange} />
         {hasRows && <div className="field-booth-rows">
-          {deferral && deferral.items.length > 0 && (
-            <div className="field-booth-row">
-              <span className="field-booth-label"><Clock3 size={15} aria-hidden="true" />{t('boothFilterDeferred')}</span>
-              <DeferralListPills
-                items={deferral.items} activeKey={filter.deferralListId} slots={4} showNames
-                menuHost={deferral.menuHost} onSelect={deferral.onSelect}
-              />
-            </div>
-          )}
           {assignee && (
             <div className="field-booth-row" role="group" aria-label={t('boothFilterAssignee')}>
               <span className="field-booth-label"><UserRound size={15} aria-hidden="true" />{t('boothFilterAssignee')}</span>
-              <button
-                type="button" className="field-booth-action field-booth-choice whitespace-nowrap"
-                data-picker="assignee" title={assigneeName} onClick={assignee.onOpen}
-                aria-label={t('boothFilterAssigneePickAria', { name: assigneeName })}
-              >
-                <span className="field-booth-ellipsis">{assigneeName}</span>
-                <ChevronRight size={14} aria-hidden="true" />
-              </button>
+              <FieldAssigneePopover
+                {...assignee} selectedId={filter.assigneeUserId}
+                onSelect={id => onChange(current => ({ ...current, assigneeUserId: id, assigneeEnabled: true }))}
+              />
               <button
                 type="button" className="field-booth-action field-booth-switch whitespace-nowrap"
                 role="switch" aria-checked={filter.assigneeEnabled}
@@ -219,13 +210,13 @@ type PanelProps = FieldBoothPanelOptions & {
   statusOnly?: boolean;
 };
 
-/** Both dialogs keep the same panel mounted while showing a single picker at a time. */
+/** Both dialogs keep the same panel mounted while the client picker covers it. */
 export function useFieldBoothFilterPanel({
   open, onClose, filter, onChange, onReset, deferralPills, onSelectDeferral,
   assigneeOptions, customerOptions, statusOnly,
 }: PanelProps) {
   const { t, locale } = useFieldV090Messages();
-  const [view, setView] = useState<'assignee' | 'customers' | null>(null);
+  const [view, setView] = useState<'customers' | null>(null);
   const [pickerEl, setPickerEl] = useState<HTMLElement | null>(null);
   const [kept, setKept] = useState<string | null>(null);
   const restore = useRef<HTMLButtonElement | null>(null);
@@ -260,9 +251,9 @@ export function useFieldBoothFilterPanel({
     return () => window.clearTimeout(timer);
   }, [open, kept, activeKey]);
 
-  function enter(next: 'assignee' | 'customers') {
-    restore.current = pickerEl?.querySelector<HTMLButtonElement>(`[data-picker="${next}"]`) ?? null;
-    setView(next);
+  function openCustomers() {
+    restore.current = pickerEl?.querySelector<HTMLButtonElement>('[data-picker="customers"]') ?? null;
+    setView('customers');
   }
 
   function change(update: Parameters<FieldBoothFilterChange>[0]) {
@@ -282,33 +273,23 @@ export function useFieldBoothFilterPanel({
     else change(current => ({ ...current, deferralListId: key }));
   }
 
-  const back = () => setView(null);
-  const assignee = assigneeOptions && { ...assigneeOptions, onOpen: () => enter('assignee') };
-  const customers = customerOptions && { items: customerOptions, onOpen: () => enter('customers') };
-  const deferral = deferralPills && { items: deferralPills, menuHost: pickerEl, onSelect: selectDeferral };
-  const picker = filter && view === 'assignee' && assigneeOptions ? (
-    <FieldAssigneeFilterPicker
-      {...assigneeOptions} selectedId={filter.assigneeUserId} onBack={back} onClose={onClose}
-      onSelect={id => {
-        change(current => ({
-          ...current, assigneeUserId: id, assigneeEnabled: id !== null || current.assigneeEnabled,
-        }));
-        back();
-      }}
-    />
-  ) : filter && view === 'customers' && customerOptions ? (
+  const assignee = assigneeOptions && { ...assigneeOptions, menuHost: pickerEl };
+  const customers = customerOptions && { items: customerOptions, onOpen: openCustomers };
+  const picker = filter && view === 'customers' && customerOptions ? (
     <FieldCustomerFilterPicker
-      customers={customerOptions} selectedKeys={filter.customerNames} onBack={back} onClose={onClose}
+      customers={customerOptions} selectedKeys={filter.customerNames} onBack={() => setView(null)} onClose={onClose}
       onChange={keys => change(current => ({ ...current, customerNames: keys }))}
     />
   ) : null;
 
   return {
     panelRef, pickerEl, picker, selectDeferral, reset,
-    pickerTitle: picker && t(view === 'assignee' ? 'boothFilterAssignee' : 'boothFilterClients'),
+    pickerTitle: picker && t('boothFilterClients'),
     resetHint: kept && kept === activeKey && t('boothFilterResetKept', {
       name: activeList?.displayName?.trim() || formatDeferralListDisplayName(activeList ?? { key: kept }, locale),
     }),
-    section: { onChange: change, assignee, customers, deferral },
+    section: { onChange: change, assignee, customers },
+    /** Separate from `section`: only the map panel shows the pills next to the filter title. */
+    deferral: deferralPills && { items: deferralPills, menuHost: pickerEl, onSelect: selectDeferral },
   };
 }

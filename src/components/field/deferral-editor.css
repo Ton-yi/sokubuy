@@ -65,6 +65,7 @@
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-r-sm);
   background: var(--ui-surface-lowest);
+  box-shadow: none;
   padding: 0 12px;
   color: var(--ui-ink);
   font-size: 16px;
@@ -76,56 +77,109 @@
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
 }
+/* Outranks `.field-page input:focus-visible`, which would draw a wider, fainter ring. */
+.dl-editor .dl-input:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -1px;
+  box-shadow: none;
+}
 .dl-editor, .dl-form, .dl-delete, .dl-route-group {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
+/* One frame only. In the event settings it is this one; in the field settings the surrounding card draws it. */
 .dl-editor {
   background: var(--ui-surface-lowest);
-  padding: 12px;
+  padding: 16px;
   border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-r-md);
-}
-.dl-editor[data-ui-scene="expressive"] {
-  background: var(--ui-surface-low);
-  border: 0;
   border-radius: var(--ui-r-lg);
 }
-.dl-mode h3 { font-size: 16px; }
-.dl-modes button { min-width: 0; padding-inline: 4px; }
-.dl-editor[data-ui-scene="expressive"] :is(.dl-modes button, .dl-edit, .dl-back) { height: 44px; }
-.dl-editor[data-ui-scene="expressive"] .dl-edit { width: 44px; }
-.dl-editor .dl-modes button:is(:disabled, [data-disabled]) { color: var(--ui-ink-secondary); opacity: 1; }
-.dl-feedback {
-  display: grid;
-  grid-template: 20px 32px / minmax(0, 1fr);
-  align-items: center;
-  color: var(--ui-ink-secondary);
-  font-size: 12px;
+.dl-editor:focus { outline: none; }
+.dl-editor[data-ui-scene="expressive"] { padding: 0; border: 0; border-radius: 0; background: none; }
+.dl-defaults { gap: 12px; }
+.dl-editor[data-ui-scene="expressive"] + .dl-defaults[data-ui-scene="expressive"] {
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--ui-border-hairline);
 }
-.dl-sync, .dl-row, .dl-preview, .dl-name, .dl-route-head, .dl-hidden-booths {
+.dl-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; }
+.dl-editor .dl-heading h3 { min-width: 0; margin: 0; font-size: 15px; line-height: 1.4; }
+.dl-heading > .dl-mode-badge { margin-inline-start: auto; }
+.dl-mode-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 22px;
+  padding-inline: 8px;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-base);
+  color: var(--ui-ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+.dl-lock { display: inline-flex; align-items: center; gap: 4px; color: var(--ui-ink-secondary); font-size: 12px; white-space: nowrap; }
+.dl-editor[data-ui-scene="expressive"] .dl-back { height: 44px; }
+.dl-sync, .dl-preview, .dl-name, .dl-route-head, .dl-hidden-booths {
   display: flex;
   align-items: center;
   min-width: 0;
   gap: 8px;
 }
-.dl-sync { gap: 4px; transition: opacity var(--ui-dur-base) var(--ui-ease-snappy); }
-.dl-sync[data-faded] { opacity: 0; }
+.dl-sync { gap: 4px; height: 20px; color: var(--ui-ink-secondary); font-size: 12px; line-height: 20px; }
 .dl-sync[data-status="saved"] { color: var(--ui-ok-fg); }
 .dl-sync[data-status="error"] { color: var(--ui-danger-fg); }
 .dl-sync[data-status="conflict"] { color: var(--ui-warn-fg); }
-.dl-sync button { margin-inline-start: auto; }
-.dl-row { min-height: 44px; }
-.dl-row-text { flex: 1; min-width: 0; }
-.dl-row-text strong { display: block; }
-.dl-row-text small { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 8px; }
-.dl-row > .ui-num, .dl-name span { font-size: 12px; color: var(--ui-ink-secondary); white-space: nowrap; }
-.dl-form { padding-block: 8px; border-block-start: 1px solid var(--ui-border-hairline); }
-.dl-form[data-subview] { padding-block: 0; border: 0; }
+/* 20px tall in the line, 44px to touch. */
+.dl-retry {
+  position: relative;
+  flex: none;
+  margin-inline-start: auto;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--ui-accent-soft-fg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dl-retry::before { position: absolute; inset: -12px 0; content: ""; }
+.dl-rows { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; }
+.dl-rows > li + li { border-block-start: 1px solid var(--ui-border-hairline); }
+.dl-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto 44px;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  min-width: 0;
+  border-radius: var(--ui-r-sm);
+}
+.dl-row[data-readonly] { grid-template-columns: 32px minmax(0, 1fr) auto; }
+.dl-row .dl-badge { width: 32px; height: 32px; border-radius: var(--ui-r-sm); }
+.dl-row .dl-edit { width: 44px; height: 44px; }
+.dl-count {
+  padding: 2px 8px;
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-surface-base);
+  color: var(--ui-ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dl-count[data-empty] { background: none; color: var(--ui-ink-muted); font-weight: 500; }
+.dl-add { width: 100%; }
+/* Still focusable while it waits, so it only looks unavailable when something else is open. */
+.dl-add[aria-disabled="true"]:not([aria-busy="true"]) { opacity: 0.45; }
+.dl-add[aria-disabled="true"] { cursor: default; }
+.dl-editor .dl-limit { margin: 0; padding-block: 12px; text-align: center; }
+.dl-name span { font-size: 12px; color: var(--ui-ink-secondary); white-space: nowrap; }
+.dl-form { gap: 12px; margin-block-end: 12px; padding: 12px; border-radius: var(--ui-r-md); background: var(--ui-surface-low); }
+.dl-form[data-subview] { margin: 0; padding: 0; border-radius: 0; background: none; }
 .dl-editor .dl-back { justify-self: start; padding-inline: 4px; }
 .dl-preview { font-size: 12px; white-space: nowrap; min-height: 36px; }
-.dl-name { font-weight: 600; justify-content: space-between; }
+.dl-name { flex-direction: row; font-weight: 600; justify-content: space-between; }
 .dl-choices {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
@@ -169,15 +223,87 @@
   color: var(--dl-on-solid);
 }
 .dl-colors input:checked + span { outline: 2px solid var(--dl-solid); outline-offset: 3px; }
+/* A color another list already uses stays selectable; the dot only says so. */
+.dl-colors label[data-used]::after {
+  position: absolute;
+  inset: auto calc(50% - 17px) 5px auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ui-ink-secondary);
+  box-shadow: 0 0 0 2px var(--ui-surface-lowest);
+  content: "";
+  pointer-events: none;
+}
+.dl-editor .dl-remove { justify-self: start; }
 .dl-delete {
+  container: dl-delete / inline-size;
   padding: 12px;
   background: var(--ui-danger-bg);
   color: var(--ui-danger-fg);
   border: 1px solid var(--ui-danger-border);
   border-radius: var(--ui-r-md);
 }
-.dl-delete .dl-actions { grid-template-columns: minmax(0, 1fr) minmax(max-content, 1.4fr); }
-.dl-delete .dl-actions button { font-size: 12px; }
+.dl-editor .dl-delete p { margin: 0; color: var(--ui-ink); font-size: 13px; }
+.dl-editor .dl-delete p + p { margin-block-start: 4px; }
+/* Danger on top, cancel below it. Side by side once both labels fit. */
+.dl-delete-actions { display: flex; flex-direction: column-reverse; gap: 8px; min-width: 0; }
+.dl-delete-actions button { min-width: 0; min-height: 44px; height: auto; padding: 6px 12px; line-height: 1.35; white-space: normal; }
+/* The `danger` variant has the panel's own background. Solid, so the two cannot be confused. */
+.dl-editor .dl-danger:not(:disabled) { border-color: var(--ui-danger-fg); background: var(--ui-danger-fg); color: var(--ui-surface-lowest); }
+@container dl-delete (min-width: 312px) {
+  .dl-delete-actions { flex-direction: row; }
+  .dl-delete-actions button { flex: 1 1 0; }
+  .dl-delete-actions .dl-danger { flex-grow: 1.6; }
+}
+
+/* ── Shared defaults ── */
+.dl-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; margin: 0; }
+.dl-field[data-inline] { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 44px; }
+.dl-label { min-width: 0; color: var(--ui-ink); font-size: 14px; font-weight: 500; }
+.dl-field[data-inline] > .dl-input { width: auto; min-width: 128px; }
+.dl-field select.dl-input { cursor: pointer; }
+.dl-editor[data-ui-scene="expressive"] .dl-steps button { height: 38px; }
+.dl-steps button { padding-inline: 10px; }
+.dl-input.dl-textarea { display: block; height: auto; min-height: 64px; padding: 10px 12px; line-height: 1.45; resize: vertical; }
+.dl-wheels { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 12px; min-width: 0; }
+.dl-wheels > div { min-width: 0; }
+.dl-wheel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; min-height: 28px; }
+.dl-wheel-head b { flex: none; color: var(--ui-accent-soft-fg); font-size: 13px; font-weight: 600; white-space: nowrap; }
+/* The column heading already names the single wheel; its own caption stays for screen readers. */
+.dl-wheels [data-single-wheel] .field-wheel-label {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.dl-variables { display: flex; flex-wrap: wrap; gap: 8px; }
+.dl-variables button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-accent-soft-border);
+  border-radius: var(--ui-r-pill);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dl-variables button::before { position: absolute; inset: -5px 0; content: ""; }
+.dl-variables button:disabled { border-color: var(--ui-border-subtle); background: var(--ui-surface-high); color: var(--ui-ink-secondary); cursor: default; }
+.dl-editor .dl-template-preview { margin: 0; }
+.dl-summary { display: grid; gap: 8px; max-width: 480px; margin: 0; }
+.dl-summary > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 16px; min-width: 0; }
+.dl-summary > div[data-wide] { grid-template-columns: minmax(0, 1fr); }
+.dl-summary dt { color: var(--ui-ink-secondary); font-size: 13px; }
+.dl-summary dd { margin: 0; color: var(--ui-ink); font-size: 14px; font-weight: 600; }
+.dl-summary [data-wide] dd { font-weight: 500; }
+.dl-editor :is(.dl-retry, .dl-variables button):focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+@media (max-width: 340px) {
+  .dl-field[data-inline]:has(.dl-steps) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
 
 /* Reserve the two actions before distributing the rest to the text. */
 .dl-view {
@@ -309,11 +435,12 @@
 .dl-route-foot p { max-height: 12dvh; overflow-y: auto; }
 @keyframes dl-spin { to { transform: rotate(1turn); } }
 @keyframes dl-enter { from { opacity: 0; transform: translateX(12px); } }
+@keyframes dl-added { from { background: var(--ui-accent-soft); } }
+@keyframes dl-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) {
   .dl-spin { animation: dl-spin 1s linear infinite; }
   .dl-form[data-subview] { animation: dl-enter var(--ui-dur-base) var(--ui-ease-spring); }
+  .dl-row[data-just-added] { animation: dl-added 900ms var(--ui-ease-snappy); }
+  .dl-sync > .dl-clip { animation: dl-fade var(--ui-dur-base) var(--ui-ease-snappy); }
   .dl-route-trigger:active { transform: scale(var(--ui-press-scale)); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .dl-sync { transition: none; }
 }

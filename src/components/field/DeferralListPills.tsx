@@ -56,6 +56,11 @@ export type DeferralPillItem = {
   accepting?: boolean;
 };
 
+/** Empty lists stay out of the title rows; the viewed one keeps its pill, or there would be no way back. */
+export function visibleDeferralPills<T extends DeferralPillItem>(items: readonly T[], activeKey: string | null): T[] {
+  return items.filter(item => item.count > 0 || item.key === activeKey);
+}
+
 /**
  * Splits lists into visible pills and the +N menu. One slot is lost when space is tight, never two.
  * The viewed list is kept first, then lists with booths, then empty ones; kept pills stay in their fixed order.
@@ -112,7 +117,7 @@ export function placeDeferralMenu({ anchor, origin, bounds, menuWidth, contentHe
   };
 }
 
-function paddingBox(element: HTMLElement): Box {
+export function paddingBox(element: HTMLElement): Box {
   const rect = element.getBoundingClientRect();
   const top = rect.top + element.clientTop;
   const left = rect.left + element.clientLeft;

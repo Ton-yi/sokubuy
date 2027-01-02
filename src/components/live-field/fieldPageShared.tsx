@@ -8,14 +8,14 @@ import type { FieldDeferralKind, useFieldDeferrals } from '../../lib/field-defer
 import type { useFieldCloudRoutes } from '../../lib/field-cloud-routes.ts';
 import type { useFieldTaskNotifications } from '../useFieldTaskNotifications.ts';
 import type { useBoothPurchaseQueue } from '../useBoothPurchaseQueue.ts';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ClipboardList, ListChecks, Map as MapIcon, MapPin, MessageCircle } from 'lucide-react';
 import type { FieldReminderLocation } from '../../lib/field-reminder-location.ts';
 import { type EventMapRow } from '../../lib/event-maps.ts';
 import { type CloudDemandTask } from '../../lib/cloud-demand.ts';
 import { type FieldOperationsSnapshot, type FieldTaskState } from '../../lib/field-operations.ts';
-import { type FieldTab } from '../../lib/field-preferences.ts';
+import { defaultFieldNavItem, type FieldNavItem, type FieldTab } from '../../lib/field-preferences.ts';
 import { type EventDayHours } from '../../lib/event-calendar.ts';
 import { fieldBoothProductGroups, type FieldBoothTodo } from '../../lib/field-booth-todos.ts';
 import { type FieldChatBooth } from '../../lib/field-chat-booths.ts';
@@ -30,6 +30,8 @@ import { initialBoothPurchaseInput, stepBoothProductQuantity } from '../../lib/f
 import { matchBoothReceiptProduct } from '../../lib/field-booth-purchase.ts';
 import { fieldTabLabels, useFieldMessages } from '../../i18n/field.ts';
 import { useFieldGesture } from '../useFieldGesture.ts';
+import { FieldNavIcon } from '../field/FieldNavIcon.tsx';
+import { fieldNavColor } from '../field/FieldNavButtonEditor.tsx';
 
 export type LiveFieldPageProps = {
   client: SupabaseClient;
@@ -140,22 +142,43 @@ export function landscape() {
   return typeof legacyAngle === 'number' ? Math.abs(legacyAngle) === 90 : window.matchMedia('(orientation: landscape)').matches;
 }
 
-export function NavigationButton({ tab, current, trigger, deferred, filterActive, onSelect, onDeferred, onHoldDeferred, onNextMap }: {
-  tab: FieldTab; current: boolean; trigger?: 'double' | 'hold'; deferred: boolean; filterActive?: boolean;
-  onSelect: () => void; onDeferred: () => void; onHoldDeferred?: () => void; onNextMap?: () => void;
+export function NavigationButton({ item, tab, current, deferred, filterActive, holdDescription, onSelect, onHold }: {
+  item?: FieldNavItem; tab?: FieldTab; current: boolean; deferred: boolean; filterActive?: boolean; holdDescription?: string;
+  onSelect: () => void; onHold?: () => void; onDeferred?: () => void;
 }) {
   const { locale, t } = useFieldMessages();
-  const { icon: Icon } = nav[tab];
-  const label = fieldTabLabels(locale)[tab];
+  const resolved = item ?? defaultFieldNavItem(tab ?? 'tasks');
+  const [pressing, setPressing] = useState(false);
+  useEffect(() => { if (!onHold) setPressing(false); }, [onHold]);
+  const defaultLabel = fieldTabLabels(locale)[resolved.tab];
+  const displayLabel = resolved.label || (deferred && resolved.tab === 'tasks' ? t('navDeferred') : defaultLabel);
   const gestures = useFieldGesture({
     onSingle: onSelect,
-    onDouble: onNextMap ?? (trigger === 'double' ? onDeferred : undefined),
-    onHold: onHoldDeferred ?? (trigger === 'hold' ? onDeferred : undefined),
+    onHold,
+    onPressing: onHold ? setPressing : undefined,
   });
-  const indicator = !current && (tab === 'map' || tab === 'tasks');
-  return <button type="button" data-filter-active={indicator && filterActive || undefined}
-    data-deferred={indicator && deferred || undefined} aria-current={current ? 'page' : undefined} title={onNextMap ? t('navDoubleTapNextMap') : undefined} {...gestures}>
-    <Icon size={21} /><span>{deferred && tab === 'tasks' ? t('navDeferred') : label}</span>
+  const indicator = !current && (resolved.tab === 'map' || resolved.tab === 'tasks');
+  return <button type="button" data-deferral-color={fieldNavColor(resolved.color)}
+    data-long-pressing={pressing || undefined}
+    data-filter-active={indicator && filterActive || undefined}
+    data-deferred={indicator && deferred || undefined} aria-current={current ? 'page' : undefined}
+    aria-description={onHold ? holdDescription : undefined}
+    {...gestures}
+    onContextMenu={event => {
+      gestures.onContextMenu?.(event);
+      if (onHold && !event.defaultPrevented) {
+        event.preventDefault();
+        onHold();
+      }
+    }}
+    onKeyDown={event => {
+      if (!onHold) return;
+      if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+        event.preventDefault();
+        onHold();
+      }
+    }}>
+    <FieldNavIcon tab={resolved.tab} icon={resolved.icon} /><span>{displayLabel}</span>
   </button>;
 }
 

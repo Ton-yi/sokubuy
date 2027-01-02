@@ -14,6 +14,61 @@ export {
 
 export const FIELD_TAB_LABELS = { map: '地图', tasks: '待办', differences: '对照', chat: '聊天' } as const;
 export type FieldTab = keyof typeof FIELD_TAB_LABELS;
+export const FIELD_NAV_ICON_KEYS = [
+  'map', 'clipboard-list', 'list-checks', 'message-circle',
+  'compass', 'map-pin', 'route', 'flag',
+  'check-square', 'clock', 'bookmark', 'star',
+  'scale', 'receipt', 'calculator', 'users',
+  'send', 'bell', 'sparkles', 'zap',
+] as const;
+export type FieldNavIconKey = typeof FIELD_NAV_ICON_KEYS[number];
+
+export const FIELD_NAV_COLOR_KEYS = [
+  'default', 'amber', 'violet', 'rose', 'sky', 'emerald', 'indigo', 'orange', 'teal', 'pink', 'slate',
+] as const;
+export type FieldNavColorKey = typeof FIELD_NAV_COLOR_KEYS[number];
+
+export const FIELD_NAV_LABEL_MAX_LENGTH = 8;
+
+export const FIELD_NAV_LONG_PRESS_ACTION_KINDS = [
+  'none',
+  'switch-map',
+  'open-deferral',
+  'reset-filters',
+  'mention-focused-booth',
+] as const;
+export type FieldNavLongPressActionKind = typeof FIELD_NAV_LONG_PRESS_ACTION_KINDS[number];
+
+export type FieldNavLongPressAction =
+  | { kind: 'none' }
+  | { kind: 'switch-map' }
+  | { kind: 'open-deferral'; listKey: string }
+  | { kind: 'reset-filters' }
+  | { kind: 'mention-focused-booth' };
+
+export const DEFAULT_FIELD_NAV_ICONS: Record<FieldTab, FieldNavIconKey> = {
+  map: 'map',
+  tasks: 'clipboard-list',
+  differences: 'list-checks',
+  chat: 'message-circle',
+};
+
+export const DEFAULT_FIELD_NAV_LONG_PRESS: Record<FieldTab, FieldNavLongPressAction> = {
+  map: { kind: 'switch-map' },
+  tasks: { kind: 'open-deferral', listKey: 'general' },
+  differences: { kind: 'reset-filters' },
+  chat: { kind: 'mention-focused-booth' },
+};
+
+export type FieldNavItem = {
+  tab: FieldTab;
+  visible: boolean;
+  icon: FieldNavIconKey;
+  color: FieldNavColorKey;
+  label: string;
+  longPress: FieldNavLongPressAction;
+};
+
 export type FieldGesture = 'single' | 'double' | 'hold';
 export type FieldGestures<Action> = Record<FieldGesture, Action>;
 export type FieldSide = 'left' | 'right';
@@ -165,7 +220,7 @@ export function writeFieldMapNavUiState(scope: string, state: FieldMapNavUiState
 }
 
 export type FieldPreferencesValue = {
-  nav: { tab: FieldTab; visible: boolean }[];
+  nav: FieldNavItem[];
   rotate: boolean;
   shake: boolean;
   keepScreenAwake: boolean;
@@ -210,6 +265,52 @@ export function requiredFieldTab(_tab: FieldTab): boolean {
 
 type FieldNavEntry = { tab: FieldTab; visible: boolean };
 
+function cloneLongPressAction(action: FieldNavLongPressAction): FieldNavLongPressAction {
+  return action.kind === 'open-deferral' ? { kind: 'open-deferral', listKey: action.listKey } : { kind: action.kind };
+}
+
+export function defaultFieldNavItem(tab: FieldTab): FieldNavItem {
+  return {
+    tab,
+    visible: true,
+    icon: DEFAULT_FIELD_NAV_ICONS[tab],
+    color: 'default',
+    label: '',
+    longPress: cloneLongPressAction(DEFAULT_FIELD_NAV_LONG_PRESS[tab]),
+  };
+}
+
+export function sanitizeFieldNavLabel(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  return Array.from(cleaned).slice(0, FIELD_NAV_LABEL_MAX_LENGTH).join('');
+}
+
+export function parseFieldNavLongPressAction(
+  raw: unknown,
+  fallback: FieldNavLongPressAction,
+): FieldNavLongPressAction {
+  const entry = object(raw);
+  const kind = entry.kind;
+  if (!allowed(kind, FIELD_NAV_LONG_PRESS_ACTION_KINDS)) return cloneLongPressAction(fallback);
+  if (kind === 'open-deferral') {
+    const rawListKey = typeof entry.listKey === 'string' ? entry.listKey.trim() : '';
+    const validKey = /^[a-z][a-z0-9_-]{0,31}$/.test(rawListKey) ? rawListKey : 'general';
+    return { kind: 'open-deferral', listKey: validKey };
+  }
+  return { kind };
+}
+
+export function resolveFieldNavLongPressDeferralKey(
+  action: FieldNavLongPressAction,
+  availableListIds: readonly string[],
+): string | null {
+  if (action.kind !== 'open-deferral') return null;
+  if (availableListIds.includes(action.listKey)) return action.listKey;
+  if (availableListIds.includes('general')) return 'general';
+  return availableListIds[0] ?? 'general';
+}
+
 /** A visible tab may be hidden only while another main tab remains visible. */
 export function canHideFieldTab(nav: readonly FieldNavEntry[], tab: FieldTab): boolean {
   const entry = nav.find(row => row.tab === tab);
@@ -218,9 +319,30 @@ export function canHideFieldTab(nav: readonly FieldNavEntry[], tab: FieldTab): b
 }
 
 /** Updates one tab's visibility; hiding the last visible main tab is ignored. */
-export function setFieldTabVisibility(nav: readonly FieldNavEntry[], tab: FieldTab, visible: boolean): FieldNavEntry[] {
+export function setFieldTabVisibility<T extends FieldNavEntry>(nav: readonly T[], tab: FieldTab, visible: boolean): T[] {
   if (!visible && !canHideFieldTab(nav, tab)) return nav.map(row => ({ ...row }));
   return nav.map(row => row.tab === tab ? { ...row, visible } : { ...row });
+}
+
+/** Updates customizable properties of one bottom navigation item while preserving invariants. */
+export function updateFieldNavItem(
+  nav: readonly FieldNavItem[],
+  tab: FieldTab,
+  patch: Partial<Omit<FieldNavItem, 'tab'>>,
+): FieldNavItem[] {
+  return nav.map(row => {
+    if (row.tab !== tab) return { ...row, longPress: cloneLongPressAction(row.longPress) };
+    const visible = patch.visible === undefined
+      ? row.visible
+      : patch.visible || canHideFieldTab(nav, tab);
+    const icon = patch.icon !== undefined && allowed(patch.icon, FIELD_NAV_ICON_KEYS) ? patch.icon : row.icon;
+    const color = patch.color !== undefined && allowed(patch.color, FIELD_NAV_COLOR_KEYS) ? patch.color : row.color;
+    const label = patch.label !== undefined ? sanitizeFieldNavLabel(patch.label) : row.label;
+    const longPress = patch.longPress !== undefined
+      ? parseFieldNavLongPressAction(patch.longPress, row.longPress)
+      : cloneLongPressAction(row.longPress);
+    return { tab: row.tab, visible, icon, color, label, longPress };
+  });
 }
 
 /** Returns the preferred tab when visible, otherwise the first visible tab, finally `'tasks'`. */
@@ -244,7 +366,7 @@ function defaultTaskPreferences(): FieldTaskPreferences {
 
 export function defaultFieldPreferences(): FieldPreferencesValue {
   return {
-    nav: tabs.map(tab => ({ tab, visible: true })),
+    nav: tabs.map(defaultFieldNavItem),
     rotate: true,
     shake: false,
     keepScreenAwake: false,
@@ -344,15 +466,49 @@ function readTaskPreferences(value: unknown, defaults: FieldTaskPreferences, ver
   };
 }
 
-function readNav(value: unknown, defaults: FieldPreferencesValue['nav']) {
-  if (!Array.isArray(value)) return defaults;
-  const nav: FieldPreferencesValue['nav'] = [];
+function readNav(
+  value: unknown,
+  defaults: FieldPreferencesValue['nav'],
+  legacyTasksDeferralListKey?: string,
+): FieldNavItem[] {
+  if (!Array.isArray(value)) {
+    return defaults.map(entry => ({
+      ...entry,
+      longPress: entry.tab === 'tasks' && legacyTasksDeferralListKey
+        ? { kind: 'open-deferral', listKey: legacyTasksDeferralListKey }
+        : cloneLongPressAction(entry.longPress),
+    }));
+  }
+  const nav: FieldNavItem[] = [];
   for (const item of value) {
     const entry = object(item);
     if (!allowed(entry.tab, tabs) || nav.some(row => row.tab === entry.tab)) continue;
-    nav.push({ tab: entry.tab, visible: boolean(entry.visible, true) });
+    const base = defaultFieldNavItem(entry.tab);
+    const defaultLongPress: FieldNavLongPressAction = entry.tab === 'tasks' && legacyTasksDeferralListKey
+      ? { kind: 'open-deferral', listKey: legacyTasksDeferralListKey }
+      : base.longPress;
+    nav.push({
+      tab: entry.tab,
+      visible: boolean(entry.visible, true),
+      icon: choice(entry.icon, FIELD_NAV_ICON_KEYS, base.icon),
+      color: choice(entry.color, FIELD_NAV_COLOR_KEYS, base.color),
+      label: sanitizeFieldNavLabel(entry.label),
+      longPress: entry.longPress !== undefined
+        ? parseFieldNavLongPressAction(entry.longPress, defaultLongPress)
+        : cloneLongPressAction(defaultLongPress),
+    });
   }
-  const result = [...nav, ...defaults.filter(entry => !nav.some(row => row.tab === entry.tab)).map(entry => ({ ...entry }))];
+  const result = [
+    ...nav,
+    ...defaults
+      .filter(entry => !nav.some(row => row.tab === entry.tab))
+      .map(entry => ({
+        ...entry,
+        longPress: entry.tab === 'tasks' && legacyTasksDeferralListKey
+          ? { kind: 'open-deferral' as const, listKey: legacyTasksDeferralListKey }
+          : cloneLongPressAction(entry.longPress),
+      })),
+  ];
   // Never leave the bottom navigation without a visible main tab.
   if (result.length && result.every(row => !row.visible)) result[0] = { ...result[0], visible: true };
   return result;
@@ -368,10 +524,13 @@ export function alignFieldClock(value: string, step: FieldTimeStep): string {
 export function parseFieldPreferences(value: unknown, version: PreferenceVersion = 3): FieldPreferencesValue {
   const defaults = defaultFieldPreferences();
   const entry = object(value);
-  const nav = readNav(entry.nav, defaults.nav);
   const deferral = object(entry.deferral);
   const trigger = object(deferral.trigger);
   const defaultDeferral = defaults.deferral;
+  const legacyLongPressKind = choice(deferral.longPressKind, ['general', 'signing'], defaultDeferral.longPressKind);
+  const rawLongPressListKey = typeof deferral.longPressListKey === 'string' ? deferral.longPressListKey.trim() : '';
+  const longPressListKey = rawLongPressListKey || legacyLongPressKind;
+  const nav = readNav(entry.nav, defaults.nav, rawLongPressListKey || (deferral.longPressKind ? legacyLongPressKind : undefined));
   const visibleTabs = nav.filter(row => row.visible).map(row => row.tab);
   const triggerFallback = visibleTabs.includes(defaultDeferral.trigger.tab)
     ? defaultDeferral.trigger.tab : (visibleTabs[0] ?? defaultDeferral.trigger.tab);
@@ -383,9 +542,6 @@ export function parseFieldPreferences(value: unknown, version: PreferenceVersion
   const lastAssigneeUserId = typeof boothFilter.lastAssigneeUserId === 'string' && boothFilter.lastAssigneeUserId.trim()
     ? boothFilter.lastAssigneeUserId.trim()
     : null;
-  const legacyLongPressKind = choice(deferral.longPressKind, ['general', 'signing'], defaultDeferral.longPressKind);
-  const rawLongPressListKey = typeof deferral.longPressListKey === 'string' ? deferral.longPressListKey.trim() : '';
-  const longPressListKey = rawLongPressListKey || legacyLongPressKind;
   const rawRecentListKey = typeof deferral.recentListKey === 'string' ? deferral.recentListKey.trim() : '';
   const recentListKey = rawRecentListKey || null;
   return {

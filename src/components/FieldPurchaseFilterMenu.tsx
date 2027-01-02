@@ -2,7 +2,9 @@ import type { FieldDeferralKind, FieldDeferralIcon } from '../lib/field-deferral
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { ArrowDownWideNarrow, ArrowUpDown, ArrowUpNarrowWide, Ban, Check, ChevronLeft, ChevronRight, ChevronUp, Clock, PenTool, Route, UserCheck, X } from 'lucide-react';
 import { purchaseFilters, type PurchaseStatusFilter, type PurchaseStatusKey } from '../lib/field-task-search.ts';
-import type { FieldTodoPrioritySort, FieldTodoSortRouteOption } from '../lib/field-todo-sort.ts';
+import {
+  countResettableFieldTodoSorts, type FieldTodoPrioritySort, type FieldTodoSortRouteOption,
+} from '../lib/field-todo-sort.ts';
 import { clearFieldPointerHeld, createFieldNavGestureGuard, subscribeFieldPointerHeld } from '../lib/field-nav-gesture-guard.ts';
 import {
   fieldDeferralKindLabels,
@@ -14,7 +16,7 @@ import { useFieldGesture } from './useFieldGesture.ts';
 import FieldNavDialog from './FieldNavDialog.tsx';
 import './field-todo-filter.css';
 import { useFieldV090Messages } from '../i18n/field-v090-wave1.ts';
-import DeferralListPills from './field/DeferralListPills.tsx';
+import DeferralListPills, { visibleDeferralPills } from './field/DeferralListPills.tsx';
 import {
   countNonDeferralBoothFilters, sanitizeFieldBoothStatusFilter, type FieldBoothSharedFilter,
 } from './field/field-booth-filter-engine.ts';
@@ -125,15 +127,13 @@ export default function FieldPurchaseFilterMenu({
     ? statusOnly ? Object.keys(sanitizeFieldBoothStatusFilter(sharedFilter.statuses)).length
       : countNonDeferralBoothFilters(sharedFilter)
     : activeStatusCount + Number(Boolean(mine?.active));
-  const sortCount = Number(Boolean(sort?.incompleteFirst))
-    + Number(prioritySort !== 'off') + Number(Boolean(sort?.activeRouteId));
+  // `incompleteFirst` is on by default and survives a reset, so it is not counted as something to reset.
+  const sortCount = countResettableFieldTodoSorts({ prioritySort, activeRouteId: sort?.activeRouteId ?? null });
   const hasActiveFilter = filterCount + sortCount > 0;
   const dialogTitle = sort ? t('filterDialogTitle') : label;
   let dialogHint: string | null = null;
   if (sharedFilter && !statusOnly) {
-    dialogHint = hasActiveFilter
-      ? t90('boothFilterSortActive', { filters: filterCount, sorts: sortCount })
-      : t90('boothFilterHint');
+    if (hasActiveFilter) dialogHint = t90('boothFilterSortActive', { filters: filterCount, sorts: sortCount });
   } else if (sharedFilter) {
     if (filterCount) dialogHint = t90('boothFilterActive', { count: filterCount });
   } else if (isMultiDimension) {
@@ -148,14 +148,13 @@ export default function FieldPurchaseFilterMenu({
     setRoutePickerOpen(false);
   }
 
-  // Resets filters and sort only; the deferred view is a separate list mode.
+  // Resets filters, priority and route order. The deferred view and `incompleteFirst` stay as they are.
   function handleResetAll() {
     if (sharedFilter) panel.reset();
     else {
       if (activeStatusCount > 0) onClearStatus?.();
       if (mine?.active) mine.toggle();
     }
-    if (sort?.incompleteFirst) sort.onToggleIncompleteFirst();
     if (sort && prioritySort !== 'off') {
       if (sort.onClearPrioritySort) sort.onClearPrioritySort();
       else if (sort.onCyclePrioritySort) {
@@ -350,7 +349,8 @@ export default function FieldPurchaseFilterMenu({
                   <div className="field-filter-dialog__actions">
                     {deferralPills ? (
                       <DeferralListPills
-                        items={deferralPills} activeKey={activeKey} slots={3} menuHost={pickerEl}
+                        items={visibleDeferralPills(deferralPills, activeKey)} activeKey={activeKey}
+                        slots={3} showNames={false} menuHost={pickerEl}
                         onSelect={key => {
                           closeMenu();
                           panel.selectDeferral(key);

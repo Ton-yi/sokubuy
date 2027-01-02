@@ -1,0 +1,33 @@
+/* Empty to-do list: icon, one line of text, and a reset button when filters or a search hide everything. */
+.field-todo-empty {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  min-height: 200px;
+  padding: 24px 16px;
+  color: var(--ui-ink-secondary);
+  font-family: var(--ui-font-sans);
+  text-align: center;
+}
+.field-todo-empty > p {
+  margin: 0;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+/* `.field-page button:focus-visible` is unlayered and would replace the Button's own ring with a fainter one. */
+.field-todo-empty > button[type='button']:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.field-todo-empty__icon { color: var(--ui-ink-muted); }
+.field-todo-empty:is([data-kind='loading'], [data-kind='searching-comments']) > .field-todo-empty__icon {
+  animation: field-todo-empty-spin 900ms linear infinite;
+}
+
+@keyframes field-todo-empty-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .field-todo-empty[data-kind] > .field-todo-empty__icon { animation: none; }
+}

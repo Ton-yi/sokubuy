@@ -1,5 +1,6 @@
 import { FieldDeferredViewBar } from '../field/FieldDeferredViewBar.tsx';
 import { DeferralRoutePanel } from '../field/DeferralRoutePanel.tsx';
+import FieldTodoEmptyState from '../field/FieldTodoEmptyState.tsx';
 import { type CSSProperties } from 'react';
 import { ImageOff, MapPin, Plus, RotateCw } from 'lucide-react';
 import { comparisonScopeLabels } from '../../lib/comparison-filters.ts';
@@ -93,15 +94,15 @@ export function renderFieldWorkspace(model: FieldPageModels) {
     comparisonFocusTarget, write, camera, listSearchInputRef,
   } = model.viewportState;
   const {
-    canWrite, states, pollerRef, selectedDay, displayedStates, chatDay, tasksById, orderedMaps, fieldMarks,
+    canWrite, states, pollerRef, selectedDay, displayedStates, chatDay, tasksById, fieldMarks,
     taskNotifications, rows, activeMap,
   } = model.updates;
   const { chatBooths, searchRemoteChatBooths, markHalls, markNotice } = model.directory;
   const { enqueueReminder } = model.roster;
   const { deferrals } = model.deferralUpdates;
-  const { inDeferred, refreshAfterMutation, activeDeferralLists, refresh } = model.sync;
+  const { inDeferred, refreshAfterMutation, personalIndex, refresh } = model.sync;
   const { closeMapSearch } = model.navigationEffects;
-  const { openSheet, clearSheets, chooseTab, showDeferred, selectNextFieldMap } = model.sheetNavigation;
+  const { openSheet, clearSheets, chooseTab, showDeferred } = model.sheetNavigation;
   const { endSelection, choosePhoto } = model.purchases;
   const { markHallOptions, dayMaps, localRouteLibrary, dayRows, dayName, selectableDays } = model.dayRoutes;
   const { cloudRoutes } = model.routeUpdates;
@@ -120,7 +121,7 @@ export function renderFieldWorkspace(model: FieldPageModels) {
   } = model.routes;
   const {
     mapGroups, mapEmptyBooths, todoFocus, todoFocusId, shownReminders, commentSearch, searchTerms,
-    purchaseFilterEmpty,
+    effectiveFilter,
   } = model.taskSearch;
   const {
     progress, comparisonRows, comparisonStrictIds, comparisonUnallocatedAll, comparisonUnallocatedItems,
@@ -142,8 +143,8 @@ export function renderFieldWorkspace(model: FieldPageModels) {
     routeEditingTasks, hideNavigation, coveredNavigation, topbar, settingsTrigger, offlineToast, listPanel, pageStatus, pageFeedback,
     queueHasAttention, purchaseSyncButton, eventMenu, queueTitle, selectFromNavigation, mapMenuDisabled,
     routeMenuProps, purchaseFilterProps, changeMapFromMenu, showDayWithoutMap, openFailedComment, openFailedChat,
+    resetTodoEmptyFilters, navHoldFor, navHoldDescription,
   } = model.menus;
-  const longPressList = activeDeferralLists.find(list => list.id === preferences.deferral.longPressListKey)?.id ?? 'general';
   const { renderSheetAt } = model.sheets;
   const { renderMapViewport } = model.viewport;
 
@@ -289,7 +290,7 @@ export function renderFieldWorkspace(model: FieldPageModels) {
               onClick={event => openSheet({ kind: 'location', ids: [...selected], mode: 'day' }, event.currentTarget)}>{t('multiSelectBatchDay')}</button>}
             <button type="button" className="text-button" onClick={endSelection}>{t('multiSelectEnd')}</button></div>}
           {combinedDemand()}
-          <div className="field-list-motion" data-list-content="tasks">
+          <div className="field-list-motion" data-list-content="tasks" tabIndex={-1}>
           {todoFocus && !todoFocusId && <div className="live-field-booth-empty-focus" ref={todoFocusTarget} tabIndex={-1}>
             <p role="status">{data ? t('boothFocusEmpty', { code: formatBoothCode(todoFocus.code) }) : t('boothFocusLoading', { code: formatBoothCode(todoFocus.code) })}</p>
             <button type="button" className="text-button" onClick={() => setFocusedTodoBooth(undefined)}>{t('boothFocusClear')}</button>
@@ -308,8 +309,10 @@ export function renderFieldWorkspace(model: FieldPageModels) {
               }}>{t('cancelRevisitBtn')}</button>}
             </article>)}
           </section>}
-          {!visibleBooths.length && !shownReminders.length && !todoFocus && <p className="field-empty" role="status">{!data && !readError ? t('emptyLoadingTasks')
-            : commentSearch.loading ? t('emptySearchingComments') : inDeferred && !searchTerms.length && purchaseFilterEmpty ? t('emptyNoDeferred') : t('emptyNoMatchingTodos')}</p>}
+          {!visibleBooths.length && !shownReminders.length && !todoFocus && <FieldTodoEmptyState
+            loading={!data && !readError} searchingComments={commentSearch.loading} filter={effectiveFilter}
+            hasSearchTerms={searchTerms.length > 0} inDeferred={inDeferred} deferredBoothCount={personalIndex.size}
+            onResetFilters={() => resetTodoEmptyFilters(mainViewport.current?.querySelector<HTMLElement>('[data-list-content="tasks"]'))} />}
           </div>
           {canWrite && !selectedDayFrozen && activity && !dayWithoutMap && !inDeferred && !selected && <button type="button" className="live-field-add" aria-label={t('addTempOrderAria')}
             onClick={event => { setActiveBooth(undefined); openSheet({ kind: 'add' }, event.currentTarget); }}><Plus size={24} /></button>}
@@ -393,50 +396,34 @@ export function renderFieldWorkspace(model: FieldPageModels) {
         inert={baseMapDetailOpen || mapControlsHidden || navKeyboardParked} aria-hidden={navKeyboardParked || undefined}
         data-keyboard-parked={navKeyboardParked || undefined} aria-label={t('navAria')} onFocusCapture={() => setChromeHidden(false)}
         onContextMenu={event => event.preventDefault()} style={{ gridTemplateColumns: 'repeat(' + activeNav.length + ',1fr)' }}>
-        {activeNav.map(({ tab: item }) => {
-          const trigger = preferences.deferral.enabled && item === preferences.deferral.trigger.tab ? preferences.deferral.trigger.gesture : undefined;
+        {activeNav.map(navItem => {
+          const item = navItem.tab;
           const selectTab = () => selectFromNavigation(item);
-          const toggleDeferred = () => showDeferred(true, item === 'tasks' ? longPressList : 'general');
-          const holdTasks = activeDeferralLists.length > 1 && preferences.deferral.enabled && item === 'tasks' ? toggleDeferred : undefined;
-          const button = (onSelect = selectTab, suppressNextMap = false) => <NavigationButton key={item} tab={item} current={item === tab} deferred={Boolean(deferred)} filterActive={model.taskSearch.mapFilterActive}
-            trigger={sheet ? undefined : trigger} onSelect={onSelect} onDeferred={toggleDeferred} onHoldDeferred={sheet ? undefined : holdTasks}
-            onNextMap={!sheet && !suppressNextMap && item === 'map' && !routeDisplayed && (orderedMaps.length > 1 || dayWithoutMap && orderedMaps.length > 0) ? selectNextFieldMap : undefined} />;
+          const holdAction = navHoldFor(navItem);
+          const holdDesc = navHoldDescription(navItem);
+          const button = (onSelect = selectTab) => <NavigationButton key={item} item={navItem} current={item === tab}
+            deferred={Boolean(deferred)} filterActive={model.taskSearch.mapFilterActive}
+            holdDescription={holdDesc} onSelect={onSelect} onHold={holdAction} />;
           if (sheet || item !== tab) return button();
           if (item === 'map') return <FieldMapNavMenu key={item} maps={maps} selectedMapId={dayWithoutMap ? undefined : mapId} selectedDay={selectedDay}
             eventDays={eventDays} selectableDays={selectableDays} disabled={mapMenuDisabled} mapProgress={mapProgress} routeProgress={routeProgressMap}
             {...routeMenuProps} activeRoute={routeVisit ? { name: routeVisit.route.name, practice: routeVisit.mode === 'practice', onStop: stopRoute, stopDisabled: busy || batchBusy } : undefined}
-            onMapChange={changeMapFromMenu} onDayWithoutMap={showDayWithoutMap} onHold={trigger === 'hold' ? toggleDeferred : undefined}
-            onOpen={() => { setEventMenuOpen(false); if (mapSearch) closeMapSearch(); setChromeHidden(false); }}>{(openMenu, menuOpen) => button(openMenu, menuOpen)}</FieldMapNavMenu>;
+            onMapChange={changeMapFromMenu} onDayWithoutMap={showDayWithoutMap} onHold={holdAction}
+            onOpen={() => { setEventMenuOpen(false); if (mapSearch) closeMapSearch(); setChromeHidden(false); }}>{openMenu => button(openMenu)}</FieldMapNavMenu>;
           if (!listPanel) return button();
-          const menu = <FieldPurchaseFilterMenu key={item} label={t('filterTabPrefix', { label: tabLabels[item] })}
-            {...purchaseFilterProps} host={item === 'differences' ? 'differences' : 'tasks'}
-            nativeTap={trigger !== 'double'} onHold={holdTasks ?? (trigger === 'hold' ? toggleDeferred : undefined)}
+          return <FieldPurchaseFilterMenu key={item} label={t('filterTabPrefix', { label: tabLabels[item] })}
+            {...purchaseFilterProps} host={item === 'differences' ? 'differences' : 'tasks'} onHold={holdAction}
             sort={item === 'tasks' && !inDeferred ? {
               incompleteFirst: todoIncompleteFirst,
-              onToggleIncompleteFirst: () => {
-                setFocusedTodoBooth(undefined);
-                setTodoIncompleteFirst(value => !value);
-              },
+              onToggleIncompleteFirst: () => { setFocusedTodoBooth(undefined); setTodoIncompleteFirst(v => !v); },
               ...(priorityMode !== 'off' ? {
                 prioritySort: todoPrioritySort,
-                onCyclePrioritySort: () => {
-                  setFocusedTodoBooth(undefined);
-                  setTodoPrioritySort(current => cycleFieldTodoPrioritySort(current));
-                },
-                onClearPrioritySort: () => {
-                  setFocusedTodoBooth(undefined);
-                  setTodoPrioritySort('off');
-                },
+                onCyclePrioritySort: () => { setFocusedTodoBooth(undefined); setTodoPrioritySort(cycleFieldTodoPrioritySort); },
+                onClearPrioritySort: () => { setFocusedTodoBooth(undefined); setTodoPrioritySort('off'); },
               } : {}),
-              routes: todoSortRouteOptions,
-              activeRouteId: effectiveTodoSortRoute?.id ?? null,
-              appliedRouteId: appliedLiveRoute?.id ?? null,
-              onSelectRoute: routeId => {
-                setFocusedTodoBooth(undefined);
-                setTodoRouteSort(routeId ? { mode: 'manual', routeId } : { mode: 'off' });
-              },
+              routes: todoSortRouteOptions, activeRouteId: effectiveTodoSortRoute?.id ?? null, appliedRouteId: appliedLiveRoute?.id ?? null,
+              onSelectRoute: routeId => { setFocusedTodoBooth(undefined); setTodoRouteSort(routeId ? { mode: 'manual', routeId } : { mode: 'off' }); },
             } : undefined}>{openMenu => button(openMenu)}</FieldPurchaseFilterMenu>;
-          return menu;
         })}
       </nav>
       {comparisonShareTarget && <ReconciliationShareSheet open={Boolean(comparisonShareTarget)} variant="mobile" onClose={() => setComparisonShareTarget(null)}

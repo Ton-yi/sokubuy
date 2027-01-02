@@ -1,6 +1,7 @@
-import { defaultEventPreferences, readEventPreferences, resolveActiveDeferralLists, type EventPreferencesPatch } from '../../lib/event-preferences.ts';
+import { DEFAULT_EVENT_DEFERRAL_DEFAULTS, defaultEventPreferences, readEventPreferences, resolveActiveDeferralLists, type EventPreferencesPatch } from '../../lib/event-preferences.ts';
 import { saveEventPreferences } from '../../lib/event-preference-write.ts';
 import { formatDeferralListDisplayName, getFieldV090Translator } from '../../i18n/field-v090-wave1.ts';
+import { getFieldV090Wave2Translator } from '../../i18n/field-v090-wave2.ts';
 import type { DeferralPillItem } from '../field/DeferralListPills.tsx';
 import type { DeferralSyncStatus } from '../field/DeferralModeAndListEditor.tsx';
 import { useDeferralCounts } from '../field/useActiveDeferralCounts.ts';
@@ -70,6 +71,7 @@ export function useFieldDataRefresh(
   const fallback = useMemo(() => data ? readEventPreferences(data.snapshot) : defaultEventPreferences, [data?.snapshot]);
   const deferralMode = deferrals.snapshot?.deferralMode ?? fallback.deferralMode;
   const deferralLists = deferrals.snapshot?.deferralLists ?? fallback.deferralLists;
+  const deferralDefaults = deferrals.snapshot?.deferralDefaults ?? fallback.deferralDefaults ?? DEFAULT_EVENT_DEFERRAL_DEFAULTS;
   const activeDeferralLists = useMemo(() => resolveActiveDeferralLists({ deferralMode, deferralLists }), [deferralMode, deferralLists]);
   const selectedKind: FieldDeferralKind = deferred || 'general';
   const inDeferred = Boolean(deferred && preferences.deferral.enabled && tab === 'tasks');
@@ -128,7 +130,11 @@ export function useFieldDataRefresh(
     const general = formatDeferralListDisplayName(deferralLists.find(item => item.id === 'general') ?? { id: 'general' }, locale);
     setDeferred(false);
     setSelected(null);
-    setNotice({ body: getFieldV090Translator(locale)(list ? 'deferralViewedListEmpty' : 'deferralListRemovedViewing', { name, general }) });
+    setNotice({
+      body: list
+        ? getFieldV090Translator(locale)('deferralViewedListEmpty', { name, general })
+        : getFieldV090Wave2Translator(locale)('deferralListRemovedViewing', { name }),
+    });
   }, [deferrals.snapshot, deferred, deferralLists, locale]);
 
   const activeCounts = useDeferralCounts(deferrals.snapshot?.rows);
@@ -153,7 +159,7 @@ export function useFieldDataRefresh(
     }
   }
   const eventDeferral = {
-    mode: deferralMode, lists: deferralLists, activeCounts,
+    mode: deferralMode, lists: deferralLists, defaults: deferralDefaults, activeCounts,
     canManage: deferrals.snapshot?.canManage ?? Boolean(data?.snapshot.canManageEvent),
     syncStatus: online ? syncStatus : 'offline' as const, syncError, onSavePatch,
     onRetry: () => { if (retry.current) void onSavePatch(retry.current).catch(() => {}); },
@@ -315,7 +321,7 @@ export function useFieldDataRefresh(
     refresh, reads, inDeferred, focusedReminder, deferralRows, reminderOnly, reminderBody, purchaseQueue, syncedPurchases,
     canSavePurchase, setSyncedPurchases, refreshAfterMutation, allDeferrals, deferralOutcomes, productEdits,
     taskPreferences, saveTemporaryOrderItem, finishTemporaryOrderBatch, handleTemporaryBusyChange,
-    deferredSummary, deferralMode, deferralLists, selectedKind, visibleDeferralKinds, personalIndex,
+    deferredSummary, deferralMode, deferralLists, deferralDefaults, selectedKind, visibleDeferralKinds, personalIndex,
     deferralPills, activeDeferralLists, eventDeferral, move, setMove, deferralsLoaded: Boolean(deferrals.snapshot),
   };
 }

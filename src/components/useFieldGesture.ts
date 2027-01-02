@@ -8,6 +8,11 @@ type Options = {
   onSingle?: (target: HTMLElement) => void;
   onDouble?: (target: HTMLElement) => void;
   onHold?: (target: HTMLElement) => void;
+  /**
+   * `true` once a press that can still become a hold has lasted 120ms. Always followed by one `false`: when the
+   * hold runs, or on release, movement, cancel, interruption and unmount. Needs `onHold`.
+   */
+  onPressing?: (active: boolean) => void;
   /** Runs on release of a tap that still has to wait out the double-tap window. For visual previews only. */
   onPendingTap?: (target: HTMLElement) => void;
   /** The waiting tap was dropped and `onSingle` will not run for it. Not called on unmount. */
@@ -33,6 +38,9 @@ type Press = {
   phase: 'tap' | 'swipe' | 'held' | 'cancelled';
   hasHold: boolean;
   holdTimer?: ReturnType<typeof setTimeout>;
+  pressingTimer?: ReturnType<typeof setTimeout>;
+  /** Set while `onPressing(true)` is out. Calling it reports `false` once. */
+  endPressing?: () => void;
   samples?: TaskCardSwipeSample[];
   observer: AbortController;
 };
@@ -40,13 +48,19 @@ type Tap = { at: number; pointerType: string; scope?: string; timer: ReturnType<
 
 const doubleDelay = 290;
 const holdDelay = 520;
+const pressingDelay = 120;
 const movementTolerance = 12;
 const unavailable = (target: HTMLElement) => !target.isConnected || Boolean(target.closest('[hidden],[inert],:disabled'));
 const claimedPointerEvents = new WeakSet<PointerEvent>();
 
 function clearHold(press: Press) {
   clearTimeout(press.holdTimer);
+  clearTimeout(press.pressingTimer);
   press.holdTimer = undefined;
+  press.pressingTimer = undefined;
+  const end = press.endPressing;
+  press.endPressing = undefined;
+  end?.();
 }
 
 export function suppressReleaseClick(target: HTMLElement, pointerId: number, pointerType: string, phase: 'drag' | 'hold' | 'released') {
@@ -172,8 +186,17 @@ export function useFieldGesture(options: Options): Handlers {
       };
       press.current = active;
       const target = event.currentTarget;
+      if (active.hasHold && latest.current.onPressing) active.pressingTimer = setTimeout(() => {
+        const { disabled, scope, onHold, onPressing } = latest.current;
+        if (press.current !== active || active.phase !== 'tap' || disabled || active.scope !== scope || !onHold || !onPressing
+          || unavailable(target)) return;
+        // Ends through the callback that started it, even if the owner has dropped `onPressing` by then.
+        active.endPressing = () => onPressing(false);
+        onPressing(true);
+      }, pressingDelay);
       if (active.hasHold) active.holdTimer = setTimeout(() => {
         const { disabled, scope, onHold } = latest.current;
+        clearHold(active);
         if (press.current !== active || active.phase !== 'tap' || disabled || active.scope !== scope || !onHold || unavailable(target)
           || target.ownerDocument.hidden) return;
         active.phase = 'held';

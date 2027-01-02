@@ -1,29 +1,29 @@
-import { resolveActiveDeferralLists } from '../lib/event-preferences.ts';
-import { DeferralModeSection, DeferralListEditor } from './field/DeferralModeAndListEditor.tsx';
-import { useFieldV090Messages, formatDeferralListDisplayName } from '../i18n/field-v090-wave1.ts';
+import { DEFAULT_EVENT_DEFERRAL_DEFAULTS, resolveActiveDeferralLists } from '../lib/event-preferences.ts';
+import { DeferralDefaultsSection } from './field/DeferralDefaultsSection.tsx';
+import { DeferralListPanel, DeferralModeBadge } from './field/DeferralListPanel.tsx';
+import { FieldNavButtonEditor, fieldNavColor, fieldNavHoldLabel } from './field/FieldNavButtonEditor.tsx';
+import { FieldNavIcon } from './field/FieldNavIcon.tsx';
+import { useFieldV090Messages } from '../i18n/field-v090-wave1.ts';
+import { useFieldV090Wave2Messages } from '../i18n/field-v090-wave2.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown, ArrowUp, BookmarkCheck, Clock, Eye, GripVertical, ListOrdered, LoaderCircle, Lock, PanelBottom, Plus,
-  RotateCw, Smartphone, Sun, TriangleAlert, Vibrate,
+  BookmarkCheck, Clock, Eye, GripVertical, ListOrdered, LoaderCircle, PanelBottom, Pencil, RotateCw, Smartphone, Sun,
+  TriangleAlert, Vibrate,
 } from 'lucide-react';
 import { isScreenWakeLockSupported } from '../lib/field-wake-lock.ts';
 import {
-  alignFieldClock,
   canHideFieldTab,
   defaultFieldPreferences,
-  DEFAULT_FIELD_REMINDER,
-  FIELD_REMINDER_MINUTES,
   resolveVisibleFieldTab,
   setFieldTabVisibility,
+  updateFieldNavItem,
+  type FieldNavItem,
   type FieldPreferencesValue,
   type FieldTab,
-  type FieldTimeStep,
 } from '../lib/field-preferences.ts';
 import { fieldTabLabels } from '../i18n/field.ts';
 import { useFieldDeepMessages } from '../i18n/field-deep.ts';
-import { fieldDeepTimeStepLabels } from '../i18n/field-deep-helpers.ts';
 import FieldMarkCommandSettings, { clearRetainedMarkCommandDrafts } from './FieldMarkCommandSettings.tsx';
-import { FieldTimeWheel, Wheel } from './FieldPreferences.tsx';
 import { DetailOrderSetting } from './FieldDetailSections.tsx';
 import { FieldDetailPreviewSheet } from './FieldDetailPreviewSheet.tsx';
 import { FieldReorderList } from './FieldReorderList.tsx';
@@ -31,28 +31,58 @@ import {
   PillToggle,
   ResetFooter,
   SectionCard,
-  SegmentedRow,
   type FieldSettingsProps,
   type SettingsExitKind,
 } from './FieldSettingsPrimitives.tsx';
 
 const sectionIcon = { size: 15, strokeWidth: 2.25 } as const;
 const rowIcon = { size: 17, strokeWidth: 2 } as const;
-const REMINDER_MAX = 240;
 
 export function NavDeviceSubpage({ preferences, onChange, eventDeferral }: FieldSettingsProps) {
   const { locale, t } = useFieldDeepMessages();
+  const { t: wave2 } = useFieldV090Wave2Messages();
   const tabLabels = fieldTabLabels(locale);
   const activeLists = resolveActiveDeferralLists({ deferralMode: eventDeferral?.mode, deferralLists: eventDeferral?.lists });
   const defaults = useMemo(() => defaultFieldPreferences(), []);
   const wakeLockSupported = isScreenWakeLockSupported();
-  const isDefault = preferences.deferral.longPressListKey === defaults.deferral.longPressListKey
-    && JSON.stringify([preferences.nav, preferences.rotate, preferences.shake, preferences.keepScreenAwake])
+  const root = useRef<HTMLDivElement>(null);
+  const listScroll = useRef(0);
+  const closedEditor = useRef<FieldTab | null>(null);
+  const movingTab = useRef<FieldTab | null>(null);
+  const [editing, setEditing] = useState<FieldTab | null>(null);
+  const [moved, setMoved] = useState('');
+  const buttonName = (item: FieldNavItem) => item.label || tabLabels[item.tab];
+  const isDefault = JSON.stringify([preferences.nav, preferences.rotate, preferences.shake, preferences.keepScreenAwake])
     === JSON.stringify([defaults.nav, defaults.rotate, defaults.shake, defaults.keepScreenAwake]);
+
+  // The editor opens at the top of the sheet; closing it returns to the same row at the same place.
+  useLayoutEffect(() => {
+    const scroller = root.current?.closest<HTMLElement>('.field-sheet');
+    if (editing) {
+      if (scroller) scroller.scrollTop = 0;
+      return;
+    }
+    const tab = closedEditor.current;
+    closedEditor.current = null;
+    if (!tab) return;
+    if (scroller) scroller.scrollTop = listScroll.current;
+    root.current?.querySelector<HTMLElement>(`[data-edit-nav="${tab}"]`)?.focus({ preventScroll: true });
+  }, [editing]);
+
+  function openEditor(tab: FieldTab) {
+    listScroll.current = root.current?.closest<HTMLElement>('.field-sheet')?.scrollTop ?? 0;
+    setMoved('');
+    setEditing(tab);
+  }
+  function reorderNav(next: FieldNavItem[]) {
+    setNav(next);
+    const index = next.findIndex(item => item.tab === movingTab.current);
+    if (index !== -1) setMoved(wave2('navMoved', { name: buttonName(next[index]), position: index + 1, count: next.length }));
+  }
   function resetToDefault() {
+    setMoved('');
     onChange(v => ({
       ...v,
-      deferral: { ...v.deferral, longPressListKey: defaults.deferral.longPressListKey },
       nav: defaults.nav.map(entry => ({ ...entry })),
       rotate: defaults.rotate,
       shake: defaults.shake,
@@ -68,53 +98,55 @@ export function NavDeviceSubpage({ preferences, onChange, eventDeferral }: Field
       return { ...v, nav: next, deferral: { ...v.deferral, trigger: { tab, gesture } } };
     });
   }
-  return <div className="field-settings-subpage">
+  if (editing) return <div ref={root} className="field-settings-subpage">
+    <FieldNavButtonEditor key={editing} nav={preferences.nav} tab={editing} lists={activeLists} deferralEnabled={preferences.deferral.enabled}
+      onChange={patch => onChange(v => ({ ...v, nav: updateFieldNavItem(v.nav, editing, patch) }))}
+      onClose={() => { closedEditor.current = editing; setEditing(null); }} />
+  </div>;
+  return <div ref={root} className="field-settings-subpage">
     <SectionCard title={t('setNavCardTitle')} icon={<PanelBottom {...sectionIcon} />}>
-      <p className="field-settings-hint">{t('setNavHint')}</p>
-      <FieldReorderList<{ tab: FieldTab; visible: boolean }>
+      <p className="field-settings-hint">{wave2('navListHint')}</p>
+      <FieldReorderList<FieldNavItem>
+        className="field-nav-reorder-list"
         items={preferences.nav}
         ariaLabel={t('setNavCardTitle')}
         getKey={item => item.tab}
-        getLabel={item => tabLabels[item.tab]}
-        onReorder={setNav}
-        renderRow={(item, _index, { gripProps, moveUp, moveDown, isFirst, isLast }) => {
+        getLabel={buttonName}
+        onDragStart={key => { movingTab.current = preferences.nav.find(item => item.tab === key)?.tab ?? null; }}
+        onReorder={reorderNav}
+        renderRow={(item, _index, { gripProps }) => {
           const isLastVisible = item.visible && !canHideFieldTab(preferences.nav, item.tab);
-          const tabLabel = tabLabels[item.tab];
+          const name = buttonName(item);
+          const action = fieldNavHoldLabel(item.longPress, activeLists, locale);
+          const off = item.visible ? undefined : '';
           return <>
-            <button {...gripProps} className="field-reorder-grip">
+            <button {...gripProps} className="field-reorder-grip" onFocus={() => { movingTab.current = item.tab; }}>
               <GripVertical size={16} aria-hidden="true" />
             </button>
-            <span className="field-reorder-label">
-              {tabLabel}
-              {isLastVisible && <span className="field-settings-required-badge" title={t('setNavMinOneTitle')}>
-                <Lock size={10} strokeWidth={2.5} aria-hidden="true" />{t('setNavMinOneBadge')}
-              </span>}
+            <span className="field-nav-row__tile" data-deferral-color={fieldNavColor(item.color)} data-off={off}>
+              <FieldNavIcon tab={item.tab} icon={item.icon} size={18} />
             </span>
-            <label className="field-reorder-visibility">
-              <input type="checkbox" role="switch" aria-label={t('detailOrderShowAria', { label: tabLabel })}
+            <span className="field-nav-row__text" data-off={off}>
+              <strong title={name}>{name}</strong>
+              <small title={action}>
+                <span className="field-nav-row__summary">{wave2('navHoldSummary', { action })}</span>
+                <span className="field-nav-row__action">{action}</span>
+              </small>
+            </span>
+            <button type="button" className="field-icon-button field-nav-row__edit" data-edit-nav={item.tab}
+              aria-label={wave2('navEditorTitle', { name })} onClick={() => openEditor(item.tab)}><Pencil size={17} aria-hidden="true" /></button>
+            <label className="field-reorder-visibility" title={isLastVisible ? t('setNavMinOneTitle') : undefined}>
+              <input type="checkbox" role="switch" aria-label={t('detailOrderShowAria', { label: name })}
                 checked={item.visible} disabled={isLastVisible}
                 onChange={event => {
                   const visible = event.currentTarget.checked;
                   setNav(setFieldTabVisibility(preferences.nav, item.tab, visible));
                 }} />
             </label>
-            <button type="button" className="field-icon-button" aria-label={t('detailOrderMoveUpAria', { label: tabLabel })}
-              disabled={isFirst} onClick={moveUp}><ArrowUp size={16} /></button>
-            <button type="button" className="field-icon-button" aria-label={t('detailOrderMoveDownAria', { label: tabLabel })}
-              disabled={isLast} onClick={moveDown}><ArrowDown size={16} /></button>
           </>;
         }}
       />
-      {activeLists.length > 1 && <label className="field-settings-row">
-        <span className="field-settings-label">{t('setNavLongPressTasksLabel')}</span>
-        <select value={activeLists.find(list => list.id === preferences.deferral.longPressListKey)?.id ?? 'general'}
-          onChange={event => {
-            const longPressListKey = event.currentTarget.value;
-            onChange(v => ({ ...v, deferral: { ...v.deferral, longPressListKey } }));
-          }}>
-          {activeLists.map(list => <option key={list.id} value={list.id}>{formatDeferralListDisplayName(list, locale)}</option>)}
-        </select>
-      </label>}
+      <p className="sr-only" role="status">{moved}</p>
       {visibleCount === 1 && <p className="field-settings-hint" role="status">
         {t('setNavOnlyOneLeftHint')}
       </p>}
@@ -167,126 +199,29 @@ export function DetailOrderSubpage({ preferences, onChange, navigation }: FieldS
 
 export function DeferralSubpage({ preferences, onChange, eventDeferral }: FieldSettingsProps) {
   const { locale, t } = useFieldDeepMessages();
-  const tabLabels = fieldTabLabels(locale);
   const { t: t90 } = useFieldV090Messages();
-  const stepLabels = fieldDeepTimeStepLabels(locale);
-  const defaults = useMemo(() => defaultFieldPreferences().deferral, []);
-  const { deferral } = preferences;
-  const visibleTabs = preferences.nav.filter(row => row.visible).map(row => row.tab);
-  const effectiveTriggerTab = visibleTabs.includes(deferral.trigger.tab)
-    ? deferral.trigger.tab
-    : resolveVisibleFieldTab(preferences.nav, deferral.trigger.tab);
-  const effectiveTriggerGesture: 'double' | 'hold' =
-    effectiveTriggerTab === 'map' ? 'hold' : deferral.trigger.gesture;
-  const effectiveDefaultTab = resolveVisibleFieldTab(preferences.nav, defaults.trigger.tab);
-  const effectiveDefaults = useMemo(() => ({
-    ...defaults,
-    longPressListKey: deferral.longPressListKey,
-    recentListKey: deferral.recentListKey,
-    trigger: {
-      tab: effectiveDefaultTab,
-      gesture: effectiveDefaultTab === 'map' ? 'hold' as const : defaults.trigger.gesture,
-    },
-    reminderTemplate: DEFAULT_FIELD_REMINDER,
-  }), [defaults, effectiveDefaultTab, deferral.longPressListKey, deferral.recentListKey]);
-  const isDefault = JSON.stringify({
-    ...deferral,
-    trigger: { tab: effectiveTriggerTab, gesture: effectiveTriggerGesture },
-  }) === JSON.stringify(effectiveDefaults);
-
-  function update(partial: Partial<typeof deferral>) {
-    onChange(v => ({ ...v, deferral: { ...v.deferral, ...partial } }));
-  }
+  const [editingList, setEditingList] = useState(false);
+  const { enabled } = preferences.deferral;
+  const tasksButtonOpensList = preferences.nav.some(row => row.tab === 'tasks' && row.visible && row.longPress.kind === 'open-deferral');
 
   return <div className="field-settings-subpage">
-    {eventDeferral && <SectionCard title={t90('deferralTeamGroup')} icon={<Clock {...sectionIcon} />}>
-      <DeferralModeSection {...eventDeferral} scene="expressive" error={eventDeferral.syncError}
-        onRetry={eventDeferral.onRetry ?? (() => {})}
-        onModeChange={deferralMode => void eventDeferral.onSavePatch({ deferralMode }).catch(() => {})} />
-      <DeferralListEditor {...eventDeferral} scene="expressive" formPlacement="subview"
-        onSave={deferralLists => eventDeferral.onSavePatch({ deferralLists })}
-        onDelete={async id => {
-          await eventDeferral.onSavePatch({ deferralLists: eventDeferral.lists.filter(list => list.id !== id) });
-          return eventDeferral.activeCounts.get(id) ?? 0;
-        }} />
+    {eventDeferral && <SectionCard title={t90('deferralTeamGroup')} icon={<Clock {...sectionIcon} />}
+      badge={<DeferralModeBadge lists={eventDeferral.lists} />}>
+      <DeferralListPanel scene="expressive" formPlacement="subview" hideHeading lists={eventDeferral.lists}
+        canManage={eventDeferral.canManage} activeCounts={eventDeferral.activeCounts} syncStatus={eventDeferral.syncStatus}
+        error={eventDeferral.syncError} onRetry={eventDeferral.onRetry} onSubviewChange={setEditingList}
+        onSave={deferralLists => eventDeferral.onSavePatch({ deferralLists })} />
+      {!editingList && <DeferralDefaultsSection scene="expressive" defaults={eventDeferral.defaults ?? DEFAULT_EVENT_DEFERRAL_DEFAULTS}
+        canManage={eventDeferral.canManage} syncStatus={eventDeferral.syncStatus}
+        onSave={deferralDefaults => eventDeferral.onSavePatch({ deferralDefaults })} />}
     </SectionCard>}
-    <SectionCard title="滞后提醒" displayTitle={t90('deferralDeviceGroup')} icon={<Clock {...sectionIcon} />}
-      badge={<span className="field-settings-status-pill" data-tone={deferral.enabled ? 'accent' : undefined}>
-        {deferral.enabled ? t('setStatusEnabled') : t('setStatusDisabled')}
-      </span>}>
-      <PillToggle label={t('setDeferralEnableLabel')} checked={deferral.enabled} onChange={enabled => update({ enabled })} />
-      {deferral.enabled && <>
-        <p className="field-settings-hint">{locale === 'zh-CN' ? '也可在跑摊界面长按底部「待办」按钮直接查看滞后任务。' : t('setDeferralLongPressHint')}</p>
-        <SegmentedRow<FieldTab>
-          label={t('setDeferralTriggerTabLabel')}
-          value={effectiveTriggerTab}
-          options={visibleTabs}
-          labels={tabLabels}
-          onChange={tab => update({ trigger: { tab, gesture: tab === 'map' ? 'hold' : deferral.trigger.gesture } })}
-        />
-        <SegmentedRow<'double' | 'hold'>
-          label={t('setDeferralTriggerGestureLabel')}
-          value={effectiveTriggerGesture}
-          options={effectiveTriggerTab === 'map' ? ['hold'] : ['hold', 'double']}
-          labels={{ hold: t('setDeferralGestureHold'), double: t('setDeferralGestureDouble') }}
-          disabled={effectiveTriggerTab === 'map'}
-          onChange={gesture => update({ trigger: { tab: effectiveTriggerTab, gesture } })}
-        />
-        {effectiveTriggerTab === 'map' && <p className="field-settings-hint">{t('setDeferralMapHoldOnlyHint')}</p>}
-        <SegmentedRow<string>
-          label={t('setDeferralTimeStepLabel')}
-          value={String(deferral.timeStep)}
-          options={['5', '10', '15']}
-          labels={{ 5: stepLabels[5], 10: stepLabels[10], 15: stepLabels[15] }}
-          onChange={value => {
-            const next = Number(value) as FieldTimeStep;
-            update({ timeStep: next, defaultTime: alignFieldClock(deferral.defaultTime, next) });
-          }}
-        />
-        <div className="field-settings-wheel-card">
-          <div className="field-settings-wheel-col">
-            <div className="field-settings-wheel-head">
-              <span className="field-settings-label">{t('setDeferralDefaultTimeLabel')}</span>
-              <span className="field-settings-status-pill" data-tone="accent">{deferral.defaultTime}</span>
-            </div>
-            <FieldTimeWheel value={deferral.defaultTime} step={deferral.timeStep} onChange={defaultTime => update({ defaultTime })} />
-          </div>
-          <div className="field-settings-wheel-col" data-single-wheel="">
-            <div className="field-settings-wheel-head">
-              <span className="field-settings-label" aria-hidden="true">{t('setDeferralLeadLabel')}</span>
-              <span className="field-settings-status-pill">
-                {deferral.leadMinutes === 0 ? t('setDeferralLeadOnTime') : t('setDeferralStepMinutes', { minutes: deferral.leadMinutes })}
-              </span>
-            </div>
-            <Wheel label={t('setDeferralLeadLabel')} items={FIELD_REMINDER_MINUTES.map(minute => minute === 0 ? t('setDeferralLeadOnTime') : t('setDeferralStepMinutes', { minutes: minute }))}
-              index={FIELD_REMINDER_MINUTES.findIndex(minute => minute === deferral.leadMinutes)}
-              onChange={index => update({ leadMinutes: FIELD_REMINDER_MINUTES[index] })} />
-          </div>
-        </div>
-        <label className="field-settings-choice field-settings-reminder">
-          <span className="field-settings-reminder-head">
-            <span>{t('setDeferralTemplateLabel')}</span>
-            <small className="field-settings-reminder-count"
-              data-near-limit={deferral.reminderTemplate.length >= REMINDER_MAX - 20 || undefined}>
-              {deferral.reminderTemplate.length}/{REMINDER_MAX}
-            </small>
-          </span>
-          <textarea rows={2} maxLength={REMINDER_MAX} value={deferral.reminderTemplate}
-            onChange={event => update({ reminderTemplate: event.currentTarget.value })} />
-        </label>
-        <div className="field-settings-variables" role="group" aria-label={t('setDeferralInsertVarAria')}>
-          {([['{booth}', t('setDeferralVarBooth')], ['{time}', t('setDeferralVarTime')], ['{lead}', t('setDeferralVarLead')]] as const).map(([variable, label]) =>
-            <button type="button" key={variable} className="field-settings-variable"
-              disabled={deferral.reminderTemplate.length + variable.length > REMINDER_MAX}
-              onClick={() => update({ reminderTemplate: deferral.reminderTemplate + variable })}>
-              <Plus size={13} strokeWidth={2.5} aria-hidden="true" />
-              <span>{label}</span>
-              <code aria-hidden="true">{variable}</code>
-            </button>)}
-        </div>
-      </>}
+    <SectionCard title="滞后提醒" displayTitle={t90('deferralDeviceGroup')} icon={<Smartphone {...sectionIcon} />}>
+      <PillToggle label={t('setDeferralEnableLabel')} checked={enabled}
+        onChange={next => onChange(v => ({ ...v, deferral: { ...v.deferral, enabled: next } }))} />
+      {enabled && tasksButtonOpensList && (locale === 'zh-CN'
+        ? <p className="field-settings-hint">也可在跑摊界面长按底部「待办」按钮直接查看滞后任务。</p>
+        : <p className="field-settings-hint">{t('setDeferralLongPressHint')}</p>)}
     </SectionCard>
-    <ResetFooter disabled={isDefault} onClick={() => onChange(v => ({ ...v, deferral: effectiveDefaults }))} />
   </div>;
 }
 

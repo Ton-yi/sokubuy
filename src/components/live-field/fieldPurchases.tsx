@@ -239,7 +239,7 @@ export function createDeferralPanel(
   const { boothsById, states, boothQueue, pollerRef } = model.updates;
   const { members, venues } = model.roster;
   const { deferrals } = model.deferralUpdates;
-  const { purchaseQueue, allDeferrals, deferralMode, deferralLists, selectedKind, deferralOutcomes, productEdits, refresh,
+  const { purchaseQueue, allDeferrals, deferralMode, deferralLists, deferralDefaults, selectedKind, deferralOutcomes, productEdits, refresh,
     move, setMove } = model.sync;
   const t90 = getFieldV090Translator(locale);
   const listName = (id: string) => formatDeferralListDisplayName(deferralLists.find(list => list.id === id) ?? { id }, locale);
@@ -288,7 +288,6 @@ export function createDeferralPanel(
     const group = boothsById.get(groupId);
     const membersOfBooth = group?.rows ?? [row];
     const actions = boothDeferralActions(groupId, group?.rows ?? [], states, boothQueue, purchaseQueue.tasks);
-    const settings = preferences.deferral;
     const activeDeferral = allDeferrals.get(row.taskId);
     let savedRevision: string | undefined;
     const eventDay = row.eventDay ?? maps.find(map => map.id === row.eventMapId)?.event_day;
@@ -298,8 +297,8 @@ export function createDeferralPanel(
     const draftScope = JSON.stringify([teamId, eventId, userId, fieldBoothTodoKey(row)]);
     return <>{detail && move?.taskId === row.taskId && moveNotice}<FieldDeferral key={JSON.stringify([draftScope, eventDay, selectedKind])} draftScope={draftScope} eventDay={eventDay} compact={!detail}
       startsAt={startsAt} endsAt={endsAt} useActivityDayWindow={Boolean(times)}
-      defaultTime={settings.defaultTime} step={settings.timeStep} leadMinutes={settings.leadMinutes}
-      messageTemplate={settings.reminderTemplate.trim() || DEFAULT_FIELD_REMINDER} activeDeferral={activeDeferral} activeListId={activeDeferral?.deferralKind}
+      defaultTime={deferralDefaults.defaultTime} step={deferralDefaults.timeStep} leadMinutes={deferralDefaults.leadMinutes}
+      messageTemplate={deferralDefaults.reminderTemplate.trim() || DEFAULT_FIELD_REMINDER} activeDeferral={activeDeferral} activeListId={activeDeferral?.deferralKind}
       outcome={detail ? deferralOutcomes.general.get(row.taskId) : undefined}
       initialKind={selectedKind} signingOutcome={detail ? deferralOutcomes.signing.get(row.taskId) : undefined}
       deferralMode={deferralMode} deferralLists={deferralLists} recentListKey={preferences.deferral.recentListKey}

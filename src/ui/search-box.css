@@ -1,0 +1,110 @@
+/* ==========================================================================
+   Search box: one frame, one focus ring, one clear button.
+   Imported into `@layer ui-components` by `src/styles/ui-foundation.css`.
+
+   - The input fills the whole frame and the glass lies on top of it without
+     taking taps, so a tap anywhere focuses the field.
+   - Input paint is `!important` on purpose: unlayered sheets such as
+     `field-page.css` style every `input`, and would draw a second frame or ring.
+   - Restyle through `--ui-search-h`, or through normal rules on the host class.
+   ========================================================================== */
+
+.ui-search-box {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 44px;
+  align-items: center;
+  min-width: 0;
+  height: var(--ui-search-h, 44px);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-low);
+  box-shadow: inset 0 0 0 1px var(--ui-border-subtle);
+  color: var(--ui-ink-muted);
+}
+
+.ui-search-box > svg {
+  grid-area: 1 / 1;
+  z-index: 1;
+  justify-self: center;
+  pointer-events: none;
+}
+
+.ui-search-box > input[type='search'] {
+  -webkit-appearance: none;
+  appearance: none;
+  grid-area: 1 / 1 / 2 / -1;
+  width: 100%;
+  min-width: 0;
+  height: 100% !important;
+  min-height: 0 !important;
+  margin: 0;
+  padding: 0 12px 0 40px !important;
+  border: 0 !important;
+  border-radius: inherit !important;
+  outline: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--ui-ink);
+  /* Below 16px, iOS Safari zooms the page on focus. */
+  font-size: 16px !important;
+  text-overflow: ellipsis;
+}
+
+.ui-search-box[data-filled] > input[type='search'] { padding-inline-end: 44px !important; }
+.ui-search-box > input::placeholder { color: var(--ui-ink-muted); }
+
+/* The browser's own clear button would sit next to ours. */
+.ui-search-box > input::-webkit-search-cancel-button,
+.ui-search-box > input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+.ui-search-box:focus-within {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+.ui-search-box > button {
+  position: relative;
+  grid-area: 1 / 3;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-pill);
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* 36px to look at, 44px to touch. */
+.ui-search-box > button::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+@media (hover: hover) {
+  .ui-search-box > button:hover { background: var(--ui-surface-high); color: var(--ui-ink); }
+}
+
+/* Keyboard focus on the clear button moves the ring there instead of adding one. */
+.ui-search-box > button:focus-visible {
+  outline: 2px solid var(--ui-accent) !important;
+  outline-offset: -2px !important;
+  box-shadow: none !important;
+}
+.ui-search-box:has(> button:focus-visible) { outline: none; }
+
+/* Denser desktop toolbars. Touch input always keeps 44px and 16px. */
+@media (pointer: fine) {
+  [data-ui-scene='crisp'] .ui-search-box:not([data-ui-scene='expressive'] *) { --ui-search-h: 36px; }
+  [data-ui-scene='crisp'] .ui-search-box:not([data-ui-scene='expressive'] *) > input[type='search'] { font-size: 14px !important; }
+}

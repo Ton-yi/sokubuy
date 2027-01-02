@@ -79,7 +79,7 @@
   line-height: 1.6;
 }
 .map-normalize-conflicts p { margin: 0 0 8px; }
-.map-normalize-conflicts label { display: flex; align-items: flex-start; gap: 7px; color: inherit; font-size: inherit; }
+.map-normalize-conflicts label { display: flex; flex-direction: row; align-items: flex-start; gap: 7px; color: inherit; font-size: inherit; }
 .map-normalize-conflicts input {
   flex: none;
   width: 15px;

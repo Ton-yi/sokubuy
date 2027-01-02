@@ -359,7 +359,7 @@ span.field-chat-hall-link { cursor: text; user-select: text; }
   display: grid; gap: 4px; max-height: 160px; overflow: auto; padding: 8px;
   border: 1px solid var(--ui-border-hairline); border-radius: 10px;
 }
-.field-chat-main-grants label { display: flex; gap: 8px; align-items: center; min-height: 36px; }
+.field-chat-main-grants label { display: flex; flex-direction: row; gap: 8px; align-items: center; min-height: 36px; }
 .field-chat-main-grants p, .field-chat-room-controls p { margin: 4px 0; }
 /* Room dialog */
 .field-chat-dialog {
