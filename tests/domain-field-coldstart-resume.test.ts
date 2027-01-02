@@ -329,7 +329,7 @@ test('field initialization respects explicit reminders, hidden tabs and days wit
   const reset = between(nav, 'const previousLocation = useRef(location)', 'setReminderRoom(undefined)');
   assert.match(reset, /if \(previous.mapId !== mapId[\s\S]*previous.view !== location.view[\s\S]*\{\s*setDayWithoutMap\(undefined\)/);
   const resumeProgress = source('components/live-field/fieldResumeProgress.ts');
-  assert.match(resumeProgress, /if \(!mapsLoaded\) return;[\s\S]*if \(mapsById.has\(mapId\)\) return;[\s\S]*maps.find\(map => map.event_day === savedDay\)[\s\S]*onMapChange\(replacement.id\)[\s\S]*setDayWithoutMap\(savedDay\)/);
+  assert.match(resumeProgress, /if \(!mapsLoaded\) return;[\s\S]*if \(dayWithoutMap\) \{[\s\S]*maps\.find\(map => map\.event_day === savedDayWithoutMap\)[\s\S]*onMapChange\(published\.id\)[\s\S]*setDayWithoutMap\(undefined\)[\s\S]*if \(!savedDay \|\| mapsById\.has\(mapId\)\) return;[\s\S]*maps\.find\(map => map\.event_day === savedDay\)[\s\S]*onMapChange\(replacement\.id\)[\s\S]*setDayWithoutMap\(savedDay\)/);
 });
 
 test('live route restore stays pending through loading, respects manual actions and consumes a match only once', () => {
@@ -337,11 +337,12 @@ test('live route restore stays pending through loading, respects manual actions 
   const restore = between(resumeProgress, 'export function useInitialLiveRoute(', 'export function useFieldProgress(');
   assert.match(restore, /initialProgress\?\.liveRouteId/);
   assert.match(restore, /accessLost \|\| dayWithoutMap[\s\S]*pending\?\.mapId !== mapId \|\| routeVisitState \|\| loadingRoute \|\| routeDraftState/);
-  assert.match(restore, /mapsLoaded && \(!useCloudRoutes[\s\S]*!cloudRoutes.loading/);
-  assert.match(restore, /attempted.current \|\| \(!cancelled && !routesLoaded\)[\s\S]*attempted.current = true;\s*setPending\(null\);\s*if \(cancelled\) return;/);
-  assert.match(restore, /availableRoutes.find\(item => item.id === pending.id\)[\s\S]*!dayMapIds.has\(matched.mapId\) \|\| !matched.stops.length/);
-  assert.match(restore, /startRoute\(matched, 'live'\)[\s\S]*matched.mapId === mapId[\s\S]*firstLiveRouteIndex\([\s\S]*setRouteVisit\(\{ route: matched, mode: 'live', index \}\)/);
-  assert.match(resumeProgress, /routeVisit\?\.mode === 'live' \? routeVisit.route.id : loadingRoute\?\.id \?\? pendingInitialLiveRouteId/);
+  assert.match(restore, /mapsLoaded && \(!useCloudRoutes[\s\S]*!cloudRoutes\.loading/);
+  assert.match(restore, /const blockedByWrite = busy \|\| batchBusy;\s*const uiOccupied = sheetStack\.length > 0 \|\| mapSearch;/);
+  assert.match(restore, /attempted\.current \|\| \(!cancelled && \(!routesLoaded \|\| blockedByWrite\)\)[\s\S]*attempted\.current = true;\s*setPending\(null\);\s*if \(cancelled\) return;/);
+  assert.match(restore, /availableRoutes\.find\(item => item\.id === pending\.id\)[\s\S]*!dayMapIds\.has\(matched\.mapId\) \|\| !matched\.stops\.length/);
+  assert.match(restore, /if \(!uiOccupied &&[\s\S]*startRoute\(matched, 'live'\)[\s\S]*matched\.mapId === mapId[\s\S]*firstLiveRouteIndex\([\s\S]*setRouteVisit\(\{ route: matched, mode: 'live', index \}\)/);
+  assert.match(resumeProgress, /routeVisit\?\.mode === 'live' \? routeVisit\.route\.id : loadingRoute\?\.id \?\? pendingInitialLiveRouteId/);
   const live = source('components/LiveFieldPage.tsx');
   assert.match(live, /const pendingInitialLiveRouteId = useInitialLiveRoute\([\s\S]*useFieldProgress\([\s\S]*pendingInitialLiveRouteId\)/);
 });

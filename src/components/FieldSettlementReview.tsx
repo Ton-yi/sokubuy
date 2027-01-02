@@ -887,6 +887,7 @@ export type MobileReconciliationPanelProps = {
   comparisonStrictIds: ReadonlySet<string>;
   comparisonUnallocatedAll: readonly FieldUnallocatedItem[];
   comparisonUnallocatedItems: readonly FieldUnallocatedItem[];
+  boothExpenses?: FieldOperationsSnapshot['boothExpenses'];
   states: ReadonlyMap<string, FieldTaskState>;
   comparisonKinds: ReadonlyMap<string, ComparisonKind>;
   comparisonFilters: ComparisonFilters;
@@ -919,7 +920,7 @@ export function MobileReconciliationPanel(props: MobileReconciliationPanelProps)
 
 function ScopedMobileReconciliationPanel({
   active, client, userId, teamId, eventId, eventDay, dayName, revision, canWrite, frozen, loaded, hasProgress,
-  dayRows, comparisonRows, comparisonStrictIds, comparisonUnallocatedAll, comparisonUnallocatedItems, states, comparisonKinds,
+  dayRows, comparisonRows, comparisonStrictIds, comparisonUnallocatedAll, comparisonUnallocatedItems, boothExpenses, states, comparisonKinds,
   comparisonFilters, comparisonOptions, comparisonScoped, comparisonScope, displayedProgress, comparisonVenueForHall,
   comparisonFocus, comparisonFocusId, comparisonFocusTarget, onClearComparisonFocus, commentSearchLoading, commentSearchError,
   onChangeFilters, onOpenShare, onOpenSettlement, onOpenAllocation, onOpenItem, onRevision,
@@ -1015,8 +1016,8 @@ function ScopedMobileReconciliationPanel({
 
   // Who paid is settled over the whole day too: filters narrow the list below, never a member's subtotal.
   const runnerQuickReport = useMemo(() => summarizeFieldDayByRunner({
-    dayRows, states, eventDay, unallocatedItems: comparisonUnallocatedAll, reconciliationLines: report?.lines,
-  }), [dayRows, states, eventDay, comparisonUnallocatedAll, report]);
+    dayRows, states, eventDay, boothExpenses, unallocatedItems: comparisonUnallocatedAll, reconciliationLines: report?.lines,
+  }), [dayRows, states, eventDay, boothExpenses, comparisonUnallocatedAll, report]);
   const runnerCount = runnerQuickReport.runners.length;
   // This panel stays mounted behind the other tabs, and an open sheet would cover them.
   useEffect(() => { if (!active) setRunnerSheetOpen(false); }, [active]);

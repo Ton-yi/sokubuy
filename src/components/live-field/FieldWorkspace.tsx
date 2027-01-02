@@ -337,6 +337,7 @@ export function renderFieldWorkspace(model: FieldPageModels) {
             comparisonStrictIds={comparisonStrictIds}
             comparisonUnallocatedAll={comparisonUnallocatedAll}
             comparisonUnallocatedItems={comparisonUnallocatedItems}
+            boothExpenses={progress?.boothExpenses}
             states={displayedStates}
             comparisonKinds={comparisonKinds}
             comparisonFilters={comparisonFilters}

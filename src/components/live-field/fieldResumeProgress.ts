@@ -19,8 +19,8 @@ export function useInitialLiveRoute(
   },
 ) {
   const { initialProgress, location, mapsLoaded } = model.props;
-  const { mapId, dayWithoutMap, tab, accessLost } = model.session;
-  const { routeVisitState, loadingRoute, routeDraftState, setRouteVisit } = model.mapChat;
+  const { mapId, dayWithoutMap, tab, accessLost, sheetStack, busy, batchBusy } = model.session;
+  const { routeVisitState, loadingRoute, routeDraftState, setRouteVisit, mapSearch } = model.mapChat;
   const { dayMapIds } = model.dayRoutes;
   const { cloudRoutes } = model.routeUpdates;
   const { availableRoutes, useCloudRoutes } = model.routeLibrary;
@@ -34,21 +34,23 @@ export function useInitialLiveRoute(
   // A failed offline request also isn't an authoritative empty route list.
   const routesLoaded = mapsLoaded && (!useCloudRoutes
     || (!cloudRoutes.loading && (cloudRoutes.ready || !cloudRoutes.error)));
+  const blockedByWrite = busy || batchBusy;
+  const uiOccupied = sheetStack.length > 0 || mapSearch;
   useEffect(() => {
-    if (!pending || attempted.current || (!cancelled && !routesLoaded)) return;
+    if (!pending || attempted.current || (!cancelled && (!routesLoaded || blockedByWrite))) return;
     attempted.current = true;
     setPending(null);
     if (cancelled) return;
     const matched = availableRoutes.find(item => item.id === pending.id);
     if (!matched || !dayMapIds.has(matched.mapId) || !matched.stops.length) return;
-    if (tab === 'map' || (!pending.hasSavedTab && tab === pending.tab)) {
+    if (!uiOccupied && (tab === 'map' || (!pending.hasSavedTab && tab === pending.tab))) {
       startRoute(matched, 'live');
     } else if (matched.mapId === mapId) {
-      // Keep the visible tab and don't open the next stop's map sheet behind it.
+      // Keep the visible tab, open sheet, or map search undisturbed behind the restored route.
       const index = firstLiveRouteIndex(matched.stops, 0, routeLiveOptions('live', undefined, matched));
       setRouteVisit({ route: matched, mode: 'live', index });
     }
-  }, [pending, cancelled, routesLoaded, availableRoutes, dayMapIds, mapId, tab,
+  }, [pending, cancelled, routesLoaded, blockedByWrite, uiOccupied, availableRoutes, dayMapIds, mapId, tab,
     startRoute, routeLiveOptions, setRouteVisit]);
   return cancelled ? null : pending?.id ?? null;
 }
@@ -65,23 +67,37 @@ export function useFieldProgress(
   const { loadingRoute } = model.mapChat;
   const liveRouteId = routeVisit?.mode === 'live' ? routeVisit.route.id : loadingRoute?.id ?? pendingInitialLiveRouteId;
   const deferredListId = sharedBoothFilter.deferralListId;
-  const [initialDay] = useState(() => ({ mapId, savedDay: initialProgress?.selectedDay }));
+  const [initialDay] = useState(() => ({
+    mapId,
+    savedDay: initialProgress?.selectedDay,
+    savedDayWithoutMap: initialProgress?.dayWithoutMap ?? null,
+  }));
   const dayChecked = useRef(false);
-  const { savedDay } = initialDay;
+  const { savedDay, savedDayWithoutMap } = initialDay;
   useEffect(() => {
-    if (dayChecked.current || !savedDay) return;
-    if (accessLost || dayWithoutMap || location.view || location.taskId || mapId !== initialDay.mapId) {
+    if (dayChecked.current || (!savedDay && !savedDayWithoutMap)) return;
+    if (accessLost || location.view || location.taskId || mapId !== initialDay.mapId) {
       dayChecked.current = true;
       return;
     }
     if (!mapsLoaded) return;
     dayChecked.current = true;
-    if (mapsById.has(mapId)) return;
+    if (dayWithoutMap) {
+      if (savedDayWithoutMap && dayWithoutMap === savedDayWithoutMap) {
+        const published = maps.find(map => map.event_day === savedDayWithoutMap);
+        if (published) {
+          onMapChange(published.id);
+          setDayWithoutMap(undefined);
+        }
+      }
+      return;
+    }
+    if (!savedDay || mapsById.has(mapId)) return;
     const replacement = maps.find(map => map.event_day === savedDay);
     if (replacement) onMapChange(replacement.id);
     else setDayWithoutMap(savedDay);
   }, [accessLost, dayWithoutMap, location.view, location.taskId, mapId, mapsLoaded, mapsById, maps,
-    initialDay.mapId, savedDay, onMapChange, setDayWithoutMap]);
+    initialDay.mapId, savedDay, savedDayWithoutMap, onMapChange, setDayWithoutMap]);
 
   // Keep the day while maps load. Only changes in progress should write, including during navigation away.
   const pendingDay = mapId === initialDay.mapId && !mapsById.has(mapId) ? savedDay : null;
