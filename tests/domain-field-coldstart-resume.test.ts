@@ -313,7 +313,8 @@ test('sign-out, account changes, permanent auth failure and denied access protec
   const live = source('components/LiveFieldPage.tsx');
   const lost = between(live, 'const handleAccessLost = useCallback(', 'const boothQueue =');
   assert.match(lost, /liveAccessLost.current = true[\s\S]*purgeEventFieldOfflineCaches[\s\S]*setAccessLost\(true\)/);
-  const persist = between(live, 'function useFieldProgress(', 'export default function LiveFieldPage');
+  const resumeProgress = source('components/live-field/fieldResumeProgress.ts');
+  const persist = resumeProgress.slice(resumeProgress.indexOf('export function useFieldProgress('));
   assert.match(persist, /if \(accessLost\) return;[\s\S]*liveAccessLost.current\) return;[\s\S]*saveLastFieldLocation\(/);
   assert.match(persist, /activeInField: true[\s\S]*selectedDay[\s\S]*dayWithoutMap[\s\S]*tab, deferredListId, liveRouteId/);
 });
@@ -327,20 +328,20 @@ test('field initialization respects explicit reminders, hidden tabs and days wit
   const nav = source('components/live-field/fieldNavigation.tsx');
   const reset = between(nav, 'const previousLocation = useRef(location)', 'setReminderRoom(undefined)');
   assert.match(reset, /if \(previous.mapId !== mapId[\s\S]*previous.view !== location.view[\s\S]*\{\s*setDayWithoutMap\(undefined\)/);
-  const live = source('components/LiveFieldPage.tsx');
-  assert.match(live, /if \(!mapsLoaded\) return;[\s\S]*if \(mapsById.has\(mapId\)\) return;[\s\S]*maps.find\(map => map.event_day === savedDay\)[\s\S]*onMapChange\(replacement.id\)[\s\S]*setDayWithoutMap\(savedDay\)/);
+  const resumeProgress = source('components/live-field/fieldResumeProgress.ts');
+  assert.match(resumeProgress, /if \(!mapsLoaded\) return;[\s\S]*if \(mapsById.has\(mapId\)\) return;[\s\S]*maps.find\(map => map.event_day === savedDay\)[\s\S]*onMapChange\(replacement.id\)[\s\S]*setDayWithoutMap\(savedDay\)/);
 });
 
 test('live route restore stays pending through loading, respects manual actions and consumes a match only once', () => {
-  const library = source('components/live-field/fieldRouteLibrary.tsx');
-  const restore = between(library, 'function useInitialLiveRoute(', 'function useDeferralRoutes(');
+  const resumeProgress = source('components/live-field/fieldResumeProgress.ts');
+  const restore = between(resumeProgress, 'export function useInitialLiveRoute(', 'export function useFieldProgress(');
   assert.match(restore, /initialProgress\?\.liveRouteId/);
   assert.match(restore, /accessLost \|\| dayWithoutMap[\s\S]*pending\?\.mapId !== mapId \|\| routeVisitState \|\| loadingRoute \|\| routeDraftState/);
   assert.match(restore, /mapsLoaded && \(!useCloudRoutes[\s\S]*!cloudRoutes.loading/);
   assert.match(restore, /attempted.current \|\| \(!cancelled && !routesLoaded\)[\s\S]*attempted.current = true;\s*setPending\(null\);\s*if \(cancelled\) return;/);
   assert.match(restore, /availableRoutes.find\(item => item.id === pending.id\)[\s\S]*!dayMapIds.has\(matched.mapId\) \|\| !matched.stops.length/);
   assert.match(restore, /startRoute\(matched, 'live'\)[\s\S]*matched.mapId === mapId[\s\S]*firstLiveRouteIndex\([\s\S]*setRouteVisit\(\{ route: matched, mode: 'live', index \}\)/);
+  assert.match(resumeProgress, /routeVisit\?\.mode === 'live' \? routeVisit.route.id : loadingRoute\?\.id \?\? pendingInitialLiveRouteId/);
   const live = source('components/LiveFieldPage.tsx');
-  assert.match(live, /routeVisit\?\.mode === 'live' \? routeVisit.route.id : loadingRoute\?\.id \?\? pendingInitialLiveRouteId/);
   assert.match(live, /const pendingInitialLiveRouteId = useInitialLiveRoute\([\s\S]*useFieldProgress\([\s\S]*pendingInitialLiveRouteId\)/);
 });

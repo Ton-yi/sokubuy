@@ -12,8 +12,6 @@ import { type CloudDemandTask } from '../../lib/cloud-demand.ts';
 import { fieldBoothTodoKey, type FieldBoothTodo } from '../../lib/field-booth-todos.ts';
 import { normalizeFieldChatBoothCode } from '../../lib/field-chat-booths.ts';
 import type { FieldRouteStop } from '../../lib/field-route.ts';
-import { firstLiveRouteIndex } from '../../lib/field-route-live.ts';
-import type { useRouteNavigation } from './fieldRouteNavigation.tsx';
 import { parseFieldRouteArrowStyle } from '../../lib/field-route-arrow-style.ts';
 import { duplicateFieldRouteDraft, resolveFieldRouteIntrinsicStyle,
   type FieldRouteDraft, type FieldSavedRoute } from '../../lib/field-route-library.ts';
@@ -359,45 +357,6 @@ export function useRouteLibraryActions(
     editRoute, resolveRouteBooth, duplicateRoute, addRouteStop, routeGroups, changeRouteHall, saveRouteDraft,
     canManageRouteVisibility, canDeleteRoutes, deleteEditingRoute, originListKey, originStopIds, rememberRouteOrigin,
   };
-}
-
-export function useInitialLiveRoute(model: Pick<FieldPageModels, 'props' | 'session' | 'mapChat' | 'dayRoutes' | 'routeUpdates'> & {
-  routeLibrary: ReturnType<typeof useRouteLibraryActions>;
-  routes: Pick<ReturnType<typeof useRouteNavigation>, 'startRoute' | 'routeLiveOptions'>;
-}) {
-  const { initialProgress, location, mapsLoaded } = model.props;
-  const { mapId, dayWithoutMap, tab, accessLost } = model.session;
-  const { routeVisitState, loadingRoute, routeDraftState, setRouteVisit } = model.mapChat;
-  const { dayMapIds } = model.dayRoutes;
-  const { cloudRoutes } = model.routeUpdates;
-  const { availableRoutes, useCloudRoutes } = model.routeLibrary;
-  const { startRoute, routeLiveOptions } = model.routes;
-  const [pending, setPending] = useState(() => initialProgress?.liveRouteId
-    ? { id: initialProgress.liveRouteId, mapId, tab, hasSavedTab: Boolean(initialProgress.tab) } : null);
-  const attempted = useRef(false);
-  const cancelled = Boolean(accessLost || dayWithoutMap || location.view || location.taskId
-    || pending?.mapId !== mapId || routeVisitState || loadingRoute || routeDraftState);
-  // Until the directory arrives, useCloudRoutes is false and the local list is empty.
-  // A failed offline request also isn't an authoritative empty route list.
-  const routesLoaded = mapsLoaded && (!useCloudRoutes
-    || (!cloudRoutes.loading && (cloudRoutes.ready || !cloudRoutes.error)));
-  useEffect(() => {
-    if (!pending || attempted.current || (!cancelled && !routesLoaded)) return;
-    attempted.current = true;
-    setPending(null);
-    if (cancelled) return;
-    const matched = availableRoutes.find(item => item.id === pending.id);
-    if (!matched || !dayMapIds.has(matched.mapId) || !matched.stops.length) return;
-    if (tab === 'map' || (!pending.hasSavedTab && tab === pending.tab)) {
-      startRoute(matched, 'live');
-    } else if (matched.mapId === mapId) {
-      // Keep the visible tab and don't open the next stop's map sheet behind it.
-      const index = firstLiveRouteIndex(matched.stops, 0, routeLiveOptions('live', undefined, matched));
-      setRouteVisit({ route: matched, mode: 'live', index });
-    }
-  }, [pending, cancelled, routesLoaded, availableRoutes, dayMapIds, mapId, tab,
-    startRoute, routeLiveOptions, setRouteVisit]);
-  return cancelled ? null : pending?.id ?? null;
 }
 
 export function useDeferralRoutes(model: FieldPageModels & DeferralRouteSource & {
