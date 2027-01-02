@@ -1527,14 +1527,16 @@ test('9a. last-field location strictly isolates by (projectRef, userId), require
   }
 });
 
-test('9b. shouldAutoResumeLastFieldOffline only triggers on offline PWA root/login and never hijacks online, OAuth, portal, or explicit routes', () => {
+test('9b. PWA root resumes online and offline, workspace/login only offline, and explicit routes stay intact', () => {
   // Offline at PWA root / or #environment or #login -> YES
   assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '', hash: '', hasCleanRoute: false, onLine: false }), true);
   assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '?lang=ja', hash: '#environment', hasCleanRoute: false, onLine: false }), true);
   assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/index.html', search: '', hash: '#login', hasCleanRoute: false, onLine: false }), true);
 
-  // Online -> NEVER hijack
-  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '', hash: '', hasCleanRoute: false, onLine: true }), false);
+  // The compatibility alias shares the root policy, including explicit online destinations.
+  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '', hash: '', hasCleanRoute: false, onLine: true }), true);
+  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '', hash: '#environment', hasCleanRoute: false, onLine: true }), false);
+  assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '', hash: '#login', hasCleanRoute: false, onLine: true }), false);
   // OAuth callback / invite / clean route / portal / intake / explicit field or workspace event -> NEVER hijack
   assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '?code=pkce123', hash: '', hasCleanRoute: false, onLine: false }), false);
   assert.equal(shouldAutoResumeLastFieldOffline({ pathname: '/', search: '', hash: '#portal=tok', hasCleanRoute: false, onLine: false }), false);
@@ -1591,8 +1593,8 @@ test('9c. attemptChunkLoadRecovery never reloads while offline, and sw.js serves
 test('9d. App.tsx avoids mounting hidden EnvironmentPage on direct #field cold start, index.html fonts are non-blocking, and idle warmup persists App Shell', () => {
   const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   assert.match(appSource, /workspaceMountedOnce\s*&&\s*page === 'field'/);
-  assert.match(appSource, /shouldAutoResumeLastFieldOffline/);
-  assert.match(appSource, /resolveOfflineLastFieldLocation/);
+  assert.match(appSource, /shouldAutoResumeLastField\(/);
+  assert.match(appSource, /resolveAutoResumeFieldLocation\(/);
   const firstEarlyReturnIdx = appSource.indexOf("if (page === 'portal')");
   assert.ok(firstEarlyReturnIdx > 0);
   const afterFirstEarlyReturn = appSource.slice(firstEarlyReturnIdx);

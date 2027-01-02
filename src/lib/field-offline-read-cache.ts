@@ -21,7 +21,8 @@ import {
   type PersistedSessionUser,
 } from './field-last-location.ts';
 
-export { readPersistedSupabaseSessionUser, saveLastFieldLocation, type PersistedSessionUser };
+export { clearLastFieldLocation, readPersistedSupabaseSessionUser, saveLastFieldLocation, type PersistedSessionUser };
+export { markFieldLocationInactive, updateLastFieldProgress, type LastFieldProgress } from './field-last-location.ts';
 
 export type FieldOfflineReadScope = {
   projectRef: string;

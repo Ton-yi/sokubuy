@@ -32,10 +32,13 @@ import type { LiveFieldPageProps } from './live-field/fieldPageShared.tsx';
 import { createFieldAccountGuard } from '../lib/field-account-guard.ts';
 import {
   clearFieldOfflineReadCache,
+  clearLastFieldLocation,
+  markFieldLocationInactive,
   purgeEventFieldOfflineCaches,
   readFieldOfflineReadCache,
   resolveOfflineColdStartIdentity,
   saveLastFieldLocation,
+  type LastFieldProgress,
   writeFieldOfflineReadCachePatch,
 } from '../lib/field-offline-read-cache.ts';
 import { loadEventDays, type EventDays } from '../lib/map-management.ts';
@@ -91,9 +94,11 @@ function FieldPriorityDisplayShell({
   );
 }
 
-export default function EventFieldPage({ client: providedClient, location, priorityMode, priorityDisplayStyle, onMapChange, onBack, onCopilotNavigate }: {
+export default function EventFieldPage({ client: providedClient, location, initialProgress, resumedUserId, priorityMode, priorityDisplayStyle, onMapChange, onBack, onCopilotNavigate }: {
   client?: SupabaseClient;
   location: FieldReminderLocation;
+  initialProgress?: LastFieldProgress;
+  resumedUserId?: string;
   priorityMode?: EventPriorityMode;
   priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   onMapChange: (mapId: string) => void;
@@ -122,6 +127,8 @@ export default function EventFieldPage({ client: providedClient, location, prior
   const [mapLoad, setMapLoad] = useState<MapLoad>();
   const [backgroundLoad, setBackgroundLoad] = useState<BackgroundLoad>();
   const [accessLost, setAccessLost] = useState<AccessLostState>();
+  // A late map response must not re-create the location after the live snapshot lost access.
+  const liveAccessLost = useRef(false);
   const [directoryRetry, setDirectoryRetry] = useState(0);
   const [mapRetry, setMapRetry] = useState(0);
   const [backgroundRetry, setBackgroundRetry] = useState(0);
@@ -174,6 +181,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
     let recheck = false;
     let offlineEnteredUserId: string | undefined;
     const identity = createFieldAccountGuard();
+    if (resumedUserId) identity.observe(resumedUserId);
     function accountChanged() {
       active = false;
       offlineEnteredUserId = undefined;
@@ -191,6 +199,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
       // Only the authenticated getUser response (or validated cold-start offline cache) can open the field page.
       if (event === 'INITIAL_SESSION' && !session) return;
       if (event === 'SIGNED_OUT') {
+        clearLastFieldLocation();
         void clearEventMapGeometryCache();
         void clearFieldOfflineReadCache();
       }
@@ -234,6 +243,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
           retryable = Boolean(error && isTemporaryAuthError(error));
           if (!retryable) {
             offlineEnteredUserId = undefined;
+            markFieldLocationInactive({ projectRef });
             void clearEventMapGeometryCache();
             void clearFieldOfflineReadCache();
             setDirectory(undefined);
@@ -474,6 +484,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
   const currentLoaded = userId && mapLoad?.userId === userId && mapLoad.teamId === teamId && mapLoad.eventId === eventId && mapLoad.mapId === mapId && 'activity' in mapLoad ? mapLoad : undefined;
   useEffect(() => {
     if (!userId || isAccessLost || !currentLoaded) return;
+    if (liveAccessLost.current) return;
     saveLastFieldLocation({ projectRef, userId, teamId, eventId, mapId });
   }, [projectRef, userId, teamId, eventId, mapId, isAccessLost, currentLoaded]);
   const activeBackgroundRef = currentLoaded?.backgroundRef;
@@ -695,6 +706,7 @@ export default function EventFieldPage({ client: providedClient, location, prior
     priorityMode={effectivePriorityMode}
     priorityDisplayStyle={effectivePriorityDisplayStyle}
     client={client} userId={userId} location={location}
+    initialProgress={initialProgress} liveAccessLost={liveAccessLost}
     activity={currentActivity}
     mapError={current && 'error' in current ? current.error : mapList && 'error' in mapList ? mapList.error : undefined}
     backgroundError={activeBackground?.error}
