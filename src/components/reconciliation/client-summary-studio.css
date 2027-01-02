@@ -213,15 +213,15 @@
     gap: 0 16px; height: clamp(600px, calc(100dvh - var(--rss-chrome, 232px)), 1120px);
   }
   .rss-rail { grid-area: rail; min-height: 0; }
-  .rss-list { flex: 1; flex-direction: column; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scroll-padding-top: 92px; }
+  .rss-list { flex: 1; flex-direction: column; min-height: 0; overflow: hidden auto; overscroll-behavior-y: auto; scroll-padding-top: 92px; }
   .rss-client, .rss-ghost, .rss-none { flex: none; }
   .rss-client--all { position: sticky; top: 0; z-index: 2; }
   .rss-focus { grid-area: focus; margin-bottom: 12px; }
-  .rss-tune { grid-area: tune; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
+  .rss-tune { grid-area: tune; min-height: 0; overflow: hidden auto; overscroll-behavior-y: auto; }
   .rss-tune-bar { display: none; }
   .rss-tune > .rss-tune-body, .rss-tune[data-open] > .rss-tune-body { display: block; border-top: 0; animation: none; }
   .rss-canvas { grid-area: canvas; min-height: 0; border-bottom: 0; border-radius: 16px 16px 0 0; }
-  .rss-stage { min-height: 0; overscroll-behavior: contain; }
+  .rss-stage { min-height: 0; overscroll-behavior-x: contain; overscroll-behavior-y: auto; }
   .rss-foot { grid-area: foot; position: static; border-color: var(--ui-border-hairline); border-radius: 0 0 16px 16px; box-shadow: none; }
 }
 

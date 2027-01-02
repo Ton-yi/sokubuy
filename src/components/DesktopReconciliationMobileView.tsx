@@ -308,8 +308,11 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
           : ([group.dayNumber ? t('commonDayNumbered', { index: group.dayNumber }) : null, group.venueName?.trim() || null, group.hallName?.trim() || null]
             .filter(Boolean).join(' · ') || group.hallName);
         const clientCard = groupBy === 'customer' && group.customerKey ? props.clientCardByKey?.get(group.customerKey) : undefined;
-        const avatarTone = clientCard?.tone ?? stableClientTone((groupBy === 'runner' ? group.runnerKey : group.customerKey) ?? group.key);
-        const avatarInitial = clientCard?.initial ?? [...groupTitle][0] ?? '?';
+        // Runners hash the same key as the runner settlement page, so each keeps one colour on both.
+        const unknownBuyer = groupBy === 'runner' && !group.buyerId && !group.buyerName;
+        const avatarTone = unknownBuyer ? undefined : clientCard?.tone
+          ?? stableClientTone((groupBy === 'runner' ? group.buyerId ?? group.buyerName : group.customerKey) ?? group.key);
+        const avatarInitial = clientCard?.initial ?? [...(groupBy === 'runner' ? group.buyerName ?? '' : groupTitle)][0] ?? '?';
         const gapSummary = clientCard && clientCard.shortageQty > 0 ? formatGapSummary(r, clientCard.gaps) : '';
         return <section key={group.key} className="field-rec-card" data-group-by={groupBy} aria-label={label}
           data-anomaly={group.hasAnomaly || undefined}>
@@ -320,7 +323,7 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
               {group.boothName && <span className="field-rec-card__name">{group.boothName}</span>}
               {boothLoc && <span className="field-rec-card__hall">{boothLoc}</span>}
             </div> : groupBy === 'runner' ? <div className="field-rec-card__id">
-              <span className="rv2-avatar" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span>
+              <span className="rv2-avatar" data-tone={avatarTone} data-unknown={unknownBuyer || undefined} aria-hidden="true">{avatarInitial}</span>
               <strong className="field-rec-card__customer">{groupTitle}</strong>
               <span className="field-rec-count ui-mono">{t('recCountBoothsItems', { booths: group.boothCount, items: group.itemCount })}</span>
               {anomaly}

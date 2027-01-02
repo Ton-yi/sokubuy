@@ -17,6 +17,9 @@
 [data-ui-resolved-mode='dark'] :is(.rv2-chip, .rv2-card, .rv2-handoff, .rv2-avatar)[data-tone='plum'] { --rv2-tone: oklch(0.76 0.11 334); }
 [data-ui-resolved-mode='dark'] :is(.rv2-chip, .rv2-card, .rv2-handoff, .rv2-avatar)[data-tone='amber'] { --rv2-tone: oklch(0.81 0.11 78); }
 
+/* No buyer recorded: neutral, like on the runner settlement page. */
+.rv2-avatar[data-unknown] { --rv2-tone: var(--ui-surface-highest); --rv2-tone-fg: var(--ui-ink-secondary); }
+
 .rv2-avatar {
   display: inline-grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 50%;
   background: var(--rv2-tone, var(--ui-accent)); color: var(--rv2-tone-fg, oklch(0.99 0.004 90)); font-size: 13px; font-style: normal; font-weight: 740; line-height: 1;
@@ -270,7 +273,7 @@ button.rv2-kpi-row-body { cursor: pointer; }
 }
 [data-ui-resolved-mode='dark'] .rv2-stamp { --rv2-ink: oklch(0.76 0.135 32); }
 :is(.rv2-card, .desktop-ledger-group-head)[data-ready] .rv2-stamp { box-shadow: 0 0 12px color-mix(in oklch, var(--rv2-ink) 34%, transparent); }
-.rv2-gap { display: inline-block; min-width: 0; padding: 3px 9px; border-radius: 9px; background: var(--ui-warn-bg); color: var(--ui-warn-fg); font-size: 12.5px; font-weight: 640; line-height: 1.4; }
+.rv2-gap { display: inline-block; flex: none; min-width: 0; max-width: 100%; padding: 3px 9px; overflow: hidden; border-radius: 9px; background: var(--ui-warn-bg); color: var(--ui-warn-fg); font-size: 12.5px; font-weight: 640; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .rv2-gap[data-kind='short'] { background: var(--ui-danger-bg); color: var(--ui-danger-fg); }
 .rv2-badge { flex: none; padding: 2px 9px; border: 1px solid var(--ui-border-subtle); border-radius: 999px; color: var(--ui-ink-secondary); font-size: 12.5px; font-weight: 620; line-height: 1.45; }
 .rv2-badge[data-verified='true'] { border-color: var(--ui-ok-border); background: var(--ui-ok-bg); color: var(--ui-ok-fg); }
@@ -291,15 +294,28 @@ button.rv2-kpi-row-body { cursor: pointer; }
 .desktop-ledger-group .desktop-ledger-group-head .desktop-ledger-group-share[data-ready]:focus-visible { outline-offset: 2px; }
 
 /* ==================== Ledger row thumbnail ==================== */
+/* The hover preview places its corner badge by the rect of the <img>, so frame and picture must be the same box.
+   The fixed tracks matter: an auto row can grow with a portrait page and take the badge below the frame. */
 .rv2-thumb {
-  position: absolute; inset-block: 0; left: 0; display: grid; place-items: center; box-sizing: border-box; width: 34px; height: 34px; margin-block: auto;
-  padding: 0; overflow: hidden; border: 1px solid var(--ui-border-subtle); border-radius: 8px; background: var(--ui-surface-base); color: var(--ui-ink-muted);
-  cursor: zoom-in; transition: border-color var(--ui-dur-fast), box-shadow var(--ui-dur-fast);
+  position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); flex: none; place-items: center; box-sizing: border-box;
+  width: 38px; height: 38px; min-width: 0; min-height: 0; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-base); color: var(--ui-ink-muted); cursor: zoom-in; transition: box-shadow var(--ui-dur-fast);
 }
-.rv2-thumb > img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.rv2-thumb:hover { border-color: var(--ui-accent); box-shadow: 0 3px 8px -2px var(--ui-shadow-color-deep); }
-/* Rows without a picture keep the same indent as their neighbours, so the titles of a group stay in line. */
-.desktop-ledger-group-rows:has(.rv2-thumb) .desktop-ledger-row-main { position: relative; justify-content: center; min-height: 34px; padding-left: 44px; }
+.rv2-thumb > img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; max-width: 100%; max-height: 100%; object-fit: cover; }
+/* The hairline lies over the picture. A real border would inset the picture, and the badge with it. */
+.rv2-thumb::after {
+  content: ''; position: absolute; inset: 0; border: 1px solid var(--ui-border-subtle); border-radius: inherit; pointer-events: none;
+  transition: border-color var(--ui-dur-fast);
+}
+/* Shadow only: a lift or scale would move the picture away from a badge that is already placed. */
+.rv2-thumb:hover { box-shadow: 0 3px 8px -2px var(--ui-shadow-color-deep); }
+.rv2-thumb:hover::after { border-color: var(--ui-accent); }
+/* Once a group has a picture, every row gets the picture column. Rows without one leave it empty, so the titles stay in line. */
+.desktop-ledger-group-rows:has(.rv2-thumb) .desktop-ledger-row-main {
+  display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; column-gap: 12px; min-height: 38px;
+}
+.desktop-ledger-row-main > .rv2-thumb { grid-area: 1 / 1; }
+.desktop-ledger-group-rows:has(.rv2-thumb) .desktop-ledger-row-text { grid-area: 1 / 2; }
 
 /* The studio scrolls its preview into view: stay clear of the page bar and keep the preview heading visible. */
 .rss-stage { scroll-margin-top: calc(var(--ui-topbar-height, 0px) + 56px); }
@@ -414,5 +430,5 @@ button.rv2-kpi-row-body { cursor: pointer; }
   .rv2-kpi:is([data-holding], [data-dragging]) > .rv2-kpi-layer--next { scale: none; transition: none; }
   .rv2-kpi[data-drop-target]::before { animation: none; }
   .rv2-kpi-strip[data-reordering] .rv2-kpi-trigger, .rv2-kpis-collapse, .rv2-kpis-collapsed, .rv2-kpi-grip, .rv2-kpi-hide, .rv2-kpi-add { transition: none; }
-  .rv2-btn, .rv2-kpi-trigger, .rv2-kpi-bar > span, .rv2-alloc, .rv2-alloc-receipt, .rv2-stepper > button, .rv2-card, .rv2-thumb { transition: none; }
+  .rv2-btn, .rv2-kpi-trigger, .rv2-kpi-bar > span, .rv2-alloc, .rv2-alloc-receipt, .rv2-stepper > button, .rv2-card, .rv2-thumb, .rv2-thumb::after { transition: none; }
 }

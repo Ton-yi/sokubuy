@@ -314,6 +314,14 @@ test('desktop reconciliation detail panel keeps a fixed desktop height and lets 
   assert.match(body, /overscroll-behavior-y: auto;/);
   assert.doesNotMatch(body, /overscroll-behavior: contain/);
 
+  const tableScroll = topLevelRule(reconciliationCss, '.desktop-ledger-table-scroll');
+  assert.match(tableScroll, /overscroll-behavior-y: auto;/);
+  assert.doesNotMatch(tableScroll, /overscroll-behavior: contain/);
+
+  const queueRail = topLevelRule(reconciliationCss, '.desktop-ledger-queue');
+  assert.match(queueRail, /overscroll-behavior-y: auto;/);
+  assert.doesNotMatch(queueRail, /overscroll-behavior: contain/);
+
   for (const css of [reconciliationCss, actionsCss]) {
     assert.doesNotMatch(css, /\.desktop-ledger-day-chip/);
     assert.doesNotMatch(css, /\.desktop-ledger-meta-wide/);
