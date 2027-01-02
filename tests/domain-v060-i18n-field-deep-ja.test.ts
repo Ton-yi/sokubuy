@@ -240,8 +240,9 @@ test('FieldSettingsExtraSubpages, FieldSettingsTeammatePresenceSubpage, FieldSet
       } else {
         assert.ok(deferralHtml.includes('启用滞后'));
         assert.ok(deferralHtml.includes('双滞后'));
-        assert.ok(deferralHtml.includes('多滞后'));
-        assert.ok(navHtml.includes('长按「待办」进入'));
+        assert.ok(deferralHtml.includes('添加列表'));
+        assert.ok(navHtml.includes('底部菜单'));
+        assert.ok(navHtml.includes('编辑'));
         assert.ok(presHtml.includes('在地图上显示队友位置图标'));
         assert.ok(mapHtml.includes('地图显示'));
         assert.ok(hlHtml.includes('高亮颜色与优先级'));

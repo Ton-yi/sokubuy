@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   canHideFieldTab,
+  defaultFieldNavItem,
   defaultFieldPreferences,
   FIELD_TAB_LABELS,
   parseFieldPreferences,
@@ -52,10 +53,10 @@ test('requiredFieldTab no longer locks map or tasks', () => {
 
 test('parseFieldPreferences allows hiding map and tasks, keeps custom order, and round-trips through JSON', () => {
   const nav: Nav = [
-    { tab: 'chat', visible: true },
-    { tab: 'map', visible: false },
-    { tab: 'differences', visible: true },
-    { tab: 'tasks', visible: false },
+    { ...defaultFieldNavItem('chat'), visible: true },
+    { ...defaultFieldNavItem('map'), visible: false },
+    { ...defaultFieldNavItem('differences'), visible: true },
+    { ...defaultFieldNavItem('tasks'), visible: false },
   ];
   const parsed = parseFieldPreferences({ ...defaultFieldPreferences(), nav });
   assert.deepEqual(parsed.nav, nav);
@@ -97,7 +98,7 @@ test('corrupted storage with every tab hidden restores the first tab', () => {
       { tab: 'tasks', visible: false },
     ],
   });
-  assert.deepEqual(parsed.nav, [
+  assert.deepEqual(parsed.nav.map(({ tab, visible }) => ({ tab, visible })), [
     { tab: 'differences', visible: true },
     { tab: 'chat', visible: false },
     { tab: 'map', visible: false },
@@ -108,10 +109,10 @@ test('corrupted storage with every tab hidden restores the first tab', () => {
 
 test('resolveVisibleFieldTab returns the target when visible, otherwise the first visible tab in nav order', () => {
   const nav: Nav = [
-    { tab: 'differences', visible: false },
-    { tab: 'chat', visible: true },
-    { tab: 'tasks', visible: false },
-    { tab: 'map', visible: true },
+    { ...defaultFieldNavItem('differences'), visible: false },
+    { ...defaultFieldNavItem('chat'), visible: true },
+    { ...defaultFieldNavItem('tasks'), visible: false },
+    { ...defaultFieldNavItem('map'), visible: true },
   ];
   assert.equal(resolveVisibleFieldTab(nav, 'map'), 'map');
   assert.equal(resolveVisibleFieldTab(nav, 'chat'), 'chat');

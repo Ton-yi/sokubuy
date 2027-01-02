@@ -577,7 +577,7 @@ test('CSS prevents legacy label column leak via shared .ui-search-box and target
   const filterCss = await readFile(new URL('../src/components/field/field-shared-booth-filter.css', import.meta.url), 'utf8');
   const deferralCss = await readFile(new URL('../src/components/field/deferral-editor.css', import.meta.url), 'utf8');
   const glossaryCss = await readFile(new URL('../src/components/translation-glossary.css', import.meta.url), 'utf8');
-  const excelIoCss = await readFile(new URL('../src/components/excel-io.css', import.meta.url), 'utf8');
+  const excelIoCss = await readFile(new URL('../src/components/excel-io/excel-io.css', import.meta.url), 'utf8');
 
   // Per #33/#34: ui-foundation.css must import shared search-box.css and must NOT globally flip all [data-ui-root] labels to row
   assert.match(

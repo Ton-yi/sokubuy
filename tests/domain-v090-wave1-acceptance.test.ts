@@ -362,20 +362,18 @@ type FilterEngineModule = {
 
 const filterEngineModulePath = '../src/components/field/field-booth-filter-engine.ts';
 
-test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legacy pending/cancelled cleanup, deferral, assignee, and multi-customer filters', async () => {
+test('shared booth filter engine supports include-only statuses, legacy exclude/pending/cancelled cleanup, deferral, assignee, and multi-customer filters', async () => {
   const engine = (await import(filterEngineModulePath)) as FilterEngineModule;
 
   assert.deepEqual([...engine.FIELD_BOOTH_FILTER_STATUS_OPTIONS], ['all', 'partial', 'unavailable', 'purchased']);
 
-  // Tri-state cycle: off -> include -> exclude -> off
+  // Wave 2 binary toggle: off -> include -> off (tri-state exclude removed)
   const s1 = engine.cycleFieldBoothStatusFilter({}, 'partial');
   assert.deepEqual(s1, { partial: 'include' });
   const s2 = engine.cycleFieldBoothStatusFilter(s1, 'partial');
-  assert.deepEqual(s2, { partial: 'exclude' });
-  const s3 = engine.cycleFieldBoothStatusFilter(s2, 'partial');
-  assert.deepEqual(s3, {});
+  assert.deepEqual(s2, {});
 
-  // Smooth cleanup of legacy pending & cancelled keys from local storage
+  // Smooth cleanup of legacy exclude, pending & cancelled keys from local storage
   const cleanedStatuses = engine.sanitizeFieldBoothStatusFilter({
     pending: 'include',
     cancelled: 'exclude',
@@ -383,9 +381,10 @@ test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legac
     purchased: 'exclude',
     bogus: 'include',
   });
-  assert.deepEqual(cleanedStatuses, { partial: 'include', purchased: 'exclude' });
+  assert.deepEqual(cleanedStatuses, { partial: 'include' });
   assert.equal('pending' in cleanedStatuses, false);
   assert.equal('cancelled' in cleanedStatuses, false);
+  assert.equal('purchased' in cleanedStatuses, false);
 
   const mem = new Map<string, string>();
   const storage = {
@@ -395,7 +394,7 @@ test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legac
   mem.set(
     `${engine.FIELD_BOOTH_FILTER_STORAGE_PREFIX}scope-1`,
     JSON.stringify({
-      statuses: { pending: 'include', cancelled: 'include', unavailable: 'exclude' },
+      statuses: { pending: 'include', cancelled: 'include', unavailable: 'exclude', partial: 'include' },
       deferralListId: 'custom_vip',
       assigneeEnabled: true,
       assigneeUserId: null,
@@ -403,7 +402,7 @@ test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legac
     }),
   );
   const restored = engine.readFieldBoothSharedFilter('scope-1', storage);
-  assert.deepEqual(restored.statuses, { unavailable: 'exclude' });
+  assert.deepEqual(restored.statuses, { partial: 'include' });
   assert.equal(restored.deferralListId, 'custom_vip');
   assert.equal(restored.assigneeEnabled, true);
   assert.equal(restored.assigneeUserId, null);
@@ -420,7 +419,7 @@ test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legac
   assert.equal(engine.resolveEffectiveAssigneeFilterId({ assigneeEnabled: true, assigneeUserId: null }, 'u-me'), 'u-me');
   assert.equal(engine.resolveEffectiveAssigneeFilterId({ assigneeEnabled: true, assigneeUserId: 'u-2' }, 'u-me'), 'u-2');
 
-  // Compound filtering across all 4 rows
+  // Compound filtering across statuses, deferral, assignee, and customers
   const entries = [
     { boothId: 'b1', purchaseStatus: 'partial' as const, activeDeferralKind: 'custom_vip', assigneeIds: ['u-me'], customerNames: ['客户甲'] },
     { boothId: 'b2', purchaseStatus: 'purchased' as const, activeDeferralKind: 'custom_vip', assigneeIds: ['u-me'], customerNames: ['客户甲'] },
@@ -432,11 +431,11 @@ test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legac
   // Empty filter returns all
   assert.equal(engine.filterFieldBoothEntries(entries, engine.resetFieldBoothSharedFilter(), 'u-me').length, 5);
 
-  // Status include partial + exclude purchased
+  // Status include partial
   assert.deepEqual(
     engine.filterFieldBoothEntries(
       entries,
-      { ...engine.defaultFieldBoothSharedFilter(), statuses: { partial: 'include', purchased: 'exclude' } },
+      { ...engine.defaultFieldBoothSharedFilter(), statuses: { partial: 'include' } },
       'u-me',
     ).map(e => e.boothId),
     ['b1', 'b3'],
@@ -447,7 +446,7 @@ test('shared 4-row booth filter engine supports 4-state tri-mode statuses, legac
     engine.filterFieldBoothEntries(
       entries,
       {
-        statuses: { unavailable: 'exclude' },
+        statuses: {},
         deferralListId: 'custom_vip',
         assigneeEnabled: true,
         assigneeUserId: null,

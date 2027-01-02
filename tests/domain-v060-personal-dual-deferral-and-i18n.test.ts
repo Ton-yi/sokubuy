@@ -101,13 +101,16 @@ test('FieldPreferencesValue.deferral.dualEnabled defaults to false and safely fa
   assert.equal(Reflect.get(enabled.deferral, 'dualEnabled'), true);
 });
 
-test('DeferralSubpage renders activity-level deferral mode & list editor alongside personal settings and gates long-press target on active lists', async () => {
+test('DeferralSubpage renders flexible auto-derived mode badge & list editor and NavDeviceSubpage exposes per-tab long-press editor', async () => {
   const { DeferralSubpage, NavDeviceSubpage } = await server.ssrLoadModule('/src/components/FieldSettingsExtraSubpages.tsx');
-  const { defaultDeferralLists } = await server.ssrLoadModule('/src/lib/event-preferences.ts');
+  const { DEFAULT_GENERAL_DEFERRAL_LIST, DEFAULT_SIGNING_DEFERRAL_LIST } = await server.ssrLoadModule('/src/lib/event-preferences.ts');
   const base = defaultFieldPreferences();
-  const makeEventDeferral = (mode: 'single' | 'dual' | 'multi') => ({
+  const singleLists = [{ ...DEFAULT_GENERAL_DEFERRAL_LIST }];
+  const dualLists = [{ ...DEFAULT_GENERAL_DEFERRAL_LIST }, { ...DEFAULT_SIGNING_DEFERRAL_LIST }];
+  const multiLists = [...dualLists, { id: 'custom_2', name: '一般滞后2', icon: 'star' as const, color: 'rose' as const }];
+  const makeEventDeferral = (mode: 'single' | 'dual' | 'multi', lists: typeof multiLists) => ({
     mode,
-    lists: [...defaultDeferralLists],
+    lists,
     activeCounts: new Map<string, number>(),
     canManage: true,
     syncStatus: 'idle' as const,
@@ -115,36 +118,46 @@ test('DeferralSubpage renders activity-level deferral mode & list editor alongsi
     onSavePatch: async () => {},
   });
 
-  // single mode
+  // single mode (1 list)
   const singleDeferralHtml = renderToStaticMarkup(createElement(DeferralSubpage, {
     preferences: base,
-    eventDeferral: makeEventDeferral('single'),
+    eventDeferral: makeEventDeferral('single', singleLists),
     onChange() {},
   }));
   const singleNavHtml = renderToStaticMarkup(createElement(NavDeviceSubpage, {
     preferences: base,
-    eventDeferral: makeEventDeferral('single'),
+    eventDeferral: makeEventDeferral('single', singleLists),
     onChange() {},
   }));
 
   assert.ok(singleDeferralHtml.includes('启用滞后'), 'DeferralSubpage must render 启用滞后');
-  assert.ok(singleDeferralHtml.includes('单滞后') && singleDeferralHtml.includes('双滞后') && singleDeferralHtml.includes('多滞后'));
-  assert.equal(singleNavHtml.includes('长按「待办」进入'), false, 'long-press list selector must stay hidden in single mode');
+  assert.ok(singleDeferralHtml.includes('单滞后'), 'single list must show 单滞后 mode badge');
+  assert.equal(singleDeferralHtml.includes('多滞后'), false, 'Wave 2 removes segmented mode switcher');
+  assert.ok(singleNavHtml.includes('编辑'), 'NavDeviceSubpage must show per-tab edit button');
 
-  // multi mode
+  // dual mode (2 lists)
+  const dualDeferralHtml = renderToStaticMarkup(createElement(DeferralSubpage, {
+    preferences: base,
+    eventDeferral: makeEventDeferral('dual', dualLists),
+    onChange() {},
+  }));
+  assert.ok(dualDeferralHtml.includes('双滞后'), '2 lists must show 双滞后 mode badge');
+
+  // multi mode (3 lists)
   const multiDeferralHtml = renderToStaticMarkup(createElement(DeferralSubpage, {
     preferences: base,
-    eventDeferral: makeEventDeferral('multi'),
+    eventDeferral: makeEventDeferral('multi', multiLists),
     onChange() {},
   }));
   const multiNavHtml = renderToStaticMarkup(createElement(NavDeviceSubpage, {
     preferences: base,
-    eventDeferral: makeEventDeferral('multi'),
+    eventDeferral: makeEventDeferral('multi', multiLists),
     onChange() {},
   }));
 
+  assert.ok(multiDeferralHtml.includes('多滞后'), '3+ lists must show 多滞后 mode badge');
   assert.ok((multiDeferralHtml.includes('普通滞后') || multiDeferralHtml.includes('一般滞后')) && multiDeferralHtml.includes('签名滞后'));
-  assert.ok(multiNavHtml.includes('长按「待办」进入'), 'long-press list selector must appear when >1 deferral list is active');
+  assert.ok(multiNavHtml.includes('底部菜单'), 'NavDeviceSubpage must render bottom nav section');
 });
 
 /* ============================================================================

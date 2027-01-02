@@ -121,22 +121,26 @@ test('wheel shows vertically stacked independent slot buttons and self/all gestu
   }
 });
 
-test('local slot icons and long-press target survive preference parsing; target control appears only in dual mode', async () => {
+test('local slot icons and long-press target survive preference parsing; target summary resolves active deferral lists', async () => {
   const base = defaultFieldPreferences();
   assert.deepEqual(base.deferral.icons, { general: 'clock', signing: 'pen' });
   assert.equal(base.deferral.longPressKind, 'general');
-  const overrides = { ...base, deferral: { ...base.deferral, icons: { general: 'pen', signing: 'clock' }, longPressKind: 'signing' } };
+  const overrides = {
+    ...base,
+    nav: base.nav.map(({ tab, visible }) => ({ tab, visible })),
+    deferral: { ...base.deferral, icons: { general: 'pen', signing: 'clock' }, longPressKind: 'signing', longPressListKey: 'signing' },
+  };
   const parsed = parseFieldPreferences(overrides);
   assert.deepEqual(parsed.deferral.icons, overrides.deferral.icons);
   assert.equal(parsed.deferral.longPressKind, 'signing');
   const { NavDeviceSubpage } = await server.ssrLoadModule('/src/components/FieldSettingsExtraSubpages.tsx');
-  const { defaultDeferralLists } = await server.ssrLoadModule('/src/lib/event-preferences.ts');
+  const { DEFAULT_GENERAL_DEFERRAL_LIST, DEFAULT_SIGNING_DEFERRAL_LIST } = await server.ssrLoadModule('/src/lib/event-preferences.ts');
   for (const dual of [false, true]) {
     const html = renderToStaticMarkup(createElement(NavDeviceSubpage, {
       preferences: parsed,
       eventDeferral: {
         mode: dual ? 'dual' : 'single',
-        lists: [...defaultDeferralLists],
+        lists: dual ? [{ ...DEFAULT_GENERAL_DEFERRAL_LIST }, { ...DEFAULT_SIGNING_DEFERRAL_LIST }] : [{ ...DEFAULT_GENERAL_DEFERRAL_LIST }],
         activeCounts: new Map(),
         canManage: true,
         syncStatus: 'idle',
@@ -146,7 +150,7 @@ test('local slot icons and long-press target survive preference parsing; target 
       onChange() {},
     }));
     assert.equal(html.includes('签名滞后'), dual);
-    assert.equal(html.includes('普通滞后') || html.includes('一般滞后'), dual);
+    assert.equal(html.includes('普通滞后') || html.includes('一般滞后'), !dual);
   }
 });
 
