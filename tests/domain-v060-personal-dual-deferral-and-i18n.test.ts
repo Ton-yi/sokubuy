@@ -274,7 +274,7 @@ test('dualEnabled=false keeps wheel single-confirm, while passive signing deferr
   assert.equal(confirmButtonsOff.length, 1, 'personal dualEnabled=false must render strictly 1 confirm button on the wheel');
   assert.match(confirmButtonsOff[0]!, /\bdisabled(?:="")?(?=[\s>])/, 'passive signing detail view with dualEnabled=false must disable general confirm button to prevent cross-writing general');
   assert.ok(wheelOffHtml.includes('提醒全员'), 'detail view must still show incoming passive signing deferral info');
-  assert.ok(wheelOffHtml.includes('完成任务并结案') && wheelOffHtml.includes('仅取消返摊'), 'detail view must keep resolve/cancel actions active for passive signing deferral');
+  assert.ok(wheelOffHtml.includes('完成任务并结案') && wheelOffHtml.includes('移出滞后'), 'detail view must keep resolve/cancel actions active for passive signing deferral');
 
   // Compact swipe rail with dualEnabled=false stays strictly on general slot even if signing slot exists
   const compactOffHtml = renderToStaticMarkup(createElement(FieldDeferralPicker, {

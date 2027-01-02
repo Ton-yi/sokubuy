@@ -392,7 +392,7 @@ test('FieldDeferral, FieldMarkPanel, FieldBoothDetailSections, LiveFieldTaskCard
 
       if (locale === 'ja') {
         assert.match(deferHtml, /後回し|再訪/);
-        assert.doesNotMatch(deferHtml, /调整滞后时间|完成任务并结案|仅取消返摊/);
+        assert.doesNotMatch(deferHtml, /调整滞后时间|完成任务并结案|移出滞后/);
         assert.match(markHtml, /ホール|スペース|マーク/);
         assert.doesNotMatch(markHtml, /标记展厅|标记摊位|快捷指令/);
         assert.match(productsHtml, /頒布物|参考|数量|必要/);
@@ -404,7 +404,7 @@ test('FieldDeferral, FieldMarkPanel, FieldBoothDetailSections, LiveFieldTaskCard
         assert.match(menuHtml, /操作履歴|開催日/);
         assert.doesNotMatch(menuHtml, /查看操作记录|切换举办日期/);
       } else {
-        assert.ok(deferHtml.includes('完成任务并结案') && deferHtml.includes('仅取消返摊'));
+        assert.ok(deferHtml.includes('完成任务并结案') && deferHtml.includes('移出滞后'));
         assert.ok(markHtml.includes('标记展厅') && markHtml.includes('标记摊位'));
         assert.ok(productsHtml.includes('编辑商品明细'));
         assert.ok(cardHtml.includes('合计'));

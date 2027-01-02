@@ -1,16 +1,67 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
-import { Check, ChevronLeft, LoaderCircle, X } from 'lucide-react';
+import { Bell, Check, ChevronLeft, ListMinus, LoaderCircle, X } from 'lucide-react';
 import { useFieldDeepMessages } from '../../i18n/field-deep.ts';
 import { formatDeferralListDisplayName, useFieldV090Messages } from '../../i18n/field-v090-wave1.ts';
 import { useFieldV090Wave2Messages } from '../../i18n/field-v090-wave2.ts';
 import type { EventDeferralListConfig } from '../../lib/event-preferences.ts';
+import { resolveDeferralTileIntent } from '../../lib/field-deferral-intent.ts';
 import type { FieldDeferralAudience } from '../../lib/field-deferrals.ts';
 import { SearchBox } from '../../ui/SearchBox.tsx';
 import FieldNavDialog from '../FieldNavDialog.tsx';
-import { useFieldGesture } from '../useFieldGesture.ts';
+import { deferralTileAria, useDeferralTileGesture } from './DeferralConfirmTile.tsx';
 import { DeferralIconGlyph } from './DeferralListPills.tsx';
 
 type RecipientOption = { id: string; name: string };
+
+function useDeferralRecipients(search: string, members: readonly RecipientOption[], venues: readonly RecipientOption[]) {
+  const { t: deep } = useFieldDeepMessages();
+  const query = search.trim().normalize('NFKC').replace(/^@/, '').toLowerCase();
+  const matches = ({ name }: RecipientOption) => name.normalize('NFKC').toLowerCase().includes(query);
+  const selfLabel = deep('deferralRecipientSelf');
+  const allLabel = deep('deferralRecipientAll');
+  const recipients: { key: string; label: string; tag?: string; audience: FieldDeferralAudience }[] = [
+    ...(matches({ id: '', name: selfLabel }) || '自己'.includes(query) ? [{ key: 'self', label: selfLabel, audience: { kind: 'self' } as const }] : []),
+    ...(matches({ id: '', name: allLabel }) || '全体成员'.includes(query) ? [{ key: 'all', label: allLabel, audience: { kind: 'all' } as const }] : []),
+    ...members.filter(matches).map(({ id, name }) =>
+      ({ key: `member:${id}`, label: `@${name}`, audience: { kind: 'person', userId: id } as const })),
+    ...venues.filter(matches).map(({ id, name }) =>
+      ({ key: `venue:${id}`, label: `@${name}`, tag: deep('deferralVenueTag'), audience: { kind: 'venue', venueId: id } as const })),
+  ];
+  return recipients;
+}
+
+/** Inline recipient picker shared by the compact rail and the expanded wheel. */
+export function FieldDeferralRecipients({ id, compact, members, venues, disabled, onClose, onSave }: {
+  id: string; compact: boolean; members: readonly RecipientOption[]; venues: readonly RecipientOption[];
+  disabled: boolean; onClose: () => void; onSave: (audience: FieldDeferralAudience) => void;
+}) {
+  const { t } = useFieldDeepMessages();
+  const [search, setSearch] = useState('');
+  const recipients = useDeferralRecipients(search, members, venues);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  const input = <input ref={searchInputRef} aria-label={t('deferralRecipientsSearch')} placeholder={t('deferralRecipientsSearch')}
+    value={search} onChange={event => setSearch(event.target.value)} />;
+  return <div id={id} className="field-deferral-recipients" role="group" aria-label={t('deferralRecipientsTitle')}>
+    {compact ? <div className="field-deferral-recipient-search">
+      {input}
+      <button className="text-button" type="button" onClick={onClose}>{t('deferralRecipientsBackTime')}</button>
+    </div> : <>
+      <header><strong><Bell size={15} />{t('deferralRecipientsTitle')}</strong>
+        <button className="field-icon-button" type="button" aria-label={t('deferralRecipientsCloseAria')} onClick={onClose}><X size={17} /></button>
+      </header>
+      {input}
+    </>}
+    <div className="field-deferral-recipient-list">
+      {recipients.map(({ key, label, tag, audience }) =>
+        <button type="button" key={key} disabled={disabled} onClick={() => onSave(audience)}>{label}{tag && <small>{tag}</small>}</button>)}
+      {!recipients.length && <p role="status">{t('deferralRecipientsEmpty')}</p>}
+    </div>
+  </div>;
+}
 
 export type FieldDeferralListSheetProps = {
   /** Revisit time (JST HH:mm), frozen when the sheet opened. */
@@ -18,9 +69,13 @@ export type FieldDeferralListSheetProps = {
   /** In settings order. The sheet never reorders by use. */
   lists: readonly EventDeferralListConfig[];
   currentListId?: string;
-  /** Audience of the existing reminder. A single tap keeps it. */
+  /** An update or move keeps the existing audience unless another recipient is chosen. */
   currentAudience?: FieldDeferralAudience;
   currentRevision?: string;
+  timeChanged?: boolean;
+  canRemove?: boolean;
+  isTapGuarded?: () => boolean;
+  onRemove?: (listId: string) => void;
   members?: readonly RecipientOption[];
   venues?: readonly RecipientOption[];
   busy?: boolean;
@@ -31,14 +86,27 @@ export type FieldDeferralListSheetProps = {
   onDismiss: () => void;
 };
 
-function ListTile({ list, current, moving, scope, disabled, saving, onSingle, onDouble, onChoose }: {
-  list: EventDeferralListConfig; current: boolean; moving: boolean; scope: string; disabled: boolean; saving: boolean;
+function ListTile({ list, current, moving, currentRevision, time, timeChanged, canRemove, disabled, saving, removing,
+  isTapGuarded, onRemove, onSingle, onDouble, onChoose }: Pick<FieldDeferralListSheetProps,
+  'currentRevision' | 'time' | 'timeChanged' | 'canRemove' | 'isTapGuarded' | 'onRemove'> & {
+  list: EventDeferralListConfig; current: boolean; moving: boolean; disabled: boolean; saving: boolean; removing: boolean;
   onSingle: () => void; onDouble: () => void; onChoose: () => void;
 }) {
   const { locale, t } = useFieldV090Messages();
+  const { t: wave2 } = useFieldV090Wave2Messages();
   const name = formatDeferralListDisplayName(list, locale);
-  const gesture = useFieldGesture({ scope, disabled, onSingle, onDouble, onHold: onChoose });
-  const aria = t(current ? 'deferralTileCurrentAria' : moving ? 'deferralTileMoveAria' : 'deferralTileAddAria', { name });
+  const intent = resolveDeferralTileIntent({
+    hasExisting: moving, isCurrent: current, timeChanged: Boolean(timeChanged), noteChanged: false,
+    canTapRemove: Boolean(canRemove && onRemove && !disabled),
+  });
+  const { pendingTap, gesture } = useDeferralTileGesture({
+    scope: JSON.stringify([list.id, currentRevision, intent]),
+    intent, disabled, isTapGuarded, onDouble, onChoose,
+    onSingle: () => {
+      if (intent === 'remove') onRemove?.(list.id);
+      else onSingle();
+    },
+  });
   return (
     <button
       type="button"
@@ -48,27 +116,24 @@ function ListTile({ list, current, moving, scope, disabled, saving, onSingle, on
       data-deferral-list={list.id}
       data-deferral-color={list.color}
       data-current={current || undefined}
-      aria-label={saving ? t('deferralSaving') : aria}
+      data-intent={intent}
+      data-pending={pendingTap || undefined}
+      aria-label={saving ? t(removing ? 'deferralRemoving' : 'deferralSaving') : deferralTileAria(t, intent, name, time)}
       aria-current={current || undefined}
       aria-busy={saving || undefined}
-      onContextMenu={event => {
-        // Touch long presses are prevented by the gesture and arrive through `onHold`.
-        gesture.onContextMenu?.(event);
-        if (disabled || event.defaultPrevented) return;
-        event.preventDefault();
-        onChoose();
-      }}
-      onKeyDown={event => {
-        if (event.key !== 'ArrowDown' || disabled) return;
-        event.preventDefault();
-        onChoose();
-      }}
     >
       <span className="field-deferral-sheet__icon">
         {saving ? <LoaderCircle className="field-deferral-spin" size={18} aria-hidden /> : <DeferralIconGlyph icon={list.icon} size={18} />}
       </span>
-      <span className="field-deferral-sheet__name">{name}</span>
-      {current && <Check className="field-deferral-sheet__check" size={14} strokeWidth={3} aria-hidden />}
+      <span key={intent} className="field-deferral-sheet__text">
+        <span className="field-deferral-sheet__name">{name}</span>
+        {current && <small className="field-deferral-sheet__sub">
+          {intent === 'remove' ? wave2('deferralSheetTileRemove') : t('deferralUpdateTimeTo', { time })}
+        </small>}
+      </span>
+      {current && (intent === 'remove'
+        ? <ListMinus className="field-deferral-sheet__check" size={14} strokeWidth={2.5} aria-hidden />
+        : <Check className="field-deferral-sheet__check" size={14} strokeWidth={3} aria-hidden />)}
     </button>
   );
 }
@@ -86,7 +151,7 @@ const shield = {
 /** Bottom sheet for choosing one of 3–12 deferral lists, and who to remind. Mount it only while it is open. */
 export function FieldDeferralListSheet({
   time, lists, currentListId, currentAudience, currentRevision, members = [], venues = [], busy = false, disabled = false, error,
-  onSave, onDismiss,
+  timeChanged, canRemove, isTapGuarded, onRemove, onSave, onDismiss,
 }: FieldDeferralListSheetProps) {
   const { t: deep } = useFieldDeepMessages();
   const { locale, t } = useFieldV090Messages();
@@ -97,13 +162,17 @@ export function FieldDeferralListSheet({
   const titleId = useId();
   const [choosing, setChoosing] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [search, setSearch] = useState('');
 
   const current = lists.find(list => list.id === currentListId);
   const target = lists.find(list => list.id === choosing);
-  const moving = currentAudience !== undefined;
+  const moving = currentListId !== undefined || currentAudience !== undefined;
   const blocked = busy || disabled;
   const title = target ? wave2('deferralRecipientTitle') : wave2('deferralSheetTitle', { time });
+  const hint = current && canRemove && onRemove && !timeChanged ? wave2('deferralSheetHintCurrent')
+    : current && timeChanged ? wave2('deferralSheetHintChanged')
+    : wave2(moving ? 'deferralSheetHintMove' : 'deferralSheetHint');
 
   useEffect(() => { if (!busy) setSavingId(null); }, [busy]);
 
@@ -138,7 +207,15 @@ export function FieldDeferralListSheet({
   function save(id: string, audience: FieldDeferralAudience, preserveRecipient = false) {
     if (blocked) return;
     setSavingId(id);
+    setRemoving(false);
     onSave(id, audience, preserveRecipient);
+  }
+
+  function remove(id: string) {
+    if (blocked || !canRemove || !onRemove) return;
+    setSavingId(id);
+    setRemoving(true);
+    onRemove(id);
   }
 
   function handleKeyDown(event: KeyboardEvent) {
@@ -151,18 +228,7 @@ export function FieldDeferralListSheet({
     else onDismiss();
   }
 
-  const query = search.trim().normalize('NFKC').replace(/^@/, '').toLowerCase();
-  const matches = ({ name }: RecipientOption) => name.normalize('NFKC').toLowerCase().includes(query);
-  const selfLabel = deep('deferralRecipientSelf');
-  const allLabel = deep('deferralRecipientAll');
-  const recipients: { key: string; label: string; tag?: string; audience: FieldDeferralAudience }[] = [
-    ...(matches({ id: '', name: selfLabel }) || '自己'.includes(query) ? [{ key: 'self', label: selfLabel, audience: { kind: 'self' } as const }] : []),
-    ...(matches({ id: '', name: allLabel }) || '全体成员'.includes(query) ? [{ key: 'all', label: allLabel, audience: { kind: 'all' } as const }] : []),
-    ...members.filter(matches).map(({ id, name }) =>
-      ({ key: `member:${id}`, label: `@${name}`, audience: { kind: 'person', userId: id } as const })),
-    ...venues.filter(matches).map(({ id, name }) =>
-      ({ key: `venue:${id}`, label: `@${name}`, tag: deep('deferralVenueTag'), audience: { kind: 'venue', venueId: id } as const })),
-  ];
+  const recipients = useDeferralRecipients(search, members, venues);
 
   return (
     // `display: contents` keeps this wrapper out of the card's layout. It only exists to catch portal events.
@@ -216,9 +282,15 @@ export function FieldDeferralListSheet({
                     list={list}
                     current={list.id === currentListId}
                     moving={moving}
-                    scope={JSON.stringify([list.id, currentRevision])}
+                    currentRevision={currentRevision}
+                    time={time}
+                    timeChanged={timeChanged}
+                    canRemove={canRemove}
+                    isTapGuarded={isTapGuarded}
+                    onRemove={onRemove && remove}
                     disabled={blocked}
                     saving={busy && savingId === list.id}
+                    removing={removing}
                     onSingle={() => save(list.id, currentAudience ?? { kind: 'self' }, moving)}
                     onDouble={() => save(list.id, { kind: 'all' })}
                     onChoose={() => choose(list.id)}
@@ -232,7 +304,7 @@ export function FieldDeferralListSheet({
             <footer className="field-deferral-sheet__foot">
               {error
                 ? <p role="alert">{error}</p>
-                : <p role={busy ? 'status' : undefined}>{busy ? t('deferralSaving') : wave2(moving ? 'deferralSheetHintMove' : 'deferralSheetHint')}</p>}
+                : <p role={busy ? 'status' : undefined}>{busy ? t(removing ? 'deferralRemoving' : 'deferralSaving') : hint}</p>}
             </footer>
           )}
         </div>

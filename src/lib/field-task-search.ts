@@ -1,5 +1,6 @@
 import { formatBoothCodeForDisplay, normalizeBoothText } from '../domain/booths.ts';
 import type { CloudDemandTask } from './cloud-demand.ts';
+import type { EventMapRow } from './event-maps.ts';
 import type { FieldTaskState } from './field-operations.ts';
 
 export const purchaseFilters = [
@@ -58,6 +59,25 @@ export function purchaseStatusFilterSummary(filter: PurchaseFilterValue | undefi
   return [included, excluded && '排除' + excluded].filter(Boolean).join(' · ') || undefined;
 }
 
+export function filterFieldDayRows<T extends Pick<CloudDemandTask, 'eventDay' | 'eventMapId'>>(
+  rows: readonly T[],
+  { selectedDay, activeMap, maps, activityDay, mapId }: {
+    selectedDay: string | null;
+    activeMap?: Pick<EventMapRow, 'id'>;
+    maps: readonly Pick<EventMapRow, 'id' | 'event_day'>[];
+    activityDay?: string | null;
+    mapId: string;
+  },
+): T[] {
+  if (selectedDay) {
+    const dayMapIds = new Set(maps.filter(map => map.event_day === selectedDay).map(map => map.id));
+    dayMapIds.add(mapId);
+    return rows.filter(row => row.eventDay === selectedDay || (row.eventDay == null && dayMapIds.has(row.eventMapId)));
+  }
+  if (activeMap || activityDay === null) return rows.filter(row => row.eventDay == null);
+  return rows.filter(row => row.eventMapId === mapId);
+}
+
 export function fieldTodoCandidates<T extends Pick<CloudDemandTask, 'eventMapId'>>(
   rows: readonly T[], dayRows: readonly T[], { mapId, dayWithoutMap, inDeferred, searchTerms, assignedToMe, purchaseFilter }: {
     mapId: string;
@@ -68,8 +88,7 @@ export function fieldTodoCandidates<T extends Pick<CloudDemandTask, 'eventMapId'
     purchaseFilter?: PurchaseFilterValue;
   },
 ): readonly T[] {
-  if (inDeferred) return rows;
-  if (dayWithoutMap || searchTerms.length || assignedToMe) return dayRows;
+  if (inDeferred || dayWithoutMap || searchTerms.length || assignedToMe) return dayRows;
   const mapScopedStatus = typeof purchaseFilter === 'string'
     ? purchaseFilter === 'pending'
     : isPurchaseStatusFilterEmpty(purchaseFilter) || (purchaseFilter?.pending === 'include' && Object.keys(purchaseFilter).length === 1);

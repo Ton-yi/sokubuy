@@ -70,23 +70,69 @@ export function resolvedReminderTaskIds(resolution: FieldDeferralResolution, row
   return new Set(resolution === 'signed' ? [...rows.map(row => row.taskId), targetTaskId] : [targetTaskId]);
 }
 type BoothDeferralIdentity = { deferralKind?: FieldDeferralKind; taskId: string; boothId?: string; eventDay?: string | null; deferralId?: string; legacy?: boolean };
+type DeferralDayEntry = Pick<BoothDeferralIdentity, 'taskId' | 'eventDay'>;
+type DeferralTasksById = ReadonlyMap<string, Pick<BoothTask, 'eventDay'>>;
 
-export function fieldBoothDeferralIndex<T extends BoothDeferralIdentity>(entries: readonly T[], tasks: readonly BoothTask[], kind?: FieldDeferralKind): Map<string, T> {
+export function resolveDeferralEventDay(entry: DeferralDayEntry, tasksById?: DeferralTasksById): string | null {
+  return entry.eventDay?.trim() || tasksById?.get(entry.taskId)?.eventDay?.trim() || null;
+}
+
+export function matchesDeferralEventDay(
+  entry: DeferralDayEntry, selectedDay: string | null | undefined,
+  options?: { tasksById?: DeferralTasksById; dayTaskIds?: ReadonlySet<string> },
+): boolean {
+  if (selectedDay === undefined) return true;
+  const day = selectedDay?.trim();
+  const resolvedDay = resolveDeferralEventDay(entry, options?.tasksById);
+  if (!day) return resolvedDay === null;
+  if (resolvedDay !== null) return resolvedDay === day;
+  // A legacy task with no date needs positive evidence from the selected day's maps.
+  return Boolean(options?.dayTaskIds?.has(entry.taskId));
+}
+
+export function filterDeferralsByDay<T extends DeferralDayEntry>(
+  entries: readonly T[], selectedDay: string | null | undefined,
+  dayTasks?: readonly BoothTask[], allTasks?: readonly BoothTask[],
+): T[] {
+  if (selectedDay === undefined || !entries.length) return [...entries];
+  const tasksById = new Map<string, BoothTask>();
+  const dayTaskIds = new Set<string>();
+  for (const task of allTasks ?? []) tasksById.set(task.taskId, task);
+  for (const task of dayTasks ?? []) {
+    tasksById.set(task.taskId, task);
+    dayTaskIds.add(task.taskId);
+  }
+  const scope = { tasksById, dayTaskIds };
+  return entries.filter(entry => matchesDeferralEventDay(entry, selectedDay, scope));
+}
+
+// In a scoped view, map-assigned undated tasks share the selected day's booth.
+// Event-wide callers retain the original distinction between a missing and a null date.
+function boothDayKey(selectedDay: string | null | undefined, entry: DeferralDayEntry, source?: BoothTask) {
+  if (selectedDay !== undefined) return selectedDay?.trim() || null;
+  return entry.eventDay === undefined ? source?.eventDay ?? null : entry.eventDay;
+}
+
+export function fieldBoothDeferralIndex<T extends BoothDeferralIdentity>(
+  entries: readonly T[], tasks: readonly BoothTask[], kind?: FieldDeferralKind, selectedDay?: string | null,
+): Map<string, T> {
+  const scopedEntries = selectedDay === undefined ? entries : filterDeferralsByDay(entries, selectedDay, tasks);
+  if (!scopedEntries.length) return new Map();
   const byTask = new Map(tasks.map(task => [task.taskId, task]));
   const byBooth = new Map<string, T>();
   const indexed = new Map<string, T>();
-  for (const entry of entries) {
+  for (const entry of scopedEntries) {
     if (kind && (entry.deferralKind ?? 'general') !== kind) continue;
     const source = byTask.get(entry.taskId);
     const booth = entry.boothId ?? source?.eventBoothId;
-    const day = entry.eventDay === undefined ? source?.eventDay : entry.eventDay;
-    const key = JSON.stringify([day ?? null, booth]);
+    const key = JSON.stringify([boothDayKey(selectedDay, entry, source), booth]);
     const prior = byBooth.get(key);
     if (booth && (!prior || prior.legacy && !entry.legacy)) byBooth.set(key, entry);
     if (!source) indexed.set(entry.taskId, entry);
   }
   for (const task of tasks) {
-    const entry = byBooth.get(JSON.stringify([task.eventDay ?? null, task.eventBoothId]));
+    if (selectedDay !== undefined && task.eventDay != null && task.eventDay !== selectedDay?.trim()) continue;
+    const entry = byBooth.get(JSON.stringify([boothDayKey(selectedDay, task), task.eventBoothId]));
     if (entry) indexed.set(task.taskId, entry);
   }
   return indexed;
@@ -124,25 +170,34 @@ export function resolveVisibleDeferralKinds(options: {
   return [...visible];
 }
 
-export function dueFieldDeferralReminders<T extends Pick<FieldDeferral, 'dueAt' | 'leadMinutes' | 'notifyMe'>>(
+type ReminderTiming = Pick<FieldDeferral, 'dueAt' | 'leadMinutes' | 'notifyMe'>;
+export function dueFieldDeferralReminders<T extends ReminderTiming>(rows: readonly T[], nowMs: number, selectedDay?: undefined): T[];
+export function dueFieldDeferralReminders<T extends ReminderTiming & DeferralDayEntry>(
+  rows: readonly T[], nowMs: number, selectedDay?: string | null, tasks?: readonly BoothTask[],
+): T[];
+export function dueFieldDeferralReminders<T extends ReminderTiming & DeferralDayEntry>(
   rows: readonly T[],
   nowMs: number,
+  selectedDay?: string | null,
+  tasks?: readonly BoothTask[],
 ): T[] {
-  return rows.filter(row => row.notifyMe && Date.parse(row.dueAt) - row.leadMinutes * minute <= nowMs);
+  const scopedRows = selectedDay === undefined ? rows : filterDeferralsByDay(rows, selectedDay, tasks);
+  return scopedRows.filter(row => row.notifyMe && Date.parse(row.dueAt) - row.leadMinutes * minute <= nowMs);
 }
 
 type DeferralSummary = { count: number; dueCount: number };
 type DeferralSummaries = Record<string, DeferralSummary> & Record<typeof deferralKinds[number], DeferralSummary>;
 export function fieldDeferralSummaries(
   rows: readonly (BoothDeferralIdentity & { dueAt: string })[], tasks: readonly BoothTask[], now: number,
-  lists: readonly Pick<EventDeferralListConfig, 'id'>[] = [],
+  lists: readonly Pick<EventDeferralListConfig, 'id'>[] = [], selectedDay?: string | null,
 ): DeferralSummaries {
+  const scopedRows = selectedDay === undefined ? rows : filterDeferralsByDay(rows, selectedDay, tasks);
   const byTask = new Map(tasks.map(task => [task.taskId, task]));
   const booths = new Map<string, Map<string, boolean>>();
   for (const { id } of lists) booths.set(id, new Map());
-  for (const row of rows) {
+  for (const row of scopedRows) {
     const source = byTask.get(row.taskId);
-    const key = JSON.stringify([row.eventDay === undefined ? source?.eventDay ?? null : row.eventDay, row.boothId ?? source?.eventBoothId ?? row.taskId]);
+    const key = JSON.stringify([boothDayKey(selectedDay, row, source), row.boothId ?? source?.eventBoothId ?? row.taskId]);
     const kind = row.deferralKind ?? 'general';
     let bucket = booths.get(kind);
     if (!bucket) booths.set(kind, bucket = new Map());
@@ -450,6 +505,7 @@ export function useFieldDeferrals(
   scope: FieldDeferralScope | null | undefined,
   options: {
     enabled?: boolean;
+    eventDay?: string | null;
     remindersEnabled?: boolean;
     dualDeferralEnabled?: boolean;
     polling?: boolean;
@@ -565,6 +621,8 @@ export function useFieldDeferrals(
 
   useEffect(() => {
     if (!remindersEnabled || !snapshot || !userId || !snapshot.rows.length || state?.error) return;
+    const rows = options.eventDay === undefined ? snapshot.rows : filterDeferralsByDay(snapshot.rows, options.eventDay);
+    if (!rows.length) return;
     const storageKey = `stallrun:field-reminders:${key}`;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active = true;
@@ -574,13 +632,13 @@ export function useFieldDeferrals(
       const timestamp = Date.now() + offset;
       setClock(Date.now());
       let next = 60_000;
-      for (const row of snapshot!.rows) {
+      for (const row of rows) {
         const due = Date.parse(row.dueAt);
         const alertAt = due - row.leadMinutes * minute;
         if (due > timestamp) next = Math.min(next, due - timestamp);
         if (row.notifyMe && alertAt > timestamp) next = Math.min(next, alertAt - timestamp);
       }
-      for (const row of dueFieldDeferralReminders(snapshot!.rows, timestamp)) {
+      for (const row of dueFieldDeferralReminders(rows, timestamp, options.eventDay)) {
         if (!callback.current) continue;
         const audience = row.audience;
         const target = audience.kind === 'person' ? audience.userId : audience.kind === 'venue' ? audience.venueId : row.recipientId;
@@ -601,7 +659,7 @@ export function useFieldDeferrals(
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [snapshot, key, offset, userId, remindersEnabled, state?.error]);
+  }, [snapshot, key, offset, userId, remindersEnabled, state?.error, options.eventDay]);
 
   async function mutate(command: Command, target: string) {
     const selected = teamId && eventId && userId ? { teamId, eventId, userId } : undefined;
