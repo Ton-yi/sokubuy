@@ -92,12 +92,18 @@ export function DeferralListPanel(props: DeferralListPanelProps) {
 
   const subview = formPlacement === 'subview';
   const shown = optimistic ?? lists;
-  const locked = !canManage || syncStatus === 'saving' || syncStatus === 'offline' || adding;
+  const locked = !canManage || syncStatus === 'saving' || syncStatus === 'offline' || adding || optimistic !== null;
   const editing = canManage ? lists.find(list => list.id === editId) : undefined;
 
   // Hosts may rebuild the array on every render, so compare what it holds.
   const content = JSON.stringify(lists);
-  useEffect(() => setOptimistic(null), [content]);
+  useEffect(() => {
+    setOptimistic(null);
+    setFailed(false);
+  }, [content]);
+  useEffect(() => {
+    if (syncStatus === 'saved' || syncStatus === 'saving' || syncStatus === 'conflict') setFailed(false);
+  }, [syncStatus]);
 
   useEffect(() => {
     const conflict = syncStatus === 'conflict' && previousStatus.current !== 'conflict';

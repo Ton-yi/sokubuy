@@ -100,7 +100,7 @@ export function DeferralDefaultsSection(props: DeferralDefaultsSectionProps) {
   const template = useRef<HTMLTextAreaElement>(null);
   const caret = useRef<[number, number] | null>(null);
   const crisp = scene === 'crisp';
-  const disabled = syncStatus === 'offline';
+  const disabled = syncStatus === 'saving' || syncStatus === 'offline';
   const minutes = (count: number) => t('deferralMinutes', { count });
   const lead = (count: number) => count === 0 ? t('deferralLeadOnTime') : minutes(count);
   const length = countDeferralNameChars(value.reminderTemplate);

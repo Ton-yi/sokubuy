@@ -57,7 +57,7 @@ export function EventPreferenceSwitches({
     {showLists && <>
       <DeferralListPanel {...editor} scene="crisp" formPlacement="inline" lists={deferralLists}
         activeCounts={activeDeferralCounts} error={syncError}
-        onSave={deferralLists => save({ deferralLists })}
+        onSave={nextLists => save({ deferralLists: nextLists, expectedDeferralListIds: deferralLists.map(list => list.id) })}
         onRetry={onRetryDeferral ?? (() => { if (retry.current) void save(retry.current).catch(() => {}); })} />
       <DeferralDefaultsSection {...editor} scene="crisp" defaults={deferralDefaults}
         onSave={deferralDefaults => save({ deferralDefaults })} />

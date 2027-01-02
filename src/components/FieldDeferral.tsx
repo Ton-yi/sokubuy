@@ -102,8 +102,8 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
   const { locale, t } = useFieldDeepMessages();
   const { t: msg } = useFieldV090Messages();
   const { t: wave2 } = useFieldV090Wave2Messages();
-  const mode = deferralMode ?? (deferralLists?.length ? deriveDeferralModeFromLists(deferralLists)
-    : dualDeferralEnabled ? 'dual' : 'single');
+  const mode = deferralLists?.length ? deriveDeferralModeFromLists(deferralLists)
+    : (deferralMode ?? (dualDeferralEnabled ? 'dual' : 'single'));
   const multi = mode === 'multi';
   const modern = !!(deferralMode || deferralLists || activeDeferral || activeListId);
   // The event's own lists, in their own order. Hosts without them get the two legacy slots, of which `mode` opens
@@ -157,13 +157,14 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
   const expected = useRef<Record<string, string | null>>({
     active: active?.revision ?? null, general: general?.revision ?? null, signing: signing?.revision ?? null,
   });
+  const expectedSource = useRef<string | null>(source ?? null);
   useLayoutEffect(() => {
-    // An open sheet keeps the revision it was opened with, so a teammate's change is reported, not overwritten.
     if (pending.current || draft.time !== null || recipientsOpen || sheetOpen) return;
     if (draftNotes.general === undefined) expected.current.general = general?.revision ?? null;
     if (draftNotes.signing === undefined) expected.current.signing = signing?.revision ?? null;
     if (draftNotes.active === undefined && (!multi || target.id === (source ?? initialKind))) {
       expected.current.active = active?.revision ?? null;
+      expectedSource.current = source ?? null;
     }
   }, [general?.revision, signing?.revision, active?.revision, draft.time, draftNotes, busy, recipientsOpen, sheetOpen, multi, target.id, source, initialKind]);
 
@@ -191,11 +192,11 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
 
   function revisionChanged(kind: string) {
     const revision = slot(kind)?.revision ?? null;
-    if (expected.current[noteKey(kind)] === revision) return false;
-    // Show the new snapshot and require a fresh action, never resubmit a stale choice automatically.
+    const sourceChanged = modern && expectedSource.current !== (source ?? null);
+    if (expected.current[noteKey(kind)] === revision && !sourceChanged) return false;
     setError(msg('deferralMoveConflict'));
     expected.current[noteKey(kind)] = revision;
-    // The sheet stays open with its frozen time, so the retry is one more tap.
+    if (modern) expectedSource.current = source ?? null;
     if (sheetOpen) return true;
     setRecipientsOpen(false);
     recipientDueRef.current = null;
@@ -254,20 +255,18 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
         ...(shouldPreserveRecipient ? { preserveRecipient: true } : {}),
         audience,
       });
-      if (result) expected.current[noteKey(kind)] = result.revision;
-      clearDraftNote(kind);
-      draft.clearTime(draft.time);
-      recipientDueRef.current = null;
+      if (result) {
+        expected.current[noteKey(kind)] = result.revision;
+        if (modern) expectedSource.current = result.deferralKind ?? kind;
+      }
+      clearDraftNote(kind); draft.clearTime(draft.time); recipientDueRef.current = null;
       setRecipientsOpen(false);
       if (sheetOpen) closeSheet();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : moving && current
         ? msg('deferralMoveFailed', { name: label(current) }) : t('deferralSaveError'));
       return;
-    } finally {
-      pending.current = false;
-      setBusy(false);
-    }
+    } finally { pending.current = false; setBusy(false); }
     if (moving && previous && source) onMoveSuccess?.(source, kind, previous);
   }
 
@@ -275,19 +274,15 @@ export default function FieldDeferral({ draftScope, eventDay, useActivityDayWind
     if (!onResolve || !existing?.canEdit || disabled || pending.current) return;
     const kind = existing.deferralKind ?? source ?? selectedKind;
     if (revisionChanged(kind)) return;
-    pending.current = true;
-    setBusy(true);
-    setError('');
+    pending.current = true; setBusy(true); setError('');
     try {
       await onResolve(resolution, expected.current[noteKey(kind)] ?? undefined, kind);
       expected.current[noteKey(kind)] = null;
-      clearDraftNote(kind);
-      draft.clearTime(draft.time);
-      recipientDueRef.current = null;
+      if (modern) expectedSource.current = null;
+      clearDraftNote(kind); draft.clearTime(draft.time); recipientDueRef.current = null;
       setRecipientsOpen(false);
       if (modern || isPassiveSigningView) setSelected('general');
-    }
-    catch (cause) { setError(cause instanceof Error ? cause.message : t('deferralResolveError')); }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : t('deferralResolveError')); }
     finally { pending.current = false; setBusy(false); }
   }
   function openRecipients(kind: FieldDeferralKind, button: HTMLElement) {

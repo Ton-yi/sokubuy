@@ -210,7 +210,10 @@ export function DeferralSubpage({ preferences, onChange, eventDeferral }: FieldS
       <DeferralListPanel scene="expressive" formPlacement="subview" hideHeading lists={eventDeferral.lists}
         canManage={eventDeferral.canManage} activeCounts={eventDeferral.activeCounts} syncStatus={eventDeferral.syncStatus}
         error={eventDeferral.syncError} onRetry={eventDeferral.onRetry} onSubviewChange={setEditingList}
-        onSave={deferralLists => eventDeferral.onSavePatch({ deferralLists })} />
+        onSave={nextLists => eventDeferral.onSavePatch({
+          deferralLists: nextLists,
+          expectedDeferralListIds: eventDeferral.lists.map(list => list.id),
+        })} />
       {!editingList && <DeferralDefaultsSection scene="expressive" defaults={eventDeferral.defaults ?? DEFAULT_EVENT_DEFERRAL_DEFAULTS}
         canManage={eventDeferral.canManage} syncStatus={eventDeferral.syncStatus}
         onSave={deferralDefaults => eventDeferral.onSavePatch({ deferralDefaults })} />}

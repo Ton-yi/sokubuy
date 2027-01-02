@@ -334,7 +334,9 @@ export function updateFieldNavItem(
     if (row.tab !== tab) return { ...row, longPress: cloneLongPressAction(row.longPress) };
     const visible = patch.visible === undefined
       ? row.visible
-      : patch.visible || canHideFieldTab(nav, tab);
+      : patch.visible
+        ? true
+        : !canHideFieldTab(nav, tab);
     const icon = patch.icon !== undefined && allowed(patch.icon, FIELD_NAV_ICON_KEYS) ? patch.icon : row.icon;
     const color = patch.color !== undefined && allowed(patch.color, FIELD_NAV_COLOR_KEYS) ? patch.color : row.color;
     const label = patch.label !== undefined ? sanitizeFieldNavLabel(patch.label) : row.label;

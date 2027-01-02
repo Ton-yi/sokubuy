@@ -232,7 +232,7 @@ export function FieldDeferralListSheet({
             <footer className="field-deferral-sheet__foot">
               {error
                 ? <p role="alert">{error}</p>
-                : <p role={busy ? 'status' : undefined}>{busy ? t('deferralSaving') : wave2('deferralSheetHint')}</p>}
+                : <p role={busy ? 'status' : undefined}>{busy ? t('deferralSaving') : wave2(moving ? 'deferralSheetHintMove' : 'deferralSheetHint')}</p>}
             </footer>
           )}
         </div>

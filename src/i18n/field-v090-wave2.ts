@@ -32,6 +32,7 @@ const rows = {
   deferralRailChangeAria: ['当前在{name}，更改列表或时间', '現在は{name}。リストか時刻を変更', 'In {name}. Change list or time'],
   deferralSheetTitle: ['{time} 返摊，放入哪个列表？', '{time}に再訪、どのリスト？', 'Revisit at {time}. Which list?'],
   deferralSheetHint: ['轻点提醒自己 · 双击全体 · 长按选人', 'タップで自分・ダブルで全員・長押しで選択', 'Tap: you · Double-tap: all · Hold: choose'],
+  deferralSheetHintMove: ['轻点保留原提醒对象 · 双击全体 · 长按改选', 'タップで通知先を維持・ダブルで全員・長押しで変更', 'Tap: keep recipients · Double-tap: all · Hold: change'],
   deferralRecipientTitle: ['提醒谁', '通知先', 'Who to remind'],
   deferralSheetBackAria: ['返回选择列表', 'リスト選択に戻る', 'Back to lists'],
 
@@ -46,7 +47,7 @@ const rows = {
   // Deleting a list. `{count}` is the number of booths: active deferrals are counted per day and booth.
   deferralListDeleteActiveBody: ['列表内的 {count} 个滞后摊位都会回到一般列表（无滞后状态）', 'このリストを削除すると、中の{count}件の後回しスペースはすべて通常の一覧（後回しなし）に戻ります', 'If you delete this list, its {count} deferred booths go back to the main list with no deferral'],
   deferralListDeleteActiveNote: ['返摊时间和提醒也会取消', '再訪時刻と通知も取り消されます', 'Revisit times and reminders are canceled too'],
-  deferralListDeleteActiveConfirm: ['确认删除并移回一般列表', '削除して通常の一覧に戻す', 'Delete and return booths'],
+  deferralListDeleteActiveConfirm: ['确认删除并取消滞后', '削除して後回しを解除', 'Delete and clear deferrals'],
   deferralListDeleteEmptyBody: ['删除后无法恢复', '削除すると元に戻せません', 'This can’t be undone'],
   deferralListDeleteConfirm: ['确认删除', '削除する', 'Delete'],
   deferralListDeletedReturned: ['已删除「{name}」，{count} 个摊位回到一般列表', '「{name}」を削除し、{count}スペースを通常の一覧に戻しました', 'Deleted “{name}”. {count} booths are back in the main list'],
@@ -136,7 +137,7 @@ export const fieldV090Wave2EnSingular: Partial<Catalog> = {
   deferralListDeleteActiveBody: 'If you delete this list, its {count} deferred booth goes back to the main list with no deferral',
   // No number in these two, but callers pass `count` to get the right form.
   deferralListDeleteActiveNote: 'Its revisit time and reminder are canceled too',
-  deferralListDeleteActiveConfirm: 'Delete and return booth',
+  deferralListDeleteActiveConfirm: 'Delete and clear deferral',
   deferralListDeletedReturned: 'Deleted “{name}”. {count} booth is back in the main list',
 };
 

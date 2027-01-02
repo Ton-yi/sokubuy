@@ -153,8 +153,11 @@ export function useFieldDataRefresh(
       retry.current = null;
       setSyncStatus('saved');
     } catch (cause) {
-      setSyncStatus('error');
-      setSyncError(cause instanceof Error ? cause.message : null);
+      const msg = cause instanceof Error ? cause.message : '';
+      const conflict = msg.includes('已被其他管理者修改') || msg.includes('Deferral list membership changed');
+      setSyncStatus(conflict ? 'conflict' : 'error');
+      setSyncError(msg || null);
+      if (conflict) { deferrals.refresh(); void refresh(); }
       throw cause;
     }
   }

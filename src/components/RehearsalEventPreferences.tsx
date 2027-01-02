@@ -79,8 +79,10 @@ function PreferenceEditor({ sandbox }: { sandbox: RehearsalFieldSandbox }) {
       if (editingDeferral) setSyncStatus('saved');
       return true;
     } catch (cause) {
-      if (editingDeferral) setSyncStatus('error');
-      setError(cause instanceof Error ? cause.message : getWorkspaceTranslator(getLocale())('rehearsalPrefSaveErr'));
+      const msg = cause instanceof Error ? cause.message : '';
+      const conflict = msg.includes('已被其他管理者修改') || msg.includes('Deferral list membership changed');
+      if (editingDeferral) setSyncStatus(conflict ? 'conflict' : 'error');
+      setError(msg || getWorkspaceTranslator(getLocale())('rehearsalPrefSaveErr'));
       throw cause;
     } finally {
       setSaving(false);

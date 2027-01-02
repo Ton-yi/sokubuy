@@ -243,7 +243,9 @@ export function createFieldMenus(
           ? (activeBooth ?? focusedTodoBooth ?? focusedComparisonBooth)
           : tab === 'tasks'
             ? (focusedTodoBooth ?? activeBooth ?? focusedComparisonBooth)
-            : (activeBooth ?? focusedTodoBooth ?? focusedComparisonBooth);
+            : tab === 'differences'
+              ? (focusedComparisonBooth ?? activeBooth ?? focusedTodoBooth)
+              : (activeBooth ?? focusedTodoBooth ?? focusedComparisonBooth);
         if (!focused?.code) { setNotice({ body: t90w2('navHoldNoBooth') }); return; }
         const token = '@@' + formatBoothCode(focused.code);
         const matchBooth = chatBooths.entries.find(entry => entry.code === focused.code && (!focused.mapId || entry.mapId === focused.mapId));

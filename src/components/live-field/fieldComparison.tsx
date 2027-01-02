@@ -84,6 +84,7 @@ export function useFieldTaskSearch(
     mapId, dayWithoutMap, inDeferred, searchTerms, purchaseFilter,
     assignedToMe: Boolean(resolveEffectiveAssigneeFilterId(effectiveFilter, userId)) || effectiveFilter.customerNames.length > 0,
   });
+  const deferredCandidateCount = !inDeferred ? candidates.filter(row => deferralRows.has(row.taskId)).length : 0;
   const shown = candidates.filter(row => {
     if (inDeferred !== deferralRows.has(row.taskId)) return false;
     return (!matchedBoothIds || matchedBoothIds.has(fieldBoothTodoKey(row))) &&
@@ -108,7 +109,7 @@ export function useFieldTaskSearch(
       - shownReminders.length) : 0;
   return {
     effectiveFilter, matchedBoothIds, mapMatchedBoothIds, mapMatchCount: mapMatchedBoothIds.size,
-    matchedMapBoothCodes, mapFilterActive, hiddenDeferredCount, assigneeOptions, customerOptions,
+    matchedMapBoothCodes, mapFilterActive, hiddenDeferredCount, deferredCandidateCount, assigneeOptions, customerOptions,
     searchTerms, commentSearch, purchaseFilterEmpty, shown, mapGroups, markedByTeammates, previousMapMark,
     mapEmptyBooths, todoFocus, todoFocusId, shownReminders,
   };

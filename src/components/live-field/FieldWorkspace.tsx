@@ -100,7 +100,7 @@ export function renderFieldWorkspace(model: FieldPageModels) {
   const { chatBooths, searchRemoteChatBooths, markHalls, markNotice } = model.directory;
   const { enqueueReminder } = model.roster;
   const { deferrals } = model.deferralUpdates;
-  const { inDeferred, refreshAfterMutation, personalIndex, refresh } = model.sync;
+  const { inDeferred, refreshAfterMutation, refresh } = model.sync;
   const { closeMapSearch } = model.navigationEffects;
   const { openSheet, clearSheets, chooseTab, showDeferred } = model.sheetNavigation;
   const { endSelection, choosePhoto } = model.purchases;
@@ -121,7 +121,7 @@ export function renderFieldWorkspace(model: FieldPageModels) {
   } = model.routes;
   const {
     mapGroups, mapEmptyBooths, todoFocus, todoFocusId, shownReminders, commentSearch, searchTerms,
-    effectiveFilter,
+    effectiveFilter, deferredCandidateCount,
   } = model.taskSearch;
   const {
     progress, comparisonRows, comparisonStrictIds, comparisonUnallocatedAll, comparisonUnallocatedItems,
@@ -311,7 +311,7 @@ export function renderFieldWorkspace(model: FieldPageModels) {
           </section>}
           {!visibleBooths.length && !shownReminders.length && !todoFocus && <FieldTodoEmptyState
             loading={!data && !readError} searchingComments={commentSearch.loading} filter={effectiveFilter}
-            hasSearchTerms={searchTerms.length > 0} inDeferred={inDeferred} deferredBoothCount={personalIndex.size}
+            hasSearchTerms={searchTerms.length > 0} inDeferred={inDeferred} deferredBoothCount={deferredCandidateCount}
             onResetFilters={() => resetTodoEmptyFilters(mainViewport.current?.querySelector<HTMLElement>('[data-list-content="tasks"]'))} />}
           </div>
           {canWrite && !selectedDayFrozen && activity && !dayWithoutMap && !inDeferred && !selected && <button type="button" className="live-field-add" aria-label={t('addTempOrderAria')}
