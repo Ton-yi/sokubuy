@@ -51,7 +51,7 @@ type FieldPageModels = Pick<FieldPagePorts, 'props'> & {
 export function useFieldSessionState(
   model: Pick<FieldPageModels, 'props'>,
 ) {
-  const { location, userId, client } = model.props;
+  const { location, userId, client, initialProgress } = model.props;
   const { locale } = useFieldMessages();
 
   const { teamId, eventId, mapId } = location;
@@ -76,11 +76,16 @@ export function useFieldSessionState(
   const dismissOfflineToast = useCallback(() => {
     setOfflineNoticeState(current => dismissFieldOfflineToast(current));
   }, []);
-  const [tab, setTab] = useState<FieldTab>(() => location.view === 'chat' ? 'chat'
-    : location.view === 'deferred' ? 'tasks' : resolveVisibleFieldTab(preferences.nav, preferences.rotate && landscape() ? 'map' : 'tasks'));
+  const [tab, setTab] = useState<FieldTab>(() => {
+    if (location.view === 'chat') return 'chat';
+    if (location.view === 'deferred') return 'tasks';
+    if (initialProgress?.tab) return resolveVisibleFieldTab(preferences.nav, initialProgress.tab);
+    return resolveVisibleFieldTab(preferences.nav, preferences.rotate && landscape() ? 'map' : 'tasks');
+  });
   const fieldNavPreference = useRef(preferences.nav);
   fieldNavPreference.current = preferences.nav;
-  const [dayWithoutMap, setDayWithoutMap] = useState<string>();
+  const [dayWithoutMap, setDayWithoutMap] = useState<string | undefined>(() =>
+    location.view || location.taskId ? undefined : initialProgress?.dayWithoutMap || undefined);
   const filterScope = [userId, teamId, eventId].join(':');
   const [sharedBoothFilter, updateFilter] = useState<FieldBoothSharedFilter>(() => {
     const saved = readFieldBoothSharedFilter(filterScope);
@@ -91,7 +96,7 @@ export function useFieldSessionState(
         ? null
         : location.view === 'deferred'
           ? location.deferralKind ?? 'general'
-          : saved.deferralListId,
+          : initialProgress?.deferredListId !== undefined ? initialProgress.deferredListId : saved.deferralListId,
     };
   });
   const deferred = preferences.deferral.enabled && (sharedBoothFilter.deferralListId || false);

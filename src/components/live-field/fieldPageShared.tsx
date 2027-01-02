@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ClipboardList, ListChecks, Map as MapIcon, MapPin, MessageCircle } from 'lucide-react';
 import type { FieldReminderLocation } from '../../lib/field-reminder-location.ts';
+import type { LastFieldProgress } from '../../lib/field-last-location.ts';
 import { type EventMapRow } from '../../lib/event-maps.ts';
 import { type CloudDemandTask } from '../../lib/cloud-demand.ts';
 import { type FieldOperationsSnapshot, type FieldTaskState } from '../../lib/field-operations.ts';
@@ -37,6 +38,9 @@ export type LiveFieldPageProps = {
   client: SupabaseClient;
   userId: string;
   location: FieldReminderLocation;
+  initialProgress?: LastFieldProgress;
+  /** Only actual event pages share access and persist progress. Rehearsals do neither. */
+  liveAccessLost?: RefObject<boolean>;
   activity?: FieldActivity;
   mapError?: string;
   backgroundError?: string;
