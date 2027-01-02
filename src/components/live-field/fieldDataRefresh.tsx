@@ -92,6 +92,12 @@ export function useFieldDataRefresh(
     () => fieldBoothDeferralIndex(dayDeferralRows, dayRows, undefined, selectedDay),
     [dayDeferralRows, dayRows, selectedDay],
   );
+  // Event-wide single-booth index so sheets opened for another day (e.g. chat chip hold or purchase-sync)
+  // never miss an existing deferral and accidentally overwrite it.
+  const eventAllDeferrals = useMemo(
+    () => fieldBoothDeferralIndex(deferrals.snapshot?.rows ?? [], rows),
+    [deferrals.snapshot?.rows, rows],
+  );
   const [move, setMove] = useState<{
     fromListId: string; toListId: string; previous: FieldDeferral; revision: string; taskId: string;
   }>();
@@ -105,7 +111,7 @@ export function useFieldDataRefresh(
     [personalDeferrals, dayRows, selectedDay],
   );
   function reminderBody(message: { taskId?: string; body: string }) {
-    const row = message.taskId && personalIndex.get(message.taskId);
+    const row = message.taskId && (personalIndex.get(message.taskId) ?? eventAllDeferrals.get(message.taskId));
     return row ? fieldDeferralReminder({ ...row, boothCode: model.session.formatBoothCode(row.boothCode) }).body : message.body;
   }
   const deferralRows = useMemo(
@@ -120,6 +126,10 @@ export function useFieldDataRefresh(
     general: fieldBoothDeferralIndex(dayDeferralOutcomes, dayRows, 'general', selectedDay),
     signing: fieldBoothDeferralIndex(dayDeferralOutcomes, dayRows, 'signing', selectedDay),
   }), [dayDeferralOutcomes, dayRows, selectedDay]);
+  const eventDeferralOutcomes = useMemo(() => ({
+    general: fieldBoothDeferralIndex(deferrals.snapshot?.outcomes ?? [], rows, 'general'),
+    signing: fieldBoothDeferralIndex(deferrals.snapshot?.outcomes ?? [], rows, 'signing'),
+  }), [deferrals.snapshot?.outcomes, rows]);
   const reminderOnly = useMemo(() => {
     if (!data || !inDeferred) return [];
     const taskIds = new Set(dayRows.map(row => row.taskId));
@@ -346,7 +356,7 @@ export function useFieldDataRefresh(
   }, []);
   return {
     refresh, reads, dayRows, inDeferred, focusedReminder, deferralRows, reminderOnly, reminderBody, purchaseQueue, syncedPurchases,
-    canSavePurchase, setSyncedPurchases, refreshAfterMutation, allDeferrals, deferralOutcomes, productEdits,
+    canSavePurchase, setSyncedPurchases, refreshAfterMutation, allDeferrals, eventAllDeferrals, deferralOutcomes, eventDeferralOutcomes, productEdits,
     taskPreferences, saveTemporaryOrderItem, finishTemporaryOrderBatch, handleTemporaryBusyChange,
     deferredSummary, deferralMode, deferralLists, deferralDefaults, selectedKind, visibleDeferralKinds, personalIndex,
     deferralPills, activeDeferralLists, eventDeferral, move, setMove, deferralsLoaded: Boolean(deferrals.snapshot),

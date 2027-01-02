@@ -239,8 +239,10 @@ export function createDeferralPanel(
   const { boothsById, states, boothQueue, pollerRef } = model.updates;
   const { members, venues } = model.roster;
   const { deferrals } = model.deferralUpdates;
-  const { purchaseQueue, allDeferrals, deferralMode, deferralLists, deferralDefaults, selectedKind, deferralOutcomes, productEdits, refresh,
+  const { purchaseQueue, deferralMode, deferralLists, deferralDefaults, selectedKind, productEdits, refresh,
     move, setMove } = model.sync;
+  const allDeferrals = model.sync.eventAllDeferrals ?? model.sync.allDeferrals;
+  const deferralOutcomes = model.sync.eventDeferralOutcomes ?? model.sync.deferralOutcomes;
   const t90 = getFieldV090Translator(locale);
   const listName = (id: string) => formatDeferralListDisplayName(deferralLists.find(list => list.id === id) ?? { id }, locale);
   function remember(recentListKey: string) {

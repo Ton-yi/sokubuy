@@ -515,7 +515,7 @@ function createFieldSheetRenderer(
   const { deferrals } = model.deferralUpdates;
   const {
     canSavePurchase, purchaseQueue, productEdits, syncedPurchases, refreshAfterMutation,
-    saveTemporaryOrderItem, finishTemporaryOrderBatch, handleTemporaryBusyChange, allDeferrals,
+    saveTemporaryOrderItem, finishTemporaryOrderBatch, handleTemporaryBusyChange, eventAllDeferrals,
   } = model.sync;
   const { closeSheet, updateTopSheet, openSheet, finishBoothEdit } = model.sheetNavigation;
   const { beginPhoto, save } = model.purchases;
@@ -646,7 +646,7 @@ function createFieldSheetRenderer(
       } : undefined,
     } : undefined;
     const detailActiveDeferral = detailGroup && preferences.deferral.enabled && !previewDetail && deferrals.snapshot
-      ? allDeferrals.get(detailGroup.task.taskId) : undefined;
+      ? eventAllDeferrals.get(detailGroup.task.taskId) : undefined;
     let header: FieldDetailHeaderOptions | undefined;
     if (detailSheet && detailGroup) {
       const { task: anchor, rows: members } = detailGroup;
@@ -684,7 +684,7 @@ function createFieldSheetRenderer(
           actions.push({ label: t('detailActionAddTempOrder'), icon: Plus, onSelect: () => { setActiveBooth({ mapId, code: anchor.boothCode }); openSheet({ kind: 'add' }); } });
         }
       }
-      if (canRemoveDeferral(anchor) && deferrals.snapshot?.canWrite) {
+      if (!previewDetail && canRemoveDeferral(anchor) && deferrals.snapshot?.canWrite) {
         actions.push({
           label: t('detailActionRemoveDeferral'), icon: Undo2, disabled: busy || batchBusy || !online,
           onSelect: () => { if (!busy && !batchBusy && online) void removeDeferral(anchor); },
