@@ -4,14 +4,13 @@ import type { ReconciliationLine } from '../lib/field-reconciliation.ts';
 import { formalDayLabel } from '../lib/field-formal-settlement.ts';
 import {
   DEFAULT_DESKTOP_QUEUE_KIND, desktopLedgerIsFrozen, desktopLedgerMatchesPurchaseStatus, desktopLedgerMatchesQueue,
-  desktopLedgerStatus, desktopPurchaseStatusLabel,
-  type DesktopPurchaseStatusFilter, type DesktopQueueKind,
+  desktopLedgerStatus, desktopPurchaseStatusLabel, type DesktopPurchaseStatusFilter, type DesktopQueueKind,
 } from '../lib/desktop-reconciliation.ts';
 import {
-  DEFAULT_COMPARISON_FILTERS, comparisonCustomerKey, comparisonScopeLabels, isComparisonFiltersClean, normalizeComparisonKeys,
-  type ComparisonFilters,
+  DEFAULT_COMPARISON_FILTERS, comparisonCustomerKey, comparisonScopeLabels, isComparisonFiltersClean, normalizeComparisonKeys, type ComparisonFilters,
 } from '../lib/comparison-filters.ts';
 import type { ReconciliationGroupBy } from '../lib/reconciliation-grouped-view.ts';
+import { summarizeReconciliationByRunner } from '../lib/reconciliation-runner-summary.ts';
 import { useAppearance } from '../lib/use-appearance.ts';
 import { taskSearchTerms } from '../lib/field-task-search.ts';
 import type { ManagedTask, TaskManagementScope } from '../lib/task-management.ts';
@@ -25,6 +24,7 @@ import { useDesktopLedgerSelection, useDesktopReconciliation } from './useDeskto
 import { useFieldTaskCommentSearch } from './useFieldTaskCommentSearch.ts';
 import { ShortageAllocationCard } from './reconciliation/ShortageAllocationCard.tsx';
 import { ClientSummaryStudioPage } from './reconciliation/ClientSummaryStudioPage.tsx';
+import { RunnerSettlementPage } from './reconciliation/RunnerSettlementPage.tsx';
 import type { ReconciliationViewTab } from './reconciliation/ReconciliationNavMenu.tsx';
 import { ReconciliationLedgerList } from './reconciliation/ReconciliationLedgerList.tsx';
 import { ReconciliationDialogs, type ReconciliationShareTarget } from './reconciliation/ReconciliationDialogs.tsx';
@@ -58,6 +58,7 @@ type Props = {
   subTab?: ReconciliationViewTab;
   onSubTabChange?: (tab: ReconciliationViewTab) => void;
   onClientCountChange?: (count: number) => void;
+  onRunnerCountChange?: (count: number) => void;
   onOpenPortalLinks?: () => void;
 };
 
@@ -86,7 +87,8 @@ export default function DesktopReconciliation(props: Props) {
 }
 
 function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true, memberNames = noMembers, day, halls, selectedTaskId, onDayChange, onHallsChange,
-  onSelectTask, onOpenTask, revision, onRevision, active = true, refreshKey, isMobile, focusRequestKey, subTab = 'ledger', onSubTabChange, onClientCountChange, onOpenPortalLinks }: Props) {
+  onSelectTask, onOpenTask, revision, onRevision, active = true, refreshKey, isMobile, focusRequestKey, subTab = 'ledger', onSubTabChange,
+  onClientCountChange, onRunnerCountChange, onOpenPortalLinks }: Props) {
   const { locale, t } = useTasksMessages();
   const displayCode = useBoothCodeDisplay();
   const { client, teamId, eventId, userId } = scope;
@@ -145,6 +147,8 @@ function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true,
   });
   const clientCardByKey = useMemo(() => new Map(v2.clientDeck.map(card => [card.customerKey, card])), [v2.clientDeck]);
   useEffect(() => { onClientCountChange?.(report ? v2.clientDeck.length : 0); }, [onClientCountChange, report, v2.clientDeck.length]);
+  const runnerReport = useMemo(() => summarizeReconciliationByRunner(baseScoped), [baseScoped]);
+  useEffect(() => { onRunnerCountChange?.(report ? runnerReport.runners.length : 0); }, [onRunnerCountChange, report, runnerReport.runners.length]);
 
   const { current, previous, next, position, chooseLine, stepPrevious, stepNext, resetIndex } =
     useDesktopLedgerSelection({ rows: orderedRows, selectedTaskId, onSelectTask });
@@ -154,28 +158,33 @@ function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true,
   const categoryLabel = tasksQueueKindLabel(kind, locale);
   const dayFormal = selectedDay === undefined ? undefined : formalForDay(selectedDay);
   const settleScope = dayFormal ?? report;
-  const dayReport = settleScope && selectedDay !== undefined ? {
-    eventName: settleScope.version?.eventName ?? settleScope.eventName, revision: settleScope.revision,
-    lines: lines.filter(line => line.eventDay === selectedDay),
-  } : undefined;
+  const dayReport = settleScope && selectedDay !== undefined ? { eventName: settleScope.version?.eventName ?? settleScope.eventName,
+    revision: settleScope.revision, lines: lines.filter(line => line.eventDay === selectedDay) } : undefined;
   const dayLabelFor = (value: string | null) => {
     if (locale === 'zh-CN') return formalDayLabel(value, value ? days.indexOf(value) + 1 : undefined);
     if (!value) return t('recUndatedEventDay');
     const index = days.indexOf(value) + 1;
     return index > 0 ? t('commonDayNumberedWithDate', { index, date: value }) : value;
   };
+  const scopeDayLabel = selectedDay === undefined ? t('recAllEventDays') : dayLabelFor(selectedDay);
   const selectedDayInfo = selectedDay !== undefined ? settleScope?.days.find(item => item.day === selectedDay) : undefined;
   const settledDayCount = report ? report.days.filter(item => Boolean(item.latestVersion)).length : 0;
-  const settlementBadge = report
-    ? selectedDay !== undefined
-      ? selectedDayInfo?.latestVersion ? t('recDayVersionFrozen', { version: selectedDayInfo.latestVersion.version })
-        : report.legacyFinalized ? t('recEventSettled') : t('recDrafting')
+  const settlementBadge = !report ? undefined
+    : selectedDayInfo?.latestVersion ? t('recDayVersionFrozen', { version: selectedDayInfo.latestVersion.version })
       : report.legacyFinalized ? t('recEventSettled')
-        : report.days.length > 0 ? t('recDaysSettledRatio', { settled: settledDayCount, total: report.days.length }) : undefined
-    : undefined;
+        : selectedDay !== undefined ? t('recDrafting')
+          : report.days.length > 0 ? t('recDaysSettledRatio', { settled: settledDayCount, total: report.days.length }) : undefined;
   const settlementBadgeFrozen = Boolean(selectedDayInfo?.latestVersion || report?.legacyFinalized || (report && report.days.length > 0 && settledDayCount === report.days.length));
   const filtersDirty = !isComparisonFiltersClean(filters) || selectedHalls.length > 0 || (assignmentEnabled && assignees.length > 0);
 
+  /** Clears the filters that keep this line out of the ledger. */
+  function revealLine(line: ReconciliationLine) {
+    if (!matchesAssignees(line)) setAssignees([]);
+    if (!lineMatchesFilters(line)) setFilters(DEFAULT_COMPARISON_FILTERS);
+    if (!desktopLedgerMatchesQueue(line, kind, formalForDay(line.eventDay))) setKind('all');
+    if (!desktopLedgerMatchesPurchaseStatus(line, purchaseStatus, linePurchaseContext(line))) setPurchaseStatus('all');
+    if (!searched.some(item => item.requestId === line.requestId)) setQuery('');
+  }
   useEffect(() => {
     if (active && !priorActive.current) pendingJump.current = selectedTaskId;
     priorActive.current = active;
@@ -184,18 +193,9 @@ function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true,
     pendingJump.current = null;
     if (!explicit) return;
     if (mobile && focusRequestKey && focusRequestKey !== handledFocusKey.current) { handledFocusKey.current = focusRequestKey; setMobileDetailOpen(true); }
-    if (!matchesAssignees(explicit)) setAssignees([]);
-    if (!lineMatchesFilters(explicit)) setFilters(DEFAULT_COMPARISON_FILTERS);
-    if (!desktopLedgerMatchesQueue(explicit, kind, formalForDay(explicit.eventDay))) setKind('all');
-    if (!desktopLedgerMatchesPurchaseStatus(explicit, purchaseStatus, linePurchaseContext(explicit))) setPurchaseStatus('all');
-    if (!searched.some(line => line.taskId === explicit.taskId)) setQuery('');
+    revealLine(explicit);
   }, [active, selectedTaskId, loading, baseScoped, kind, purchaseStatus, formalForDay, searched, filters, mobile, focusRequestKey]);
-  useEffect(() => {
-    if (!active) {
-      setMobileDetailOpen(false);
-      setShareTarget(null);
-    }
-  }, [active]);
+  useEffect(() => { if (!active) { setMobileDetailOpen(false); setShareTarget(null); } }, [active]);
   useEffect(() => { if (mobileDetailOpen && !current) setMobileDetailOpen(false); }, [mobileDetailOpen, current]);
 
   function openDay(value: string | null | undefined) { setVersionSelection(undefined); resetIndex(); onDayChange(value === undefined ? all : value ?? undated); }
@@ -204,6 +204,18 @@ function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true,
     if (mobile) { setMobileDetailOpen(true); return; }
     if (window.matchMedia('(max-width: 960px)').matches) window.requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: 'nearest' }));
   }
+  /** From a runner's booth back to its ledger line, where the purchase can be checked or corrected. */
+  function inspectFromRunner({ taskId, requestId }: { taskId: string | null; requestId: string }) {
+    const found = baseScoped.find(line => line.requestId === requestId) ?? baseScoped.find(line => taskId !== null && line.taskId === taskId);
+    if (!found) return;
+    revealLine(found);
+    // Focus follows to the row. Queued first, so a stacked layout still ends on the details that selectRow scrolls to.
+    if (!mobile) window.requestAnimationFrame(() => document.querySelector<HTMLElement>('.desktop-ledger-row-button[aria-current]')?.focus());
+    selectRow(found);
+    onSubTabChange?.('ledger');
+  }
+  const chooseDay = (value: string) => openDay(value === all ? undefined : value === undated ? null : value);
+  const chooseHalls = (values: string[]) => { resetIndex(); onHallsChange(values); };
   function chooseQueue(key: DesktopQueueKind) { resetIndex(); setKind(key); }
   function choosePurchaseStatus(value: DesktopPurchaseStatusFilter) { resetIndex(); setPurchaseStatus(value); }
   function chooseGroupBy(value: ReconciliationGroupBy) { resetIndex(); setGroupBy(value); }
@@ -236,11 +248,15 @@ function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true,
       })
     : kind === 'all' ? t('recNoLedgerInScope') : t('recNoPendingInQueue');
   const showAllQueueAction = kind !== 'all' && purchaseStatus !== 'all' && allQueueForPurchaseStatusCount > 0;
+  const scene = mobile ? 'expressive' : 'crisp';
+  const dayValue = selectedDay === undefined ? all : selectedDay ?? undated;
   const dayOptions = calendar.map(value => ({ value: value ?? undated, label: dayLabelFor(value), muted: value === null }));
-  const memberFilter = assignmentEnabled && <FilterPopoverSelect multiple variant="chip" icon="users"
-    scene={mobile ? 'expressive' : 'crisp'} ariaLabelPrefix={t('tmFiltAssigneeAria')} listboxLabel={t('tmFiltAssigneeListLabel')}
-    allLabel={t('recAllAssignees')} values={assignees} options={memberOptions}
-    onChange={ids => { resetIndex(); setAssignees(ids); }} />;
+  const memberFilter = assignmentEnabled && <FilterPopoverSelect multiple variant="chip" icon="users" scene={scene}
+    ariaLabelPrefix={t('tmFiltAssigneeAria')} listboxLabel={t('tmFiltAssigneeListLabel')} allLabel={t('recAllAssignees')}
+    values={assignees} options={memberOptions} onChange={ids => { resetIndex(); setAssignees(ids); }} />;
+  const errorBanner = error && <div className="task-management-inline-error desktop-ledger-feedback" role="alert">
+    <span>{error}</span><Button variant="ghost" size="sm" scene={scene} onClick={() => void reload()}>{t('commonRetry')}</Button>
+  </div>;
 
   const pinnedAllocation = allocationAvailable && v2.visibleReceipts.length > 0 ? (
     <ShortageAllocationCard receipts={v2.visibleReceipts} drafts={v2.allocDrafts} savingReceiptId={v2.savingReceiptId}
@@ -261,7 +277,7 @@ function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true,
 
   const dialogs = <ReconciliationDialogs
     scope={scope} tasks={tasks} taskMap={taskMap} mobile={mobile} theme={theme} report={report} settleScope={settleScope}
-    selectedDay={selectedDay} dayLabel={selectedDay === undefined ? t('recAllEventDays') : dayLabelFor(selectedDay)}
+    selectedDay={selectedDay} dayLabel={scopeDayLabel}
     dayReport={dayReport} versionId={versionId} busy={busy} loading={loading} unavailable={Boolean(error)}
     settlementOpen={settlementOpen} onSettlementOpenChange={setSettlementOpen} settlementFeedback={settlementFeedback}
     settlementBadge={settlementBadge} settlementBadgeFrozen={settlementBadgeFrozen}
@@ -276,37 +292,30 @@ function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true,
     kind={isDeckShare ? 'all' : kind} categoryLabel={categoryLabel}
     assignmentEnabled={assignmentEnabled} assignees={isDeckShare ? [] : assignees} memberOptions={memberOptions} />;
 
-  const summaryView = subTab === 'summary' ? (() => {
-    const studioScopeControls = (showDayFilter || showHallFilter) ? <>
-      {showDayFilter && <FilterPopoverSelect variant="chip" icon="calendar" scene={mobile ? 'expressive' : 'crisp'}
-        searchable={calendar.length >= 6} allValue={all} allLabel={t('recAllEventDays')}
-        ariaLabelPrefix={t('recDayFilterAria')} searchPlaceholder={t('recDaySearchPlaceholder')} searchAriaLabel={t('recDaySearchLabel')}
-        listboxLabel={t('recDayListLabel')} emptySearchText={t('recDayEmpty')}
-        value={selectedDay === undefined ? all : selectedDay ?? undated} options={dayOptions}
-        onChange={value => openDay(value === all ? undefined : value === undated ? null : value)} />}
-      {showHallFilter && <FilterPopoverSelect multiple variant="chip" icon="building" scene={mobile ? 'expressive' : 'crisp'}
-        ariaLabelPrefix={t('tmFiltHallAria')} searchPlaceholder={t('tmFiltHallSearchPlaceholder')} searchAriaLabel={t('tmFiltHallSearchLabel')}
-        listboxLabel={t('tmFiltHallListLabel')} emptySearchText={t('tmFiltHallEmpty')} allLabel={t('tmFiltAllHalls')}
-        values={selectedHalls} groups={hallFilterGroups} totalCount={dayScopedLines.length}
-        onChange={nextHalls => { resetIndex(); onHallsChange(nextHalls); }} />}
-    </> : undefined;
-    return <section className={mobile ? 'mobile-recon-page' : 'desktop-ledger'} aria-label={t('tmHeadingReconcile')}>
-      {error && <div className="task-management-inline-error desktop-ledger-feedback" role="alert">
-        <span>{error}</span>
-        <Button variant="ghost" size="sm" scene={mobile ? 'expressive' : 'crisp'} onClick={() => void reload()}>{t('commonRetry')}</Button>
-      </div>}
-      <ClientSummaryStudioPage scope={scope} eventName={report?.eventName ?? t('recPurchaseReconcileTitle')}
-        dayLabel={selectedDay === undefined ? t('recAllEventDays') : dayLabelFor(selectedDay)} theme={theme}
-        loaded={Boolean(report)} loading={loading} isMobile={mobile} cards={v2.clientDeck}
-        baseScopedLines={baseScoped} tasks={tasks} lineKind={lineKind}
-        baseScopeChips={comparisonScopeLabels({ customer: 'all', hall: selectedHalls, diff: 'all' })}
-        scopeControls={studioScopeControls} onBackToLedger={() => onSubTabChange?.('ledger')}
-        onOpenPortalLinks={onOpenPortalLinks} focusCustomerKey={studioFocus.key} focusRequestNonce={studioFocus.nonce} />
-    </section>;
-  })() : null;
+  const subViewScopeControls = showDayFilter || showHallFilter ? <>
+    {showDayFilter && <FilterPopoverSelect variant="chip" icon="calendar" scene={scene} searchable={calendar.length >= 6} allValue={all}
+      allLabel={t('recAllEventDays')} ariaLabelPrefix={t('recDayFilterAria')} searchPlaceholder={t('recDaySearchPlaceholder')}
+      searchAriaLabel={t('recDaySearchLabel')} listboxLabel={t('recDayListLabel')} emptySearchText={t('recDayEmpty')}
+      value={dayValue} options={dayOptions} onChange={chooseDay} />}
+    {showHallFilter && <FilterPopoverSelect multiple variant="chip" icon="building" scene={scene} ariaLabelPrefix={t('tmFiltHallAria')}
+      searchPlaceholder={t('tmFiltHallSearchPlaceholder')} searchAriaLabel={t('tmFiltHallSearchLabel')} listboxLabel={t('tmFiltHallListLabel')}
+      emptySearchText={t('tmFiltHallEmpty')} allLabel={t('tmFiltAllHalls')} values={selectedHalls} groups={hallFilterGroups}
+      totalCount={dayScopedLines.length} onChange={chooseHalls} />}
+  </> : undefined;
+  const hallLabels = hallFilterGroups.flatMap(group => group.options).filter(option => selectedHalls.includes(option.value)).map(option => option.label);
+  const subViewProps = { eventName: report?.eventName ?? t('recPurchaseReconcileTitle'), loaded: Boolean(report), loading, isMobile: mobile,
+    scopeControls: subViewScopeControls, onBackToLedger: () => onSubTabChange?.('ledger') };
+  const subView = subTab === 'ledger' ? null : <section className={mobile ? 'mobile-recon-page' : 'desktop-ledger'} aria-label={t('tmHeadingReconcile')}>
+    {errorBanner}
+    {subTab === 'summary' ? <ClientSummaryStudioPage {...subViewProps} scope={scope} dayLabel={scopeDayLabel} theme={theme}
+      cards={v2.clientDeck} baseScopedLines={baseScoped} tasks={tasks} lineKind={lineKind}
+      baseScopeChips={comparisonScopeLabels({ customer: 'all', hall: selectedHalls, diff: 'all' })}
+      onOpenPortalLinks={onOpenPortalLinks} focusCustomerKey={studioFocus.key} focusRequestNonce={studioFocus.nonce} />
+      : <RunnerSettlementPage {...subViewProps} report={runnerReport} eventId={eventId} eventDay={selectedDay ?? null}
+        scopeLabel={[scopeDayLabel, ...hallLabels].join(' · ')} onInspectBooth={inspectFromRunner} />}
+  </section>;
 
-  if (mobile && summaryView) return summaryView;
-
+  if (mobile && subView) return subView;
   if (mobile) {
     const confirmError = confirmFailed && feedback?.error && feedback.taskId === confirmFailed.taskId
       ? { requestId: confirmFailed.requestId, text: feedback.text } : undefined;
@@ -328,7 +337,7 @@ function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true,
     return <section className="mobile-recon-page" aria-label={t('tmHeadingReconcile')}>
       <DesktopReconciliationMobileView
         loaded={Boolean(report)} loading={loading} error={error} onRetry={() => void reload()} feedback={pageFeedback}
-        actualMinor={overviewStats.actual} scopeLabel={selectedDay === undefined ? t('recAllEventDays') : dayLabelFor(selectedDay)}
+        actualMinor={overviewStats.actual} scopeLabel={scopeDayLabel}
         countLabel={countLabel} metrics={{ unrecorded: overviewStats.unrecordedCount, pendingPrice: overviewStats.pendingPriceCount, diff: overviewStats.diffCount }}
         settlementBadge={settlementBadge} settlementBadgeFrozen={settlementBadgeFrozen} onOpenSettlement={() => setSettlementOpen(true)}
         canShare={Boolean(report) && orderedRows.length > 0} onShareVisible={() => setShareTarget({ kind: 'visible' })}
@@ -338,10 +347,8 @@ function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true,
         query={query} onQueryChange={value => { resetIndex(); setQuery(value); }}
         commentSearchLoading={commentSearch.loading} commentSearchError={Boolean(commentSearch.error)} onRetryCommentSearch={commentSearch.retry}
         kind={kind} queueCounts={queueCounts} onQueue={chooseQueue} groupBy={groupBy} onGroupBy={chooseGroupBy}
-        dayFilter={showDayFilter ? { value: selectedDay === undefined ? all : selectedDay ?? undated, allValue: all, options: dayOptions,
-          onChange: value => openDay(value === all ? undefined : value === undated ? null : value) } : undefined}
-        hallFilter={showHallFilter ? { values: selectedHalls, groups: hallFilterGroups, totalCount: dayScopedLines.length,
-          onChange: nextHalls => { resetIndex(); onHallsChange(nextHalls); } } : undefined}
+        dayFilter={showDayFilter ? { value: dayValue, allValue: all, options: dayOptions, onChange: chooseDay } : undefined}
+        hallFilter={showHallFilter ? { values: selectedHalls, groups: hallFilterGroups, totalCount: dayScopedLines.length, onChange: chooseHalls } : undefined}
         memberFilter={memberFilter}
         customerFilter={{ values: selectedCustomers, options: filterOptions.customers, totalCount: baseScoped.length,
           onChange: customer => { resetIndex(); setFilters(prev => ({ ...prev, customer })); } }}
@@ -363,17 +370,14 @@ function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true,
   }
 
   return <>
-    {summaryView}
-    <div hidden={Boolean(summaryView)} inert={Boolean(summaryView)}>
+    {subView}
+    <div hidden={Boolean(subView)} inert={Boolean(subView)}>
       <section className="desktop-ledger" aria-label={t('recDesktopRegionAria')}>
     <ReconciliationTopbar loaded={Boolean(report)} kpiSlots={v2.kpiSlots} kpiCollapsed={v2.kpiCollapsed} kpiOptions={v2.kpiOptions}
       isKpiCustomized={v2.isKpiCustomized} onSelectKpiSlot={v2.onSelectKpiSlot} onReorderKpiSlots={v2.onReorderKpiSlots}
-      onRemoveKpiSlot={v2.onRemoveKpiSlot} onAddKpiSlot={v2.onAddKpiSlot} onCollapsedKpiChange={v2.onCollapsedKpiChange}
-      onResetKpiSlots={v2.onResetKpiSlots}
-      showDayFilter={showDayFilter} dayValue={selectedDay === undefined ? all : selectedDay ?? undated} dayOptions={dayOptions}
-      daySearchable={calendar.length >= 6} onDayChange={value => openDay(value === all ? undefined : value === undated ? null : value)}
-      showHallFilter={showHallFilter} selectedHalls={selectedHalls} dayScopedCount={dayScopedLines.length}
-      hallFilterGroups={hallFilterGroups} onHallsChange={nextHalls => { resetIndex(); onHallsChange(nextHalls); }}
+      onRemoveKpiSlot={v2.onRemoveKpiSlot} onAddKpiSlot={v2.onAddKpiSlot} onCollapsedKpiChange={v2.onCollapsedKpiChange} onResetKpiSlots={v2.onResetKpiSlots}
+      showDayFilter={showDayFilter} dayValue={dayValue} dayOptions={dayOptions} daySearchable={calendar.length >= 6} onDayChange={chooseDay}
+      showHallFilter={showHallFilter} selectedHalls={selectedHalls} dayScopedCount={dayScopedLines.length} hallFilterGroups={hallFilterGroups} onHallsChange={chooseHalls}
       memberFilter={memberFilter} selectedCustomers={selectedCustomers} customerOptions={filterOptions.customers}
       baseScopedCount={baseScoped.length} onCustomersChange={customer => { resetIndex(); setFilters(prev => ({ ...prev, customer })); }}
       diff={filters.diff} onDiffChange={diff => { resetIndex(); setFilters(prev => ({ ...prev, diff })); }}
@@ -381,13 +385,9 @@ function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true,
       allocationAvailable={allocationAvailable} pendingAllocationCount={pendingAllocationCount} onOpenAllocation={() => setAllocationOpen(true)}
       canShareVisible={Boolean(report) && orderedRows.length > 0} onShareVisible={() => setShareTarget({ kind: 'visible' })}
       settlementBadge={settlementBadge} settlementBadgeFrozen={settlementBadgeFrozen} onOpenSettlement={() => setSettlementOpen(true)} />
-
-    {error && <div className="task-management-inline-error desktop-ledger-feedback" role="alert">
-      <span>{error}</span><Button variant="ghost" size="sm" scene="crisp" onClick={() => void reload()}>{t('commonRetry')}</Button>
-    </div>}
+    {errorBanner}
     {feedback && !rowFeedback && !settlementFeedback && <p className={feedback.error ? 'task-management-inline-error' : 'task-management-success'}
       role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
-
     {pinnedAllocation}
     {dialogs}
 
