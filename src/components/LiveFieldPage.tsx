@@ -9,7 +9,7 @@ import { orderFieldEventMaps } from '../lib/field-event-menu.ts';
 import { type CloudDemandTask } from '../lib/cloud-demand.ts';
 import { subscribeFieldOperations } from '../lib/field-operations.ts';
 import { createFieldSyncWatermarkPoller, type FieldSyncWatermarkPoller } from '../lib/field-sync-watermarks.ts';
-import { resolvedReminderTaskIds, useFieldDeferrals } from '../lib/field-deferrals.ts';
+import { useFieldDeferrals } from '../lib/field-deferrals.ts';
 import { fieldBoothProductGroups, fieldBoothTodoKey, groupFieldBoothTodos } from '../lib/field-booth-todos.ts';
 import { fieldChatBoothKey } from '../lib/field-chat-booths.ts';
 import { useFieldBoothMarks } from '../lib/field-booth-marks.ts';
@@ -205,12 +205,13 @@ function useFieldDeferralUpdates(
 ) {
   const { client, userId } = model.props;
   const { teamId, eventId, accessLost, preferences } = model.session;
-  const { handleAccessLost, refreshDeferralsRef } = model.updates;
+  const { handleAccessLost, refreshDeferralsRef, selectedDay } = model.updates;
   const { reminder } = model.roster;
 
   const deferrals = useFieldDeferrals(client, { teamId, eventId, userId }, {
     enabled: !accessLost,
     remindersEnabled: !accessLost && preferences.deferral.enabled,
+    eventDay: selectedDay,
     polling: false,
     onReminder: reminder,
     onAccessLost: handleAccessLost,
@@ -533,7 +534,7 @@ function createFieldSheetRenderer(
   const { submitMark, mapBoothIds } = model.mapActions;
   const { share } = model.sharing;
   const { purchaseScope, groupDraftKey } = model.draftReader;
-  const { deferralPanel } = model.deferralPanelView;
+  const { deferralPanel, canRemoveDeferral, removeDeferral } = model.deferralPanelView;
   const { formatBoothCode } = model.session;
   const { groupAction, setBoothCompletion, stepInlineQuantity, storeBoothPurchase } = model.boothActions;
   const { pageFeedback, singleSettleCatalogImages } = model.menus;
@@ -683,19 +684,10 @@ function createFieldSheetRenderer(
           actions.push({ label: t('detailActionAddTempOrder'), icon: Plus, onSelect: () => { setActiveBooth({ mapId, code: anchor.boothCode }); openSheet({ kind: 'add' }); } });
         }
       }
-      if (detailActiveDeferral?.canEdit && deferrals.snapshot?.canWrite) {
+      if (canRemoveDeferral(anchor) && deferrals.snapshot?.canWrite) {
         actions.push({
           label: t('detailActionRemoveDeferral'), icon: Undo2, disabled: busy || batchBusy || !online,
-          onSelect: () => {
-            if (busy || batchBusy || !online) return;
-            const kind = detailActiveDeferral.deferralKind;
-            void deferrals.resolveBooth(anchor, 'cancelled', detailActiveDeferral.revision, undefined, kind).then(() => {
-              pollerRef.current?.recordLocalMutation();
-              const taskIds = resolvedReminderTaskIds('cancelled', members, detailActiveDeferral.taskId ?? anchor.taskId);
-              setReminders(queue => queue.filter(item => item.tab !== 'deferred' || (item.deferralKind ?? 'general') !== kind || !item.taskId || !taskIds.has(item.taskId)));
-              setNotice({ body: t('noticeDeferralResolvedCancelled') });
-            }, error => setNotice({ body: error instanceof Error ? error.message : t('errBoothUpdateFailed') }));
-          },
+          onSelect: () => { if (!busy && !batchBusy && online) void removeDeferral(anchor); },
         });
       }
       if (canEdit && !compactMapDetail) {
@@ -875,7 +867,8 @@ function createFieldSheetRenderer(
             {detailAttempt && <p className="field-notice" role="status">{detailAttempt.rejected ? t('detailAttemptRejectedPrefix', { reason: detailAttempt.rejected }) : t('detailAttemptSavedLocal')}</p>}
             {!hidePurchaseSummary && detailGroup.rows.some(row => states.get(row.taskId)?.boothPurchase?.pendingAllocation) && <p className="field-notice">{t('detailPendingAllocationNotice')}</p>}
             <FieldBoothPurchaseEditor ref={purchaseEditor} scope={purchaseScope} estimateTarget={compactMapDetail ? estimateTarget : null} hideSummary={hidePurchaseSummary} key={[detailGroup.id, detailSheet.intent, detailAttempt?.rejected && detailAttempt.id].join(':')}
-              deferPanel={preferences.deferral.enabled && !previewDetail && deferrals.snapshot ? deferralPanel(detailGroup.task, false) : undefined}
+              deferPanel={preferences.deferral.enabled && !previewDetail && deferrals.snapshot
+                ? close => deferralPanel(detailGroup.task, false, { onAfterSave: close, onAfterResolve: close }) : undefined}
               deferRevisionKey={detailActiveDeferral ? `${detailActiveDeferral.deferralKind}:${detailActiveDeferral.revision}:${detailActiveDeferral.dueAt}` : ''}
               confirmTarget={showRouteSheetActions && routeVisit?.mode === 'live' ? routeConfirmTarget : null}
               getProductEdits={() => productEdits.forGroup(detailGroup, states)} hasPendingEdit={productEdits.hasPendingEdit}
