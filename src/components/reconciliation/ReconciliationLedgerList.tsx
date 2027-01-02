@@ -1,9 +1,8 @@
 import { useBoothCodeDisplay } from '../BoothCodeDisplay.ts';
-import { useMemo, useRef, useState } from 'react';
-import { Image as ImageIcon, ImageDown, Search, User, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ImageDown, Search, User, X } from 'lucide-react';
 import { ledgerBoothLabel, ledgerMoney, ledgerResultLabels, type ReconciliationLine } from '../../lib/field-reconciliation.ts';
 import type { FormalReport } from '../../lib/field-formal-settlement.ts';
-import { buildTaskDemandGalleryEntries, type TaskDemandGalleryEntry } from '../../lib/field-task-images.ts';
 import type { ManagedTask, TaskManagementScope } from '../../lib/task-management.ts';
 import {
   desktopLedgerPurchaseStatus, desktopLedgerStatus, type DesktopPurchaseStatusContext,
@@ -19,40 +18,11 @@ import {
 import { useTasksMessages, tasksGroupModeLabel, tasksLedgerStatusLabel } from '../../i18n/tasks.ts';
 import type { SupportedLocale } from '../../i18n/index.ts';
 import { Button, SegmentedControl, SegmentedControlItem } from '../../ui/index.ts';
-import FieldCachedImage from '../FieldCachedImage.tsx';
 import FieldImageViewer from '../FieldImageViewer.tsx';
 import { BoothInfoLink } from '../FieldSettlementReview.tsx';
 import { useReconciliationV2Copy } from './reconciliation-v2-i18n.ts';
 import { InkStamp, formatGapSummary, isClientSummaryReady } from './ClientSummaryFanDeck.tsx';
-
-type OpenedImages = { entries: TaskDemandGalleryEntry[]; opener: HTMLElement };
-
-/** Cover of the row's task: catalog page, then product picture, then booth photo. The viewer pages through all of them. */
-function LedgerThumbnail({ task, line, scope, onOpen }: {
-  task: ManagedTask; line: ReconciliationLine; scope?: TaskManagementScope; onOpen: (images: OpenedImages) => void;
-}) {
-  const { t } = useTasksMessages();
-  const displayCode = useBoothCodeDisplay();
-  const { r } = useReconciliationV2Copy();
-  const [failedId, setFailedId] = useState<string>();
-  // Stored files need the scope to be signed. Without it only direct links can be shown.
-  const entries = useMemo(() => buildTaskDemandGalleryEntries(task.row)
-    .filter(({ kind, image }) => kind !== 'note' && Boolean(scope || image.url)), [task.row, scope]);
-  const cover = entries[0];
-  if (!cover) return null;
-  const item = line.itemName.trim() || t('commonPureBoothTask');
-  const path = scope ? cover.image.path : undefined;
-  return <button type="button" className="rv2-thumb" aria-label={r('ledgerThumbAria', { item })} onClick={event => {
-    event.stopPropagation();
-    setFailedId(undefined);
-    const title = `${displayCode(line.boothCode) || t('commonUnlocatedBooth')} · ${item}`;
-    onOpen({ entries: entries.map(entry => ({ ...entry, label: title })), opener: event.currentTarget });
-  }}>
-    {failedId === cover.id ? <ImageIcon size={15} aria-hidden="true" />
-      : <FieldCachedImage key={cover.id} resource={scope && { scope, bucket: 'stallrun-demand-images', path }} src={path ? undefined : cover.image.url}
-        alt="" draggable={false} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedId(cover.id)} />}
-  </button>;
-}
+import { LedgerThumbnail, type OpenedImages } from './LedgerThumbnail.tsx';
 
 const anomalyTones: Record<ReconciliationAnomalyKind, 'warn' | 'danger' | 'info'> = {
   pending_allocation: 'warn',
@@ -136,12 +106,14 @@ function GroupHeader({ group, clientCard, canShare, onShare }: {
 
   if (group.groupBy === 'runner') {
     const runnerTitle = group.buyerName ?? group.buyerId ?? t('recUnrecordedBuyer');
-    const avatarTone = stableClientTone(group.runnerKey ?? group.key);
+    const unknownBuyer = !group.buyerId && !group.buyerName;
+    // Hashes the same key as the runner settlement page, so a runner keeps one colour on both.
+    const avatarTone = unknownBuyer ? undefined : stableClientTone(group.buyerId ?? group.buyerName ?? group.key);
     return <header className="desktop-ledger-group-head" data-group-by="runner">
       <div className="desktop-ledger-group-id">
-        <span className="rv2-avatar" data-tone={avatarTone} aria-hidden="true">{[...runnerTitle][0] ?? '?'}</span>
+        <span className="rv2-avatar" data-tone={avatarTone} data-unknown={unknownBuyer || undefined} aria-hidden="true">{[...(group.buyerName ?? '')][0] ?? '?'}</span>
         <h3 className="desktop-ledger-group-title">
-          <span className="desktop-ledger-group-name" data-unassigned={(!group.buyerName && !group.buyerId) || undefined}>{runnerTitle}</span>
+          <span className="desktop-ledger-group-name" data-unassigned={unknownBuyer || undefined}>{runnerTitle}</span>
         </h3>
         <small className="desktop-ledger-group-location ui-num">{t('recCountBoothsItems', { booths: group.boothCount, items: group.itemCount })}</small>
       </div>
@@ -325,9 +297,9 @@ export function ReconciliationLedgerList({
                   const purchase = desktopLedgerPurchaseStatus(line, linePurchaseContext(line));
                   const customer = line.customerName?.trim() || null;
                   const task = line.taskId ? taskMap?.get(line.taskId) : undefined;
+                  const circle = groupBy !== 'booth' ? line.boothName?.trim() || null : null;
                   const caption = [
                     line.boothExpenseId ? t('recBoothFeeItem') : line.unallocatedItemId ? t('recUnallocatedItem') : null,
-                    groupBy !== 'booth' ? line.boothName : null,
                     groupBy !== 'runner' ? line.buyerName : null,
                     !line.boothExpenseId && line.resultStatus ? resultLabelFor(line.resultStatus) : null,
                   ].filter(Boolean).join(' · ');
@@ -341,25 +313,28 @@ export function ReconciliationLedgerList({
                     }}>
                     <div className="desktop-ledger-row-main">
                       {task && <LedgerThumbnail task={task} line={line} scope={scope} onOpen={setOpened} />}
-                      <div className="desktop-ledger-row-line">
-                        {groupBy !== 'booth' && <span className="desktop-ledger-row-booth">
-                          <span className="desktop-ledger-row-booth-code ui-mono">{displayCode(line.boothCode) || t('commonUnlocatedBooth')}</span>
-                          <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? displayCode(line.boothCode)} />
-                        </span>}
-                        <button type="button" className="desktop-ledger-row-button" aria-current={selected || undefined}
-                          aria-label={t('recViewLineAria', { booth: ledgerBoothLabel({ boothCode: displayCode(line.boothCode), boothName: line.boothName }), item: line.itemName.trim() || t('commonPureBoothTask') })}
-                          onClick={event => { event.stopPropagation(); onSelectRow(line); }}>
-                          {line.itemName.trim() || t('commonPureBoothTask')}
-                        </button>
-                        {purchase && <span className="desktop-ledger-purchase-dot" data-status={purchase} aria-hidden="true" />}
+                      <div className="desktop-ledger-row-text">
+                        <div className="desktop-ledger-row-line">
+                          {groupBy !== 'booth' && <span className="desktop-ledger-row-booth">
+                            <span className="desktop-ledger-row-booth-code ui-mono">{displayCode(line.boothCode) || t('commonUnlocatedBooth')}</span>
+                            <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? displayCode(line.boothCode)} />
+                          </span>}
+                          <button type="button" className="desktop-ledger-row-button" aria-current={selected || undefined}
+                            aria-label={t('recViewLineAria', { booth: ledgerBoothLabel({ boothCode: displayCode(line.boothCode), boothName: line.boothName }), item: line.itemName.trim() || t('commonPureBoothTask') })}
+                            onClick={event => { event.stopPropagation(); onSelectRow(line); }}>
+                            {line.itemName.trim() || t('commonPureBoothTask')}
+                            {purchase && <span className="desktop-ledger-purchase-dot" data-status={purchase} aria-hidden="true" />}
+                          </button>
+                        </div>
+                        {((groupBy !== 'customer' && !line.boothExpenseId) || circle || caption) && <div className="desktop-ledger-row-meta">
+                          {groupBy !== 'customer' && !line.boothExpenseId && <span className="desktop-ledger-row-customer"
+                            data-empty={!customer || undefined} title={customer ?? undefined}>
+                            <User size={11} aria-hidden="true" /><span>{customer ?? t('commonUnspecified')}</span>
+                          </span>}
+                          {circle && <small className="desktop-ledger-row-circle" title={circle}>{circle}</small>}
+                          {caption && <small title={caption}>{caption}</small>}
+                        </div>}
                       </div>
-                      {((groupBy !== 'customer' && !line.boothExpenseId) || caption) && <div className="desktop-ledger-row-meta">
-                        {groupBy !== 'customer' && !line.boothExpenseId && <span className="desktop-ledger-row-customer"
-                          data-empty={!customer || undefined}>
-                          <User size={11} aria-hidden="true" />{customer ?? t('commonUnspecified')}
-                        </span>}
-                        {caption && <small>{caption}</small>}
-                      </div>}
                     </div>
                     <div className="desktop-ledger-row-qty"><QuantityCell line={line} /></div>
                     <div className="desktop-ledger-row-money"><MoneyCell line={line} /></div>

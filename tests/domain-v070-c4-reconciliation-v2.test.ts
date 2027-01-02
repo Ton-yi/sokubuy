@@ -461,3 +461,60 @@ test('Wave C4 Studio 06 components render cleanly via Vite SSR in zh-CN, ja, and
     setLocale('zh-CN');
   }
 });
+
+test('ledger thumbnail uses fixed grid tracks so portrait images cannot push hover preview badge outside the frame', async t => {
+  const css = readFileSync(new URL('../src/components/reconciliation/reconciliation-v2.css', import.meta.url), 'utf8');
+  assert.match(css, /\.rv2-thumb\s*\{[^}]*grid-template:\s*minmax\(0,\s*1fr\)\s*\/\s*minmax\(0,\s*1fr\)/s);
+  assert.match(css, /\.rv2-thumb\s*\{[^}]*width:\s*38px;\s*height:\s*38px;/s);
+  assert.match(css, /\.rv2-thumb\s*>\s*img\s*\{[^}]*min-width:\s*0;\s*min-height:\s*0;[^}]*max-width:\s*100%;\s*max-height:\s*100%;/s);
+  assert.match(css, /\.desktop-ledger-group-rows:has\(\.rv2-thumb\)\s*\.desktop-ledger-row-main\s*\{[^}]*grid-template-columns:\s*38px\s+minmax\(0,\s*1fr\)/s);
+
+  const server = await createServer({
+    configFile: false,
+    appType: 'custom',
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] },
+    logLevel: 'silent',
+  });
+  t.after(() => server.close());
+
+  const [{ ReconciliationLedgerList }, { groupReconciliationItems }] = await Promise.all([
+    server.ssrLoadModule('/src/components/reconciliation/ReconciliationLedgerList.tsx'),
+    server.ssrLoadModule('/src/lib/reconciliation-grouped-view.ts'),
+  ]);
+  const lineWithImg = makeLine({ requestId: 'r-thumb', taskId: 't-thumb', buyerId: 'u-runner', buyerName: '小张' });
+  const groups = groupReconciliationItems([reconciliationGroupItemFromLedgerLine(lineWithImg)], 'runner');
+  const taskMap = new Map([['t-thumb', {
+    row: { taskId: 't-thumb', catalogImages: [{ id: 'img1', url: 'https://example.com/portrait.png', alt: 'cover' }] },
+    state: {},
+  }]]);
+  const html = renderToStaticMarkup(createElement(ReconciliationLedgerList, {
+    query: '',
+    onQueryChange() {},
+    groupBy: 'runner',
+    onGroupByChange() {},
+    commentSearchLoading: false,
+    commentSearchError: false,
+    onRetryCommentSearch() {},
+    categoryLabel: '全部账目',
+    loading: false,
+    loaded: true,
+    countLabel: '1 位成员 · 1 项',
+    groups,
+    clientCardByKey: new Map(),
+    orderedCount: 1,
+    formalForDay: () => undefined,
+    linePurchaseContext: () => ({}),
+    onSelectRow() {},
+    onShareGroup() {},
+    emptyText: 'empty',
+    showAllQueueAction: false,
+    allQueueForPurchaseStatusCount: 0,
+    onShowAllQueue() {},
+    taskMap: taskMap as never,
+  }));
+  assert.match(html, /data-group-by="runner"/);
+  assert.match(html, /class="rv2-thumb"/);
+  assert.match(html, /class="desktop-ledger-row-text"/);
+  assert.match(html, /https:\/\/example\.com\/portrait\.png/);
+});

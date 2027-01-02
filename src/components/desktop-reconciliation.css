@@ -659,7 +659,7 @@
   max-height: calc(100dvh - var(--ui-topbar-height) - 28px);
   padding: 12px 8px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
   scrollbar-color: var(--ledger-thumb) transparent;
   scrollbar-width: thin;
 }
@@ -895,20 +895,30 @@
   gap: 8px;
 }
 
+/* The tabs move to their own line before the search box gets narrower than 240px. */
 .desktop-ledger-list-toolbar {
   flex: none;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
 }
 
+/* Same 40px height as the search box */
 .desktop-ledger-groupby {
   flex: none;
+  max-width: 100%;
+  min-height: 40px;
+}
+
+.desktop-ledger-groupby > button {
+  align-self: stretch;
+  height: auto;
 }
 
 .desktop-ledger-search {
-  flex: 1 1 auto;
+  flex: 1 1 240px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1003,17 +1013,27 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px 8px 16px;
+  gap: 12px;
+  min-height: 42px;
+  box-sizing: border-box;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--ledger-line);
+  background-color: var(--ledger-bar);
 }
 
 .desktop-ledger-table-head h2 {
-  color: var(--ui-ink-secondary);
-  font-size: 0.8rem;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ui-ink);
+  font-size: 0.82rem;
   font-weight: 650;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .desktop-ledger-count-pill {
+  flex: none;
   padding: 2px 9px;
   border-radius: 999px;
   background-color: var(--ledger-paper);
@@ -1033,7 +1053,9 @@
   overflow: hidden;
 }
 
+/* Query container: the row columns follow the width of this list, not the viewport. */
 .desktop-ledger-table-scroll {
+  container: recon-list / inline-size;
   position: absolute;
   inset: 0;
   display: grid;
@@ -1043,7 +1065,8 @@
   box-sizing: border-box;
   padding: 12px;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
   background-color: var(--ui-canvas);
   scrollbar-color: var(--ledger-thumb) transparent;
   scrollbar-gutter: stable;
@@ -1068,13 +1091,12 @@
 .desktop-ledger-group {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
   min-width: 0;
   border-top: 0;
 }
 
-/* The upward shadow paints the canvas over rows that would show behind the rounded top corners.
-   It stays shorter than the 14px gap, so it never touches the card above. */
+/* The header is a square block of canvas, and the rounded bar is painted on it. Rows scrolling underneath never
+   show behind the bar's corners, and they end 6px below it instead of running into its edge. */
 .desktop-ledger-group-head {
   position: sticky;
   top: 0;
@@ -1083,20 +1105,29 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: 4px 12px;
   box-sizing: border-box;
   min-width: 0;
-  min-height: 42px;
-  padding: 6px 12px 6px 14px;
+  min-height: 50px;
+  padding: 6px 12px 12px 12px;
   border: 0;
+  background-color: var(--ui-canvas);
+}
+
+.desktop-ledger-group-head::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 6px;
+  z-index: -1;
+  border: 1px solid var(--ledger-line);
   border-radius: var(--ui-r-md);
   background-color: var(--ui-surface-high);
-  box-shadow: 0 -10px 0 var(--ui-canvas);
 }
 
 .desktop-ledger-group-id {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px 8px;
   min-width: 0;
   flex: 1 1 220px;
@@ -1155,7 +1186,9 @@
   color: var(--ui-accent-soft-fg);
 }
 
+/* A long place gives way before the circle name does. The counts of a client or runner are short and stay whole. */
 .desktop-ledger-group-location {
+  flex: 0 3 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--ui-ink-muted);
@@ -1164,12 +1197,16 @@
   white-space: nowrap;
 }
 
+.desktop-ledger-group-head:is([data-group-by='customer'], [data-group-by='runner']) .desktop-ledger-group-location {
+  flex: none;
+}
+
 .desktop-ledger-group-totals {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 4px 8px;
   margin-left: auto;
 }
 
@@ -1248,7 +1285,7 @@
   border-radius: var(--ui-r-xs);
   background-color: var(--ui-surface-base);
   color: var(--ui-ink-secondary);
-  font-size: 0.68rem;
+  font-size: 0.7rem;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   line-height: 1.55;
@@ -1277,17 +1314,19 @@
   background-color: var(--ledger-paper);
 }
 
-/* The scroll margin keeps a row clear of the sticky group bar when it is brought into view. */
+/* Two lines on both sides: title over details, quantity and money over the status. With enough room the status
+   gets its own column (see the `recon-list` queries below).
+   The scroll margin keeps a row clear of the sticky group bar when it is brought into view. */
 .desktop-ledger-row {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 112px 104px 86px;
+  grid-template-columns: minmax(0, 1fr) 112px 92px;
   align-items: center;
-  gap: 10px;
+  gap: 4px 12px;
   box-sizing: border-box;
-  min-height: 50px;
+  min-height: 56px;
   padding: 9px 14px;
-  scroll-margin-block: 54px 14px;
+  scroll-margin-block: 56px 14px;
   border-bottom: 1px solid var(--ledger-line);
   cursor: pointer;
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy);
@@ -1305,27 +1344,37 @@
   background-color: var(--ui-accent-soft);
 }
 
+/* Accent bar in the row's own padding. It stays short of the card's rounded corners and clear of picture and chips. */
 .desktop-ledger-row[data-selected]::after {
   content: '';
   position: absolute;
-  inset: 2px;
-  border: 2px solid var(--ui-accent);
-  border-radius: calc(var(--ui-r-lg) - 3px);
+  inset-block: 10px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background-color: var(--ui-accent);
   pointer-events: none;
 }
 
+/* Picture (optional) and text. The picture column is set in reconciliation/reconciliation-v2.css. */
 .desktop-ledger-row-main {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  grid-row: 1 / span 2;
   min-width: 0;
 }
 
+.desktop-ledger-row-text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  min-width: 0;
+}
+
+/* Booth code, link and the first line of the title share one 22px line, also when the title wraps. */
 .desktop-ledger-row-line {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   flex-wrap: wrap;
-  gap: 4px 6px;
+  gap: 2px 8px;
   min-width: 0;
 }
 
@@ -1333,12 +1382,15 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
+  min-height: 22px;
 }
 
 .desktop-ledger-row-booth-code {
   display: inline-flex;
   align-items: center;
+  box-sizing: border-box;
+  min-height: 20px;
   padding: 0 6px;
   border-radius: var(--ui-r-xs);
   border: 1px solid var(--ledger-line);
@@ -1347,30 +1399,27 @@
   font-size: 0.72rem;
   font-weight: 740;
   font-variant-numeric: tabular-nums;
-  line-height: 1.55;
+  line-height: 1.5;
+  white-space: nowrap;
 }
 
+/* Less than 7em beside the booth code, and the title takes the next line instead. */
 .desktop-ledger-row-button {
-  display: inline;
+  flex: 1 1 7em;
   min-width: 0;
-  margin: 0 0 0 -4px;
-  padding: 1px 4px;
+  margin: 0;
+  padding: 1px 0;
   border: 0;
   border-radius: var(--ui-r-xs);
   background: transparent;
   color: var(--ui-ink);
   font-size: 0.84rem;
   font-weight: 640;
-  line-height: 1.4;
+  line-height: 20px;
   text-align: left;
   overflow-wrap: anywhere;
   cursor: pointer;
-  transition: color var(--ui-dur-fast) var(--ui-ease-snappy),
-    box-shadow var(--ui-dur-fast) var(--ui-ease-snappy);
-}
-
-.desktop-ledger-row-booth + .desktop-ledger-row-button {
-  margin-left: 0;
+  transition: color var(--ui-dur-fast) var(--ui-ease-snappy);
 }
 
 .desktop-ledger-row:hover .desktop-ledger-row-button,
@@ -1384,14 +1433,16 @@
 
 .desktop-ledger-row-button:focus-visible {
   outline: 2px solid var(--ui-accent);
-  outline-offset: 0;
+  outline-offset: 2px;
 }
 
+/* Flows with the title, right after its last word */
 .desktop-ledger-purchase-dot {
   display: inline-block;
-  flex: none;
   width: 7px;
   height: 7px;
+  margin-left: 7px;
+  vertical-align: 1px;
   border-radius: 999px;
   background-color: var(--ui-ink-subtle);
   box-shadow: 0 0 0 1px var(--ui-border-hairline) inset;
@@ -1403,43 +1454,64 @@
 .desktop-ledger-purchase-dot[data-status='unavailable'] { background-color: var(--ui-danger-fg); }
 .desktop-ledger-purchase-dot[data-status='cancelled'] { background-color: var(--ui-ink-muted); }
 
+/* One quiet line. The circle name gives way first, then the client, and the result keeps its room longest. */
 .desktop-ledger-row-meta {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 3px 8px;
+  gap: 6px;
   min-width: 0;
 }
 
 .desktop-ledger-row-meta small {
+  flex: 0 1 auto;
   min-width: 0;
+  overflow: hidden;
   color: var(--ui-ink-muted);
   font-size: 0.72rem;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.desktop-ledger-row-customer {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 3px;
-  max-width: 100%;
-  padding: 0 7px 0 5px;
-  border-radius: var(--ui-r-pill);
-  border: 1px solid var(--ui-accent-soft-border);
-  background-color: var(--ui-accent-soft);
-  color: var(--ui-accent-soft-fg);
-  font-size: 0.7rem;
-  font-weight: 620;
-  line-height: 1.55;
-  overflow: hidden;
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.desktop-ledger-row-meta > small.desktop-ledger-row-circle {
+  flex-shrink: 8;
+}
+
+.desktop-ledger-row-meta > small + small::before {
+  content: '·';
+  margin-right: 6px;
+  color: var(--ui-ink-subtle);
+}
+
+.desktop-ledger-row-customer {
+  display: inline-flex;
+  flex: 0 2 auto;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 7px 0 5px;
+  border-radius: var(--ui-r-pill);
+  background-color: var(--ui-accent-soft);
+  color: var(--ui-accent-soft-fg);
+  font-size: 0.7rem;
+  font-weight: 620;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.desktop-ledger-row-customer > svg {
+  flex: none;
+  opacity: 0.72;
+}
+
+.desktop-ledger-row-customer > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .desktop-ledger-row-customer[data-empty='true'] {
-  border-color: var(--ledger-line);
   background-color: var(--ui-surface-base);
   color: var(--ui-ink-muted);
   font-weight: 500;
@@ -1453,6 +1525,7 @@
 /* Quantity comparison column */
 .desktop-ledger-row-qty {
   display: flex;
+  align-self: end;
   justify-content: center;
   min-width: 0;
 }
@@ -1474,6 +1547,11 @@
   font-variant-numeric: tabular-nums;
   line-height: 1.55;
   white-space: nowrap;
+}
+
+.desktop-ledger-qty-pill small {
+  font-family: var(--ui-font-sans);
+  font-size: 0.7rem;
 }
 
 .desktop-ledger-qty-arrow {
@@ -1517,7 +1595,7 @@
   border-radius: var(--ui-r-xs);
   border: 1px dashed var(--ui-border-subtle);
   color: var(--ui-ink-muted);
-  font-size: 0.68rem;
+  font-size: 0.7rem;
   font-weight: 600;
   line-height: 1.6;
   white-space: nowrap;
@@ -1542,15 +1620,16 @@
   border: 1px solid var(--ui-warn-border);
   background-color: var(--ui-warn-bg);
   color: var(--ui-warn-fg);
-  font-size: 0.68rem;
+  font-size: 0.7rem;
   font-weight: 700;
   line-height: 1.55;
+  white-space: nowrap;
 }
 
 .desktop-ledger-qty-alloc small,
 .desktop-ledger-qty-pending {
   color: var(--ui-ink-muted);
-  font-size: 0.68rem;
+  font-size: 0.7rem;
   white-space: nowrap;
 }
 
@@ -1558,6 +1637,7 @@
 .desktop-ledger-row-money {
   display: flex;
   flex-direction: column;
+  align-self: end;
   align-items: flex-end;
   gap: 2px;
   min-width: 0;
@@ -1574,15 +1654,55 @@
 
 .desktop-ledger-money-proposal {
   color: var(--ui-info-fg);
-  font-size: 0.68rem;
+  font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  line-height: 1.4;
 }
 
 .desktop-ledger-row-status {
   display: flex;
+  grid-column: 2 / -1;
+  align-self: start;
   justify-content: flex-end;
   min-width: 0;
+}
+
+/* Wide list: everything on one line, the status in its own column */
+@container recon-list (min-width: 640px) {
+  .desktop-ledger-row {
+    grid-template-columns: minmax(0, 1fr) 112px 104px 92px;
+  }
+
+  .desktop-ledger-row-main {
+    grid-row: auto;
+  }
+
+  .desktop-ledger-row-qty,
+  .desktop-ledger-row-money,
+  .desktop-ledger-row-status {
+    grid-column: auto;
+    align-self: center;
+  }
+}
+
+/* Narrow list: the text takes the full width, the figures share the line under it */
+@container recon-list (max-width: 419.98px) {
+  .desktop-ledger-row {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    row-gap: 8px;
+  }
+
+  .desktop-ledger-row-main {
+    grid-column: 1 / -1;
+    grid-row: auto;
+  }
+
+  .desktop-ledger-row-qty,
+  .desktop-ledger-row-money,
+  .desktop-ledger-row-status {
+    grid-column: auto;
+    align-self: center;
+  }
 }
 
 .desktop-ledger .booth-url-cell { display: inline-flex; align-items: center; gap: 4px; }
@@ -1629,16 +1749,6 @@
   .desktop-ledger-grid {
     grid-template-columns: minmax(148px, 16%) minmax(0, 1fr) minmax(296px, 34%);
     gap: 10px;
-  }
-
-  .desktop-ledger-row {
-    grid-template-columns: minmax(0, 1fr) 96px 96px;
-  }
-
-  .desktop-ledger-row-status {
-    grid-column: 1 / -1;
-    justify-content: flex-start;
-    margin-top: -2px;
   }
 }
 
@@ -1693,49 +1803,12 @@
     min-height: 220px;
   }
 
-  .desktop-ledger-row {
-    grid-template-columns: minmax(0, 1fr) auto auto auto;
-  }
-
-  .desktop-ledger-row-status {
-    grid-column: auto;
-    margin-top: 0;
-  }
-
   .desktop-ledger-toolbar-actions {
     margin-left: 0;
   }
 }
 
 @media (max-width: 640px) {
-  .desktop-ledger-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px 10px;
-  }
-
-  .desktop-ledger-row-main {
-    grid-column: 1 / -1;
-  }
-
-  .desktop-ledger-row-qty {
-    justify-content: flex-start;
-  }
-
-  .desktop-ledger-row-money {
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .desktop-ledger-row-status {
-    grid-column: 1 / -1;
-    justify-content: flex-start;
-  }
-
-  .desktop-ledger-list-toolbar {
-    flex-wrap: wrap;
-  }
-
   .desktop-ledger-search {
     flex-basis: 100%;
   }
@@ -1974,9 +2047,10 @@
   display: flex;
   gap: 6px;
   min-width: 0;
-  margin: -2px;
-  padding: 2px 24px 2px 2px;
+  margin: -3px;
+  padding: 3px 24px 3px 3px;
   overflow-x: auto;
+  overflow-y: hidden;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
   -webkit-mask-image: linear-gradient(to right, var(--ui-ink) calc(100% - 24px), transparent);
@@ -2041,6 +2115,48 @@
 .mobile-recon .field-rec-card[data-anomaly] { border-color: var(--ui-warn-border); }
 .mobile-recon .field-rec-card[data-anomaly] .field-rec-card__head { box-shadow: inset 3px 0 0 var(--ui-warn-border); }
 .mobile-recon-row[data-open] { background: var(--ui-accent-soft); box-shadow: inset 3px 0 0 var(--ui-accent); }
+.mobile-recon-list :is(.field-rec-status, .field-rec-badge, .field-rec-qty small) { font-size: 11px; }
+
+/* Runner cards: name over counts beside the avatar, subtotal over its difference on the right */
+.mobile-recon .field-rec-card[data-group-by='runner'] .field-rec-card__id {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 2px 6px;
+}
+
+.mobile-recon .field-rec-card[data-group-by='runner'] .rv2-avatar {
+  grid-row: 1 / span 2;
+  width: 32px;
+  height: 32px;
+  margin-right: 3px;
+  font-size: 14px;
+}
+
+.mobile-recon .field-rec-card[data-group-by='runner'] .field-rec-card__customer {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-recon .field-rec-card[data-group-by='runner'] .field-rec-badge {
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mobile-recon .field-rec-card[data-group-by='runner'] .field-rec-card__sum {
+  flex: none;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+/* A runner's row names both booth and client, so the client chip leaves more room for the item. */
+.mobile-recon .field-rec-card[data-group-by='runner'] .field-rec-chip:not(.field-rec-chip--booth) { max-width: 32%; }
 
 .mobile-recon-row__buyer {
   min-width: 0;
