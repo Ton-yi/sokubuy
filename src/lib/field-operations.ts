@@ -1,4 +1,4 @@
-import { readEventPreferences, type EventPreferences } from './event-preferences.ts';
+import { readEventPreferences, type ResolvedEventPreferences } from './event-preferences.ts';
 import { isConflictCode } from './conflict-code.ts';
 import {
   decodeEventPriorityMode,
@@ -35,7 +35,7 @@ export type FieldTaskState = TaskVersion & {
   };
 };
 
-export type FieldOperationsSnapshot = Partial<EventPreferences> & {
+export type FieldOperationsSnapshot = Partial<ResolvedEventPreferences> & {
   priorityMode?: EventPriorityMode;
   priorityDisplayStyle?: ResolvedPriorityDisplayStyle;
   tasks: FieldTaskState[];

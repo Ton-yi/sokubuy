@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { rpcAsMember } from './member-operations.ts';
 import {
-  isEventPreferencesPatch, readEventPreferences, validateDeferralLists,
+  isEventPreferencesPatch, readEventPreferences, validateDeferralLists, validateEventDeferralDefaults,
   type BooleanEventPreferenceKey, type EventPreferencesPatch, type ResolvedEventPreferences,
 } from './event-preferences.ts';
 
@@ -20,6 +20,11 @@ export async function saveEventPreferences(
     p_team_id: teamId, p_event_id: eventId, p_preferences: patch,
   });
   if (error || !data || Object.entries(patch).some(([key, value]) => {
+    if (key === 'deferralDefaults') {
+      const sent = validateEventDeferralDefaults(value);
+      const saved = validateEventDeferralDefaults(data.deferralDefaults);
+      return !sent.ok || !saved.ok || JSON.stringify(sent.defaults) !== JSON.stringify(saved.defaults);
+    }
     if (key !== 'deferralLists') return data[key] !== value;
     const sent = validateDeferralLists(value);
     const saved = validateDeferralLists(data.deferralLists);
