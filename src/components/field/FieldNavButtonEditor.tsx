@@ -33,6 +33,8 @@ export type FieldNavButtonEditorProps = {
   deferralEnabled: boolean;
   /** Applied at once and stored on this device. */
   onChange: (patch: FieldNavButtonPatch) => void;
+  /** Switches the active edited button directly from the live bottom-bar preview. */
+  onSelectTab?: (tab: FieldTab) => void;
   onClose: () => void;
 };
 
@@ -60,24 +62,43 @@ export function fieldNavColor(color: FieldNavItem['color']): string | undefined 
   return color === 'default' ? undefined : color;
 }
 
-/** The real bar with the edited button in the chosen state. Looks only: it is inert and hidden from screen readers. */
-function NavPreview({ nav, tab, label, state }: {
-  nav: readonly FieldNavItem[]; tab: FieldTab; label: string; state: PreviewState;
+/** The real bar with the edited button in the chosen state; tapping any tab switches what is being edited. */
+function NavPreview({ nav, tab, label, state, onSelectTab }: {
+  nav: readonly FieldNavItem[]; tab: FieldTab; label: string; state: PreviewState; onSelectTab?: (tab: FieldTab) => void;
 }) {
-  const { locale } = useFieldV090Wave2Messages();
+  const { locale, t } = useFieldV090Wave2Messages();
+  const { t: wave1 } = useFieldV090Messages();
   const tabLabels = fieldTabLabels(locale);
   const items = nav.filter(item => item.visible || item.tab === tab);
   const current = state === 'idle' ? items.find(item => item.tab !== tab)?.tab : tab;
+  const interactive = Boolean(onSelectTab);
   return (
-    <div className="field-nav-preview__bar" inert aria-hidden="true" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
-      {items.map(item => (
-        <button key={item.tab} type="button" tabIndex={-1} data-deferral-color={fieldNavColor(item.color)}
-          aria-current={item.tab === current ? 'page' : undefined}
-          data-long-pressing={item.tab === tab && state === 'holding' ? '' : undefined}>
-          <FieldNavIcon tab={item.tab} icon={item.icon} />
-          <span>{(item.tab === tab ? label : item.label) || tabLabels[item.tab]}</span>
-        </button>
-      ))}
+    <div
+      className="field-nav-preview__bar"
+      role={interactive ? 'group' : undefined}
+      aria-label={interactive ? wave1('deferralListPreview') : undefined}
+      inert={interactive ? undefined : true}
+      aria-hidden={interactive ? undefined : true}
+      data-interactive={interactive ? '' : undefined}
+      style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
+    >
+      {items.map(item => {
+        const displayName = (item.tab === tab ? label : item.label) || tabLabels[item.tab];
+        const editing = item.tab === tab;
+        return (
+          <button key={item.tab} type="button" tabIndex={interactive ? 0 : -1} data-no-swipe=""
+            data-deferral-color={fieldNavColor(item.color)}
+            data-editing={editing ? '' : undefined}
+            aria-current={item.tab === current ? 'page' : undefined}
+            aria-pressed={interactive ? editing : undefined}
+            aria-label={interactive ? t('navEditorTitle', { name: displayName }) : undefined}
+            data-long-pressing={editing && state === 'holding' ? '' : undefined}
+            onClick={interactive ? () => { if (!editing) onSelectTab?.(item.tab); } : undefined}>
+            <FieldNavIcon tab={item.tab} icon={item.icon} />
+            <span>{displayName}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -173,7 +194,7 @@ function cut(value: string) {
 }
 
 /** Edits the look and the hold action of one bottom navigation button. Shown in place of the button list. */
-export function FieldNavButtonEditor({ nav, tab, lists, deferralEnabled, onChange, onClose }: FieldNavButtonEditorProps) {
+export function FieldNavButtonEditor({ nav, tab, lists, deferralEnabled, onChange, onSelectTab, onClose }: FieldNavButtonEditorProps) {
   const { locale, t } = useFieldV090Wave2Messages();
   const { t: wave1 } = useFieldV090Messages();
   const item = nav.find(row => row.tab === tab) ?? defaultFieldNavItem(tab);
@@ -224,7 +245,12 @@ export function FieldNavButtonEditor({ nav, tab, lists, deferralEnabled, onChang
         <h3 id={id + '-title'}>{t('navEditorTitle', { name: item.label || standardName })}</h3>
       </header>
       <div className="field-nav-preview">
-        <NavPreview nav={nav} tab={tab} label={label} state={silent && state === 'holding' ? 'selected' : state} />
+        <NavPreview nav={nav} tab={tab} label={label} state={silent && state === 'holding' ? 'selected' : state}
+          onSelectTab={onSelectTab ? next => {
+            if (next === tab) return;
+            latest.current();
+            onSelectTab(next);
+          } : undefined} />
         <SegmentedControl<PreviewState> value={silent && state === 'holding' ? 'selected' : state} onValueChange={setState}
           size="sm" scene="expressive" fullWidth aria-label={wave1('deferralListPreview')}>
           {previewStates.map(([value, key]) => (

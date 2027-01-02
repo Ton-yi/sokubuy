@@ -103,6 +103,17 @@
   color: var(--ui-ink-muted);
   font-size: 11px;
   line-height: 1.5;
+  touch-action: manipulation;
+  transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.field-nav-preview__bar[data-interactive] button { cursor: pointer; }
+.field-nav-preview__bar[data-interactive] button[data-editing] {
+  box-shadow: inset 0 0 0 1.5px var(--ui-accent-soft-border);
+  background: var(--ui-surface-lowest);
+}
+.field-nav-preview__bar[data-interactive] button:active { transform: scale(var(--ui-press-scale)); }
+@media (hover: hover) {
+  .field-nav-preview__bar[data-interactive] button:hover:not([data-editing]) { background: var(--ui-surface-high); }
 }
 .field-nav-preview__bar button[aria-current='page'] { font-weight: 600; }
 

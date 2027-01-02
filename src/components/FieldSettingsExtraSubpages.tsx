@@ -101,6 +101,7 @@ export function NavDeviceSubpage({ preferences, onChange, eventDeferral }: Field
   if (editing) return <div ref={root} className="field-settings-subpage">
     <FieldNavButtonEditor key={editing} nav={preferences.nav} tab={editing} lists={activeLists} deferralEnabled={preferences.deferral.enabled}
       onChange={patch => onChange(v => ({ ...v, nav: updateFieldNavItem(v.nav, editing, patch) }))}
+      onSelectTab={next => setEditing(next)}
       onClose={() => { closedEditor.current = editing; setEditing(null); }} />
   </div>;
   return <div ref={root} className="field-settings-subpage">
