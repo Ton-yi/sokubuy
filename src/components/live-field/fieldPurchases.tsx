@@ -4,7 +4,7 @@ import { type CloudDemandTask } from '../../lib/cloud-demand.ts';
 import { executeFieldOperation, withFieldRequestDeadline, type FieldOperation } from '../../lib/field-operations.ts';
 import { FieldPurchaseStorageError, type PurchaseDraft } from '../../lib/field-purchase-recovery.ts';
 import { DEFAULT_FIELD_REMINDER } from '../../lib/field-preferences.ts';
-import { boothDeferralActions, resolvedReminderTaskIds } from '../../lib/field-deferrals.ts';
+import { boothDeferralActions, resolvedReminderTaskIds, type FieldDeferral as Deferral, type FieldDeferralResolution } from '../../lib/field-deferrals.ts';
 import { eventDayTimes } from '../../lib/event-calendar.ts';
 import { saveFieldPhoto, triggerCameraInput } from '../../lib/field-photos.ts';
 import { fieldBoothTodoKey, type FieldBoothTodo } from '../../lib/field-booth-todos.ts';
@@ -239,8 +239,10 @@ export function createDeferralPanel(
   const { boothsById, states, boothQueue, pollerRef } = model.updates;
   const { members, venues } = model.roster;
   const { deferrals } = model.deferralUpdates;
-  const { purchaseQueue, allDeferrals, deferralMode, deferralLists, deferralDefaults, selectedKind, deferralOutcomes, productEdits, refresh,
+  const { purchaseQueue, deferralMode, deferralLists, deferralDefaults, selectedKind, productEdits, refresh,
     move, setMove } = model.sync;
+  const allDeferrals = model.sync.eventAllDeferrals ?? model.sync.allDeferrals;
+  const deferralOutcomes = model.sync.eventDeferralOutcomes ?? model.sync.deferralOutcomes;
   const t90 = getFieldV090Translator(locale);
   const listName = (id: string) => formatDeferralListDisplayName(deferralLists.find(list => list.id === id) ?? { id }, locale);
   function remember(recentListKey: string) {
@@ -282,12 +284,47 @@ export function createDeferralPanel(
   </div>;
   const { readLocalBoothDraft } = model.draftReader;
 
-  function deferralPanel(row: CloudDemandTask, detail = false) {
-    if (!preferences.deferral.enabled || !deferrals.snapshot) return undefined;
+  function boothActionsFor(row: CloudDemandTask) {
     const groupId = fieldBoothTodoKey(row);
     const group = boothsById.get(groupId);
-    const membersOfBooth = group?.rows ?? [row];
     const actions = boothDeferralActions(groupId, group?.rows ?? [], states, boothQueue, purchaseQueue.tasks);
+    return { group, actions };
+  }
+
+  async function resolveDeferralForRow(row: CloudDemandTask, resolution: FieldDeferralResolution,
+    revision: string | undefined, activeDeferral: Deferral) {
+    const kind = activeDeferral.deferralKind;
+    const { group, actions } = boothActionsFor(row);
+    const taskVersions = resolution === 'signed' ? await actions.completionVersions(() => readLocalBoothDraft(group)) : undefined;
+    if (resolution === 'signed' && group) await productEdits.flush(group);
+    await deferrals.resolveBooth(row, resolution, revision, taskVersions, kind);
+    pollerRef.current?.recordLocalMutation();
+    if (resolution === 'signed') await refresh();
+    const taskIds = resolvedReminderTaskIds(resolution, group?.rows ?? [row], activeDeferral.taskId ?? row.taskId);
+    setReminders(queue => queue.filter(item => item.tab !== 'deferred' || (item.deferralKind ?? 'general') !== kind
+      || !item.taskId || !taskIds.has(item.taskId)));
+    setNotice({ body: resolution === 'signed' ? t('noticeDeferralResolvedSigned') : t('noticeDeferralResolvedCancelled') });
+  }
+
+  function canRemoveDeferral(row: CloudDemandTask): boolean {
+    return Boolean(preferences.deferral.enabled && deferrals.snapshot && allDeferrals.get(row.taskId)?.canEdit);
+  }
+
+  async function removeDeferral(row: CloudDemandTask): Promise<boolean> {
+    const activeDeferral = allDeferrals.get(row.taskId);
+    if (!preferences.deferral.enabled || !deferrals.snapshot?.canWrite || !online || !activeDeferral?.canEdit) return false;
+    try {
+      await resolveDeferralForRow(row, 'cancelled', activeDeferral.revision, activeDeferral);
+      return true;
+    } catch (error) {
+      setNotice({ body: error instanceof Error ? error.message : t('cancelRevisitError') });
+      return false;
+    }
+  }
+
+  function deferralPanel(row: CloudDemandTask, detail = false, options?: { onAfterSave?: () => void; onAfterResolve?: () => void }) {
+    if (!preferences.deferral.enabled || !deferrals.snapshot) return undefined;
+    const { actions } = boothActionsFor(row);
     const activeDeferral = allDeferrals.get(row.taskId);
     let savedRevision: string | undefined;
     const eventDay = row.eventDay ?? maps.find(map => map.id === row.eventMapId)?.event_day;
@@ -309,6 +346,7 @@ export function createDeferralPanel(
       alreadyCompleted={actions.alreadyCompleted}
       members={members} venues={venues} showNote={detail}
       disabled={!deferrals.snapshot.canWrite || !online}
+      onAfterSave={options?.onAfterSave} onAfterResolve={options?.onAfterResolve}
       onSave={async input => {
         actions.checkSave();
         // The RPC compares the destination slot's revision; cross-list moves lock & verify the source slot too.
@@ -325,19 +363,9 @@ export function createDeferralPanel(
         pollerRef.current?.recordLocalMutation();
         return saved;
       }}
-      onResolve={detail && activeDeferral?.canEdit ? async (resolution, revision) => {
-        const kind = activeDeferral.deferralKind;
-        const taskVersions = resolution === 'signed' ? await actions.completionVersions(() => readLocalBoothDraft(group)) : undefined;
-        if (resolution === 'signed' && group) await productEdits.flush(group);
-        await deferrals.resolveBooth(row, resolution, revision, taskVersions, kind);
-        pollerRef.current?.recordLocalMutation();
-        if (resolution === 'signed') await refresh();
-        const taskIds = resolvedReminderTaskIds(resolution, membersOfBooth, activeDeferral.taskId ?? row.taskId);
-        setReminders(queue => queue.filter(item => item.tab !== 'deferred' || (item.deferralKind ?? 'general') !== kind || !item.taskId || !taskIds.has(item.taskId)));
-        setNotice({ body: resolution === 'signed' ? t('noticeDeferralResolvedSigned') : t('noticeDeferralResolvedCancelled') });
-      } : undefined} /></>;
+      onResolve={activeDeferral?.canEdit
+        ? (resolution, revision) => resolveDeferralForRow(row, resolution, revision, activeDeferral)
+        : undefined} /></>;
   }
-  return {
-    deferralPanel, moveNotice,
-  };
+  return { deferralPanel, moveNotice, canRemoveDeferral, removeDeferral };
 }

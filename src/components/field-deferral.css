@@ -2,7 +2,7 @@
   display: grid; gap: 8px; padding: 10px 12px;
   background: var(--ui-surface-base);
   border: 1px solid var(--ui-border-hairline); border-radius: var(--ui-r-sm);
-  color: var(--field-ink, var(--ui-ink));
+  color: var(--ui-ink); font-variant-numeric: tabular-nums lining-nums;
 }
 .field-deferral-heading, .field-deferral-recipients header {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -27,8 +27,20 @@
 .field-deferral-confirm > span, .field-deferral-rail-button > span, .field-deferral-targets label > span {
   min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.field-deferral-confirm:is([data-current], [data-full]), .field-deferral-targets label:has(:checked) {
+.field-deferral-confirm[data-intent='add'], .field-deferral-confirm[data-intent='move'],
+.field-deferral-rail-button[data-deferral-color] {
+  background: var(--dl-soft); border-color: var(--dl-border); color: var(--dl-fg);
+}
+.field-deferral-confirm[data-full]:is([data-intent='add'], [data-intent='move']),
+.field-deferral-confirm[data-intent='update'], .field-deferral-targets label:has(:checked),
+.field-deferral-rail-button[data-deferral-color][data-time-changed='true'] {
   color: var(--dl-on-solid); background: var(--dl-solid); border-color: var(--dl-solid);
+}
+.field-deferral-confirm[data-intent='remove'] {
+  background: var(--ui-surface-lowest); border: 2px solid var(--dl-solid); color: var(--ui-ink);
+}
+.field-deferral-confirm[data-removed] {
+  background: var(--ui-ok-bg); border-color: var(--ui-ok-border); color: var(--ui-ok-fg);
 }
 .field-deferral-confirm:not(:disabled):active, .field-deferral-rail-button:not(:disabled):active {
   transform: scale(var(--ui-press-scale));
@@ -41,17 +53,23 @@
 }
 .field-deferral-rail-button[aria-expanded='true'] { box-shadow: inset 0 0 0 2px var(--ui-accent); }
 /* A running save keeps its colors, so only a button that cannot be used turns gray. */
-.field-deferral-picker :is(.field-deferral-confirm, .field-deferral-rail-button:not([aria-busy='true'])):disabled,
+.field-deferral-picker :is(.field-deferral-confirm, .field-deferral-rail-button):not([aria-busy='true']):disabled,
 .field-deferral-targets label:has(:disabled):not(:has(:checked)) {
   color: var(--ui-ink-secondary); background: var(--ui-surface-high); border-color: var(--ui-border-subtle);
   opacity: 1; cursor: default;
 }
-.field-deferral-picker .field-deferral-rail-button[aria-busy='true']:disabled { opacity: 1; cursor: default; }
+.field-deferral-picker :is(.field-deferral-confirm, .field-deferral-rail-button)[aria-busy='true']:disabled { opacity: 1; cursor: default; }
 .field-deferral-picker :is(.field-deferral-confirm, .field-deferral-rail-button):focus-visible,
 .field-deferral-targets label:has(:focus-visible) {
   outline: 2px solid var(--ui-accent); outline-offset: -2px;
 }
-.field-deferral-tick { position: absolute; inset: 2px 2px auto auto; }
+.field-deferral-badge {
+  position: absolute; inset: 3px 3px auto auto; display: grid; place-items: center;
+  width: 16px; height: 16px; border-radius: var(--ui-r-pill, 999px);
+}
+.field-deferral-confirm[data-intent='remove'] .field-deferral-badge { background: var(--dl-solid); color: var(--dl-on-solid); }
+.field-deferral-confirm[data-intent='update'] .field-deferral-badge { background: var(--dl-on-solid); color: var(--dl-solid); }
+.field-deferral-confirm[data-intent='move'] .field-deferral-badge { background: var(--dl-border); color: var(--dl-fg); }
 .field-deferral-targets {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px;
 }
@@ -67,9 +85,9 @@
   flex-direction: row; gap: 8px; width: 100%; max-width: none; height: 48px;
   padding-inline: 12px; font-size: 14px; border-radius: var(--ui-r-cta);
 }
-.field-deferral-help { overflow-wrap: anywhere; color: var(--field-muted, var(--ui-ink-muted)); font-size: 11px; line-height: 1.5; }
+.field-deferral-help { overflow-wrap: anywhere; color: var(--ui-ink-muted); font-size: 11px; line-height: 1.5; }
 .field-deferral-invalid { color: var(--ui-danger-fg); }
-.field-deferral-outcome { color: var(--field-muted, var(--ui-ink-muted)); font-size: 12px; line-height: 1.5; }
+.field-deferral-outcome { color: var(--ui-ink-muted); font-size: 12px; line-height: 1.5; }
 .field-deferral-resolution { display: flex; flex-wrap: wrap; gap: 8px; }
 .field-deferral-resolution button { min-height: 44px; }
 .field-deferral-resolution button[aria-pressed] {
@@ -90,14 +108,13 @@
   display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 10px;
   text-align: left; background: var(--ui-surface-base); border-radius: var(--ui-r-xs); border: none; color: var(--ui-ink);
 }
-.field-deferral-recipient-list small { color: var(--field-muted, var(--ui-ink-muted)); }
+.field-deferral-recipient-list small { color: var(--ui-ink-muted); }
 .field-deferral-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* The rail's content box is 68px tall. Only the wheel column shares space with the status. */
 .field-deferral-picker[data-compact] {
   container: deferral-rail / inline-size;
   box-sizing: border-box; display: flex; flex-direction: column; justify-content: center;
   gap: 2px; width: 100%; height: 76px; min-width: 0; padding: 4px 7px; border: 0; border-radius: 0;
-  font-variant-numeric: tabular-nums lining-nums;
 }
 .field-deferral-picker[data-compact] .field-deferral-clock-row {
   display: grid; grid-template: 52px 14px / minmax(0, 1fr) auto; align-items: stretch;
@@ -112,6 +129,7 @@
 .field-deferral-picker[data-compact] .field-deferral-confirm-stack > button {
   width: clamp(48px, 18cqi, 56px); height: 68px; padding: 4px 2px;
 }
+.field-deferral-picker[data-compact] .field-deferral-confirm-stack > button:has(.field-deferral-badge) { padding-top: 14px; }
 .field-deferral-picker[data-compact] .field-deferral-confirm-stack > .field-deferral-rail-button { width: clamp(58px, 22cqi, 68px); }
 .field-deferral-picker[data-compact] .field-time-wheels { gap: 4px; }
 .field-deferral-picker[data-compact] .field-wheel { min-width: 0; flex: 1; }
@@ -171,6 +189,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .field-deferral-picker:not([data-compact]) .field-deferral-confirm[data-dual] { flex: 1 1 0; min-height: 46px; }
+.field-deferral-picker:not([data-compact]) .field-deferral-confirm-stack:has(.field-deferral-badge) { min-width: 64px; }
 .field-deferral-note, .field-deferral-note textarea, .field-deferral-recipients { min-width: 0; width: 100%; }
 .field-deferral-note textarea { resize: vertical; }
 .field-detail-sections .live-field-detail-defer .field-deferral-picker {
@@ -222,12 +241,24 @@
   touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent; transition: transform var(--ui-dur-fast) var(--ui-ease-spring);
 }
-.field-deferral-sheet .field-deferral-sheet__tile[data-current] {
+.field-deferral-sheet .field-deferral-sheet__tile[data-intent='update'] {
   padding-inline-end: 24px; border-color: var(--dl-solid); background: var(--dl-solid); color: var(--dl-on-solid);
+}
+.field-deferral-sheet .field-deferral-sheet__tile[data-intent='remove'] {
+  padding-inline-end: 24px; border: 2px solid var(--dl-solid); background: var(--ui-surface-lowest); color: var(--ui-ink);
 }
 .field-deferral-sheet .field-deferral-sheet__tile:disabled { opacity: 1; cursor: default; }
 .field-deferral-sheet .field-deferral-sheet__tile:not(:disabled):active { transform: scale(var(--ui-press-scale)); }
+.field-deferral-confirm[data-pending], .field-deferral-sheet .field-deferral-sheet__tile[data-pending] {
+  background: var(--ui-warn-bg); border-color: var(--ui-warn-border); color: var(--ui-warn-fg); transform: scale(0.97);
+}
 .field-deferral-sheet__icon { display: grid; place-items: center; height: 28px; }
+.field-deferral-sheet__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.field-deferral-sheet__sub {
+  font-size: 11px; font-weight: 500; line-height: 1.2; color: var(--ui-ink-secondary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.field-deferral-sheet__tile[data-intent='update'] .field-deferral-sheet__sub { color: inherit; opacity: 0.9; }
 .field-deferral-sheet__name {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   white-space: normal; overflow-wrap: anywhere;
@@ -248,6 +279,13 @@
 .field-deferral-sheet__foot p[role='alert'] { color: var(--ui-danger-fg); }
 .live-field-page .live-field-task-nav__picker .field-deferral-sheet button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 .field-deferral-spin { animation: field-deferral-spin 1s linear infinite; }
+.field-deferral-confirm > svg:not(.field-deferral-spin), .field-deferral-tile-content, .field-deferral-sheet__text {
+  animation: field-deferral-intent-in var(--ui-dur-fast, 140ms) var(--ui-ease-snappy);
+}
+@keyframes field-deferral-intent-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 @keyframes field-deferral-spin { to { transform: rotate(1turn); } }
 @keyframes field-deferral-sheet-in { from { opacity: 0; transform: translateX(12px); } }
 
@@ -256,8 +294,14 @@
   .field-deferral-confirm, .field-deferral-rail-button, .field-deferral-sheet .field-deferral-sheet__tile { transition: none; }
   :is(.field-deferral-confirm, .field-deferral-rail-button, .field-deferral-sheet .field-deferral-sheet__tile):not(:disabled):active { transform: none; }
   .field-deferral-sheet__view[data-view='recipients'] { animation: none; }
-  .field-deferral-spin { animation: none; }
+  .field-deferral-confirm[data-pending], .field-deferral-sheet .field-deferral-sheet__tile[data-pending] { transform: none; }
+  .field-deferral-confirm > svg:not(.field-deferral-spin), .field-deferral-tile-content,
+  .field-deferral-sheet__text, .field-deferral-spin { animation: none; }
 }
 @media (forced-colors: active) {
-  .field-deferral-sheet .field-deferral-sheet__tile[data-current] { border: 2px solid Highlight; }
+  :is(.field-deferral-picker .field-deferral-confirm, .field-deferral-sheet .field-deferral-sheet__tile) {
+    &[data-intent='remove'] { border: 2px dashed Highlight; }
+    &[data-intent='update'] { border: 2px solid Highlight; }
+    &[data-intent='add'], &[data-intent='move'] { border-color: ButtonBorder; }
+  }
 }

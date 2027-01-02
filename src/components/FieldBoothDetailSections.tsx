@@ -2,7 +2,7 @@ import { highestPriority, type EventPriorityMode } from '../domain/priority.ts';
 import { FieldPriorityPill } from './FieldPriorityPill.tsx';
 import { boothProductSaving } from './useBoothProductEdits.ts';
 import FieldCachedImage from './FieldCachedImage.tsx';
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Image as ImageIcon, Minus, Plus } from 'lucide-react';
 import type { CloudDemandTask, FieldDemandImage } from '../lib/cloud-demand.ts';
 import { boothProductLabel, hasNamedBoothProducts, fieldBoothProductGroups, fieldBoothTodoKey, type FieldBoothProductGroup } from '../lib/field-booth-todos.ts';
@@ -20,7 +20,9 @@ import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx'
 import { FieldImageGallery } from './FieldPhotoGallery.tsx';
 import { fieldMoney } from './FieldPurchaseEditor.tsx';
 import { formatReferencePriceRange } from '../lib/booth-product-catalog.ts';
+import { GOODS_SWIPE_BOUND_HAPTIC_DX, GOODS_SWIPE_DEADZONE_PX, goodsSwipeDirectionDelta, goodsSwipeNextArmed, goodsSwipeTravel, isGoodsSwipeBoundBlocked, isGoodsSwipeEdgeBlocked, resolveGoodsSwipeCommit } from '../lib/field-drawer-gestures.ts';
 import { useFieldDeepMessages } from '../i18n/field-deep.ts';
+import { useFieldGesture } from './useFieldGesture.ts';
 import './field-booth-detail-sections.css';
 
 type Props = { scope: FieldTaskLocationScope; rows: readonly CloudDemandTask[] };
@@ -129,9 +131,91 @@ export function FieldProductEditStatus({ status, onRetry }: { status?: string; o
   </p>;
 }
 
-export function FieldBoothProducts({ priorityMode, compact = false, rows, scope, onEdit, editableKeys, states, edits, syncStatus, retrySync, onStepQuantity }: Props & {
+type GoodsSwipe = { row: HTMLTableRowElement; editKey: string; lastDx: number; armed: boolean; boundVibrated: boolean; ended: boolean };
+const goodsRowFlags = ['swiping', 'swipeDir', 'swipeArmed', 'swipeBound', 'settling'] as const;
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const vibrate = (pattern: number | number[]) => { try { navigator.vibrate?.(pattern); } catch { /* Haptics are optional. */ } };
+
+/** Replaces every swipe flag on a row. Without an offset the row is at rest and keeps no inline style. */
+function paintGoodsRow({ dataset, style }: HTMLElement, flags: Partial<Record<(typeof goodsRowFlags)[number], string>> = {}, x?: number, progress = 0) {
+  for (const flag of goodsRowFlags) if (flags[flag]) dataset[flag] = flags[flag]; else delete dataset[flag];
+  if (x === undefined) { style.removeProperty('--goods-x'); style.removeProperty('--goods-p'); return; }
+  style.setProperty('--goods-x', `${x.toFixed(2)}px`);
+  style.setProperty('--goods-p', progress.toFixed(3));
+}
+
+/** Left adds one, right removes one. Frames go straight to the row, so a drag never re-renders the table. */
+function useGoodsRowSwipe(enabled: boolean, scope: string, bounds?: ReturnType<typeof boothWorkingProductBounds>, onStepQuantity?: (productKey: string, delta: -1 | 1) => void) {
+  const boundsRef = useRef(bounds);
+  boundsRef.current = bounds;
+  const session = useRef<GoodsSwipe | null>(null);
+  const timers = useRef(new Map<string, number>());
+  useEffect(() => () => { session.current = null; timers.current.forEach(timer => window.clearTimeout(timer)); timers.current.clear(); }, []);
+  function later(key: string, delay: number, run: () => void) {
+    window.clearTimeout(timers.current.get(key));
+    timers.current.set(key, window.setTimeout(() => { timers.current.delete(key); run(); }, delay));
+  }
+  function snapBack({ row, editKey }: GoodsSwipe, bounded: boolean) {
+    paintGoodsRow(row, { swipeDir: row.dataset.swipeDir, settling: bounded ? 'bound' : 'normal' }, 0);
+    later(editKey, reducedMotion() ? 0 : bounded ? 150 : 220, () => paintGoodsRow(row));
+  }
+  function showRelease({ row, editKey }: GoodsSwipe, dx: number, commit: -1 | 1 | null) {
+    if (reducedMotion()) return;
+    const value = row.querySelector<HTMLElement>('.booth-product-quantity .booth-product-value');
+    if (typeof value?.animate === 'function') value.animate(commit
+      ? [{ transform: `translateY(${commit * 5}px) scale(1.12)`, opacity: 0.6 }, { transform: 'none', opacity: 1 }]
+      : [{ transform: `translateX(${Math.sign(dx) * 3}px)` }, { transform: 'none' }], { duration: commit ? 180 : 160, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+    const stepper = commit && row.querySelector<HTMLElement>('.booth-product-stepper');
+    if (!stepper) return;
+    delete stepper.dataset.stepPulse;
+    void stepper.offsetWidth; // Restarts the ring for a rapid second step.
+    stepper.dataset.stepPulse = 'true';
+    later('pulse/' + editKey, 320, () => { delete stepper.dataset.stepPulse; });
+  }
+  function onOffset(dx: number) {
+    const swipe = session.current;
+    if (!swipe) return;
+    const { row, editKey } = swipe;
+    swipe.ended = dx === 0;
+    // useFieldGesture also reports 0 right before onSwipeRelease, so the session has to outlive it.
+    if (dx === 0) { if (swipe.lastDx) snapBack(swipe, false); return; }
+    const limits = boundsRef.current?.get(editKey);
+    const sheetMotion = swipe.lastDx ? undefined : row.closest<HTMLElement>('.field-sheet')?.dataset.sheetMotion;
+    if (!limits || ['dragging', 'settling', 'closing'].includes(sheetMotion ?? '')) { session.current = null; paintGoodsRow(row); return; }
+    const travel = goodsSwipeTravel(dx, limits.quantity, limits.max);
+    const armed = goodsSwipeNextArmed(swipe.armed, dx, limits.quantity, limits.max);
+    if (armed && !swipe.armed) vibrate(8);
+    if (travel.bounded && Math.abs(dx) >= GOODS_SWIPE_BOUND_HAPTIC_DX && !swipe.boundVibrated) { swipe.boundVibrated = true; vibrate([6, 40, 6]); }
+    Object.assign(swipe, { armed, lastDx: dx });
+    window.clearTimeout(timers.current.get(editKey));
+    paintGoodsRow(row, { swiping: 'true', swipeDir: dx < 0 ? 'left' : 'right', swipeArmed: armed ? 'true' : undefined, swipeBound: travel.bounded ? 'true' : undefined }, travel.x, travel.progress);
+  }
+  function onSwipeRelease({ x, velocityX }: { x: number; velocityX: number }) {
+    const swipe = session.current;
+    session.current = null;
+    const limits = swipe && boundsRef.current?.get(swipe.editKey);
+    // Only a locked swipe has `ended` set. An unlocked release was never drawn, so it must not change a quantity.
+    if (!swipe?.ended || !limits) return;
+    const commit = resolveGoodsSwipeCommit({ dx: x, dy: 0, velocityX, locked: true, qty: limits.quantity, max: limits.max, armed: swipe.armed });
+    const bounded = isGoodsSwipeBoundBlocked(goodsSwipeDirectionDelta(x), limits.quantity, limits.max);
+    if (commit !== null) { if (!swipe.armed) vibrate(6); onStepQuantity?.(swipe.editKey, commit); }
+    if (commit !== null || (bounded && Math.abs(x) >= GOODS_SWIPE_DEADZONE_PX)) showRelease(swipe, x, commit);
+    snapBack(swipe, bounded);
+  }
+  const gesture = useFieldGesture({ retainNativeClick: true, disabled: !enabled, onSwipe: () => {}, onOffset, onSwipeRelease, scope });
+  function onPointerDown(event: ReactPointerEvent<HTMLElement>) {
+    if (!event.isPrimary || !(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return; // A portaled viewer's press bubbles here too.
+    const row = event.target.closest<HTMLTableRowElement>('tr[data-goods-swipe]');
+    if (!row?.dataset.summaryProductKey || isGoodsSwipeEdgeBlocked(event.clientX, window.innerWidth)) return;
+    session.current = { row, editKey: row.dataset.summaryProductKey, lastDx: 0, armed: false, boundVibrated: false, ended: false };
+    gesture.onPointerDown?.(event);
+  }
+  return { onPointerDown, onPointerMove: gesture.onPointerMove, onPointerUp: gesture.onPointerUp, onPointerCancel: gesture.onPointerCancel, onLostPointerCapture: gesture.onLostPointerCapture };
+}
+
+export function FieldBoothProducts({ priorityMode, compact = false, rows, scope, onEdit, editableKeys, states, edits, syncStatus, retrySync, onStepQuantity, swipeQuantityEnabled = true }: Props & {
   priorityMode?: EventPriorityMode; compact?: boolean; states?: ReadonlyMap<string, FieldTaskState>; edits?: ReadonlyMap<string, BoothProductEdit>;
-  syncStatus?: string; retrySync?: () => void;
+  syncStatus?: string; retrySync?: () => void; swipeQuantityEnabled?: boolean;
   onEdit?: (key?: string, field?: 'quantity' | 'price', trigger?: HTMLElement) => void; editableKeys?: ReadonlySet<string>;
   onStepQuantity?: (productKey: string, delta: -1 | 1) => void;
 }) {
@@ -144,6 +228,8 @@ export function FieldBoothProducts({ priorityMode, compact = false, rows, scope,
   const summary = useMemo(() => states ? boothProductSummary(rows, workingRows, states, edits ?? new Map()) : undefined, [rows, workingRows, states, edits]);
   const bounds = useMemo(() => onStepQuantity && states ? boothWorkingProductBounds(workingRows, states, edits ?? new Map()) : undefined, [onStepQuantity, workingRows, states, edits]);
   const boothKey = rows[0] ? fieldBoothTodoKey(rows[0]) : '';
+  const goodsSwipeActive = swipeQuantityEnabled !== false && Boolean(onEdit && onStepQuantity);
+  const goodsSwipe = useGoodsRowSwipe(goodsSwipeActive, boothKey, bounds, onStepQuantity);
   const [filterState, setFilterState] = useState<{ boothKey: string; keptKeys: readonly string[] | null }>({ boothKey, keptKeys: null });
   // Drop the old booth's filter for good, so coming back to it also starts from every product.
   if (filterState.boothKey !== boothKey) setFilterState({ boothKey, keptKeys: null });
@@ -183,7 +269,7 @@ export function FieldBoothProducts({ priorityMode, compact = false, rows, scope,
       </div>
     </div>}
     <div className="booth-product-list" data-product-rows={Math.min(products.length, 3)}><table><thead><tr><th scope="col">{t('boothProductsColName')} <small className="booth-products-count">{products.length}</small></th><th scope="col">{anyPrice ? t('boothProductsColPrice') : t('boothProductsColRefPrice')}</th><th className="booth-product-times" aria-label={t('boothProductsColTimesAria')} /><th scope="col" className="booth-product-quantity">{anyQuantity ? t('boothProductsColQty') : t('boothProductsColNeedQty')}</th></tr></thead>
-      <tbody>{visibleProducts.length === 0 ? <tr className="booth-products-allset"><td colSpan={4}>{t('boothProductsFilterAllSet')}</td></tr> : visibleProducts.map((product, index) => {
+      <tbody {...goodsSwipe}>{visibleProducts.length === 0 ? <tr className="booth-products-allset"><td colSpan={4}>{t('boothProductsFilterAllSet')}</td></tr> : visibleProducts.map((product, index) => {
         const value = summary?.get(product.key);
         const price = value ? value.price : product.unitPriceMinor;
         const quantity = value?.quantity ?? product.quantity;
@@ -197,14 +283,15 @@ export function FieldBoothProducts({ priorityMode, compact = false, rows, scope,
         else if (price !== null && product.unpricedRowCount) priceHint = t('boothProductsUnpricedHint', { count: product.unpricedRowCount });
         const requested = quantity !== product.quantity ? <small className="booth-product-original">{t('boothProductsNeedBadge', { count: product.quantity })}</small> : null;
         const editable = Boolean(onEdit && (!editableKeys || editableKeys.has(editKey)));
-        return <tr key={product.key} inert={compact && index >= 2 || undefined} data-summary-product-key={editKey} data-out={quantity === 0 ? 'true' : undefined}>
-          <td><FieldProductName product={product} scope={scope} />{mixedPriority && <FieldPriorityPill priority={highestPriority(product.rows.map(row => row.priority))} mode={priorityMode} />}</td>
+        const swipeable = goodsSwipeActive && editable && workingQty !== undefined && workingMax !== undefined;
+        return <tr key={product.key} inert={compact && index >= 2 || undefined} data-summary-product-key={editKey} data-out={quantity === 0 ? 'true' : undefined} data-goods-swipe={swipeable ? '' : undefined}>
+          <td>{swipeable && <span className="booth-product-swipe-chip booth-product-swipe-chip--dec" aria-hidden="true">−1</span>}<FieldProductName product={product} scope={scope} />{mixedPriority && <FieldPriorityPill priority={highestPriority(product.rows.map(row => row.priority))} mode={priorityMode} />}</td>
           <td className="booth-product-price">{editable ? <button type="button" className="booth-product-value"
             onClick={event => { event.stopPropagation(); onEdit?.(editKey, 'price', event.currentTarget); }}
             aria-label={t('boothProductsEditPriceAria', { name: boothProductLabel(product) })} aria-description={priceHint ? priceLabel + '，' + priceHint : priceLabel}>{priceLabel}</button> : priceLabel}
             {priceHint && <small className="booth-product-original">{priceHint}</small>}</td>
           <td className="booth-product-times" aria-hidden="true">×</td>
-          <td className="booth-product-quantity"><span className="booth-product-stepper">{editable ? <>
+          <td className="booth-product-quantity">{editable ? <span className="booth-product-stepper" onClick={event => event.stopPropagation()}>
             {onStepQuantity && workingQty !== undefined && workingMax !== undefined && <button type="button" className="booth-product-step" data-no-swipe
               disabled={workingQty <= 0}
               aria-label={t('boothProductsDecQtyAria', { name: boothProductLabel(product) })}
@@ -219,7 +306,7 @@ export function FieldBoothProducts({ priorityMode, compact = false, rows, scope,
               aria-label={t('boothProductsIncQtyAria', { name: boothProductLabel(product) })}
               onClick={event => { event.stopPropagation(); onStepQuantity(editKey, 1); }}>
               <Plus size={13} /></button>}
-          </> : quantity}</span>{requested}</td>
+          </span> : <span className="booth-product-stepper">{quantity}</span>}{requested}{swipeable && <span className="booth-product-swipe-chip booth-product-swipe-chip--inc" aria-hidden="true">+1</span>}</td>
         </tr>;
       })}</tbody>
     </table></div>

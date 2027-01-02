@@ -21,7 +21,7 @@ export function useFieldNavigationEffects(
   openSheet: (value: Sheet, target?: HTMLElement | SVGElement) => void,
   endSelection: () => void,
 ) {
-  const { location } = model.props;
+  const { location, maps, onMapChange } = model.props;
   const {
     preferences, fieldNavPreference, setDeferred, setTab, setDayWithoutMap, mapId, tab, setOpenTaskSwipe,
   } = model.session;
@@ -30,8 +30,9 @@ export function useFieldNavigationEffects(
     setMapSearch, setMapQuery, mapSearch,
   } = model.mapChat;
   const { setChromeHidden, scrolledReminder, mainViewport, openedLink } = model.viewportState;
-  const { tasksById } = model.updates;
-  const { inDeferred, focusedReminder, deferralRows, reminderOnly } = model.sync;
+  const { tasksById, selectedDay } = model.updates;
+  const { inDeferred, focusedReminder, deferralRows, reminderOnly, eventAllDeferrals } = model.sync;
+  const switchedReminderDay = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (!preferences.rotate) return;
@@ -100,7 +101,11 @@ export function useFieldNavigationEffects(
   }, [visibleNavKey, tab]);
 
   useEffect(() => {
-    if (!inDeferred || !focusedReminder) { scrolledReminder.current = undefined; return; }
+    if (!inDeferred || !focusedReminder) {
+      scrolledReminder.current = undefined;
+      switchedReminderDay.current = undefined;
+      return;
+    }
     if (scrolledReminder.current === focusedReminder) return;
     const member = tasksById.get(focusedReminder);
     if (member && deferralRows.has(member.taskId)) {
@@ -108,13 +113,31 @@ export function useFieldNavigationEffects(
       openSheet({ kind: 'booth', groupId: fieldBoothTodoKey(member), code: member.boothCode, showDeferral: true });
       return;
     }
-    if (!reminderOnly.some(row => row.taskId === focusedReminder)) return;
-    const target = mainViewport.current?.querySelector(`[data-field-reminder="${CSS.escape(focusedReminder)}"]`);
-    if (!target) return;
-    target.scrollIntoView({ block: 'nearest' });
-    // Subsequent reminder refreshes must not pull the reader back while scrolling.
-    scrolledReminder.current = focusedReminder;
-  }, [inDeferred, focusedReminder, reminderOnly, deferralRows, tasksById]);
+    if (reminderOnly.some(row => row.taskId === focusedReminder)) {
+      const target = mainViewport.current?.querySelector(`[data-field-reminder="${CSS.escape(focusedReminder)}"]`);
+      if (!target) return;
+      target.scrollIntoView({ block: 'nearest' });
+      // Subsequent reminder refreshes must not pull the reader back while scrolling.
+      scrolledReminder.current = focusedReminder;
+      return;
+    }
+    // Cross-day push/banner jump: switch to the reminder's own day so day-isolated deferral lists can locate it.
+    if (switchedReminderDay.current === focusedReminder) return;
+    const reminderRow = eventAllDeferrals.get(focusedReminder);
+    const targetDay = member?.eventDay
+      ?? (member?.eventMapId ? maps.find(map => map.id === member.eventMapId)?.event_day ?? null : undefined)
+      ?? reminderRow?.eventDay;
+    if (targetDay === undefined || targetDay === selectedDay) return;
+    switchedReminderDay.current = focusedReminder;
+    const targetMap = (member?.eventMapId ? maps.find(map => map.id === member.eventMapId) : undefined)
+      ?? maps.find(map => (map.event_day ?? null) === targetDay);
+    if (targetMap) {
+      setDayWithoutMap(undefined);
+      if (targetMap.id !== mapId) onMapChange(targetMap.id);
+    } else if (targetDay) {
+      setDayWithoutMap(targetDay);
+    }
+  }, [inDeferred, focusedReminder, reminderOnly, deferralRows, tasksById, eventAllDeferrals, maps, mapId, selectedDay, onMapChange]);
 
   useEffect(() => {
     const id = location.taskId;
