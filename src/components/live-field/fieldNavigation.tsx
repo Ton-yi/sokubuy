@@ -59,8 +59,15 @@ export function useFieldNavigationEffects(
     };
   }, [preferences.rotate, routeVisitState, loadingRoute]);
 
+  // Compare destinations rather than counting mounts. Strict Mode replays the first effect.
+  const previousLocation = useRef(location);
   useEffect(() => {
-    setDayWithoutMap(undefined);
+    const previous = previousLocation.current;
+    previousLocation.current = location;
+    if (previous.mapId !== mapId || previous.view !== location.view || previous.taskId !== location.taskId
+      || previous.chatRoomId !== location.chatRoomId || previous.deferralKind !== location.deferralKind) {
+      setDayWithoutMap(undefined);
+    }
     setReminderRoom(undefined);
     setReminderTask(undefined);
     setChromeHidden(false);

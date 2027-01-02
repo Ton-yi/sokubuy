@@ -146,6 +146,7 @@ export const tasksSharedEn: Record<keyof typeof tasksSharedZh, string> = {
   enumLedgerStatusSettled: 'Settled',
   enumGroupByBooth: 'By booth',
   enumGroupByCustomer: 'By client',
+  enumGroupByRunner: 'By runner',
   enumGroupFlat: 'Flat list',
   enumDiffAll: 'All',
   enumDiffDifferent: 'Different',

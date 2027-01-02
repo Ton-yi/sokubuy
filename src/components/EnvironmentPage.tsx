@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { version as appVersion } from '../../package.json';
 import { cloudConfig, getSupabaseClient } from '../lib/supabase.ts';
-import { resolveOfflineLastFieldLocation } from '../lib/field-last-location.ts';
+import { clearLastFieldLocation, resolveOfflineLastFieldLocation } from '../lib/field-last-location.ts';
 import {
   clearLegacyWorkspaceAttempt,
   readLegacyWorkspaceAttempt,
@@ -508,6 +508,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
       foregroundRead?.abort();
       foregroundRead = undefined;
       if (event === 'SIGNED_OUT') {
+        clearLastFieldLocation();
         accessSettingsDraftCache.current.clear();
         accessSettingsDraftCache.current = createAccessSettingsDraftCache();
         if (cloudConfig.status === 'configured') {
@@ -658,6 +659,7 @@ export default function EnvironmentPage({ client: providedClient, navigationErro
     setMessage('');
     try {
       const { error: signOutError } = await client.auth.signOut({ scope: 'local' });
+      if (!signOutError) clearLastFieldLocation();
       if (!mounted.current) return;
       if (signOutError) setError(t('envErrSignOutFailed'));
       else setMessage(t('envMsgSignedOut'));

@@ -1,7 +1,7 @@
 import { useBoothCodeDisplay } from './BoothCodeDisplay.ts';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
 import { ArrowLeft, Building2, ChevronDown, ChevronRight, CircleCheck, Download, ExternalLink, Image as ImageIcon, ImageDown, Pencil,
-  ReceiptText, RotateCcw, Search, TriangleAlert, User, X } from 'lucide-react';
+  ReceiptText, RotateCcw, Search, TriangleAlert, User, Wallet, X } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { normalizeBoothInfoUrl, openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { COMPARISON_ALL, DEFAULT_COMPARISON_FILTERS, comparisonDiffLabels, comparisonHallKey, isComparisonFiltersClean, normalizeComparisonKeys,
@@ -16,13 +16,16 @@ import {
 } from '../lib/mobile-reconciliation-bag.ts';
 import FieldImageViewer from './FieldImageViewer.tsx';
 import FieldCachedImage from './FieldCachedImage.tsx';
+import { FieldRunnerSubtotalSheet } from './live-field/FieldRunnerSubtotalSheet.tsx';
 import MobileClientBagView, { FieldRecThumb, mobileBagCopy } from './live-field/MobileClientBagView.tsx';
+import { useReconciliationV2Copy } from './reconciliation/reconciliation-v2-i18n.ts';
+import { summarizeFieldDayByRunner } from '../lib/reconciliation-runner-summary.ts';
 import { matchBoothReceiptProduct } from '../lib/field-booth-purchase.ts';
 import { fieldBoothProductGroups, fieldBoothTodoKey, suggestedPurchasePrice } from '../lib/field-booth-todos.ts';
 import {
-  countPendingAllocationReceipts, formatSignedYenDelta, groupReconciliationItems, reconciliationGroupByOptions,
+  countPendingAllocationReceipts, formatSignedYenDelta, groupReconciliationItems,
   reconciliationGroupItemFromFieldItem, reconciliationQuantityDiffKind,
-  type ReconciliationAnomalyKind, type ReconciliationGroup, type ReconciliationGroupBy, type ReconciliationGroupedPendingAllocation,
+  type ReconciliationAnomalyKind, type ReconciliationGroup, type ReconciliationGroupedPendingAllocation,
   type ReconciliationGroupableItem,
 } from '../lib/reconciliation-grouped-view.ts';
 import { buildVenueHallFilterGroups, shouldShowHallFilter } from '../lib/task-management-filters.ts';
@@ -44,6 +47,7 @@ import { useTasksMessages } from '../i18n/tasks.ts';
 import type { SupportedLocale } from '../i18n/index.ts';
 import './booth-info-url-popover.css';
 import './field-settlement.css';
+import './reconciliation/runner-settlement.css';
 
 const boothKey = (line: ReconciliationLine) => JSON.stringify([line.eventDay, line.venueName, line.hallName, line.boothCode]);
 const boothLocation = (line: ReconciliationLine, t: ReturnType<typeof useTasksMessages>['t']) => [
@@ -883,6 +887,7 @@ export type MobileReconciliationPanelProps = {
   comparisonStrictIds: ReadonlySet<string>;
   comparisonUnallocatedAll: readonly FieldUnallocatedItem[];
   comparisonUnallocatedItems: readonly FieldUnallocatedItem[];
+  boothExpenses?: FieldOperationsSnapshot['boothExpenses'];
   states: ReadonlyMap<string, FieldTaskState>;
   comparisonKinds: ReadonlyMap<string, ComparisonKind>;
   comparisonFilters: ComparisonFilters;
@@ -915,14 +920,16 @@ export function MobileReconciliationPanel(props: MobileReconciliationPanelProps)
 
 function ScopedMobileReconciliationPanel({
   active, client, userId, teamId, eventId, eventDay, dayName, revision, canWrite, frozen, loaded, hasProgress,
-  dayRows, comparisonRows, comparisonStrictIds, comparisonUnallocatedAll, comparisonUnallocatedItems, states, comparisonKinds,
+  dayRows, comparisonRows, comparisonStrictIds, comparisonUnallocatedAll, comparisonUnallocatedItems, boothExpenses, states, comparisonKinds,
   comparisonFilters, comparisonOptions, comparisonScoped, comparisonScope, displayedProgress, comparisonVenueForHall,
   comparisonFocus, comparisonFocusId, comparisonFocusTarget, onClearComparisonFocus, commentSearchLoading, commentSearchError,
   onChangeFilters, onOpenShare, onOpenSettlement, onOpenAllocation, onOpenItem, onRevision,
 }: MobileReconciliationPanelProps) {
   const { locale, t } = useTasksMessages();
+  const { r } = useReconciliationV2Copy();
   const displayCode = useBoothCodeDisplay();
-  const [groupBy, setGroupBy] = useState<ReconciliationGroupBy>('booth');
+  const [groupBy, setGroupBy] = useState<'booth' | 'customer'>('booth');
+  const [runnerSheetOpen, setRunnerSheetOpen] = useState(false);
   const reportKey = JSON.stringify([userId, teamId, eventId, eventDay]);
   const [loadedReport, setLoadedReport] = useState<{ key: string; report: ReconciliationReport }>();
   const [syncTick, setSyncTick] = useState(0);
@@ -959,8 +966,10 @@ function ScopedMobileReconciliationPanel({
     return () => { write.current?.abort(); };
   }, [client, reportKey]);
 
+  // A settled day reads its ledger lines only for the runner sheet: the live snapshot has buyer ids, not their names.
+  const needsLines = !frozen || runnerSheetOpen;
   useEffect(() => {
-    if (!active || frozen) return;
+    if (!active || !needsLines) return;
     const request = new AbortController();
     void loadReconciliation({ client, userId, teamId, eventId }, eventDay, request.signal).then(next => {
       if (request.signal.aborted) return;
@@ -976,7 +985,7 @@ function ScopedMobileReconciliationPanel({
       setReadError(cause instanceof Error ? cause.message : t('fsrLedgerLoadError'));
     });
     return () => request.abort();
-  }, [active, frozen, client, userId, teamId, eventId, eventDay, reportKey, revision, syncTick, t]);
+  }, [active, needsLines, client, userId, teamId, eventId, eventDay, reportKey, revision, syncTick, t]);
 
   const lookup = useMemo(() => {
     const byTask = new Map<string, ReconciliationLine>();
@@ -1004,6 +1013,14 @@ function ScopedMobileReconciliationPanel({
     }
     return { candidates, receiptCount: countPendingAllocationReceipts(entries) };
   }, [dayRows, states, frozen]);
+
+  // Who paid is settled over the whole day too: filters narrow the list below, never a member's subtotal.
+  const runnerQuickReport = useMemo(() => summarizeFieldDayByRunner({
+    dayRows, states, eventDay, boothExpenses, unallocatedItems: comparisonUnallocatedAll, reconciliationLines: report?.lines,
+  }), [dayRows, states, eventDay, boothExpenses, comparisonUnallocatedAll, report]);
+  const runnerCount = runnerQuickReport.runners.length;
+  // This panel stays mounted behind the other tabs, and an open sheet would cover them.
+  useEffect(() => { if (!active) setRunnerSheetOpen(false); }, [active]);
 
   const groupable: ReconciliationGroupableItem<RecItem>[] = [];
   for (const row of comparisonRows) {
@@ -1238,9 +1255,14 @@ function ScopedMobileReconciliationPanel({
       </button>}
       <div className="field-rec-modebar">
         <div className="field-rec-mode" role="group" aria-label={t('recGroupModeAria')} data-value={groupBy}>
-          {reconciliationGroupByOptions.map(([value]) => <button type="button" key={value} aria-pressed={groupBy === value}
+          {(['booth', 'customer'] as const).map(value => <button type="button" key={value} aria-pressed={groupBy === value}
             data-active={groupBy === value || undefined} onClick={() => setGroupBy(value)}>{bagCopy.mode[value]}</button>)}
         </div>
+        <button type="button" className="field-rec-runner-btn min-h-[36px] whitespace-nowrap" aria-haspopup="dialog" disabled={!loaded && !hasProgress}
+          aria-label={runnerCount > 0 ? `${r('fieldRunnersBtn')} · ${r('runnerCountBadge', { n: runnerCount })}` : undefined} onClick={() => setRunnerSheetOpen(true)}>
+          <Wallet className="shrink-0" size={15} aria-hidden="true" />{r('fieldRunnersBtn')}
+          {runnerCount > 0 && <b className="ui-mono">{runnerCount}</b>}
+        </button>
         {totalBagCount > 0 && <span className="field-rec-progress" role="status" data-complete={checkedBagCount === totalBagCount || undefined}
           aria-label={bagCopy.progressAria(checkedBagCount, totalBagCount)}>
           <CircleCheck size={15} aria-hidden="true" />{bagCopy.progress} <b className="ui-mono">{checkedBagCount} / {totalBagCount}</b></span>}
@@ -1308,6 +1330,8 @@ function ScopedMobileReconciliationPanel({
         </div>;
       })}
     </div>
+    <FieldRunnerSubtotalSheet open={runnerSheetOpen} onClose={() => setRunnerSheetOpen(false)} report={runnerQuickReport}
+      eventName={report?.eventName ?? t('recPurchaseReconcileTitle')} scopeLabel={dayName ?? (eventDay || t('fsrDayScopeShort'))} />
   </div>;
 }
 

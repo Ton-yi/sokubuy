@@ -16,7 +16,9 @@ import FieldThumbnailHoverPreview from './components/FieldThumbnailHoverPreview.
 import { useLocale, type SupportedLocale } from './i18n/index.ts';
 import { captureInitialCleanRoute, parseCleanRoute, resolveClearedCleanPathname, type CleanRoute } from './lib/clean-routes.ts';
 import { isUxLabHash, parseUxLabHash, parseUxLabStudio, resolveUxLabLandingTab } from './lib/ux-lab-route.ts';
-import { resolveOfflineLastFieldLocation, shouldAutoResumeLastFieldOffline } from './lib/field-last-location.ts';
+import {
+  markFieldLocationInactive, resolveAutoResumeFieldLocation, shouldAutoResumeLastField, type LastFieldProgress,
+} from './lib/field-last-location.ts';
 import { cloudConfig } from './lib/supabase.ts';
 import { resolveFieldCopilotNavigation, workspaceCopilotHandoff, type CopilotNavAction } from './lib/copilot-nav.ts';
 const FieldPage = lazy(() => import('./components/FieldPage.tsx'));
@@ -195,29 +197,34 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   const [cleanRoute, setCleanRoute] = useState<CleanRoute | null>(() => (
     initialCleanRoute !== undefined ? initialCleanRoute : captureInitialCleanRoute()
   ));
-  const [initialBoot] = useState<{ page: Page; fieldLocation: ReturnType<typeof parseFieldReminderLocation> }>(() => {
+  const projectRef = cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local';
+  const [initialBoot] = useState<{
+    page: Page;
+    fieldLocation: ReturnType<typeof parseFieldReminderLocation>;
+    initialFieldProgress?: LastFieldProgress;
+    resumedUserId?: string;
+  }>(() => {
     const basePage = pageFromHash(cleanRoute);
     const parsedField = parseFieldReminderLocation(window.location.hash);
     if (
       !parsedField
-      && typeof navigator !== 'undefined'
-      && shouldAutoResumeLastFieldOffline({
+      && shouldAutoResumeLastField({
         pathname: window.location.pathname,
         search: window.location.search,
         hash: window.location.hash,
         hasCleanRoute: Boolean(cleanRoute),
-        onLine: navigator.onLine !== false,
+        onLine: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
       })
     ) {
-      const offlineField = resolveOfflineLastFieldLocation({
-        projectRef: cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local',
-        environment: cloudConfig.environment,
-      });
-      if (offlineField) {
+      const resumed = resolveAutoResumeFieldLocation({ projectRef, environment: cloudConfig.environment });
+      if (resumed) {
         try {
-          window.history.replaceState(window.history.state, '', formatFieldReminderLocation(offlineField));
+          window.history.replaceState(window.history.state, '', formatFieldReminderLocation(resumed.location));
         } catch { /* ignore history restrictions */ }
-        return { page: 'field', fieldLocation: offlineField };
+        return {
+          page: 'field', fieldLocation: resumed.location, initialFieldProgress: resumed.progress,
+          resumedUserId: resumed.record.userId,
+        };
       }
     }
     return { page: basePage, fieldLocation: parsedField };
@@ -226,6 +233,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   const [portalHash, setPortalHash] = useState(() => page === 'portal' || page === 'intake' ? window.location.hash : '');
   const [uxLabHash, setUxLabHash] = useState(() => page === 'ux-lab' ? window.location.hash : '#ux-lab');
   const [fieldLocation, setFieldLocation] = useState(() => initialBoot.fieldLocation);
+  const [initialFieldProgress, setInitialFieldProgress] = useState(initialBoot.initialFieldProgress);
   const [taskLocation, setTaskLocation] = useState(() => taskManagementLocation(window.location.hash));
   const [viewHash, setViewHash] = useState(() => workspaceViewHash(page) ?? '#environment');
   const workspaceLocation = workspaceRoute(viewHash);
@@ -251,6 +259,15 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   useEffect(() => {
     if (workspaceVisible || taskManagementVisible) setWorkspaceMountedOnce(true);
   }, [workspaceVisible, taskManagementVisible]);
+  function leaveEventField() {
+    markFieldLocationInactive({ projectRef });
+    setInitialFieldProgress(undefined);
+  }
+  function clearProgressForOtherEvent(location: EventMapLocation) {
+    if (location.teamId !== fieldLocation?.teamId || location.eventId !== fieldLocation.eventId) {
+      setInitialFieldProgress(undefined);
+    }
+  }
   useEffect(() => {
     function onHashChange() {
       const next = pageFromHash();
@@ -269,6 +286,8 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
       }
       setNavigationError('');
       const location = parseFieldReminderLocation(window.location.hash);
+      if (next !== 'field' || !location) leaveEventField();
+      else clearProgressForOtherEvent(location);
       setFieldLocation(location);
       setTaskLocation(taskManagementLocation(window.location.hash));
       if (nextViewHash !== undefined) setViewHash(nextViewHash);
@@ -281,6 +300,9 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
     function onPopState() {
       const incoming = captureInitialCleanRoute();
       if (incoming) {
+        if (mapDraftLocked) { onHashChange(); return; }
+        leaveEventField();
+        setFieldLocation(null);
         setCleanRoute(incoming);
         setPage('environment');
         return;
@@ -296,6 +318,8 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   }, [locale, mapDraftLocked, page, fieldLocation, taskLocation, viewHash]);
   function navigate(next: Page, ref?: string) {
     if (mapDraftLocked && (next !== page || (next === 'environment' && workspaceLocation))) { setNavigationError(shellCopy[locale].lockPageSwitch); return; }
+    // navigate('field') opens the standalone rehearsal, never an event.
+    leaveEventField();
     setNavigationError('');
     setSelectedRef(ref);
     clearCleanPathname();
@@ -303,18 +327,21 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   }
   function openWorkspace(location: WorkspaceSelection) {
     if (mapDraftLocked) { setNavigationError(shellCopy[locale].lockWorkspaceSwitch); return; }
+    leaveEventField();
     setNavigationError('');
     clearCleanPathname();
     window.location.hash = workspaceHash(location);
   }
   function openTeamMaps(teamId: string) {
     if (mapDraftLocked) { setNavigationError(shellCopy[locale].lockTeamMaps); return; }
+    leaveEventField();
     setNavigationError('');
     clearCleanPathname();
     window.location.hash = teamMapsHash(teamId);
   }
   function openEventField(location: EventMapLocation) {
     if (mapDraftLocked) { setNavigationError(shellCopy[locale].lockField); return; }
+    clearProgressForOtherEvent(location);
     setNavigationError('');
     clearCleanPathname();
     window.location.hash = formatFieldReminderLocation(location);
@@ -324,6 +351,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
       setNavigationError(shellCopy[locale].lockTasks);
       return;
     }
+    leaveEventField();
     setNavigationError('');
     clearCleanPathname();
     window.location.hash = taskManagementHash(location);
@@ -335,6 +363,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
     }
     const target = resolveFieldCopilotNavigation(action, { teamId: fieldLocation.teamId, eventId: fieldLocation.eventId });
     if (target.kind === 'stay_in_field') return;
+    if (!mapDraftLocked) leaveEventField();
     if (target.kind === 'directory') {
       setPendingCopilotAction(null);
       navigate('environment');
@@ -478,7 +507,7 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
 
   // Keep account input in memory while visiting an authorized activity map ONLY if the
   // workspace was already mounted earlier in this session — never cold-boot the heavy
-  // EnvironmentPage chunk hidden behind an offline #field cold start.
+  // EnvironmentPage chunk hidden behind a direct #field cold start.
   const retainWorkspace = workspaceVisible || taskManagementVisible || (workspaceMountedOnce && page === 'field' && Boolean(fieldLocation));
   let content: ReactNode;
   if (page === 'fixture') content = <RouteErrorBoundary resetKey="fixture">
@@ -488,7 +517,12 @@ export default function App({ client: workspaceClient, initialCleanRoute }: { cl
   </RouteErrorBoundary>;
   else if (page === 'field') content = <RouteErrorBoundary resetKey={fieldLocation ? `${fieldLocation.teamId}:${fieldLocation.eventId}:${fieldLocation.mapId}` : 'field'}>
     <Suspense fallback={<div role="status" style={{ padding: 24 }}>{shellCopy[locale].loadingField}</div>}>
-      {fieldLocation ? <EventFieldPage key={`${fieldLocation.teamId}:${fieldLocation.eventId}`} client={workspaceClient} location={fieldLocation} onMapChange={switchEventField} onBack={() => openWorkspace({ teamId: fieldLocation.teamId, eventId: fieldLocation.eventId })} onCopilotNavigate={handleFieldCopilotNavigate} />
+      {fieldLocation ? <EventFieldPage key={`${fieldLocation.teamId}:${fieldLocation.eventId}`} client={workspaceClient} location={fieldLocation}
+          initialProgress={initialFieldProgress} resumedUserId={initialFieldProgress ? initialBoot.resumedUserId : undefined}
+          onMapChange={switchEventField} onBack={() => {
+            if (!mapDraftLocked) leaveEventField();
+            openWorkspace({ teamId: fieldLocation.teamId, eventId: fieldLocation.eventId });
+          }} onCopilotNavigate={handleFieldCopilotNavigate} />
         : <FieldPage onBack={() => navigate('environment')} />}
     </Suspense>
   </RouteErrorBoundary>;

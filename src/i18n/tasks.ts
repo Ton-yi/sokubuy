@@ -176,11 +176,12 @@ export function tasksLedgerStatusLabel(status: DesktopLedgerStatus, locale: Supp
   }
 }
 
-export function tasksGroupModeLabel(mode: 'booth' | 'customer' | 'flat', locale: SupportedLocale): string {
+export function tasksGroupModeLabel(mode: 'booth' | 'customer' | 'runner' | 'flat', locale: SupportedLocale): string {
   const t = translateTasks(locale);
   switch (mode) {
     case 'booth': return t('enumGroupByBooth');
     case 'customer': return t('enumGroupByCustomer');
+    case 'runner': return t('enumGroupByRunner');
     case 'flat': return t('enumGroupFlat');
   }
 }

@@ -64,6 +64,7 @@ import { useFieldDataRefresh, useFieldRosterRefresh } from './live-field/fieldDa
 import { useFieldNavigationEffects, createSheetNavigation } from './live-field/fieldNavigation.tsx';
 import { useFieldPurchaseActions, createBoothDraftReader, createDeferralPanel } from './live-field/fieldPurchases.tsx';
 import { useDayRoutes, useRouteLibraryActions, useDeferralRoutes } from './live-field/fieldRouteLibrary.tsx';
+import { useFieldProgress, useInitialLiveRoute } from './live-field/fieldResumeProgress.ts';
 import { useRouteNavigation } from './live-field/fieldRouteNavigation.tsx';
 import { useFieldTaskSearch, useFieldComparison, useFieldListSummary } from './live-field/fieldComparison.tsx';
 import { createFieldChatActions, useFieldMapActions, createChatShareAction } from './live-field/fieldMapActions.tsx';
@@ -105,7 +106,7 @@ function useFieldTaskUpdates(
   model: Pick<FieldPageModels, 'props' | 'session' | 'mapChat' | 'viewportState'>,
   refresh: () => Promise<void>,
 ) {
-  const { client, userId, maps, activity } = model.props;
+  const { client, userId, maps, activity, liveAccessLost } = model.props;
   const {
     data, setData, setSheetStack, setWriteError, setSelected, setAccessLost, teamId, eventId, accessLost,
     preferences, online, readError, sheetStack, mapId, dayWithoutMap,
@@ -135,6 +136,7 @@ function useFieldTaskUpdates(
     pollerRef.current?.stop();
     readsStopRef.current();
     write.current?.abort();
+    if (liveAccessLost) liveAccessLost.current = true;
     void purgeEventFieldOfflineCaches(accessScopeRef.current);
     setData(undefined);
     setSheetStack([]);
@@ -149,7 +151,7 @@ function useFieldTaskUpdates(
     setRouteStyleOpen(false);
     setRouteStyleNotice(undefined);
     setAccessLost(true);
-  }, []);
+  }, [liveAccessLost]);
   const boothQueue = useBoothPurchaseQueue(client, accessScopeRef.current, Boolean(data) && !accessLost, preferences.purchaseSyncSeconds, () => {
     pollerRef.current?.recordLocalMutation();
     refreshDeferralsRef.current();
@@ -1097,11 +1099,8 @@ function createFieldMapViewport(
                   : <p role="status">{t('mapLoadingText')}</p>}
             </div>;
   }
-  return {
-    renderMapViewport,
-  };
+  return { renderMapViewport };
 }
-
 
 export default function LiveFieldPage({ backgroundLoading = false, mapsLoaded = true, ...rest }: LiveFieldPageProps) {
   const props = { ...rest, backgroundLoading, mapsLoaded };
@@ -1159,6 +1158,8 @@ export default function LiveFieldPage({ backgroundLoading = false, mapsLoaded = 
   const draftMapAspectRatio = draftMapCanvas.height > 0 ? draftMapCanvas.width / draftMapCanvas.height : 1;
   const routes = useRouteNavigation({ ...shared, dayRoutes, routeUpdates, routeLibrary, routeCollab },
     (group, outcome) => boothActions.quickBoothPurchase(group, outcome));
+  const pendingInitialLiveRouteId = useInitialLiveRoute({ ...shared, dayRoutes, routeUpdates, routeLibrary, routes });
+  useFieldProgress({ ...shared, dayRoutes, routeLibrary }, pendingInitialLiveRouteId);
   const taskSearch = useFieldTaskSearch({ ...shared, dayRoutes });
   const comparison = useFieldComparison({ ...shared, dayRoutes, taskSearch });
   const list = useFieldListSummary({ ...shared, dayRoutes, routeLibrary, taskSearch, comparison });

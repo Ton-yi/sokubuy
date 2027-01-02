@@ -144,6 +144,7 @@ export const tasksSharedZh = {
   enumLedgerStatusSettled: '已结算',
   enumGroupByBooth: '按摊位',
   enumGroupByCustomer: '按客户',
+  enumGroupByRunner: '按成员',
   enumGroupFlat: '平铺',
   enumDiffAll: '全部',
   enumDiffDifferent: '有差异',
