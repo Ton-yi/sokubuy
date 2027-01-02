@@ -76,7 +76,7 @@ test('explicit todo filters and days without a map retain the day scope', () => 
   assert.equal(fieldTodoCandidates(rows, dayRows, { ...scope, purchaseFilter: 'purchased' }), dayRows);
   assert.equal(fieldTodoCandidates(rows, dayRows, { ...scope, assignedToMe: true }), dayRows);
   assert.equal(fieldTodoCandidates(rows, dayRows, { ...scope, dayWithoutMap: '2026-11-17' }), dayRows);
-  assert.equal(fieldTodoCandidates(rows, dayRows, { ...scope, inDeferred: true }), rows);
+  assert.equal(fieldTodoCandidates(rows, dayRows, { ...scope, inDeferred: true }), dayRows);
 });
 
 test('each purchase status cycles independently and clears the filter on the last removal', () => {

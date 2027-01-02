@@ -68,7 +68,7 @@ export function useFieldTaskSearch(
   const previousMapMark = usePreviousMapMark(model);
   const markedByTeammates = useMemo(() => new Set(mapMarks.marks.filter(mark => mark.userId !== userId).map(mark => mark.boothId)), [mapMarks.marks, userId]);
   const searchTerms = useMemo(() => taskSearchTerms(query), [query]);
-  const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: inDeferred ? null : selectedDay },
+  const commentSearch = useFieldTaskCommentSearch(client, { teamId, eventId, userId, day: selectedDay },
     searchTerms.join(' '), !accessLost && (tab === 'tasks' || tab === 'differences'));
   const purchaseFilterEmpty = isPurchaseStatusFilterEmpty(purchaseFilter);
   const todoFocus = focusedTodoBooth && (chatBooths.byKey.get(fieldChatBoothKey(focusedTodoBooth)) ?? focusedTodoBooth);

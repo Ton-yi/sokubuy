@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import type { DeferralRouteBoothNode } from '../../domain/route-auto-planner.ts';
-import { fieldTokyoDateTime, type FieldDeferral } from '../../lib/field-deferrals.ts';
+import { fieldTokyoDateTime, matchesDeferralEventDay, type FieldDeferral } from '../../lib/field-deferrals.ts';
 import type { EventDeferralListConfig } from '../../lib/event-preferences.ts';
 import type { DeferralRouteMap } from '../field/DeferralRoutePanel.tsx';
 import { displayDayHours } from '../../lib/event-calendar.ts';
@@ -24,16 +24,17 @@ type FieldPageModels = Pick<FieldPagePorts, 'updates' | 'props' | 'deferralUpdat
 };
 
 export function useDayRoutes(
-  model: Pick<FieldPageModels, 'props' | 'session' | 'mapChat' | 'updates' | 'directory'>,
+  model: Pick<FieldPageModels, 'props' | 'session' | 'mapChat' | 'updates' | 'directory' | 'sync'>,
 ) {
-  const { eventDays, eventDayHours, maps, activity, userId, mapsLoaded } = model.props;
-  const { markOpen, mapId, accessLost, teamId, eventId, setSheetStack, locale } = model.session;
+  const { eventDays, eventDayHours, maps, userId, mapsLoaded } = model.props;
+  const { markOpen, accessLost, teamId, eventId, setSheetStack, locale } = model.session;
   const t = getFieldTranslator(locale);
   const {
     routeVisitState, loadingRoute, routeDraftState, setLoadingRoute, setRouteVisit, setRouteStyleOpen,
     setRouteStyleNotice, setNotice, setRouteDraft, setEditingOriginalVisibility, setRouteError,
   } = model.mapChat;
-  const { selectedDay, rows, activeMap } = model.updates;
+  const { selectedDay, rows } = model.updates;
+  const { dayRows } = model.sync;
   const { markHalls, chatBooths } = model.directory;
 
   const dayIndex = selectedDay ? eventDays?.indexOf(selectedDay) ?? -1 : -1;
@@ -54,11 +55,6 @@ export function useDayRoutes(
   const selectableDays = eventDays?.filter(day => maps.some(map => map.event_day === day)
     || rows.some(row => row.eventDay === day)) ?? [];
   const dayMapIds = useMemo(() => new Set(dayMaps.map(map => map.id)), [dayMaps]);
-  const dayRows = useMemo(() => rows.filter(row => {
-    if (selectedDay) return row.eventDay === selectedDay || (row.eventDay == null && (dayMapIds.has(row.eventMapId) || row.eventMapId === mapId));
-    if (activeMap || activity?.eventDay === null) return row.eventDay == null;
-    return row.eventMapId === mapId;
-  }), [rows, selectedDay, dayMapIds, mapId, activeMap, activity?.eventDay]);
   const projectRef = cloudConfig.status === 'configured' ? cloudConfig.projectRef : 'local';
   const cloudRoutesEnabled = !accessLost && isAccountId(userId) && mapsLoaded;
   const localRouteLibrary = useFieldRouteLibrary({ teamId, eventId, userId, eventDay: selectedDay }, dayMaps);
@@ -148,24 +144,25 @@ export function useDeferralRouteCandidates(
 ) {
   const { formatBoothCode } = model.session;
   const { deferralRows } = model.sync;
-  const { selectedDay } = model.updates;
-  const { dayMaps, dayMapIds } = model.dayRoutes;
+  const { selectedDay, tasksById } = model.updates;
+  const { dayMaps, dayMapIds, dayRows } = model.dayRoutes;
   const { previousMapMark, shownReminders } = model.taskSearch;
   const { now } = model.deferralUpdates.deferrals;
   return useMemo(() => {
     const byMap = new Map<string, DeferralRouteBoothNode[]>();
-    let unmappedCount = 0, otherDayCount = 0, mappedCount = 0, dueCount = 0;
+    let unmappedCount = 0, mappedCount = 0, dueCount = 0;
     if (list) {
+      const scope = { tasksById, dayTaskIds: new Set(dayRows.map(row => row.taskId)) };
       for (const reminder of shownReminders) {
+        if (!matchesDeferralEventDay(reminder, selectedDay, scope)) continue;
         if (Date.parse(reminder.dueAt) <= now) dueCount++;
-        if (reminder.eventDay !== selectedDay) otherDayCount++;
-        else unmappedCount++;
+        unmappedCount++;
       }
       for (const { task } of model.list.visibleBooths) {
         const reminder = deferralRows.get(task.taskId);
         if (!reminder || reminder.deferralKind !== list.id) continue;
+        if (!matchesDeferralEventDay(task, selectedDay, scope) || !matchesDeferralEventDay(reminder, selectedDay, scope)) continue;
         if (Date.parse(reminder.dueAt) <= now) dueCount++;
-        if (task.eventDay && task.eventDay !== selectedDay) { otherDayCount++; continue; }
         const id = task.eventMapId;
         if (!id || !dayMapIds.has(id) || task.boothIsMapped === false) { unmappedCount++; continue; }
         const nodes = byMap.get(id) ?? [];
@@ -185,8 +182,8 @@ export function useDeferralRouteCandidates(
         lastMarkedBoothCode: previousMapMark?.mapId === map.id ? formatBoothCode(previousMapMark.code) : undefined,
       });
     }
-    return { byMap, maps, unmappedCount, otherDayCount, mappedCount, dueCount };
-  }, [list, model.list.visibleBooths, deferralRows, selectedDay, dayMapIds, dayMaps, previousMapMark, shownReminders, formatBoothCode, now]);
+    return { byMap, maps, unmappedCount, otherDayCount: 0, mappedCount, dueCount };
+  }, [list, model.list.visibleBooths, deferralRows, selectedDay, tasksById, dayRows, dayMapIds, dayMaps, previousMapMark, shownReminders, formatBoothCode, now]);
 }
 
 export interface RouteOriginRecord { listId: string; stopIds?: string[] }
