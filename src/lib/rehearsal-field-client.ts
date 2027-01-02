@@ -1,5 +1,6 @@
 import {
-  isBuiltinDeferralListId, isEventPreferencesPatch, isValidDeferralListId, readEventPreferences,
+  DEFAULT_SIGNING_DEFERRAL_LIST, deriveDeferralModeFromLists, isEventPreferencesPatch, isValidDeferralListId,
+  readEventPreferences, resolveActiveDeferralLists,
 } from './event-preferences.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CloudDemandTask, DemandPriority } from './cloud-demand.ts';
@@ -20,7 +21,7 @@ import type {
 import type { FieldBoothAction } from './field-booth-actions.ts';
 import { deriveFieldChatRoomScope, type FieldChatEventHallOption, type FieldChatMessage, type FieldChatRoom } from './field-chat.ts';
 import type { FieldChatBoothCatalogEntry } from './field-chat-booth-catalog.ts';
-import type { FieldDeferral, FieldDeferralAudience, FieldDeferralKind, FieldDeferralResolution, FieldDeferralSnapshot } from './field-deferrals.ts';
+import type { FieldDeferral, FieldDeferralAudience, FieldDeferralKind, FieldDeferralOutcome, FieldDeferralResolution, FieldDeferralSnapshot } from './field-deferrals.ts';
 import type { FormalCommand, FormalDay, FormalProposal, FormalReport, FormalVersionSummary } from './field-formal-settlement.ts';
 import { fieldJoinedBooths } from './field-joined-booths.ts';
 import type { FieldLocationMark, FieldMarkTarget } from './field-marks.ts';
@@ -113,24 +114,26 @@ function nextRevisionString(value: string): string {
   return /^\d+$/.test(value) ? (BigInt(value) + 1n).toString() : '2';
 }
 
-function moveRemovedDeferrals(state: RehearsalPersistedState, validIds: Set<string>) {
-  const prior = new Map<string, bigint>();
-  for (const outcome of state.deferralOutcomes) {
-    if (outcome.boothId && (outcome.deferralKind ?? 'general') === 'general') {
-      const revision = BigInt(outcome.revision ?? 0);
-      if (revision > (prior.get(outcome.boothId) ?? 0n)) prior.set(outcome.boothId, revision);
+function cancelRemovedDeferrals(state: RehearsalPersistedState, validIds: Set<string>) {
+  const slot = (row: Pick<FieldDeferralOutcome, 'boothId' | 'taskId' | 'deferralKind'>) =>
+    JSON.stringify([row.boothId ?? row.taskId, row.deferralKind ?? 'general']);
+  const deferrals: FieldDeferral[] = [];
+  const cancelled = new Map<string, RehearsalPersistedState['deferralOutcomes'][number]>();
+  const resolvedAt = new Date().toISOString();
+  for (const row of state.deferrals) {
+    if (validIds.has(row.deferralKind ?? 'general')) {
+      deferrals.push(row);
+      continue;
     }
+    cancelled.set(slot(row), {
+      deferralKind: row.deferralKind, deferralId: row.deferralId, revision: nextRevisionString(row.revision),
+      taskId: row.taskId, boothId: row.boothId, eventDay: row.eventDay ?? null,
+      resolution: 'cancelled', resolvedAt, signingNote: row.signingNote ?? '',
+    });
   }
-  const moved = new Set<string>();
-  const deferrals = state.deferrals.map(row => {
-    if (validIds.has(row.deferralKind ?? 'general')) return row;
-    if (row.boothId) moved.add(row.boothId);
-    const oldRevision = prior.get(row.boothId ?? '') ?? 0n;
-    const activeRevision = BigInt(row.revision);
-    return { ...row, deferralKind: 'general', revision: ((oldRevision > activeRevision ? oldRevision : activeRevision) + 1n).toString() };
-  });
-  const deferralOutcomes = state.deferralOutcomes.filter(row =>
-    !row.boothId || !moved.has(row.boothId) || (row.deferralKind ?? 'general') !== 'general');
+  if (!cancelled.size) return null;
+  const deferralOutcomes = state.deferralOutcomes.filter(row => !cancelled.has(slot(row)));
+  for (const outcome of cancelled.values()) deferralOutcomes.push(outcome);
   return { deferrals, deferralOutcomes };
 }
 
@@ -1364,9 +1367,9 @@ export function createRehearsalSupabaseClient(options?: {
   }
 
   function buildDeferralSnapshot(): FieldDeferralSnapshot {
-    const { deferralMode, deferralLists, mapBoothHyphenated } = readEventPreferences(state.eventPreferences ?? {});
+    const { deferralMode, deferralLists, deferralDefaults, mapBoothHyphenated } = readEventPreferences(state.eventPreferences ?? {});
     return {
-      deferralMode, deferralLists, mapBoothHyphenated,
+      deferralMode, deferralLists, deferralDefaults, mapBoothHyphenated,
       teamId: meta.teamId,
       eventId: meta.eventId,
       userId: meta.userId,
@@ -1528,11 +1531,19 @@ export function createRehearsalSupabaseClient(options?: {
           return { data: null, error: { code: '22023', message: 'Invalid preference.' } };
         }
         const current = readEventPreferences(state.eventPreferences ?? {});
-        let deferralMode = patch.deferralMode ?? current.deferralMode;
-        if (!patch.deferralMode && patch.dualDeferralEnabled !== undefined) {
-          deferralMode = !patch.dualDeferralEnabled ? 'single' : current.deferralMode === 'multi' ? 'multi' : 'dual';
+        let { deferralMode, deferralLists } = current;
+        if (patch.deferralLists) {
+          deferralLists = patch.deferralLists;
+          deferralMode = deriveDeferralModeFromLists(deferralLists);
+        } else if (patch.deferralMode !== undefined || patch.dualDeferralEnabled !== undefined) {
+          deferralMode = patch.deferralMode ?? (!patch.dualDeferralEnabled ? 'single'
+            : current.deferralMode === 'multi' ? 'multi' : 'dual');
+          deferralLists = resolveActiveDeferralLists({ deferralMode, deferralLists });
+          if (deferralMode === 'multi' && deferralLists.length < 2) {
+            deferralLists.push({ ...DEFAULT_SIGNING_DEFERRAL_LIST });
+          }
         }
-        const next = readEventPreferences({ ...current, ...patch, deferralMode });
+        const next = readEventPreferences({ ...current, ...patch, deferralMode, deferralLists });
         if (patch.mapBoothHyphenated !== undefined && Object.keys(patch).length === 1) {
           const raw = JSON.stringify({ revision: state.revision + 1, mapBoothHyphenated: next.mapBoothHyphenated });
           try {
@@ -1546,10 +1557,12 @@ export function createRehearsalSupabaseClient(options?: {
           return { data: clone(next), error: null };
         }
         const previous = state;
-        const moved = patch.deferralLists && moveRemovedDeferrals(state, new Set(next.deferralLists.map(list => list.id)));
-        state = { ...state, ...moved, eventPreferences: next, watermarks: { ...state.watermarks } };
-        const deferralsChanged = current.deferralMode !== next.deferralMode
-          || JSON.stringify(current.deferralLists) !== JSON.stringify(next.deferralLists);
+        const listsChanged = JSON.stringify(current.deferralLists) !== JSON.stringify(next.deferralLists);
+        const cancelled = patch.deferralLists || listsChanged
+          ? cancelRemovedDeferrals(state, new Set(next.deferralLists.map(list => list.id))) : null;
+        state = { ...state, ...cancelled, eventPreferences: next, watermarks: { ...state.watermarks } };
+        const deferralsChanged = cancelled !== null || listsChanged || current.deferralMode !== next.deferralMode
+          || JSON.stringify(current.deferralDefaults) !== JSON.stringify(next.deferralDefaults);
         if (deferralsChanged) advanceDeferrals();
         advanceFieldData();
         if (!persist()) {
@@ -3144,9 +3157,11 @@ export function createRehearsalSupabaseClient(options?: {
         const sameBooth = (row: Slot) => row.boothId === command.boothId;
         const sameSlot = (row: Slot) => sameBooth(row) && (row.deferralKind ?? 'general') === deferralKind;
         const existing = state.deferrals.find(sameSlot);
-        if (command.kind === 'save' && !isBuiltinDeferralListId(deferralKind) && !existing &&
-            (state.eventPreferences?.deferralMode !== 'multi' || !state.eventPreferences.deferralLists.some(list => list.id === deferralKind))) {
-          return { data: null, error: { code: '22023', message: 'Unknown deferral list.' } };
+        if (command.kind === 'save') {
+          const configuredLists = readEventPreferences(state.eventPreferences ?? {}).deferralLists;
+          if (!configuredLists.some(list => list.id === deferralKind)) {
+            return { data: null, error: { code: '22023', message: 'Unknown deferral list.' } };
+          }
         }
         if ((existing?.revision ?? null) !== (command.revision ?? null) || (!existing && command.kind !== 'save')) {
           return { data: null, error: { code: 'PT409', message: 'Deferral revision changed.' } };
