@@ -96,6 +96,7 @@ export const fieldPanelsJa: Record<keyof FieldPanelsMessages, string> = {
   detailBoothNoInfoLink: 'このスペースの情報リンクはありません',
   detailActionComments: 'コメント',
   detailActionDeferral: '後回し',
+  detailActionRemoveDeferral: '後回しから外す',
   detailActionViewPurchase: '購入記録を見る',
   detailActionLocateMap: 'マップで表示',
   detailActionEditBoothImages: 'スペース・画像を編集',

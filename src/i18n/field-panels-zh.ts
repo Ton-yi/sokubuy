@@ -93,6 +93,7 @@ export const fieldPanelsZh = {
   detailBoothNoInfoLink: '此摊位暂无资讯链接',
   detailActionComments: '评论',
   detailActionDeferral: '滞后',
+  detailActionRemoveDeferral: '移出滞后',
   detailActionViewPurchase: '查看购买记录',
   detailActionLocateMap: '地图定位',
   detailActionEditBoothImages: '编辑摊位与商品图',

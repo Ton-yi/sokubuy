@@ -8,6 +8,7 @@ type Point = { x: number; y: number; at: number };
 type Drag = {
   id: number;
   touchTarget?: EventTarget;
+  startTarget: Element;
   startLabel: HTMLLabelElement | null;
   start: Point;
   last: Point;
@@ -50,7 +51,8 @@ const hardExcluded = 'select, dialog, [contenteditable], [role=listbox], input[t
   + '.field-settings-preview-stage';
 const grips = '.field-sheet-grip, [data-field-sheet-grip]';
 const pullAreas = '[data-field-sheet-pull]';
-const horizontalSurfaces = '.booth-detail-carousel, .booth-order-note-tabs, .live-field-gallery, .live-field-task, [role="tablist"]';
+const horizontalSurfaces = '.booth-detail-carousel, .booth-order-note-tabs, .live-field-gallery, .live-field-task, [role="tablist"], '
+  + '[data-goods-swipe], .booth-purchase-slide';
 const allowedInteractive = 'button, input, textarea';
 
 export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: () => boolean | void, dragBody: boolean, disabled: boolean,
@@ -264,6 +266,7 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
         horizontalSurface,
         caughtRebound: reboundActive,
         cssBlocksVertical,
+        startTarget: target,
         startLabel: target.closest<HTMLLabelElement>('label') };
       if (touch) {
         drag.touchTarget = target;
@@ -296,6 +299,12 @@ export function useFieldSheetDrag(panel: RefObject<HTMLElement | null>, close: (
 
     function resolveAxis(event: Event, dx: number, dy: number): boolean {
       if (!drag) return false;
+      // A goods row or card that already follows the finger sideways keeps the rest of this press.
+      if (drag.startTarget.closest('[data-swiping="true"]')) {
+        clearDrag();
+        resumeCaughtRebound();
+        return false;
+      }
       const absDx = Math.abs(dx);
       const absDy = Math.abs(dy);
       // Carousels, tab strips, and swipeable cards need tight horizontal yield;

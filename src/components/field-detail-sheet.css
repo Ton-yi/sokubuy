@@ -639,7 +639,7 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 .field-sheet[data-map-level="low"] .field-detail-sections > :not(.booth-purchase) { display: none; }
 .field-sheet[data-map-level="low"] > .field-sheet-content > .field-route-note-bar { display: none; }
 /* Draft photos and their HD switch wait for more room as well. The editor's own errors and notices always show. */
-.field-sheet[data-map-level="low"] .booth-purchase > :not(.booth-purchase-summary, .booth-purchase-status, .booth-product-saving, .field-error, .field-notice),
+.field-sheet[data-map-level="low"] .booth-purchase > :not(.booth-purchase-summary, .booth-purchase-slide, .booth-purchase-status, .booth-product-saving, .field-error, .field-notice),
 .field-sheet[data-map-level="low"] :is(.booth-purchase-headings, .booth-purchase-amount-reset, .booth-purchase-note-icon) { display:none; }
 .field-sheet[data-map-level="low"] .booth-purchase > :is(.field-error, .field-notice) {
   margin:8px 0 0; padding:8px 10px; font-size:12px; line-height:1.5;
@@ -677,6 +677,26 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
 .field-sheet[data-map-level="low"] :is(.booth-purchase-note-entry, .booth-purchase-amount-entry) > span { font-size:inherit; }
 .field-sheet[data-map-level="low"] .booth-purchase-photo-count { min-width:16px; line-height:16px; }
 
+/* Deferral rail at low (FieldBoothPurchaseSwipe). The 34px strip is too short for the 76px rail, so the
+   sheet grows by the difference in one step while `translate` holds it where it was; from there only
+   `translate` moves. The stop height itself never changes, and the sheet's own drag keeps `transform`. */
+.field-sheet[data-map-level="low"] .booth-purchase-slide[data-rail] .booth-purchase-summary { background:var(--ui-surface-lowest); }
+.field-sheet[data-map-level="low"] .booth-purchase-slide[data-lift] .booth-purchase-summary { min-height:76px; align-content:start; }
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:has(.booth-purchase-slide[data-lift]) {
+  --purchase-lift-room:calc(76px - var(--map-compact-action));
+  --map-sheet-rest-height:calc(var(--map-sheet-low-height) + var(--purchase-lift-room));
+  translate:0 var(--purchase-lift-y,0px);
+  transition:translate var(--purchase-lift-ms,0ms) var(--ui-ease-spring);
+  will-change:translate;
+}
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-drag-mode="free"][data-map-level="low"]:has(.booth-purchase-slide[data-lift]) {
+  --map-sheet-rest-height:calc(var(--map-sheet-free-height,var(--map-sheet-middle-height)) + var(--purchase-lift-room));
+}
+/* Auto height, so an error or a notice under the card still lengthens the bar. */
+.field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:where(:not([data-map-drag-mode="free"])):has(.booth-purchase-slide[data-lift]) > .field-sheet-content {
+  height:auto; min-height:calc(var(--map-sheet-content-height) + var(--purchase-lift-room));
+}
+
 /* Cross-low transition (low <-> middle/high). The middle/high layout places its
    sections by sectionOrder and content height while the low layout is a fixed
    compact strip, so the whole operation area fades instead of morphing: the
@@ -710,6 +730,9 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
     will-change:auto;
   }
   .field-page .field-backdrop[data-map-preview] .field-detail-estimate { opacity:1; }
+  .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-level="low"]:has(.booth-purchase-slide[data-lift]) {
+    translate:none; transition:none; will-change:auto;
+  }
   .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-body-hidden="true"] > .field-sheet-content,
   .field-page .field-backdrop[data-map-preview] .field-sheet[data-map-body-hidden="true"] .field-detail-estimate {
     pointer-events:auto;

@@ -96,6 +96,7 @@ export const fieldPanelsEn: Record<keyof FieldPanelsMessages, string> = {
   detailBoothNoInfoLink: 'No info link for this booth',
   detailActionComments: 'Comments',
   detailActionDeferral: 'Defer',
+  detailActionRemoveDeferral: 'Remove deferral',
   detailActionViewPurchase: 'View purchase',
   detailActionLocateMap: 'Show on map',
   detailActionEditBoothImages: 'Edit booth & images',

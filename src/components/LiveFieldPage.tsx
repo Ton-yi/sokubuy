@@ -3,13 +3,13 @@ import { highestPriority } from '../domain/priority.ts';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Users, Camera, Clock3, ClipboardList, ExternalLink, MapPin, MessageCircle, Pencil, Plus,
-  Share2, Trash2 } from 'lucide-react';
+  Share2, Trash2, Undo2 } from 'lucide-react';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { orderFieldEventMaps } from '../lib/field-event-menu.ts';
 import { type CloudDemandTask } from '../lib/cloud-demand.ts';
 import { subscribeFieldOperations } from '../lib/field-operations.ts';
 import { createFieldSyncWatermarkPoller, type FieldSyncWatermarkPoller } from '../lib/field-sync-watermarks.ts';
-import { useFieldDeferrals } from '../lib/field-deferrals.ts';
+import { resolvedReminderTaskIds, useFieldDeferrals } from '../lib/field-deferrals.ts';
 import { fieldBoothProductGroups, fieldBoothTodoKey, groupFieldBoothTodos } from '../lib/field-booth-todos.ts';
 import { fieldChatBoothKey } from '../lib/field-chat-booths.ts';
 import { useFieldBoothMarks } from '../lib/field-booth-marks.ts';
@@ -37,6 +37,7 @@ import FieldDetailSections from './FieldDetailSections.tsx';
 import type { FieldDetailHeaderOptions } from './FieldDetailHeader.tsx';
 import { useBoothPurchaseQueue } from './useBoothPurchaseQueue.ts';
 import { displayBoothCompletions, inspectFieldBoothQuickRemove } from '../lib/field-booth-actions.ts';
+import { shouldUseRouteDraftCellAction } from '../lib/field-drawer-gestures.ts';
 import { buildFieldSettingsOutboxModel } from './live-field/fieldOutboxModel.ts';
 import { createRetryableLazy } from './FieldLazySheetBoundary.tsx';
 
@@ -474,7 +475,7 @@ function createFieldSheetRenderer(
   } = model.session;
   const t = getFieldTranslator(locale);
   const {
-    activeBooth, setNotice, root, setActiveBooth, routeArrowStyle, setRouteArrowStyle, imagePreload,
+    activeBooth, setNotice, setReminders, root, setActiveBooth, routeArrowStyle, setRouteArrowStyle, imagePreload,
     setLastTaskMark, commentImages,
   } = model.mapChat;
   const {
@@ -513,7 +514,7 @@ function createFieldSheetRenderer(
   const { deferrals } = model.deferralUpdates;
   const {
     canSavePurchase, purchaseQueue, productEdits, syncedPurchases, refreshAfterMutation,
-    saveTemporaryOrderItem, finishTemporaryOrderBatch, handleTemporaryBusyChange,
+    saveTemporaryOrderItem, finishTemporaryOrderBatch, handleTemporaryBusyChange, allDeferrals,
   } = model.sync;
   const { closeSheet, updateTopSheet, openSheet, finishBoothEdit } = model.sheetNavigation;
   const { beginPhoto, save } = model.purchases;
@@ -565,6 +566,7 @@ function createFieldSheetRenderer(
     const closeEntry = () => closeSheet(sheet);
     const entryMapDetail = baseMapDetailOpen && index === 0;
     const compactMapDetail = entryMapDetail && !isFreeMapSheet && mapSheetLevel === 'low';
+    const middleMapDetail = entryMapDetail && effectiveMapSheetLevel === 'middle';
     const routeOwnsEntrySheet = entryMapDetail && routeOwnsDetail(sheet);
     const showRouteSheetActions = routeOwnsEntrySheet && !compactMapDetail
       && (effectiveMapSheetLevel !== 'middle' || preferences.map.routeNavMiddlePlacement === 'sheet');
@@ -642,6 +644,8 @@ function createFieldSheetRenderer(
         catch (cause) { setWriteError(cause instanceof Error ? cause.message : t('syncUpdateLocalSimpleError')); }
       } : undefined,
     } : undefined;
+    const detailActiveDeferral = detailGroup && preferences.deferral.enabled && !previewDetail && deferrals.snapshot
+      ? allDeferrals.get(detailGroup.task.taskId) : undefined;
     let header: FieldDetailHeaderOptions | undefined;
     if (detailSheet && detailGroup) {
       const { task: anchor, rows: members } = detailGroup;
@@ -651,33 +655,21 @@ function createFieldSheetRenderer(
       const actions: FieldDetailHeaderOptions['actions'][number][] = [
         { label: t('detailActionShareChat'), icon: Share2, onSelect: () => share(anchor, 'booth') },
       ];
-      if (boothInfoUrl) {
-        actions.push({ label: t('detailActionOpenBoothLink'), icon: ExternalLink, onSelect: () => {
-          if (!openBoothInfoUrl(boothInfoUrl)) setNotice({ body: t('detailBoothNoInfoLink') });
-        } });
-      }
-      if (compactMapDetail) {
-        const reveal = (section: MapDetailSection) => expandMapSheet(() => {
-          if (visibleSheet.current !== detailSheet) return;
-          flushSync(() => updateTopSheet(detailSheet, { ...detailSheet, revealSection: section }));
-          const panel = root.current?.querySelector<HTMLElement>('.field-sheet[data-booth-detail]');
-          const target = panel?.querySelector<HTMLElement>(section === 'comments' ? '.field-task-comments' : '.field-deferral-disclosure');
-          if (!panel || !target) return;
-          const toggle = section === 'deferral' && target.querySelector<HTMLButtonElement>('button[aria-expanded]');
-          if (toggle && toggle.getAttribute('aria-expanded') === 'false') {
-            toggle.focus({ preventScroll: true });
-            toggle.click();
-            return;
-          }
-          const top = panel.querySelector('.field-sheet-grip')?.getBoundingClientRect().bottom ?? panel.getBoundingClientRect().top;
-          panel.scrollBy({ top: target.getBoundingClientRect().top - top - 6,
-            behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
-        });
-        actions.unshift({ label: t('detailActionComments'), icon: MessageCircle, onSelect: () => reveal('comments') });
-        if (preferences.deferral.enabled && !previewDetail && deferrals.snapshot) {
-          actions.splice(1, 0, { label: t('detailActionDeferral'), icon: Clock3, onSelect: () => reveal('deferral') });
-        }
-      }
+      if (boothInfoUrl) actions.push({ label: t('detailActionOpenBoothLink'), icon: ExternalLink, onSelect: () => {
+        if (!openBoothInfoUrl(boothInfoUrl)) setNotice({ body: t('detailBoothNoInfoLink') });
+      } });
+      const revealSection = (section: MapDetailSection) => expandMapSheet(() => {
+        if (visibleSheet.current !== detailSheet) return;
+        flushSync(() => updateTopSheet(detailSheet, { ...detailSheet, revealSection: section }));
+        const panel = root.current?.querySelector<HTMLElement>('.field-sheet[data-booth-detail]');
+        const target = panel?.querySelector<HTMLElement>(section === 'comments' ? '.field-task-comments' : '.field-deferral-disclosure');
+        if (!panel || !target) return;
+        const toggle = section === 'deferral' ? target.querySelector<HTMLButtonElement>('button[aria-expanded]') : null;
+        if (toggle?.getAttribute('aria-expanded') === 'false') { toggle.focus({ preventScroll: true }); toggle.click(); return; }
+        const top = panel.querySelector('.field-sheet-grip')?.getBoundingClientRect().bottom ?? panel.getBoundingClientRect().top;
+        panel.scrollBy({ top: target.getBoundingClientRect().top - top - 6, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      });
+      if (compactMapDetail) actions.unshift({ label: t('detailActionComments'), icon: MessageCircle, onSelect: () => revealSection('comments') });
       if (hidePurchaseSummary) actions.push({ label: t('detailActionViewPurchase'), icon: ClipboardList, onSelect: () => {
         updateTopSheet(detailSheet, { ...detailSheet, showPurchase: true });
         requestAnimationFrame(() => document.querySelector('.field-detail-sections .booth-purchase')?.scrollIntoView({ block: 'nearest' }));
@@ -688,42 +680,45 @@ function createFieldSheetRenderer(
           { label: t('detailActionPhoto'), icon: Camera, onSelect: () => beginPhoto(detailIds[0]) });
         if (assignmentEnabled && canManageEvent) actions.push({ label: t('detailActionAssign'), icon: Users, onSelect: () => openSheet({ kind: 'booth-tools', groupId: detailGroup.id, view: 'assign' }) });
         if (activity && !selectedDayFrozen && anchor.eventMapId === mapId && anchor.boothIsMapped !== false) {
-          actions.push({ label: t('detailActionAddTempOrder'), icon: Plus, onSelect: () => {setActiveBooth({ mapId, code: anchor.boothCode }); openSheet({ kind: 'add' });} });
-        }
-        if (!compactMapDetail) {
-          const quickRemove = inspectFieldBoothQuickRemove(members.map(row => states.get(row.taskId)));
-          const viaTaskManagement = !quickRemove.allowed && (quickRemove.reason === 'transacted' || quickRemove.reason === 'pending_allocation');
-          const deleteCopy = locale === 'zh-CN'
-            ? { label: viaTaskManagement ? '删除该摊位（请到任务管理）' : '删除该摊位', confirmLabel: '确认删除' }
-            : { label: viaTaskManagement ? t('detailActionDeleteBoothViaTasks') : t('detailActionDeleteBooth'), confirmLabel: t('detailActionConfirmDelete') };
-          actions.push({
-            ...deleteCopy,
-            tone: 'danger',
-            icon: Trash2,
-            disabled: busy || !quickRemove.allowed,
-            title: quickRemove.message ?? undefined,
-            onSelect: () => {
-              if (!quickRemove.allowed) return;
-              void groupAction(detailGroup, { type: 'remove' });
-            },
-          });
+          actions.push({ label: t('detailActionAddTempOrder'), icon: Plus, onSelect: () => { setActiveBooth({ mapId, code: anchor.boothCode }); openSheet({ kind: 'add' }); } });
         }
       }
-      const canLocateOnMap = anchor.boothIsMapped !== false
-        && Boolean(anchor.eventMapId)
+      if (detailActiveDeferral?.canEdit && deferrals.snapshot?.canWrite) {
+        actions.push({
+          label: t('detailActionRemoveDeferral'), icon: Undo2, disabled: busy || batchBusy || !online,
+          onSelect: () => {
+            if (busy || batchBusy || !online) return;
+            const kind = detailActiveDeferral.deferralKind;
+            void deferrals.resolveBooth(anchor, 'cancelled', detailActiveDeferral.revision, undefined, kind).then(() => {
+              pollerRef.current?.recordLocalMutation();
+              const taskIds = resolvedReminderTaskIds('cancelled', members, detailActiveDeferral.taskId ?? anchor.taskId);
+              setReminders(queue => queue.filter(item => item.tab !== 'deferred' || (item.deferralKind ?? 'general') !== kind || !item.taskId || !taskIds.has(item.taskId)));
+              setNotice({ body: t('noticeDeferralResolvedCancelled') });
+            }, error => setNotice({ body: error instanceof Error ? error.message : t('errBoothUpdateFailed') }));
+          },
+        });
+      }
+      if (canEdit && !compactMapDetail) {
+        const quickRemove = inspectFieldBoothQuickRemove(members.map(row => states.get(row.taskId)));
+        const viaTaskManagement = !quickRemove.allowed && (quickRemove.reason === 'transacted' || quickRemove.reason === 'pending_allocation');
+        const deleteCopy = locale === 'zh-CN'
+          ? { label: viaTaskManagement ? '删除该摊位（请到任务管理）' : '删除该摊位', confirmLabel: '确认删除' }
+          : { label: viaTaskManagement ? t('detailActionDeleteBoothViaTasks') : t('detailActionDeleteBooth'), confirmLabel: t('detailActionConfirmDelete') };
+        actions.push({ ...deleteCopy, tone: 'danger', icon: Trash2, disabled: busy || !quickRemove.allowed, title: quickRemove.message ?? undefined,
+          onSelect: () => { if (quickRemove.allowed) void groupAction(detailGroup, { type: 'remove' }); } });
+      }
+      if ((compactMapDetail || middleMapDetail) && preferences.deferral.enabled && !previewDetail && deferrals.snapshot) {
+        actions.push({ label: t('detailActionDeferral'), icon: Clock3, onSelect: () => revealSection('deferral') });
+      }
+      const canLocateOnMap = anchor.boothIsMapped !== false && Boolean(anchor.eventMapId)
         && (!mapsLoaded || anchor.eventMapId === mapId || mapsById.has(anchor.eventMapId) || anchor.eventMapId === activity?.map.id);
       header = { subtitle: [anchor.hallName, [...new Set(members.map(row => row.customerName).filter(Boolean))].join(' ')].filter(Boolean).join(' · '),
         subtitleEnd: compactMapDetail ? <span className="field-detail-estimate" ref={setEstimateTarget} /> : undefined,
-        status: <span ref={setStatusTarget} />,
-        titleCode: formatBoothCode(anchor.boothCode),
+        status: <span ref={setStatusTarget} />, titleCode: formatBoothCode(anchor.boothCode),
         priority: priorityMode === 'off' ? undefined : highestPriority(members.map(row => row.priority)),
-        titleCircleName: boothCircleName,
-        titleHref: boothInfoUrl,
-        onOpenTitleLink: url => {
-          if (!openBoothInfoUrl(url)) setNotice({ body: t('detailBoothNoInfoLink') });
-        },
-        onLocateBooth: canLocateOnMap ? () => locateDetailBooth(anchor) : undefined,
-        actions };
+        titleCircleName: boothCircleName, titleHref: boothInfoUrl,
+        onOpenTitleLink: url => { if (!openBoothInfoUrl(url)) setNotice({ body: t('detailBoothNoInfoLink') }); },
+        onLocateBooth: canLocateOnMap ? () => locateDetailBooth(anchor) : undefined, actions };
     }
 
     return <FieldSheet stacked={index > 0}
@@ -868,6 +863,7 @@ function createFieldSheetRenderer(
         )}
         <FieldDetailSections order={sectionOrder} sections={{
           goods: <FieldBoothProducts priorityMode={priorityMode} compact={compactMapDetail} scope={purchaseScope} rows={detailGroup.rows} states={states} edits={detailProductEdits}
+            swipeQuantityEnabled={preferences.detailProductSwipeQuantity}
             syncStatus={hidePurchaseSummary ? detailProductStatus : undefined}
             retrySync={() => productEdits.retry(detailGroup)} editableKeys={detailEditableProductKeys}
             onEdit={canEditProducts && !busy && !batchBusy
@@ -879,6 +875,8 @@ function createFieldSheetRenderer(
             {detailAttempt && <p className="field-notice" role="status">{detailAttempt.rejected ? t('detailAttemptRejectedPrefix', { reason: detailAttempt.rejected }) : t('detailAttemptSavedLocal')}</p>}
             {!hidePurchaseSummary && detailGroup.rows.some(row => states.get(row.taskId)?.boothPurchase?.pendingAllocation) && <p className="field-notice">{t('detailPendingAllocationNotice')}</p>}
             <FieldBoothPurchaseEditor ref={purchaseEditor} scope={purchaseScope} estimateTarget={compactMapDetail ? estimateTarget : null} hideSummary={hidePurchaseSummary} key={[detailGroup.id, detailSheet.intent, detailAttempt?.rejected && detailAttempt.id].join(':')}
+              deferPanel={preferences.deferral.enabled && !previewDetail && deferrals.snapshot ? deferralPanel(detailGroup.task, false) : undefined}
+              deferRevisionKey={detailActiveDeferral ? `${detailActiveDeferral.deferralKind}:${detailActiveDeferral.revision}:${detailActiveDeferral.dueAt}` : ''}
               confirmTarget={showRouteSheetActions && routeVisit?.mode === 'live' ? routeConfirmTarget : null}
               getProductEdits={() => productEdits.forGroup(detailGroup, states)} hasPendingEdit={productEdits.hasPendingEdit}
               productEditStatus={detailProductStatus} retryProductEdits={() => productEdits.retry(detailGroup)}
@@ -1026,7 +1024,7 @@ function createFieldMapViewport(
   const { joinedBooths } = model.directory;
   const { mapActiveBoothCodes } = model.roster;
   const { toggleMapChrome } = model.navigationEffects;
-  const { routeVisit, routeBoothCode, routeDisplayed } = model.routeLibrary;
+  const { routeVisit, routeDraft, routeBoothCode, routeDisplayed } = model.routeLibrary;
   const {
     routeStopAlreadyOpen, locateRouteIndex, routeNavPlacement, canStepRoutePrev, canStepRouteNext, stepRoute,
     routeViewport, activeRouteLiveOptions, routeLiveOptions, showRouteStop,
@@ -1091,8 +1089,8 @@ function createFieldMapViewport(
             onLocateCurrentRouteStop={routeVisit && locateRouteIndex !== undefined ? trigger => showRouteStop({ ...routeVisit, index: locateRouteIndex }, trigger) : undefined}
             onBackgroundTap={!routeDisplayed || baseMapDetailOpen ? toggleMapChrome : undefined} onMapInteraction={() => setMapChromeHidden(false)}
             onBoothSingle={openMapCell}
-            onBoothDouble={(code, target) => routeDisplayed ? openMapCell(code, target) : performMapBooth(code, preferences.map.gestures.double, target)}
-            onBoothHold={(code, target) => routeDisplayed ? openMapCell(code, target) : performMapBooth(code, preferences.map.gestures.hold, target)} />
+            onBoothDouble={(code, target) => shouldUseRouteDraftCellAction(Boolean(routeDraft), Boolean(routeVisit)) ? openMapCell(code, target) : performMapBooth(code, preferences.map.gestures.double, target)}
+            onBoothHold={(code, target) => shouldUseRouteDraftCellAction(Boolean(routeDraft), Boolean(routeVisit)) ? openMapCell(code, target) : performMapBooth(code, preferences.map.gestures.hold, target)} />
             : <div className="live-field-map-loading">
               {dayWithoutMap ? <p role="status">{t('mapDayWithoutMapNotice')}</p>
                 : mapError ? <p role="alert">{mapError} <button className="text-button" onClick={onRetryMap}>{t('retryAction')}</button></p>
