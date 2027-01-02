@@ -146,6 +146,7 @@ export const tasksSharedJa: Record<keyof typeof tasksSharedZh, string> = {
   enumLedgerStatusSettled: '精算済み',
   enumGroupByBooth: 'スペース別',
   enumGroupByCustomer: '依頼者別',
+  enumGroupByRunner: 'メンバー別',
   enumGroupFlat: 'グループなし',
   enumDiffAll: 'すべて',
   enumDiffDifferent: '差異あり',

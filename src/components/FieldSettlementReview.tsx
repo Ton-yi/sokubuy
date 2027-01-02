@@ -23,9 +23,9 @@ import { summarizeFieldDayByRunner } from '../lib/reconciliation-runner-summary.
 import { matchBoothReceiptProduct } from '../lib/field-booth-purchase.ts';
 import { fieldBoothProductGroups, fieldBoothTodoKey, suggestedPurchasePrice } from '../lib/field-booth-todos.ts';
 import {
-  countPendingAllocationReceipts, formatSignedYenDelta, groupReconciliationItems, reconciliationGroupByOptions,
+  countPendingAllocationReceipts, formatSignedYenDelta, groupReconciliationItems,
   reconciliationGroupItemFromFieldItem, reconciliationQuantityDiffKind,
-  type ReconciliationAnomalyKind, type ReconciliationGroup, type ReconciliationGroupBy, type ReconciliationGroupedPendingAllocation,
+  type ReconciliationAnomalyKind, type ReconciliationGroup, type ReconciliationGroupedPendingAllocation,
   type ReconciliationGroupableItem,
 } from '../lib/reconciliation-grouped-view.ts';
 import { buildVenueHallFilterGroups, shouldShowHallFilter } from '../lib/task-management-filters.ts';
@@ -928,7 +928,7 @@ function ScopedMobileReconciliationPanel({
   const { locale, t } = useTasksMessages();
   const { r } = useReconciliationV2Copy();
   const displayCode = useBoothCodeDisplay();
-  const [groupBy, setGroupBy] = useState<ReconciliationGroupBy>('booth');
+  const [groupBy, setGroupBy] = useState<'booth' | 'customer'>('booth');
   const [runnerSheetOpen, setRunnerSheetOpen] = useState(false);
   const reportKey = JSON.stringify([userId, teamId, eventId, eventDay]);
   const [loadedReport, setLoadedReport] = useState<{ key: string; report: ReconciliationReport }>();
@@ -1255,7 +1255,7 @@ function ScopedMobileReconciliationPanel({
       </button>}
       <div className="field-rec-modebar">
         <div className="field-rec-mode" role="group" aria-label={t('recGroupModeAria')} data-value={groupBy}>
-          {reconciliationGroupByOptions.map(([value]) => <button type="button" key={value} aria-pressed={groupBy === value}
+          {(['booth', 'customer'] as const).map(value => <button type="button" key={value} aria-pressed={groupBy === value}
             data-active={groupBy === value || undefined} onClick={() => setGroupBy(value)}>{bagCopy.mode[value]}</button>)}
         </div>
         <button type="button" className="field-rec-runner-btn min-h-[36px] whitespace-nowrap" aria-haspopup="dialog" disabled={!loaded && !hasProgress}

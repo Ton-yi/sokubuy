@@ -134,6 +134,21 @@ function GroupHeader({ group, clientCard, canShare, onShare }: {
     </header>;
   }
 
+  if (group.groupBy === 'runner') {
+    const runnerTitle = group.buyerName ?? group.buyerId ?? t('recUnrecordedBuyer');
+    const avatarTone = stableClientTone(group.runnerKey ?? group.key);
+    return <header className="desktop-ledger-group-head" data-group-by="runner">
+      <div className="desktop-ledger-group-id">
+        <span className="rv2-avatar" data-tone={avatarTone} aria-hidden="true">{[...runnerTitle][0] ?? '?'}</span>
+        <h3 className="desktop-ledger-group-title">
+          <span className="desktop-ledger-group-name" data-unassigned={(!group.buyerName && !group.buyerId) || undefined}>{runnerTitle}</span>
+        </h3>
+        <small className="desktop-ledger-group-location ui-num">{t('recCountBoothsItems', { booths: group.boothCount, items: group.itemCount })}</small>
+      </div>
+      {totals}
+    </header>;
+  }
+
   const groupTitle = group.customerName ?? t('commonUnspecifiedCustomer');
   const avatarTone = clientCard?.tone ?? stableClientTone(group.customerKey ?? group.key);
   const avatarInitial = clientCard?.initial ?? [...groupTitle][0] ?? '?';
@@ -286,13 +301,19 @@ export function ReconciliationLedgerList({
         </header>
         {orderedCount > 0 && <div className="desktop-ledger-table-wrap"><div className="desktop-ledger-table-scroll">
           {groups.map(group => {
-            const groupTitle = groupBy === 'customer' ? (group.customerName ?? t('commonUnspecifiedCustomer')) : displayCode(group.title);
+            const groupTitle = groupBy === 'customer'
+              ? (group.customerName ?? t('commonUnspecifiedCustomer'))
+              : groupBy === 'runner'
+                ? (group.buyerName ?? group.buyerId ?? t('recUnrecordedBuyer'))
+                : displayCode(group.title);
             const clientCard = groupBy === 'customer' && group.customerKey ? clientCardByKey.get(group.customerKey) : undefined;
             return <section key={group.key} className="desktop-ledger-group" data-group-by={groupBy}
               data-anomaly={group.hasAnomaly || undefined}
               aria-label={groupBy === 'booth'
                 ? t('recBoothGroupAria', { title: displayCode(group.title), suffix: group.boothName ? ' · ' + group.boothName : '' })
-                : t('recCustomerGroupAria', { title: groupTitle })}>
+                : groupBy === 'runner'
+                  ? t('recRunnerGroupAria', { title: groupTitle })
+                  : t('recCustomerGroupAria', { title: groupTitle })}>
               <GroupHeader group={group} clientCard={clientCard} canShare={loaded && group.items.length > 0}
                 onShare={() => clientCard && onOpenClientStudio && isClientSummaryReady(clientCard)
                   ? onOpenClientStudio(clientCard.customerKey) : onShareGroup(group.key)} />
@@ -306,8 +327,8 @@ export function ReconciliationLedgerList({
                   const task = line.taskId ? taskMap?.get(line.taskId) : undefined;
                   const caption = [
                     line.boothExpenseId ? t('recBoothFeeItem') : line.unallocatedItemId ? t('recUnallocatedItem') : null,
-                    groupBy === 'customer' ? line.boothName : null,
-                    line.buyerName,
+                    groupBy !== 'booth' ? line.boothName : null,
+                    groupBy !== 'runner' ? line.buyerName : null,
                     !line.boothExpenseId && line.resultStatus ? resultLabelFor(line.resultStatus) : null,
                   ].filter(Boolean).join(' · ');
                   return <li key={line.requestId} className="desktop-ledger-row" data-selected={selected || undefined}
@@ -321,7 +342,7 @@ export function ReconciliationLedgerList({
                     <div className="desktop-ledger-row-main">
                       {task && <LedgerThumbnail task={task} line={line} scope={scope} onOpen={setOpened} />}
                       <div className="desktop-ledger-row-line">
-                        {groupBy === 'customer' && <span className="desktop-ledger-row-booth">
+                        {groupBy !== 'booth' && <span className="desktop-ledger-row-booth">
                           <span className="desktop-ledger-row-booth-code ui-mono">{displayCode(line.boothCode) || t('commonUnlocatedBooth')}</span>
                           <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? displayCode(line.boothCode)} />
                         </span>}
@@ -332,8 +353,8 @@ export function ReconciliationLedgerList({
                         </button>
                         {purchase && <span className="desktop-ledger-purchase-dot" data-status={purchase} aria-hidden="true" />}
                       </div>
-                      {((groupBy === 'booth' && !line.boothExpenseId) || caption) && <div className="desktop-ledger-row-meta">
-                        {groupBy === 'booth' && !line.boothExpenseId && <span className="desktop-ledger-row-customer"
+                      {((groupBy !== 'customer' && !line.boothExpenseId) || caption) && <div className="desktop-ledger-row-meta">
+                        {groupBy !== 'customer' && !line.boothExpenseId && <span className="desktop-ledger-row-customer"
                           data-empty={!customer || undefined}>
                           <User size={11} aria-hidden="true" />{customer ?? t('commonUnspecified')}
                         </span>}

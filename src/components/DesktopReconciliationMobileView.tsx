@@ -148,20 +148,20 @@ function Row({ line, groupBy, status, confirmable, confirming, blocked, open, er
     <button type="button" className="field-rec-row__main" aria-haspopup="dialog"
       aria-label={t('recMobLineAria', { booth: displayCode(line.boothCode) || t('commonUnlocatedBooth'), item: itemLabel, customer, status: statusLabel })} onClick={onOpen}>
       <span className="field-rec-row__line">
-        {groupBy === 'customer' && <span className="field-rec-chip field-rec-chip--booth ui-mono">{displayCode(line.boothCode) || '—'}</span>}
+        {groupBy !== 'booth' && <span className="field-rec-chip field-rec-chip--booth ui-mono">{displayCode(line.boothCode) || '—'}</span>}
         <strong className="field-rec-row__name">{itemLabel}</strong>
-        {groupBy === 'booth' && <span className="field-rec-chip"
+        {groupBy !== 'customer' && <span className="field-rec-chip"
           data-tone={line.unallocatedItemId || !line.customerName?.trim() ? 'warn' : undefined}>{customer}</span>}
         <span className="field-rec-status" data-tone={statusTones[status]}>{statusLabel}</span>
       </span>
       <span className="field-rec-row__line field-rec-row__line--figures">
         <Quantity line={line} />
-        {line.buyerName && <span className="mobile-recon-row__buyer">{line.buyerName}</span>}
+        {groupBy !== 'runner' && line.buyerName && <span className="mobile-recon-row__buyer">{line.buyerName}</span>}
         <span className="field-rec-row__amount ui-mono">{ledgerMoney(line.actualMinor)}</span>
         <Delta value={delta} />
       </span>
     </button>
-    {groupBy === 'customer' && line.boothInfoUrl && <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? displayCode(line.boothCode)}
+    {groupBy !== 'booth' && line.boothInfoUrl && <BoothInfoLink url={line.boothInfoUrl} label={line.boothName ?? displayCode(line.boothCode)}
       className="field-rec-row__link" />}
     {confirmable && <button type="button" className="field-rec-row__confirm" disabled={blocked || confirming}
       aria-busy={confirming || undefined} aria-label={t('recMobConfirmActionAria', { action, booth: displayCode(line.boothCode), item: itemLabel })}
@@ -293,16 +293,22 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
         const anomalyLabel = localizeMobileAnomaly(group, locale, t);
         const anomaly = anomalyLabel && group.anomalies[0]
           ? <span className="field-rec-badge" data-tone={anomalyTones[group.anomalies[0]]}>{anomalyLabel}</span> : null;
-        const groupTitle = groupBy === 'customer' ? (group.customerName ?? t('commonUnspecifiedCustomer')) : displayCode(group.title);
+        const groupTitle = groupBy === 'customer'
+          ? (group.customerName ?? t('commonUnspecifiedCustomer'))
+          : groupBy === 'runner'
+            ? (group.buyerName ?? group.buyerId ?? t('recUnrecordedBuyer'))
+            : displayCode(group.title);
         const label = groupBy === 'booth'
           ? t('recBoothGroupAria', { title: displayCode(group.title), suffix: group.boothName ? ' · ' + group.boothName : '' })
-          : t('recCustomerGroupAria', { title: groupTitle });
+          : groupBy === 'runner'
+            ? t('recRunnerGroupAria', { title: groupTitle })
+            : t('recCustomerGroupAria', { title: groupTitle });
         const boothLoc = locale === 'zh-CN'
           ? (group.locationLabel ?? group.hallName)
           : ([group.dayNumber ? t('commonDayNumbered', { index: group.dayNumber }) : null, group.venueName?.trim() || null, group.hallName?.trim() || null]
             .filter(Boolean).join(' · ') || group.hallName);
         const clientCard = groupBy === 'customer' && group.customerKey ? props.clientCardByKey?.get(group.customerKey) : undefined;
-        const avatarTone = clientCard?.tone ?? stableClientTone(group.customerKey ?? group.key);
+        const avatarTone = clientCard?.tone ?? stableClientTone((groupBy === 'runner' ? group.runnerKey : group.customerKey) ?? group.key);
         const avatarInitial = clientCard?.initial ?? [...groupTitle][0] ?? '?';
         const gapSummary = clientCard && clientCard.shortageQty > 0 ? formatGapSummary(r, clientCard.gaps) : '';
         return <section key={group.key} className="field-rec-card" data-group-by={groupBy} aria-label={label}
@@ -313,6 +319,11 @@ export default function DesktopReconciliationMobileView(props: DesktopReconcilia
               <BoothInfoLink url={group.boothInfoUrl} label={group.boothName ?? displayCode(group.title)} className="field-rec-card__link" />
               {group.boothName && <span className="field-rec-card__name">{group.boothName}</span>}
               {boothLoc && <span className="field-rec-card__hall">{boothLoc}</span>}
+            </div> : groupBy === 'runner' ? <div className="field-rec-card__id">
+              <span className="rv2-avatar" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span>
+              <strong className="field-rec-card__customer">{groupTitle}</strong>
+              <span className="field-rec-count ui-mono">{t('recCountBoothsItems', { booths: group.boothCount, items: group.itemCount })}</span>
+              {anomaly}
             </div> : <div className="field-rec-card__id">
               <span className="rv2-avatar" data-tone={avatarTone} aria-hidden="true">{avatarInitial}</span>
               <strong className="field-rec-card__customer">{groupTitle}</strong>

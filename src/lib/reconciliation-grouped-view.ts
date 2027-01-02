@@ -13,11 +13,12 @@ import {
 import type { FormalReport } from './field-formal-settlement.ts';
 import { ledgerMoney, type ReconciliationLine } from './field-reconciliation.ts';
 
-export type ReconciliationGroupBy = 'booth' | 'customer';
+export type ReconciliationGroupBy = 'booth' | 'customer' | 'runner';
 
 export const reconciliationGroupByOptions = [
   ['booth', '按摊位'],
   ['customer', '按客户'],
+  ['runner', '按成员'],
 ] as const;
 
 export type ReconciliationAnomalyKind =
@@ -54,6 +55,8 @@ export type ReconciliationGroupableItem<T = unknown> = {
   boothName?: string | null;
   boothInfoUrl?: string | null;
   customerName: string | null;
+  buyerId?: string | null;
+  buyerName?: string | null;
   plannedMinor: bigint | number | string | null;
   actualMinor: bigint | number | string | null;
   /** Explicit delta override when needed; normally derived as actualMinor - plannedMinor. */
@@ -88,6 +91,10 @@ export type ReconciliationGroup<T = unknown> = {
   boothInfoUrl: string | null;
   customerKey: string | null;
   customerName: string | null;
+  runnerKey: string | null;
+  buyerId: string | null;
+  buyerName: string | null;
+  boothCount: number;
   items: T[];
   plannedMinor: bigint | null;
   plannedUnknown: number;
@@ -170,6 +177,15 @@ export const DEFAULT_METRIC_SLOT_CANDIDATES: readonly (readonly ReconciliationMe
 
 const collator = new Intl.Collator('zh-Hans', { numeric: true, sensitivity: 'base' });
 const UNASSIGNED_CUSTOMER_KEY = comparisonCustomerKey(null);
+const UNASSIGNED_RUNNER_KEY = '__unknown_runner__';
+
+function runnerGroupKey(entry: Pick<ReconciliationGroupableItem, 'buyerId' | 'buyerName'>): string {
+  const buyerId = entry.buyerId?.trim() || '';
+  if (buyerId) return `id:${buyerId}`;
+  const buyerName = entry.buyerName?.trim() || '';
+  if (buyerName) return `name:${buyerName.toLowerCase()}`;
+  return UNASSIGNED_RUNNER_KEY;
+}
 
 export function parseMinorBigInt(value: bigint | number | string | null | undefined): bigint | null {
   if (value === null || value === undefined) return null;
@@ -247,6 +263,8 @@ export function reconciliationGroupItemFromLedgerLine(
     boothName: line.boothName ?? null,
     boothInfoUrl: line.boothInfoUrl ?? null,
     customerName: line.customerName,
+    buyerId: line.buyerId,
+    buyerName: line.buyerName,
     plannedMinor: line.plannedMinor,
     actualMinor: line.actualMinor,
     deltaMinor: line.correctionMinor,
@@ -513,11 +531,26 @@ export function groupReconciliationItems<T>(
 ): ReconciliationGroup<T | TaskComparison>[] {
   const buckets = new Map<string, ReconciliationGroupableItem<T | TaskComparison>[]>();
 
-  for (const row of items) {
-    const entry = 'item' in row ? row : groupableTask(row);
+  const normalized = items.map(row => ('item' in row ? row : groupableTask(row)));
+  const pendingRunnerByGroup = new Map<string, string>();
+  if (groupBy === 'runner') {
+    for (const entry of normalized) {
+      const allocKey = entry.pendingAllocation?.groupKey;
+      if (!allocKey) continue;
+      const candidateKey = runnerGroupKey(entry);
+      const existing = pendingRunnerByGroup.get(allocKey);
+      if (!existing || (existing === UNASSIGNED_RUNNER_KEY && candidateKey !== UNASSIGNED_RUNNER_KEY)) {
+        pendingRunnerByGroup.set(allocKey, candidateKey);
+      }
+    }
+  }
+
+  for (const entry of normalized) {
     const key = groupBy === 'booth'
       ? reconciliationBoothGroupKey(entry)
-      : comparisonCustomerKey(entry.customerName);
+      : groupBy === 'customer'
+        ? comparisonCustomerKey(entry.customerName)
+        : (entry.pendingAllocation ? pendingRunnerByGroup.get(entry.pendingAllocation.groupKey) : undefined) ?? runnerGroupKey(entry);
     const list = buckets.get(key);
     if (list) list.push(entry);
     else buckets.set(key, [entry]);
@@ -567,13 +600,18 @@ export function groupReconciliationItems<T>(
     const boothName = bucket.find(entry => entry.boothName?.trim())?.boothName?.trim() ?? null;
     const boothInfoUrl = bucket.find(entry => entry.boothInfoUrl?.trim())?.boothInfoUrl?.trim() ?? null;
     const trimmedCustomer = first.customerName?.trim() || null;
+    const buyerId = bucket.find(entry => entry.buyerId?.trim())?.buyerId?.trim() ?? null;
+    const buyerName = bucket.find(entry => entry.buyerName?.trim())?.buyerName?.trim() ?? null;
+    const distinctBooths = new Set(bucket.map(reconciliationBoothGroupKey)).size;
 
     groups.push({
       key,
       groupBy,
       title: groupBy === 'booth'
         ? (first.boothCode.trim() || '未定位摊位')
-        : comparisonCustomerLabel(key),
+        : groupBy === 'customer'
+          ? comparisonCustomerLabel(key)
+          : (buyerName ?? buyerId ?? '未记录购买人'),
       subtitle: groupBy === 'booth' ? boothName : null,
       locationLabel: groupBy === 'booth' ? buildGroupLocationLabel(first) : null,
       eventDay: groupBy === 'booth' ? first.eventDay : null,
@@ -585,6 +623,10 @@ export function groupReconciliationItems<T>(
       boothInfoUrl: groupBy === 'booth' ? boothInfoUrl : null,
       customerKey: groupBy === 'customer' ? key : null,
       customerName: groupBy === 'customer' ? trimmedCustomer : null,
+      runnerKey: groupBy === 'runner' ? key : null,
+      buyerId: groupBy === 'runner' ? buyerId : null,
+      buyerName: groupBy === 'runner' ? buyerName : null,
+      boothCount: distinctBooths,
       items: bucket.map(entry => entry.item),
       ...financials,
       itemCount: bucket.length,
@@ -609,6 +651,15 @@ export function groupReconciliationItems<T>(
       const aUnassigned = a.key === UNASSIGNED_CUSTOMER_KEY;
       const bUnassigned = b.key === UNASSIGNED_CUSTOMER_KEY;
       if (aUnassigned !== bUnassigned) return aUnassigned ? 1 : -1;
+      return collator.compare(a.title, b.title);
+    }
+    if (groupBy === 'runner') {
+      const aUnknown = a.key === UNASSIGNED_RUNNER_KEY;
+      const bUnknown = b.key === UNASSIGNED_RUNNER_KEY;
+      if (aUnknown !== bUnknown) return aUnknown ? 1 : -1;
+      const aAmount = a.actualMinor ?? -1n;
+      const bAmount = b.actualMinor ?? -1n;
+      if (aAmount !== bAmount) return bAmount > aAmount ? 1 : -1;
       return collator.compare(a.title, b.title);
     }
     return collator.compare(a.eventDay ?? '', b.eventDay ?? '')

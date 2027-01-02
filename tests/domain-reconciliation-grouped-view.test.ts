@@ -322,3 +322,43 @@ test('builds desktop metric slots and cycles personal preference candidates', ()
   const loadingSlots = buildReconciliationMetricSlots(stats, { loading: true });
   assert.ok(loadingSlots.every(slot => slot.formattedValue === '—' && slot.caption === '读取中…'));
 });
+
+test('groups ledger lines by runner with highest spend first, deduped booths, shared pendingAllocation, and unknown buyer last', () => {
+  const pendingPricing = {
+    receiptId: 'rcpt-pending-1',
+    productKey: 'prod-key-1',
+    pendingRequestCount: 2,
+    amountSource: 'products' as const,
+    referenceUnitPriceMinor: 1000,
+    actualUnitPriceMinor: 1000,
+    productQuantity: 1,
+    productRequestedQuantity: 2,
+    productAmountMinor: 1000,
+    receiptAmountMinor: 1000,
+    pendingAllocation: true,
+  };
+  const lines: ReconciliationLine[] = [
+    // Runner A: same booth two customers (1000 + 1500 = 2500 across 1 booth)
+    { ...baseLine, requestId: 'r-a1', taskId: 't-a1', buyerId: 'runner-a', buyerName: '小张', actualMinor: '1000', plannedMinor: '1000' },
+    { ...baseLine, requestId: 'r-a2', taskId: 't-a2', buyerId: 'runner-a', buyerName: '小张', customerName: 'Bea', actualMinor: '1500', plannedMinor: '1500' },
+    // Runner B: another booth (3000) + shared pendingAllocation group (1000, second line missing buyerId) => 4000 across 2 booths
+    { ...baseLine, requestId: 'r-b1', taskId: 't-b1', boothId: 'b-2', boothCode: 'B-02a', buyerId: 'runner-b', buyerName: '阿明', actualMinor: '3000', plannedMinor: '3000' },
+    { ...baseLine, requestId: 'r-b2', taskId: 't-b2', boothId: 'b-3', boothCode: 'C-03a', buyerId: 'runner-b', buyerName: '阿明', actualMinor: null, plannedMinor: '1000', boothPricing: pendingPricing },
+    { ...baseLine, requestId: 'r-b3', taskId: 't-b3', boothId: 'b-3', boothCode: 'C-03a', customerName: 'Bea', buyerId: null, buyerName: null, actualMinor: null, plannedMinor: '1000', boothPricing: pendingPricing },
+    // Unrecorded line -> unknown buyer bucket last
+    { ...baseLine, requestId: 'r-u1', taskId: 't-u1', boothId: 'b-4', boothCode: 'D-04a', purchaseId: null, buyerId: null, buyerName: null, actualMinor: null, quantity: null, resultStatus: null, recorderId: null },
+  ];
+
+  const groups = groupReconciliationItems(lines.map(line => reconciliationGroupItemFromLedgerLine(line)), 'runner');
+  assert.equal(groups.length, 3);
+  assert.deepEqual(groups.map(group => group.title), ['阿明', '小张', '未记录购买人']);
+  assert.equal(groups[0].actualMinor, 4000n);
+  assert.equal(groups[0].boothCount, 2);
+  assert.equal(groups[0].itemCount, 3);
+  assert.equal(groups[1].actualMinor, 2500n);
+  assert.equal(groups[1].boothCount, 1);
+  assert.equal(groups[1].itemCount, 2);
+  assert.equal(groups[2].buyerName, null);
+  assert.equal(groups[2].actualMinor, null);
+  assert.equal(groups[2].unrecordedCount, 1);
+});

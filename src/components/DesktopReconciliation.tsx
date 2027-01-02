@@ -239,7 +239,9 @@ function ReconciliationWorkspace({ scope, days, tasks, assignmentEnabled = true,
     : orderedRows;
   const countLabel = groups.length > 0 && groupBy === 'booth'
     ? t('recCountBoothsItems', { booths: groups.length, items: orderedRows.length })
-    : groups.length > 0 ? t('recCountCustomersItems', { customers: groups.length, items: orderedRows.length }) : t('recCountItems', { items: orderedRows.length });
+    : groups.length > 0 && groupBy === 'runner'
+      ? t('recCountRunnersItems', { runners: groups.length, items: orderedRows.length })
+      : groups.length > 0 ? t('recCountCustomersItems', { customers: groups.length, items: orderedRows.length }) : t('recCountItems', { items: orderedRows.length });
   const emptyText = loading && !report ? t('recLoadingLedger') : commentSearch.loading ? t('tmSearchingComments') : error && !report ? t('recLedgerUnavailable')
     : terms.length > 0 ? t('recNoSearchMatch')
     : purchaseStatus !== 'all' ? t('recEmptyStatusInScope', {
