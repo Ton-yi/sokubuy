@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { ExternalLink, MoreHorizontal, X, type LucideIcon } from 'lucide-react';
 import { normalizeBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { INLINE_DELETE_CONFIRM_TIMEOUT_MS, stepInlineConfirm } from '../lib/inline-confirm.ts';
-import { computeDetailMenuPopoverLayout } from '../lib/field-detail-menu-layout.ts';
+import { computeDetailMenuItemMetrics, computeDetailMenuPopoverLayout } from '../lib/field-detail-menu-layout.ts';
 import { useFieldMessages } from '../i18n/field.ts';
 import './field-detail-sheet.css';
 
@@ -61,21 +61,39 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
   useLayoutEffect(() => {
     const popup = items.current;
     const button = trigger.current;
-    if (!open || !anchorMenu || !popup || !button) return;
+    if (!open || !popup || !button) return;
     const sheet = button.closest<HTMLElement>('.field-sheet');
-    popup.showPopover?.();
+    if (anchorMenu) popup.showPopover?.();
     function position() {
       if (!popup || !button) return;
       const anchor = button.getBoundingClientRect();
       const viewport = window.visualViewport;
+      const vp = {
+        offsetTop: viewport?.offsetTop ?? 0,
+        offsetLeft: viewport?.offsetLeft ?? 0,
+        width: viewport?.width ?? window.innerWidth,
+        height: viewport?.height ?? window.innerHeight,
+      };
+      const margin = 8;
+      const gap = 4;
+      const above = Math.max(0, anchor.top - (vp.offsetTop + margin) - gap);
+      const below = Math.max(0, (vp.offsetTop + vp.height - margin) - anchor.bottom - gap);
+      const availableHeight = anchorMenu ? Math.max(44, Math.floor(Math.max(above, below))) : Math.max(44, Math.floor(below));
+      const metrics = computeDetailMenuItemMetrics(availableHeight, actions.length);
+      popup.style.setProperty('--field-detail-menu-item-height', `${metrics.itemHeight}px`);
+      popup.style.setProperty('--field-detail-menu-pad-y', `${metrics.padY}px`);
+      popup.style.setProperty('--field-detail-menu-container-pad', `${metrics.containerPad}px`);
+      popup.style.setProperty('--field-detail-menu-font-size', `${metrics.fontSize}px`);
+      popup.style.setProperty('--field-detail-menu-icon-size', `${metrics.iconSize}px`);
+      popup.style.overflowY = metrics.needsScroll ? 'auto' : 'hidden';
+
+      if (!anchorMenu) {
+        popup.style.maxHeight = `${availableHeight}px`;
+        return;
+      }
       const layout = computeDetailMenuPopoverLayout({
         anchor: { top: anchor.top, bottom: anchor.bottom, left: anchor.left, right: anchor.right },
-        viewport: {
-          offsetTop: viewport?.offsetTop ?? 0,
-          offsetLeft: viewport?.offsetLeft ?? 0,
-          width: viewport?.width ?? window.innerWidth,
-          height: viewport?.height ?? window.innerHeight,
-        },
+        viewport: vp,
         popupWidth: popup.offsetWidth,
         popupContentHeight: popup.scrollHeight || popup.offsetHeight,
       });
@@ -103,12 +121,16 @@ export function FieldDetailHeader({ title, titleId, subtitle, priority, subtitle
       observer.disconnect();
       window.removeEventListener('resize', position);
       window.visualViewport?.removeEventListener('resize', position);
-      if (popup.isConnected && popup.hasAttribute('popover')) popup.hidePopover?.();
+      if (anchorMenu && popup.isConnected && popup.hasAttribute('popover')) popup.hidePopover?.();
       // The same element becomes an in-flow, trigger-relative menu at high.
       delete popup.dataset.placement;
-      for (const property of ['left', 'top', 'right', 'bottom', 'max-height']) popup.style.removeProperty(property);
+      for (const property of [
+        'left', 'top', 'right', 'bottom', 'max-height', 'overflow-y',
+        '--field-detail-menu-item-height', '--field-detail-menu-pad-y', '--field-detail-menu-container-pad',
+        '--field-detail-menu-font-size', '--field-detail-menu-icon-size',
+      ]) popup.style.removeProperty(property);
     };
-  }, [open, anchorMenu]);
+  }, [open, anchorMenu, actions.length]);
   useEffect(() => {
     if (!open) return;
     const closeOutside = (event: PointerEvent) => {

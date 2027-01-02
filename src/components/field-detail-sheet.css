@@ -233,7 +233,7 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
   height: max-content; block-size: fit-content; min-height: 0;
   max-height: min(calc(var(--live-field-viewport, 100dvh) - var(--live-field-top-height, 59px) - 24px), 70dvh);
   overflow-y: auto; overscroll-behavior: contain;
-  padding: 4px;
+  padding: var(--field-detail-menu-container-pad, 4px);
   border: var(--ui-popup-border-width) solid var(--ui-popup-border-color); border-radius: var(--ui-r-md); background: var(--ui-surface-lowest); box-shadow: var(--ui-popup-shadow);
   --field-detail-menu-shift: -4px;
   transform-origin: top right;
@@ -249,9 +249,17 @@ button.field-detail-title-code:focus-visible { background: var(--ui-accent-soft-
   .field-detail-menu-items { animation: none; }
 }
 .field-detail-menu-items button {
-  display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 6px 12px;
-  border: 0; border-radius: var(--ui-r-sm); background: transparent; color: var(--ui-ink); font-size: 13px; text-align: start;
+  display: flex; align-items: center; gap: 9px;
+  min-height: var(--field-detail-menu-item-height, 44px);
+  padding: var(--field-detail-menu-pad-y, 6px) 12px;
+  border: 0; border-radius: var(--ui-r-sm); background: transparent; color: var(--ui-ink);
+  font-size: var(--field-detail-menu-font-size, 13px); line-height: 1.2; text-align: start; white-space: nowrap;
   transition: background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.field-detail-menu-items button svg {
+  width: var(--field-detail-menu-icon-size, 17px);
+  height: var(--field-detail-menu-icon-size, 17px);
+  flex: none;
 }
 .field-detail-menu-items button:not(:disabled):is(:hover,:focus-visible) { background: var(--ui-surface-base); }
 .field-detail-menu-items button[data-tone='danger']:not(:disabled) {

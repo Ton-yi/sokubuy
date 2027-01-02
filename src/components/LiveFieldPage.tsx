@@ -3,7 +3,7 @@ import { highestPriority } from '../domain/priority.ts';
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Users, Camera, Clock3, ClipboardList, ExternalLink, MapPin, MessageCircle, Pencil, Plus,
-  Share2, Trash2, Undo2 } from 'lucide-react';
+  Share2, Trash2 } from 'lucide-react';
 import { openBoothInfoUrl, resolveBoothInfoUrl } from '../lib/booth-info-url.ts';
 import { orderFieldEventMaps } from '../lib/field-event-menu.ts';
 import { type CloudDemandTask } from '../lib/cloud-demand.ts';
@@ -534,7 +534,7 @@ function createFieldSheetRenderer(
   const { submitMark, mapBoothIds } = model.mapActions;
   const { share } = model.sharing;
   const { purchaseScope, groupDraftKey } = model.draftReader;
-  const { deferralPanel, canRemoveDeferral, removeDeferral } = model.deferralPanelView;
+  const { deferralPanel } = model.deferralPanelView;
   const { formatBoothCode } = model.session;
   const { groupAction, setBoothCompletion, stepInlineQuantity, storeBoothPurchase } = model.boothActions;
   const { pageFeedback, singleSettleCatalogImages } = model.menus;
@@ -683,12 +683,6 @@ function createFieldSheetRenderer(
         if (activity && !selectedDayFrozen && anchor.eventMapId === mapId && anchor.boothIsMapped !== false) {
           actions.push({ label: t('detailActionAddTempOrder'), icon: Plus, onSelect: () => { setActiveBooth({ mapId, code: anchor.boothCode }); openSheet({ kind: 'add' }); } });
         }
-      }
-      if (!previewDetail && canRemoveDeferral(anchor) && deferrals.snapshot?.canWrite) {
-        actions.push({
-          label: t('detailActionRemoveDeferral'), icon: Undo2, disabled: busy || batchBusy || !online,
-          onSelect: () => { if (!busy && !batchBusy && online) void removeDeferral(anchor); },
-        });
       }
       if (canEdit && !compactMapDetail) {
         const quickRemove = inspectFieldBoothQuickRemove(members.map(row => states.get(row.taskId)));

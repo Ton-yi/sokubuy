@@ -25,6 +25,60 @@ export type DetailMenuPopoverLayout = {
  * Falls back to scrolling via `maxHeight` only when content exceeds the
  * available vertical space.
  */
+export type DetailMenuItemMetrics = {
+  itemHeight: number;
+  padY: number;
+  containerPad: number;
+  fontSize: number;
+  iconSize: number;
+  needsScroll: boolean;
+};
+
+const DEFAULT_DETAIL_MENU_ITEM_HEIGHT = 44;
+const MIN_DETAIL_MENU_ITEM_HEIGHT = 24;
+const DETAIL_MENU_BORDER_Y = 2;
+
+/**
+ * Fits all More-menu buttons inside the available vertical space without
+ * forcing scroll by gently stepping down button height, padding, font size,
+ * and icon size only when the natural 44px rows would otherwise overflow.
+ */
+export function computeDetailMenuItemMetrics(
+  availableHeight: number,
+  itemCount: number,
+): DetailMenuItemMetrics {
+  const count = Math.max(0, Math.floor(itemCount));
+  const usable = Math.max(0, Math.floor(availableHeight));
+  const naturalHeight = count * DEFAULT_DETAIL_MENU_ITEM_HEIGHT + 4 * 2 + DETAIL_MENU_BORDER_Y;
+  if (count === 0 || usable >= naturalHeight) {
+    return {
+      itemHeight: DEFAULT_DETAIL_MENU_ITEM_HEIGHT,
+      padY: 6,
+      containerPad: 4,
+      fontSize: 13,
+      iconSize: 17,
+      needsScroll: false,
+    };
+  }
+  const compactContainerPad = 3;
+  const chrome = compactContainerPad * 2 + DETAIL_MENU_BORDER_Y;
+  const fitted = Math.floor((usable - chrome) / count);
+  const itemHeight = Math.max(MIN_DETAIL_MENU_ITEM_HEIGHT, Math.min(DEFAULT_DETAIL_MENU_ITEM_HEIGHT, fitted));
+  const containerPad = itemHeight >= 38 ? 4 : compactContainerPad;
+  const padY = itemHeight >= 38 ? 4 : itemHeight >= 32 ? 2 : 1;
+  const fontSize = itemHeight >= 38 ? 13 : itemHeight >= 32 ? 12.5 : 12;
+  const iconSize = itemHeight >= 38 ? 16 : itemHeight >= 32 ? 15 : 14;
+  const totalHeight = count * itemHeight + containerPad * 2 + DETAIL_MENU_BORDER_Y;
+  return {
+    itemHeight,
+    padY,
+    containerPad,
+    fontSize,
+    iconSize,
+    needsScroll: totalHeight > usable,
+  };
+}
+
 export function computeDetailMenuPopoverLayout(input: {
   anchor: DetailMenuRect;
   viewport: DetailMenuViewport;

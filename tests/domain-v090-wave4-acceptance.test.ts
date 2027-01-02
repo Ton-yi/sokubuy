@@ -599,7 +599,7 @@ test('W4-4: drawer action block (.booth-purchase-summary) supports left-swipe-on
  * 5. Drawer More Menu Ordering & Route Mode Map Cell Double-Tap / Long-Press
  * ============================================================================ */
 
-test('W4-5a: drawer More menu puts 「滞后」 at the very bottom (including Mid tier) and places 「移出滞后」 directly above 「删除该摊位」', () => {
+test('W4-5a: drawer More menu puts 「滞后」 at the very bottom (including Mid tier), omits 「移出滞后」, and adapts button height without scroll overflow', async () => {
   const livePageSrc = readSource('src/components/LiveFieldPage.tsx');
 
   // 1) 「滞后」 must NOT be spliced near index 1 before Share/Edit/Delete
@@ -627,12 +627,29 @@ test('W4-5a: drawer More menu puts 「滞后」 at the very bottom (including Mi
     'More menu 「滞后」 must be shown in Mid tier as well as Low tier',
   );
 
-  // 4) 「移出滞后」 must appear directly above 「删除该摊位」 when booth is currently deferred
-  const removeDeferralIdx = livePageSrc.lastIndexOf('removeDeferral', deleteBoothIdx);
-  assert.ok(
-    removeDeferralIdx > 0 && removeDeferralIdx < deleteBoothIdx,
-    '「移出滞后」 must be pushed directly ABOVE 「删除该摊位」 in the More menu',
+  // 4) More menu must NOT include 「移出滞后」 button
+  assert.doesNotMatch(
+    livePageSrc,
+    /detailActionRemoveDeferral/,
+    'More menu must not render a separate Remove deferral button',
   );
+
+  // 5) Adaptive height metrics: keeps 44px when spacious, flexibly shrinks button height when tight so no scrolling is needed
+  const { computeDetailMenuItemMetrics } = await import('../src/lib/field-detail-menu-layout.ts');
+  const spacious = computeDetailMenuItemMetrics(460, 8);
+  assert.equal(spacious.itemHeight, 44);
+  assert.equal(spacious.needsScroll, false);
+
+  const tight = computeDetailMenuItemMetrics(300, 8);
+  assert.ok(tight.itemHeight < 44 && tight.itemHeight >= 24, `expected adaptive height < 44, got ${tight.itemHeight}`);
+  assert.equal(tight.needsScroll, false);
+  assert.ok(
+    tight.itemHeight * 8 + tight.containerPad * 2 + 2 <= 300,
+    'adapted menu total height must fit cleanly inside available height without scroll overflow',
+  );
+
+  const headerSrc = readSource('src/components/FieldDetailHeader.tsx');
+  assert.match(headerSrc, /computeDetailMenuItemMetrics/);
 });
 
 test('W4-5b: route mode (live & practice) preserves map cell double-tap and long-press via performMapBooth instead of overriding with openMapCell', () => {
