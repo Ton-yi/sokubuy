@@ -154,6 +154,7 @@ function ManagementWorkspace({
   const [reconciliationFocusKey, setReconciliationFocusKey] = useState(0);
   const [reconciliationTab, setReconciliationTab] = useState<ReconciliationViewTab>('ledger');
   const [reconciliationClientCount, setReconciliationClientCount] = useState(0);
+  const [reconciliationRunnerCount, setReconciliationRunnerCount] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [listViewMode, setListViewMode] = useState<TaskManagementListViewMode>(() => readTaskListViewMode(getLocalStorage()));
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
@@ -880,7 +881,7 @@ function ManagementWorkspace({
             scene={viewport.scene}
           >
             <SegmentedControlItem value="tasks">{t('tmTabManage')}</SegmentedControlItem>
-            {authorized && <ReconciliationNavMenu active={page === 'reconciliation'} subTab={reconciliationTab} clientCount={reconciliationClientCount} isMobile={isMobile} onSelect={requestReconciliationTab} />}
+            {authorized && <ReconciliationNavMenu active={page === 'reconciliation'} subTab={reconciliationTab} clientCount={reconciliationClientCount} runnerCount={reconciliationRunnerCount} isMobile={isMobile} onSelect={requestReconciliationTab} />}
             <SegmentedControlItem value="log">{t('tmTabActivity')}</SegmentedControlItem>
           </SegmentedControl>
           <Button variant="secondary" size="sm" scene={viewport.scene} className="task-management-refresh"
@@ -938,7 +939,7 @@ function ManagementWorkspace({
             selectedTaskId={activeId ?? null} onSelectTask={id => setActiveId(id ?? undefined)}
             onOpenTask={openTaskFromReconciliation} revision={data.snapshot.revision} onRevision={coordinator.refreshTasks}
             isMobile={isMobile} focusRequestKey={reconciliationFocusKey}
-            subTab={reconciliationTab} onSubTabChange={setReconciliationTab} onClientCountChange={setReconciliationClientCount}
+            subTab={reconciliationTab} onSubTabChange={setReconciliationTab} onClientCountChange={setReconciliationClientCount} onRunnerCountChange={setReconciliationRunnerCount}
             onOpenPortalLinks={onOpenPortalLinks ? requestOpenPortalLinks : undefined} />
         </Suspense>
       </RouteErrorBoundary>
