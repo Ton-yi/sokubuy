@@ -1,0 +1,117 @@
+/* Swiping the purchase card left uncovers the deferral rail behind it. Only transform and opacity move.
+   FieldBoothPurchaseSwipe writes --purchase-live-x, --purchase-progress and --purchase-settle-ms.
+   The low map strip's extra room is in field-detail-sheet.css, next to the sheet's other stops. */
+.booth-purchase-slide { position: relative; min-width: 0; }
+.booth-purchase-face,
+.booth-purchase-collapse { touch-action: pan-y pinch-zoom; }
+/* This sheet moves itself on vertical drags, so the card leaves no direction to the browser.
+   Keeping this off .booth-purchase-slide lets wheels and lists inside .booth-purchase-rail scroll natively on Y. */
+.field-sheet[data-drag-body] :is(.booth-purchase-face, .booth-purchase-collapse) { touch-action: pinch-zoom; }
+/* Clipped only while the rail exists: the resting card keeps its shadow and the low strip its taller touch targets. */
+.booth-purchase-slide[data-rail] { overflow: clip; border-radius: var(--ui-r-md); }
+
+/* Face: the purchase card itself. */
+.booth-purchase-face {
+  min-width: 0;
+  transition: transform var(--purchase-settle-ms, var(--ui-dur-base)) var(--ui-ease-spring);
+}
+.booth-purchase-slide[data-rail] > .booth-purchase-face { position: relative; z-index: 1; }
+.booth-purchase-slide[data-swipe-open='true'] > .booth-purchase-face {
+  transform: translate3d(calc(var(--purchase-face-peek) - 100%), 0, 0);
+}
+.booth-purchase-slide[data-swiping='true'] > .booth-purchase-face {
+  transform: translate3d(var(--purchase-live-x, 0px), 0, 0);
+  transition: none;
+  will-change: transform;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* A plain surface fades in over the card as it leaves, so the remaining strip reads as a handle
+   and not as a cut-off confirm button. */
+.booth-purchase-slide[data-rail] > .booth-purchase-face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-high);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--purchase-settle-ms, var(--ui-dur-base)) var(--ui-ease-snappy);
+}
+.booth-purchase-slide[data-swipe-open='true'] > .booth-purchase-face::after { opacity: 1; }
+.booth-purchase-slide[data-swiping='true'] > .booth-purchase-face::after {
+  opacity: var(--purchase-progress, 0);
+  transition: none;
+}
+
+/* Rail: everything right of the strip. The compact deferral panel is centred in the card's height. */
+.booth-purchase-rail {
+  position: absolute;
+  inset-block: 0;
+  inset-inline: var(--purchase-face-peek) 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-base);
+  opacity: 0;
+  transition: opacity var(--purchase-settle-ms, var(--ui-dur-base)) var(--ui-ease-snappy);
+}
+.booth-purchase-rail > * { min-width: 0; max-width: 100%; }
+.booth-purchase-slide[data-swipe-open='true'] > .booth-purchase-rail { opacity: 1; }
+.booth-purchase-slide[data-swiping='true'] > .booth-purchase-rail {
+  opacity: calc(0.3 + 0.7 * var(--purchase-progress, 0));
+  transition: none;
+}
+
+/* Collapse: covers the whole visible strip, so a tap anywhere on it closes the rail. */
+.booth-purchase-collapse {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  z-index: 2;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: var(--purchase-face-peek);
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-r-md);
+  background: transparent;
+  color: var(--ui-ink-secondary);
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.booth-purchase-collapse::before {
+  content: '';
+  position: absolute;
+  inset: calc(50% - 16px);
+  z-index: -1;
+  border-radius: 50%;
+  background: var(--ui-surface-lowest);
+  box-shadow: inset 0 0 0 1px var(--ui-border-hairline);
+  transition: transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.booth-purchase-slide[data-swipe-open='true'] > .booth-purchase-collapse { opacity: 1; pointer-events: auto; }
+.booth-purchase-slide[data-swiping='true'] > .booth-purchase-collapse {
+  opacity: var(--purchase-progress, 0);
+  transition: none;
+}
+.booth-purchase-collapse:hover { color: var(--ui-ink); }
+.booth-purchase-collapse:active::before { transform: scale(0.9); }
+.booth-purchase-collapse:focus-visible { outline: 2px solid var(--ui-accent-ring); outline-offset: -2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .booth-purchase-face,
+  .booth-purchase-slide[data-rail] > .booth-purchase-face::after,
+  .booth-purchase-rail,
+  .booth-purchase-collapse,
+  .booth-purchase-collapse::before { transition: none; }
+  .booth-purchase-collapse:active::before { transform: none; }
+}

@@ -1,6 +1,6 @@
 import { ImageHdToggle } from './ImageHdToggle.tsx';
 import FieldCachedImage from './FieldCachedImage.tsx';
-import { useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type Ref } from 'react';
+import { useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode, type Ref } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Camera, Check, Image as ImageIcon, RotateCcw, X } from 'lucide-react';
 import { fieldBoothProductGroups, summarizeFieldBoothTodos, type FieldBoothTodo } from '../lib/field-booth-todos.ts';
@@ -14,6 +14,7 @@ import { operationId } from '../lib/id.ts';
 import { fieldMoney } from '../lib/field-money.ts';
 import type { PurchaseIntent } from './FieldPurchaseEditor.tsx';
 import FieldBoothPurchaseProducts, { type PurchaseProductField } from './FieldBoothPurchaseProducts.tsx';
+import FieldBoothPurchaseSwipe from './FieldBoothPurchaseSwipe.tsx';
 import { FieldProductEditStatus, FieldRecordedPurchasePhotos } from './FieldBoothDetailSections.tsx';
 import FieldImageViewer, { type ImageViewerEntry } from './FieldImageViewer.tsx';
 import FieldSheetSubpanel, { FieldSheetLayers } from './FieldSheetSubpanel.tsx';
@@ -48,6 +49,9 @@ type Props = {
   estimateTarget?: HTMLElement | null;
   confirmTarget?: HTMLElement | null;
   hideSummary?: boolean;
+  /** Compact deferral controls, uncovered by swiping the summary card left. Without them the card does not swipe. */
+  deferPanel?: ReactNode | ((close: () => void) => ReactNode);
+  deferRevisionKey?: string;
   canEdit: boolean;
   busy?: boolean;
   intent?: PurchaseIntent;
@@ -84,7 +88,7 @@ export default function FieldBoothPurchaseEditor(props: Props) {
   return <PurchaseEntry key={props.storageKey} {...props} />;
 }
 
-function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, estimateTarget, confirmTarget, hideSummary = false, canEdit, busy = false, intent, restoredDraft, restoredOperationId, getProductEdits = () => emptyEdits, hasPendingEdit = () => false, productEditsReady = true, onProductEdit, flushProductEdits, productEditStatus, retryProductEdits, onSave }: Props) {
+function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, estimateTarget, confirmTarget, hideSummary = false, deferPanel, deferRevisionKey, canEdit, busy = false, intent, restoredDraft, restoredOperationId, getProductEdits = () => emptyEdits, hasPendingEdit = () => false, productEditsReady = true, onProductEdit, flushProductEdits, productEditStatus, retryProductEdits, onSave }: Props) {
   const { t } = useFieldDeepMessages();
   const labels = { unavailable: t('boothOutcomeUnavailable'), partial: t('boothOutcomePartial'), purchased: t('boothOutcomePurchased') } as const;
   const symbols = { unavailable: t('boothOutcomeSymbolUnavailable'), partial: t('boothOutcomeSymbolPartial'), purchased: t('boothOutcomeSymbolPurchased') } as const;
@@ -423,13 +427,7 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
   const autoProductTotalLabel = autoProductTotal !== '' ? fieldMoney(Number(autoProductTotal)) : '';
   // Keep the bottom-aligned detail sheet at its real return height behind the lifted goods.
   const showDetailSurroundings = !view || view === 'products';
-
-  return <div ref={entry} className="booth-purchase" aria-label={t('boothPurchaseAria')} data-summary-hidden={hideSummary || undefined}
-    data-purchase-input-unsaved={draft ? true : undefined} data-field-sheet-pull>
-    {!productless && estimateTarget && createPortal(expectedLabel, estimateTarget)}
-    {confirmTarget && createPortal(renderConfirmButton('booth-purchase-confirm booth-purchase-route-confirm'), confirmTarget)}
-    {showDetailSurroundings && (statusTarget ? createPortal(statusButton, statusTarget) : !hideSummary && statusButton)}
-    {!hideSummary && <div className="booth-purchase-summary" data-outcome={input.outcome}>
+  const summaryCard = !hideSummary && <div className="booth-purchase-summary" data-outcome={input.outcome}>
       <div className="booth-purchase-headings">
         <span>{t('boothPurchaseNoteHeading')}</span>
         <span>{t('boothPurchaseActualHeading')}</span>
@@ -460,7 +458,15 @@ function PurchaseEntry({ ref, scope, group, states, storageKey, statusTarget, es
           }}><RotateCcw size={13} aria-hidden="true" /></button>}
       </div>
       {confirmButton}
-    </div>}
+    </div>;
+
+  return <div ref={entry} className="booth-purchase" aria-label={t('boothPurchaseAria')} data-summary-hidden={hideSummary || undefined}
+    data-purchase-input-unsaved={draft ? true : undefined} data-field-sheet-pull>
+    {!productless && estimateTarget && createPortal(expectedLabel, estimateTarget)}
+    {confirmTarget && createPortal(renderConfirmButton('booth-purchase-confirm booth-purchase-route-confirm'), confirmTarget)}
+    {showDetailSurroundings && (statusTarget ? createPortal(statusButton, statusTarget) : !hideSummary && statusButton)}
+    {summaryCard && deferPanel ? <FieldBoothPurchaseSwipe boothKey={group.id} deferPanel={deferPanel} deferRevisionKey={deferRevisionKey}
+      editorOpen={Boolean(view)}>{summaryCard}</FieldBoothPurchaseSwipe> : summaryCard}
     {!hideSummary && showDetailSurroundings && <>{photos}{feedback}</>}
     {view && <FieldSheetSubpanel scrollForm={view !== 'note'} onDismiss={closeEditor} returnFocus={returnFocus.current}>
       <section ref={editor} role="dialog" tabIndex={-1} aria-modal={sheetLayers?.navigation ? undefined : true} className="booth-purchase booth-purchase-dialog" data-view={view} data-field-park-nav={view !== 'note' || undefined}

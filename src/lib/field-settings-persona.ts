@@ -28,6 +28,7 @@ export type FieldSettingsDiffKey =
   | 'purchaseSyncSeconds'
   | 'detailOrder'
   | 'hiddenDetailSections'
+  | 'detailProductSwipeQuantity'
   | 'taskControls'
   | 'taskDensity'
   | 'taskThumbnail'
@@ -162,6 +163,10 @@ export function diffFieldSettingsFromDefault(prefs: FieldPreferencesValue): Fiel
     keys.push('hiddenDetailSections');
     sections.add('tasks');
   }
+  if (prefs.detailProductSwipeQuantity !== defaults.detailProductSwipeQuantity) {
+    keys.push('detailProductSwipeQuantity');
+    sections.add('tasks');
+  }
   if (
     prefs.normal.controls !== defaults.normal.controls
     || prefs.normal.showMoreActions !== defaults.normal.showMoreActions
@@ -291,6 +296,14 @@ const SEARCH_INDEX: ReadonlyArray<{ id: string; terms: Record<SupportedLocale, r
       'zh-CN': ['详情区块', '顺序', '排序', '商品明细', '备注', '评论', '图片'],
       ja: ['詳細', '並び順', 'セクション', '商品', 'メモ', 'コメント'],
       en: ['detail', 'section', 'order', 'sort', 'goods', 'notes', 'comments'],
+    },
+  },
+  {
+    id: 'detail-product-swipe',
+    terms: {
+      'zh-CN': ['商品明细', '侧滑', '滑动', '数量', '加减', '左滑', '右滑', '手势', '抽屉'],
+      ja: ['頒布物', '商品', 'スワイプ', '数量', '増減', '左スワイプ', '右スワイプ', 'ジェスチャー'],
+      en: ['goods', 'product', 'item', 'swipe', 'quantity', 'increment', 'decrement', 'gesture', 'drawer'],
     },
   },
   {

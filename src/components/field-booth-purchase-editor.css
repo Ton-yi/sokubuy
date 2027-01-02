@@ -210,7 +210,7 @@
 .booth-purchase-products td .booth-purchase-qty-stepper input:focus-visible { outline:none; }
 
 .booth-purchase-photos { display:flex; align-items:flex-start; gap:8px; overflow-x:auto; padding:5px 1px; }
-.booth-purchase > .booth-purchase-summary + .booth-purchase-photos { margin-block-start:4px; }
+.booth-purchase > :is(.booth-purchase-summary, .booth-purchase-slide) + .booth-purchase-photos { margin-block-start:4px; }
 .booth-purchase-photo { position:relative; width:58px; height:58px; flex:none; }
 .booth-purchase-photo img { width:100%; height:100%; object-fit:cover; border-radius:var(--ui-r-xs); background:var(--ui-surface-base); box-shadow:0 0 0 1px var(--ui-border-hairline); }
 .booth-purchase-preview { display:block; width:100%; height:100%; border:none; padding:0; border-radius:var(--ui-r-xs); }

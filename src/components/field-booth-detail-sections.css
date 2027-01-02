@@ -51,7 +51,7 @@
 /* Inline quantity stepper − [qty] + : one compact capsule. The capsule adds no
    padding, so its height is the step button height (20px in the low strip). */
 .booth-product-quantity { text-align: right; }
-.booth-product-stepper { display: inline-flex; align-items: center; justify-content: flex-end; gap: 3px; vertical-align: middle; }
+.booth-product-stepper { position: relative; display: inline-flex; align-items: center; justify-content: flex-end; gap: 3px; vertical-align: middle; }
 .booth-product-stepper:has(.booth-product-step) {
   gap: 2px; border-radius: var(--ui-r-pill);
   background: var(--ui-surface-lowest);
@@ -65,8 +65,55 @@
 }
 .booth-product-step:hover:not(:disabled) { background:var(--ui-surface-high); color:var(--ui-ink); }
 .booth-product-step:active:not(:disabled) { background:var(--ui-surface-highest); color:var(--ui-ink); transform:scale(.9); }
-.booth-product-step:disabled { opacity:.32; cursor:default; }
+.booth-product-step:disabled { opacity:.32; cursor:default; pointer-events:none; }
 .booth-product-step:focus-visible { outline:2px solid var(--ui-accent-ring); outline-offset:1px; }
+
+/* Row swipe: left adds one, right removes one. FieldBoothDetailSections writes --goods-x / --goods-p
+   and the row flags per frame. The list spans the card's 12px padding so the chips come in from the
+   card edge, and clips them there so they never widen the page. */
+.booth-product-list { margin-inline:-12px; padding-inline:12px; overflow-x:clip; }
+.booth-detail-products [data-goods-swipe] > td { touch-action:pan-y pinch-zoom; }
+/* This sheet moves itself on vertical drags, so the row leaves no direction to the browser. */
+.field-sheet[data-drag-body] .booth-detail-products [data-goods-swipe] > td { touch-action:pinch-zoom; }
+.booth-detail-products [data-goods-swipe] > td:first-child,
+.booth-detail-products [data-goods-swipe] > td.booth-product-quantity { position:relative; }
+/* Only a moving row is transformed; at rest the cells have no transform and no extra layer. */
+.booth-detail-products tr[data-goods-swipe][data-swiping='true'] > td {
+  transform:translate3d(var(--goods-x, 0px), 0, 0); will-change:transform; user-select:none; -webkit-user-select:none;
+}
+.booth-detail-products tr[data-goods-swipe][data-settling='normal'] > td {
+  transform:translate3d(0, 0, 0); transition:transform var(--ui-dur-base) var(--ui-ease-spring);
+}
+.booth-detail-products tr[data-goods-swipe][data-settling='bound'] > td {
+  transform:translate3d(0, 0, 0); transition:transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.booth-product-swipe-chip {
+  position:absolute; top:50%; translate:0 -50%; display:inline-grid; place-items:center; width:26px; height:22px;
+  border-radius:var(--ui-r-pill); background:var(--ui-surface-highest); color:var(--ui-ink-secondary);
+  font-size:13px; font-weight:700; line-height:1; white-space:nowrap; font-variant-numeric:tabular-nums;
+  opacity:0; pointer-events:none; transform:scale(calc(0.8 + 0.2 * var(--goods-p, 0)));
+}
+.booth-product-swipe-chip--inc { inset-inline-start:calc(100% + 6px); }
+.booth-product-swipe-chip--dec { inset-inline-end:calc(100% + 6px); }
+/* Only the chip on the uncovered side shows, and neither shows at the limit. */
+tr[data-goods-swipe]:is([data-swiping='true'], [data-settling]):not([data-swipe-bound='true'])[data-swipe-dir='left'] .booth-product-swipe-chip--inc,
+tr[data-goods-swipe]:is([data-swiping='true'], [data-settling]):not([data-swipe-bound='true'])[data-swipe-dir='right'] .booth-product-swipe-chip--dec {
+  opacity:var(--goods-p, 0);
+}
+tr[data-goods-swipe][data-swipe-armed='true'] .booth-product-swipe-chip {
+  background:var(--ui-accent); color:var(--ui-accent-fg); transform:scale(1.08);
+  transition:background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+tr[data-goods-swipe][data-settling] .booth-product-swipe-chip {
+  transition:opacity var(--ui-dur-fast) var(--ui-ease-snappy), background-color var(--ui-dur-fast) var(--ui-ease-snappy), color var(--ui-dur-fast) var(--ui-ease-snappy), transform var(--ui-dur-fast) var(--ui-ease-snappy);
+}
+.booth-detail-products tr[data-goods-swipe][data-swipe-bound='true'] .booth-product-stepper { box-shadow:inset 0 0 0 1px var(--ui-warn-border); }
+/* One ring around the capsule confirms a swiped step. */
+.booth-product-stepper[data-step-pulse='true']::after {
+  content:''; position:absolute; inset:-1px; border-radius:var(--ui-r-pill); box-shadow:0 0 0 2px var(--ui-accent-ring);
+  opacity:0; pointer-events:none; animation:booth-product-step-pulse 320ms var(--ui-ease-snappy);
+}
+@keyframes booth-product-step-pulse { from { opacity:1; } to { opacity:0; } }
 
 .booth-detail-notes { position:relative; padding:12px 13px; border:1px solid var(--ui-border-hairline); border-radius:var(--ui-r-md); background:var(--ui-surface-low); color:var(--ui-ink); isolation:isolate; }
 .booth-detail-note-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
@@ -197,4 +244,7 @@
 @media (prefers-reduced-motion:reduce) {
   .booth-detail-image-strip .booth-detail-image-placeholder { animation:none; background:var(--ui-surface-base); }
   .booth-product-step, .booth-products-filter-tabs button, .booth-detail-note-toggle::after, .booth-detail-products .booth-product-value { transition:none; }
+  .booth-detail-products tr[data-goods-swipe]:is([data-settling='normal'], [data-settling='bound']) > td { transition:none; }
+  .booth-product-swipe-chip, tr[data-goods-swipe]:is([data-swipe-armed='true'], [data-settling]) .booth-product-swipe-chip { transform:none; transition:none; }
+  .booth-product-stepper[data-step-pulse='true']::after { animation:none; }
 }

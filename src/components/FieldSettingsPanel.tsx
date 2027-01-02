@@ -2,9 +2,10 @@ import {
   DEFAULT_DEFERRAL_LISTS, DEFAULT_EVENT_DEFERRAL_DEFAULTS, deriveDeferralModeFromLists, resolveActiveDeferralLists,
 } from '../lib/event-preferences.ts';
 import { useFieldV090Wave2Messages } from '../i18n/field-v090-wave2.ts';
+import { useFieldV090Wave4Messages } from '../i18n/field-v090-wave4.ts';
 import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  BellRing, BookmarkCheck, Clock, Globe, Images, LayoutList, ListOrdered, ListTodo, Map as MapIcon, MapPinned,
+  ArrowLeftRight, BellRing, BookmarkCheck, Clock, Globe, Images, LayoutList, ListOrdered, ListTodo, Map as MapIcon, MapPinned,
   MessageCircle, PanelBottom, Palette, RefreshCw, Route, SlidersHorizontal, Timer, Users, WifiOff, ZoomIn,
 } from 'lucide-react';
 import { version as appVersion } from '../../package.json';
@@ -128,6 +129,7 @@ function OverviewPanel({ eventDeferral, preferences, onChange, routeArrowStyle, 
   const taskSummary = formatFieldTaskCardSummary(preferences.normal, preferences.deferral.enabled, locale, t);
   const detailSummary = formatFieldDetailSectionsSummary(preferences, locale, t);
   const { t: wave2 } = useFieldV090Wave2Messages();
+  const { t: wave4 } = useFieldV090Wave4Messages();
   const deferralRow = useId();
   const deferralOn = preferences.deferral.enabled;
   const lists = eventDeferral ? resolveActiveDeferralLists({ deferralMode: eventDeferral.mode, deferralLists: eventDeferral.lists }) : DEFAULT_DEFERRAL_LISTS;
@@ -186,7 +188,7 @@ function OverviewPanel({ eventDeferral, preferences, onChange, routeArrowStyle, 
       {shown('quick-adjust') && <QuickAdjustBento preferences={preferences} onChange={onChange}
         customized={changed('sheetDragMode', 'taskDensity')} />}
     </SectionCard>}
-    {shown('task-card', 'detail-order', 'deferral') && <SectionCard title={t('settingsSectionTasks')}
+    {shown('task-card', 'detail-order', 'detail-product-swipe', 'deferral') && <SectionCard title={t('settingsSectionTasks')}
       icon={<ListTodo size={CARD_ICON} />} badge={sectionBadge('tasks')}>
       {shown('task-card') && <GestureMapCard lists={lists} preferences={preferences} customized={changed('taskGestures', 'taskSwipe')}
         onOpen={opener => onOpenSubpage('task-card', opener)} />}
@@ -196,6 +198,13 @@ function OverviewPanel({ eventDeferral, preferences, onChange, routeArrowStyle, 
       {shown('detail-order') && <DrillRow id="detail-order" title={t('settingsDrillDetailOrder')} summary={detailSummary}
         icon={dotted(<ListOrdered size={ROW_ICON} />, changed('detailOrder', 'hiddenDetailSections'))}
         onClick={opener => onOpenSubpage('detail-order', opener)} />}
+      {shown('detail-product-swipe') && <PillToggle
+        label={wave4('detailProductSwipeTitle')}
+        description={wave4('detailProductSwipeHint')}
+        icon={dotted(<ArrowLeftRight size={ROW_ICON} />, changed('detailProductSwipeQuantity'))}
+        checked={preferences.detailProductSwipeQuantity}
+        onChange={detailProductSwipeQuantity => onChange(v => ({ ...v, detailProductSwipeQuantity }))}
+      />}
       {shown('deferral') && <PillToggle label={t('settingsEnableDeferral')} description={copy.hints.deferral}
         icon={dotted(<Timer size={ROW_ICON} />, !deferralOn)}
         checked={deferralOn} expanded={deferralOn} controls={deferralRow}
