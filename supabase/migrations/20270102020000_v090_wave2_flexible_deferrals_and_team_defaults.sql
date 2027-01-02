@@ -170,6 +170,8 @@ declare
   v_next_lists jsonb;
   v_next_defaults jsonb;
   v_derived_mode text;
+  v_expected_ids text[];
+  v_current_ids text[];
   v_valid_ids text[];
   v_prefs jsonb;
 begin
@@ -188,6 +190,7 @@ begin
         then jsonb_typeof(value) <> 'boolean'
       when key = 'deferralMode' then jsonb_typeof(value) <> 'string' or value #>> '{}' not in ('single','dual','multi')
       when key = 'deferralLists' then jsonb_typeof(value) <> 'array'
+      when key = 'expectedDeferralListIds' then jsonb_typeof(value) <> 'array'
       when key = 'deferralDefaults' then jsonb_typeof(value) <> 'object'
       else true
     end
@@ -196,6 +199,25 @@ begin
   end if;
 
   select * into strict v_event from public.events where (team_id, id) = (p_team_id, p_event_id);
+  if p_preferences ? 'expectedDeferralListIds' then
+    if jsonb_array_length(p_preferences->'expectedDeferralListIds') not between 1 and 12
+      or exists (
+        select 1 from jsonb_array_elements(p_preferences->'expectedDeferralListIds') elem
+        where jsonb_typeof(elem) <> 'string' or (elem #>> '{}') collate "C" !~ '^[a-z][a-z0-9_-]{1,31}$'
+      ) then
+      raise exception 'Invalid expected deferral list IDs.' using errcode = '22023';
+    end if;
+    select array_agg(elem #>> '{}' order by ord) into v_expected_ids
+      from jsonb_array_elements(p_preferences->'expectedDeferralListIds') with ordinality as t(elem, ord);
+    if (select count(distinct id) from unnest(v_expected_ids) id) <> cardinality(v_expected_ids) then
+      raise exception 'Invalid expected deferral list IDs.' using errcode = '22023';
+    end if;
+    select coalesce(array_agg(item->>'id' order by ord), '{}'::text[]) into v_current_ids
+      from jsonb_array_elements(v_event.deferral_lists) with ordinality as t(item, ord);
+    if v_current_ids is distinct from v_expected_ids then
+      raise exception 'Deferral list membership changed.' using errcode = 'PT409';
+    end if;
+  end if;
   v_next_mode := v_event.deferral_mode;
   v_next_dual := v_event.dual_deferral_enabled;
   v_next_lists := v_event.deferral_lists;

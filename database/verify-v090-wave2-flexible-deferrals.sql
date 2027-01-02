@@ -319,6 +319,56 @@ begin
     and snap#>>'{rows,0,recipientId}' = runner::text;
   assert snap->'outcomes' @> jsonb_build_array(jsonb_build_object(
     'boothId',commands[3]->>'boothId','deferralKind','general','resolution','cancelled'));
+  -- CAS guard expectedDeferralListIds prevents stale overwrite from cancelling active reminders.
+  set local role authenticated;
+  perform pg_temp.login(manager);
+  for invalid in
+    select bad from (values
+      ('null'::jsonb), ('"general"'::jsonb), ('[]'::jsonb), ('[123]'::jsonb),
+      ('["general","general"]'::jsonb), ('["BAD"]'::jsonb),
+      ((select jsonb_agg('id_' || i) from generate_series(1, 13) i))
+    ) as cases(bad)
+  loop
+    begin
+      perform public.update_event_preferences(team, ev, jsonb_build_object(
+        'deferralLists', jsonb_build_array(general),
+        'expectedDeferralListIds', invalid));
+      raise exception 'Invalid expectedDeferralListIds accepted: %', invalid;
+    exception when sqlstate '22023' then null;
+    end;
+  end loop;
+  -- Currently deferral_lists = [general, custom_a] and Booth C has an active custom_a deferral.
+  -- Stale expectedDeferralListIds (missing custom_a, wrong order, or extra ID) MUST raise PT409
+  -- without cancelling Booth C's active custom_a reminder or mutating deferral_lists.
+  for invalid in
+    select bad from (values
+      ('["general"]'::jsonb),
+      ('["custom_a","general"]'::jsonb),
+      ('["general","signing","custom_a"]'::jsonb)
+    ) as cases(bad)
+  loop
+    begin
+      perform public.update_event_preferences(team, ev, jsonb_build_object(
+        'deferralLists', jsonb_build_array(general),
+        'expectedDeferralListIds', invalid));
+      raise exception 'Stale expectedDeferralListIds accepted: %', invalid;
+    exception when sqlstate 'PT409' then null;
+    end;
+  end loop;
+  snap := public.get_field_booth_deferrals(team, ev);
+  assert jsonb_array_length(snap->'rows') = 1
+    and snap#>>'{rows,0,deferralKind}' = 'custom_a'
+    and snap#>>'{rows,0,boothId}' = commands[3]->>'boothId',
+    'Rejected stale CAS update must not cancel active reminders';
+  assert snap->'deferralLists' = jsonb_build_array(general, custom_a);
+
+  -- Matching expectedDeferralListIds succeeds and returns the 8 preference keys cleanly.
+  prefs := public.update_event_preferences(team, ev, jsonb_build_object(
+    'deferralLists', jsonb_build_array(general, custom_a, custom_b),
+    'expectedDeferralListIds', jsonb_build_array('general', 'custom_a')));
+  assert (select count(*) = 8 from jsonb_object_keys(prefs));
+  assert prefs @> '{"deferralMode":"multi","dualDeferralEnabled":true}'
+    and prefs->'deferralLists' = jsonb_build_array(general, custom_a, custom_b);
   reset role;
 end $verify$;
 

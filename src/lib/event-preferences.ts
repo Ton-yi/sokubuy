@@ -60,7 +60,9 @@ export interface ResolvedEventPreferences extends EventPreferences {
   deferralLists: EventDeferralListConfig[];
   deferralDefaults: EventDeferralDefaults;
 }
-export type EventPreferencesPatch = Partial<ResolvedEventPreferences>;
+export type EventPreferencesPatch = Partial<ResolvedEventPreferences> & {
+  expectedDeferralListIds?: string[];
+};
 
 export const defaultEventPreferences: ResolvedEventPreferences = {
   assignmentEnabled: true,
@@ -224,6 +226,18 @@ export function resolveActiveDeferralLists(preferences: {
   return lists;
 }
 
+export function isValidExpectedDeferralListIds(value: unknown): value is string[] {
+  if (!Array.isArray(value) || value.length < DEFERRAL_LIST_MIN_COUNT || value.length > DEFERRAL_LIST_MAX_COUNT) {
+    return false;
+  }
+  const seen = new Set<string>();
+  for (const id of value) {
+    if (!isValidDeferralListId(id) || seen.has(id)) return false;
+    seen.add(id);
+  }
+  return true;
+}
+
 export function isEventPreferencesPatch(value: unknown): value is EventPreferencesPatch {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.keys(value).length) return false;
   for (const [key, item] of Object.entries(value)) {
@@ -233,6 +247,8 @@ export function isEventPreferencesPatch(value: unknown): value is EventPreferenc
       const mode = deriveDeferralModeFromLists(result.lists);
       if ('deferralMode' in value && value.deferralMode !== mode) return false;
       if ('dualDeferralEnabled' in value && value.dualDeferralEnabled !== (mode !== 'single')) return false;
+    } else if (key === 'expectedDeferralListIds') {
+      if (!isValidExpectedDeferralListIds(item)) return false;
     } else if (key === 'deferralDefaults') {
       if (!validateEventDeferralDefaults(item).ok) return false;
     } else if (key === 'deferralMode') {

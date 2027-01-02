@@ -1531,6 +1531,13 @@ export function createRehearsalSupabaseClient(options?: {
           return { data: null, error: { code: '22023', message: 'Invalid preference.' } };
         }
         const current = readEventPreferences(state.eventPreferences ?? {});
+        if (patch.expectedDeferralListIds !== undefined) {
+          const currentIds = current.deferralLists.map(list => list.id);
+          if (currentIds.length !== patch.expectedDeferralListIds.length
+            || currentIds.some((id, index) => id !== patch.expectedDeferralListIds![index])) {
+            return { data: null, error: { code: 'PT409', message: 'Deferral list membership changed.' } };
+          }
+        }
         let { deferralMode, deferralLists } = current;
         if (patch.deferralLists) {
           deferralLists = patch.deferralLists;
