@@ -124,7 +124,8 @@ test('event-preferences exposes single/dual/multi modes, built-in protection, an
   assert.equal(defaults.deferralMode, 'single');
   assert.equal(defaults.dualDeferralEnabled, false);
   assert.ok(Array.isArray(defaults.deferralLists));
-  assert.equal((defaults.deferralLists as unknown[]).length, 2);
+  // Wave 2: default deferralLists starts with single [general] list
+  assert.equal((defaults.deferralLists as unknown[]).length, 1);
 
   const legacyDual = eventPrefsMod.readEventPreferences({ dualDeferralEnabled: true }) as unknown as Record<string, unknown>;
   assert.equal(legacyDual.deferralMode, 'dual');
@@ -156,8 +157,8 @@ test('event-preferences exposes single/dual/multi modes, built-in protection, an
   ];
   assert.equal(validate(validLists).ok, true);
 
-  // Missing built-in rejected
-  assert.equal(validate([validLists[0]!, validLists[2]!]).ok, false);
+  // Missing general rejected (Wave 2: signing is deletable, general stays required & first)
+  assert.equal(validate([validLists[0]!, validLists[2]!]).ok, true);
   assert.equal(validate([validLists[1]!, validLists[2]!]).ok, false);
   // Empty custom name rejected
   assert.equal(validate([validLists[0]!, validLists[1]!, { id: 'custom_a', name: '   ', icon: 'star', color: 'rose' }]).ok, false);
@@ -282,7 +283,7 @@ test('rehearsal client supports multi-deferral lists, single-active-queue mutex,
   assert.equal(activeForBooth.length, 1, 'rehearsal must maintain single active deferral per booth');
   assert.equal(activeForBooth[0]!.deferralKind, 'custom_vip');
 
-  // Delete custom_vip -> active deferral must migrate smoothly to general
+  // Delete custom_vip -> Wave 2: active deferral is cancelled directly (back to un-deferred, 0 active rows)
   const afterDelete = await client.rpc('update_event_preferences', {
     p_team_id: teamId,
     p_event_id: eventId,
@@ -296,10 +297,8 @@ test('rehearsal client supports multi-deferral lists, single-active-queue mutex,
   });
   assert.equal(afterDelete.error, null);
   const reread = await deferralsMod.requestSnapshot(client, { teamId, eventId, userId }, signal);
-  const migrated = reread.rows.filter(r => r.boothId === sample.boothId);
-  assert.equal(migrated.length, 1);
-  assert.equal(migrated[0]!.deferralKind, 'general');
-  assert.equal(migrated[0]!.signingNote, 'rehearsal-vip');
+  const remaining = reread.rows.filter(r => r.boothId === sample.boothId);
+  assert.equal(remaining.length, 0);
 });
 
 /* ============================================================================

@@ -9,7 +9,10 @@ import { loadFieldOperations } from '../src/lib/field-operations.ts';
 import { workspaceFromAccessSpaces } from '../src/lib/workspace-selection.ts';
 
 const defaults = { assignmentEnabled: true, aiBoothNoteEnabled: false, dualDeferralEnabled: false, requireTaskProducts: true };
+// Wave 2 rehearsal seed keeps [general, signing] active for seeded dual-deferral demo booths.
+const rehearsalDefaults = { ...defaults, dualDeferralEnabled: true };
 const changed = { assignmentEnabled: false, aiBoothNoteEnabled: true, dualDeferralEnabled: true, requireTaskProducts: false };
+const rehearsalChanged = { ...changed, dualDeferralEnabled: false };
 const flags = (row: object) => Object.fromEntries(Object.keys(defaults).map(key => [key, Reflect.get(row, key)]));
 
 test('workspace selection retains all four event preferences, including explicit false values', () => {
@@ -21,13 +24,13 @@ test('rehearsal preference defaults and partial writes reach field_snapshot with
   const { client, teamId, eventId } = createRehearsalSupabaseClient();
   const snapshot = () => loadFieldOperations(client, teamId, eventId, new AbortController().signal);
   const before = await snapshot();
-  assert.deepEqual(flags(before), defaults);
-  for (const [key, value] of Object.entries(changed)) {
+  assert.deepEqual(flags(before), rehearsalDefaults);
+  for (const [key, value] of Object.entries(rehearsalChanged)) {
     const result = await client.rpc('update_event_preferences', { p_team_id: teamId, p_event_id: eventId, p_preferences: { [key]: value } });
     assert.equal(result.error, null);
   }
   const after = await snapshot();
-  assert.deepEqual(flags(after), changed);
+  assert.deepEqual(flags(after), rehearsalChanged);
   assert.deepEqual(after.tasks.map(t => t.assigneeIds), before.tasks.map(t => t.assigneeIds));
 });
 

@@ -571,29 +571,45 @@ function extractSelectorBlocks(css: string, selectorToken: string): string {
   return combined;
 }
 
-test('CSS prevents legacy label column leak across ui-foundation, shared booth filter, deferral editor, and glossary search', async () => {
+test('CSS prevents legacy label column leak via shared .ui-search-box and targeted horizontal row rules without breaking vertical forms', async () => {
   const foundationCss = await readFile(new URL('../src/styles/ui-foundation.css', import.meta.url), 'utf8');
+  const searchBoxCss = await readFile(new URL('../src/ui/search-box.css', import.meta.url), 'utf8');
   const filterCss = await readFile(new URL('../src/components/field/field-shared-booth-filter.css', import.meta.url), 'utf8');
   const deferralCss = await readFile(new URL('../src/components/field/deferral-editor.css', import.meta.url), 'utf8');
   const glossaryCss = await readFile(new URL('../src/components/translation-glossary.css', import.meta.url), 'utf8');
+  const excelIoCss = await readFile(new URL('../src/components/excel-io.css', import.meta.url), 'utf8');
 
-  // ui-foundation.css must neutralize legacy global `label { display: flex; flex-direction: column }` inside [data-ui-root]
+  // Per #33/#34: ui-foundation.css must import shared search-box.css and must NOT globally flip all [data-ui-root] labels to row
   assert.match(
     foundationCss,
-    /\[data-ui-root\]\s*:where\([^)]*\blabel\b[^)]*\)[^{]*\{[^}]*(?:flex-direction\s*:\s*row|display\s*:\s*(?:inline|block|revert))/s,
-    'src/styles/ui-foundation.css must reset legacy label column layout inside [data-ui-root]',
+    /@import\s+["']\.\.\/ui\/search-box\.css["']/,
+    'src/styles/ui-foundation.css must import ../ui/search-box.css',
+  );
+  assert.doesNotMatch(
+    foundationCss,
+    /\[data-ui-root\]\s*:where\([^)]*\blabel\b[^)]*\)[^{]*\{[^}]*flex-direction\s*:\s*row\b/s,
+    'src/styles/ui-foundation.css must NOT globally flip [data-ui-root] labels to row (preserves ~199 vertical forms)',
   );
 
-  // Explicit flex-direction: row guards on <label>-based horizontal rows/search bars
+  // Shared .ui-search-box provides horizontal single-frame search bar with borderless inner input and single focus ring
+  const searchBoxRules = extractSelectorBlocks(searchBoxCss, '.ui-search-box');
   assert.match(
-    extractSelectorBlocks(filterCss, '.field-booth-picker__search'),
-    /flex-direction\s*:\s*row\b/,
-    'field-shared-booth-filter.css .field-booth-picker__search must declare flex-direction: row',
+    searchBoxRules,
+    /(?:display\s*:\s*grid|flex-direction\s*:\s*row\b)/,
+    'src/ui/search-box.css .ui-search-box must define horizontal grid or row layout',
   );
   assert.match(
-    extractSelectorBlocks(filterCss, '.field-booth-picker__row'),
-    /flex-direction\s*:\s*row\b/,
-    'field-shared-booth-filter.css .field-booth-picker__row must declare flex-direction: row',
+    searchBoxCss,
+    /\.ui-search-box\s*>\s*input[\s\S]*?box-shadow\s*:\s*none/,
+    'src/ui/search-box.css must suppress legacy input box-shadow inside .ui-search-box',
+  );
+
+  // Explicit horizontal guards on <label>-based rows/bars
+  const pickerRowRules = extractSelectorBlocks(filterCss, '.field-booth-picker__row');
+  assert.match(
+    pickerRowRules,
+    /(?:flex-direction\s*:\s*row\b|grid-template-columns\s*:)/,
+    'field-shared-booth-filter.css .field-booth-picker__row must enforce horizontal layout (flex-direction: row or grid-template-columns)',
   );
   assert.match(
     extractSelectorBlocks(deferralCss, '.dl-name'),
@@ -601,8 +617,17 @@ test('CSS prevents legacy label column leak across ui-foundation, shared booth f
     'deferral-editor.css .dl-name must declare flex-direction: row',
   );
   assert.match(
-    extractSelectorBlocks(glossaryCss, '.glossary-search'),
+    extractSelectorBlocks(excelIoCss, '.excel-io-check'),
     /flex-direction\s*:\s*row\b/,
-    'translation-glossary.css .glossary-search must declare flex-direction: row',
+    'excel-io.css .excel-io-check must declare flex-direction: row',
+  );
+
+  // Glossary search either migrated to .ui-search-box (no vertical <label> leak) or declares flex-direction: row
+  const glossaryTsx = await readFile(new URL('../src/components/TranslationGlossaryPage.tsx', import.meta.url), 'utf8');
+  const glossaryUsesSharedBox = glossaryTsx.includes('ui-search-box');
+  const glossaryDeclaresRow = /flex-direction\s*:\s*row\b/.test(extractSelectorBlocks(glossaryCss, '.glossary-search'));
+  assert.ok(
+    glossaryUsesSharedBox || glossaryDeclaresRow,
+    'Glossary search must use .ui-search-box or explicitly declare flex-direction: row on .glossary-search',
   );
 });
